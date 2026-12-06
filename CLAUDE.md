@@ -52,12 +52,14 @@ Skill tool before you start, and follow its steps instead of improvising them. D
 - `shared-change`: any edit under `shared/`, before the change is called done.
 - `install-and-validate`: build, install for a DAW, `auval`. It **replaces the plugins installed in `~/Library/Audio/Plug-Ins`**; the user has allowed Claude to run it itself when a task asks to build and install (the skill says to name what will be replaced before it builds). It
   installs nothing else and never changes the `*_INSTALL_AFTER_BUILD` options.
+- `olympus-mix-master`: mix or master stems and tracks using the olympus MCP server and the 11-stage Pantheon mastering chain.
+- `audio-qa`: quality-assurance check for mixed or mastered audio files and `.olympus` projects, verifying loudness, headroom, tonal balance, stereo phase, and absence of clipping or over-compression.
 
 This file keeps only the rules; do not copy a skill's steps into it. A new skill is listed here with the request it answers, and its `description` says the same in its first sentence (that is what Claude chooses from).
 
 ## Sub-agents: the main session is the orchestrator
 
-Eight cheap agents live in [.claude/agents/](.claude/agents) (mirrored for Antigravity in `.agents/plugins/pantheon/agents/`, with that tool's tool names: change both together). `builder` and `fixer` edit files, `commit-writer` and `pr-writer` write to git and GitHub, the rest only read; each file owns its tools, limits, and report format, so this section only says how they run:
+Thirteen agents live in [.claude/agents/](.claude/agents) (mirrored for Antigravity in `.agents/plugins/pantheon/agents/`, with that tool's tool names: change both together). `builder` and `fixer` edit files, `commit-writer` and `pr-writer` write to git and GitHub, `mix-engineer` and `mastering-engineer` change an Olympus session and write audio, the rest only read; each file owns its model, tools, limits, and report format, so this section only says how they run:
 
 - `builder`: one briefed slice of a feature → code, its tests, built with `scripts/build.sh`.
 - `bug-hunter`: a symptom, a plugin or app → cause and place.
@@ -67,8 +69,15 @@ Eight cheap agents live in [.claude/agents/](.claude/agents) (mirrored for Antig
 - `fixer`: findings → the smallest edit, built with `scripts/build.sh`.
 - `commit-writer`: commits by topic, each commit building on its own (it may unstage, never touch the working tree).
 - `pr-writer`: opens a PR from a pushed branch, turns on auto-merge when told, reads a PR's failed CI.
+- `visual-reviewer` (Sonnet): a plugin, an app or the suite → ranked visual improvements from its screenshots and editor code, within the `shared/ui` rules.
+- `usability-reviewer` (Sonnet): a plugin, an app or the suite → ranked practical improvements (defaults, presets, guidance, workflow, gaps between modules).
+- `mix-engineer` (Sonnet): stems, an output folder, a curve → a mix in Olympus through the `olympus` MCP server, following `olympus-mix-master`.
+- `mastering-engineer` (Sonnet): a mix or project, an output folder, a target → a master with the 11-stage chain, following `olympus-mix-master`.
+- `audio-qa-checker` (Haiku): rendered audio (and its project) → PASS or FAIL with numbers, following `audio-qa`; it opens no Olympus session.
 
-**Standing rule (every task):** Always, for every task (a feature, a fix, a review, a doc change, a build-speed change; none is too small), the main session acts as **orchestrator** (plans, splits, writes briefs, passes reports between agents as text, owns every decision, runs final checks itself, and is the only one that talks to the user) and runs the work through a pipeline of **Haiku** agents (`model: haiku`; where the named agents above are unavailable, use a general-purpose agent with `model: haiku`). Task size changes how many stages run, never whether the pipeline is used (a one-line fix is one `fixer` + orchestrator verification). Agents never call each other and never talk to the user; use them without being asked, as with skills.
+The agents take every file path from their brief and name no machine's folders; `mix-engineer` and `mastering-engineer` write only into the output folder the brief names, never into the repository. They share Olympus' single session, so they run one at a time and never beside each other; `audio-qa-checker` uses only the stateless `analyze_audio` and may run in parallel.
+
+**Standing rule (every task):** Always, for every task (a feature, a fix, a review, a doc change, a build-speed change; none is too small), the main session acts as **orchestrator** (plans, splits, writes briefs, passes reports between agents as text, owns every decision, runs final checks itself, and is the only one that talks to the user) and runs the work through a pipeline of **Haiku** agents (`model: haiku`; where the named agents above are unavailable, use a general-purpose agent with `model: haiku`), except the agents whose file sets another model (the reviewers and engineers above, which need design or listening judgment). Task size changes how many stages run, never whether the pipeline is used (a one-line fix is one `fixer` + orchestrator verification). Agents never call each other and never talk to the user; use them without being asked, as with skills.
 
 ```
 orchestrator: plan, split, brief ─► builder / fixer (one at a time) ─► reviewers (read-only, in parallel) ─► fixer (≤ 2 rounds) ─► orchestrator: re-run checks, inspect PNGs, decide, commit
@@ -81,6 +90,7 @@ orchestrator: plan, split, brief ─► builder / fixer (one at a time) ─► r
   - **Parallel only for reads:** fan out only when read-only agents read the same state without dependencies (do not fan out for show).
 - **What a brief must have:** goal and purpose; files to read first (the module's `CLAUDE.md` and target files); boundaries (what it may and may not touch, e.g. `shared/`, commits); exact foreground `scripts/build.sh ...` commands with a timeout (no background jobs — they die with the agent); definition of done (checks pass, screenshots regenerated and inspected); a test for every defect or feature; concrete numbers and examples (not "make it robust"); and the report format (`git diff --stat`, pass counts, what it looked at, and `"unverified"` for anything not confirmed). Reviewers also get the module's invariants (`CLAUDE.md`) and failure classes to look for (audio thread, locks, real third-party plugins and devices).
 - **What the orchestrator does itself (never delegated to an agent alone):** design, `shared/` design and verification, multi-plugin changes, the skills above (`plugin-parameter-change`, `shared-change`, `new-plugin`), regenerating and looking at screenshots, and `install-and-validate` (`fixer` stops and reports when a finding needs one of these). Re-run `scripts/build.sh` yourself, inspect PNGs yourself, read risky code yourself (audio thread, locks, file/device I/O), scrutinize changed test expectations, and drop findings not confirmed in the code. Never claim "done" on an agent's word or with a background/unrun build.
+- **Branches:** every new change gets its own new branch, created before its first edit from an up-to-date `main` (`git switch main && git pull && git switch -c <topic>`); work continues on that branch until it is merged. Nothing is ever created, edited, committed or pushed on `main`; it changes only through a merged PR.
 - **Commits, pushes, and final report:** Commits and pushes happen only when the user asks (or a configured hook asks); `commit-writer` (or the orchestrator) runs them after checks pass, one commit per verified step, never commits to `main`, and pushes only when the user explicitly said push; a PR is opened, and auto-merge turned on, only when the user asked for it. End a chain with a short report to the user: what was found, what changed (`git diff --stat`), the check that ran and its result, and what is left.
 
 ## shared/ui
