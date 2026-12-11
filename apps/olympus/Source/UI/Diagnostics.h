@@ -24,6 +24,7 @@ public:
     std::atomic<juce::int64> noOutput { 0 };          // callbacks the device gave no usable output channel (the transport runs into a scratch)
     std::atomic<double> worstMs { 0.0 };              // the longest callback since the last line
     std::atomic<double> heartbeatMs { 0.0 };          // the window's timer, last tick (FreezeWatchdog reads it)
+    std::atomic<bool> loading { false };              // a project is being opened: making its plugins may stall the thread on purpose (FreezeWatchdog waits)
     juce::File file;                                  // empty: nothing is written
 
     // One callback, timed from its construction to its end.
@@ -104,6 +105,13 @@ public:
             const double beat = diag.heartbeatMs.load();
             if (beat <= 0.0)
                 continue;
+            // a project's plugins are made on this thread and may take a long time (a sample library's scan): that is not a freeze, and
+            // nothing is captured or logged as one; openProject stamps the heartbeat when it ends, so the first tick after it is not stale
+            if (diag.loading.load())
+            {
+                captured = false;
+                continue;
+            }
             const double stale = juce::Time::getMillisecondCounterHiRes() - beat;
             if (stale < 3000.0)
             {

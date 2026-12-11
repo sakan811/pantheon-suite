@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Catalog.h"
+#include "PumpedTask.h"
 #include "Synth.h"
 #include "Tempo.h"
 
@@ -2816,6 +2817,7 @@ public:
     // false to stop. Covers [0, length() + tail).
     bool renderStems (const RenderOptions& options, RenderResult& result, juce::String& error, const std::function<bool (float)>& progress = {})
     {
+        juce::ScopedNoDenormals noDenormals;   // the offline loop runs every block of the render in this scope
         struct Busy { std::atomic<bool>& flag; explicit Busy (std::atomic<bool>& f) : flag (f) { flag = true; } ~Busy() { flag = false; } };
         const Busy busy (renderBusy);   // set before the lock is taken: the message thread sees it while this waits for the lock too
         const juce::ScopedLock sl (lock);
@@ -3878,7 +3880,36 @@ public:
     // Makes a slot for a plugin. With `state`, the plugin is given those settings. Null, with the reason, if the plugin cannot be made.
     std::unique_ptr<Slot> makeSlot (const juce::String& pluginName, const juce::MemoryBlock* state, juce::String& error, double rate = 0.0, bool allowSidechain = true)
     {
-        auto instance = catalog.create (pluginName, rate > 0.0 ? rate : (sampleRate > 0.0 ? sampleRate : 48000.0), kBlockSize, error);
+        const double instanceRate = rate > 0.0 ? rate : (sampleRate > 0.0 ? sampleRate : 48000.0);
+        std::unique_ptr<juce::AudioPluginInstance> instance;
+        try
+        {
+            // While a project opens (onLoadProgress is set, MainComponent::openProject), a format that must have the message loop running
+            // while it makes the instance is asked for it and the loop is pumped until it answers, so the window keeps painting. Any other
+            // plugin is made as before, here and on the calling thread; a plugin that throws becomes the reason, not a crash of the load.
+            if (onLoadProgress && juce::MessageManager::getInstance()->isThisTheMessageThread() && catalog.needsMessageLoop (pluginName))
+            {
+                struct Made { std::unique_ptr<juce::AudioPluginInstance> instance; juce::String error; };
+                auto made = std::make_shared<Made>();
+                olympus::awaitPumped ([this, &pluginName, instanceRate, made] (std::function<void()> done)
+                {
+                    catalog.createAsync (pluginName, instanceRate, kBlockSize,
+                                         [made, done] (std::unique_ptr<juce::AudioPluginInstance> p, const juce::String& problem)
+                                         { made->instance = std::move (p); made->error = problem; done(); });
+                });
+                instance = std::move (made->instance);
+                error = made->error;
+            }
+            else
+            {
+                instance = catalog.create (pluginName, instanceRate, kBlockSize, error);
+            }
+        }
+        catch (const std::exception& e)
+        {
+            error = "Cannot create " + pluginName + ": " + e.what();
+            return nullptr;
+        }
         if (instance == nullptr)
         {
             if (error.isEmpty()) error = "Cannot create " + pluginName;

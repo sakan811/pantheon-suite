@@ -40,12 +40,19 @@ public:
     {
         window = std::make_unique<MainWindow>();
         window->content->setSize (olympus::gui::MainComponent::kDesignWidth, olympus::gui::MainComponent::kDesignHeight);
+        // Deferred to the message loop: the window is shown and paints its loading overlay before the project's plugins are made. The
+        // lambda runs only while the window is alive (shutdown resets it, and the content is a SafePointer for the same reason).
         const auto path = commandLine.unquoted().trim();
-        if (path.isNotEmpty() && juce::File (path).existsAsFile())
-            window->content->openProject (juce::File (path));
-        else
-            window->content->openLastProjectAtStart();   // skipped when the last start died opening it (a pedal, Settings.h)
-        window->content->offerRecovery();                 // unsaved work of the last session (an autosave), if any
+        juce::MessageManager::callAsync ([this, path, content = juce::Component::SafePointer<olympus::gui::MainComponent> (window->content)]
+        {
+            if (window == nullptr || content == nullptr)
+                return;
+            if (path.isNotEmpty() && juce::File (path).existsAsFile())
+                content->openProject (juce::File (path));
+            else
+                content->openLastProjectAtStart();   // skipped when the last start died opening it (a pedal, Settings.h)
+            content->offerRecovery();                 // unsaved work of the last session (an autosave), if any, after the project it belongs to
+        });
     }
 
     void shutdown() override { window.reset(); }

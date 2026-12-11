@@ -8,6 +8,7 @@
 #include "Analyze.h"
 #include "Advice.h"
 #include "Check.h"
+#include "PumpedTask.h"
 #include "Edit.h"
 #include "Mcp.h"
 #include "Record.h"
@@ -19,6 +20,7 @@
 #include <cstring>
 #include <chrono>
 #include <limits>
+#include <stdexcept>
 #include <sstream>
 #include <thread>
 
@@ -8015,6 +8017,86 @@ MidiRecorder::Event midiEvent76 (juce::int64 at, std::uint8_t status, std::uint8
     e.size = 3;
     return e;
 }
+// [77] Pumped creation (PumpedTask.h, Catalog::createAsync): a slow job on a worker keeps the message loop running, a job's exception comes
+// back as itself, and the async creation gives the same instance and the same reason as the synchronous one.
+void pumpedCreateChecks()
+{
+    std::printf ("[77] Pumped creation: a 300 ms job on a worker keeps a 10 ms timer running and finishes before the return; its exception is rethrown; Catalog::createAsync and create give the same instance and the same reason\n");
+    struct Ticker : juce::Timer
+    {
+        std::atomic<int> ticks { 0 };
+        void timerCallback() override { ++ticks; }
+    } ticker;
+    ticker.startTimer (10);
+    std::atomic<bool> finished { false };
+    const auto began = std::chrono::steady_clock::now();
+    olympus::runPumped ([&finished]
+    {
+        std::this_thread::sleep_for (std::chrono::milliseconds (300));
+        finished = true;
+    });
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now() - began).count();
+    ticker.stopTimer();
+    test::check (finished.load() && elapsed >= 300, test::fmt ("runPumped returns after its 300 ms job (%lld ms)", (long long) elapsed));
+    test::check (ticker.ticks.load() >= 10, test::fmt ("the message loop ran its 10 ms timer %d times during the 300 ms job (at least 10)", ticker.ticks.load()));
+
+    bool rethrown = false;
+    try
+    {
+        olympus::runPumped ([] { throw std::runtime_error ("boom"); });
+    }
+    catch (const std::runtime_error& e)
+    {
+        rethrown = std::string (e.what()) == "boom";
+    }
+    test::check (rethrown, "runPumped rethrows the job's exception on the message thread");
+
+    bool answered = false;
+    olympus::awaitPumped ([&answered] (std::function<void()> done)
+    {
+        juce::MessageManager::callAsync ([&answered, done] { answered = true; done(); });
+    });
+    test::check (answered, "awaitPumped returns once the callback posted to the message loop has called done");
+
+    Session s;
+    s.catalog.addInternal (test::GainPlugin::description ("Async Gain"), [] (double, int) -> std::unique_ptr<juce::AudioPluginInstance>
+    {
+        return std::make_unique<test::GainPlugin> ("Async Gain", 0);
+    });
+    juce::String syncError, asyncError;
+    auto syncInstance = s.catalog.create ("Async Gain", 48000.0, 512, syncError);
+    std::unique_ptr<juce::AudioPluginInstance> asyncInstance;
+    olympus::awaitPumped ([&s, &asyncInstance, &asyncError] (std::function<void()> done)
+    {
+        s.catalog.createAsync ("Async Gain", 48000.0, 512, [&asyncInstance, &asyncError, done] (std::unique_ptr<juce::AudioPluginInstance> p, const juce::String& e)
+        {
+            asyncInstance = std::move (p);
+            asyncError = e;
+            done();
+        });
+    });
+    test::check (syncInstance != nullptr && asyncInstance != nullptr && syncInstance->getName() == asyncInstance->getName()
+                     && syncInstance->getTotalNumInputChannels() == asyncInstance->getTotalNumInputChannels()
+                     && syncError.isEmpty() && asyncError.isEmpty(),
+                 "createAsync makes the same instance as create for an internal plugin, with no reason");
+    test::check (! s.catalog.needsMessageLoop ("Async Gain"), "an internal plugin does not need the message loop running while it is made");
+
+    juce::String missingSync, missingAsync;
+    (void) s.catalog.create ("No Such Plugin", 48000.0, 512, missingSync);
+    std::unique_ptr<juce::AudioPluginInstance> none;
+    olympus::awaitPumped ([&s, &none, &missingAsync] (std::function<void()> done)
+    {
+        s.catalog.createAsync ("No Such Plugin", 48000.0, 512, [&none, &missingAsync, done] (std::unique_ptr<juce::AudioPluginInstance> p, const juce::String& e)
+        {
+            none = std::move (p);
+            missingAsync = e;
+            done();
+        });
+    });
+    test::check (none == nullptr && ! missingAsync.isEmpty() && missingAsync == missingSync,
+                 "createAsync refuses a plugin that is not installed with the same reason as create");
+}
+
 } // namespace
 
 void loopRecordingChecks()
@@ -8285,6 +8367,7 @@ int main()
     monitoringChecks();
     midiInputChecks();
     loopRecordingChecks();
+    pumpedCreateChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }

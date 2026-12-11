@@ -380,6 +380,7 @@ void MainComponent::Source::getNextAudioBlock (const juce::AudioSourceChannelInf
 // of its first block, so the position is read here, before the block plays.
 void MainComponent::DeviceCallback::deviceBlock (const float* const* in, int numIn, float* const* out, int numOut, int n)
 {
+    juce::ScopedNoDenormals noDenormals;   // the device's block: no subnormal slowdown in the plugins' or the mix's maths
     if (owner.deviceStarting.load())
     {
         // a take still runs (or its files are still opening) until the message thread ends it (applyDeviceStart): these frames are not
@@ -879,14 +880,29 @@ MainComponent::MainComponent (Options options) : opts (options)
     {
         // the device the user chose last time, else default output-only (0 inputs, 2 outputs) so macOS does not
         // unconditionally open an input/Bluetooth HFP mic or CoreAudio aggregate device until the user selects inputs in Audio Settings.
-        const auto saved = juce::parseXML (settings.audioDeviceState);
+        diag.file = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Logs/Olympus/diagnostics.log");
+        diag.write ("opening the audio device");   // before the open: a start that hangs in CoreAudio still leaves this line
+        auto saved = juce::parseXML (settings.audioDeviceState);
+        // A saved setup that pairs an input device with a different output device makes CoreAudio combine two devices at start, and that
+        // start can wait on the system's audio server for ever (the window never appears, nothing plays, the Audio test is silent: seen with
+        // a USB microphone beside a USB speaker). The output opens alone; the input is chosen again in Audio Settings when a take needs it.
+        if (saved != nullptr && saved->getStringAttribute ("audioInputDeviceName").isNotEmpty()
+            && saved->getStringAttribute ("audioInputDeviceName") != saved->getStringAttribute ("audioOutputDeviceName"))
+        {
+            diag.write ("device: saved input '" + saved->getStringAttribute ("audioInputDeviceName") + "' differs from output '"
+                        + saved->getStringAttribute ("audioOutputDeviceName") + "': opening the output alone");
+            saved->setAttribute ("audioInputDeviceName", "");
+        }
         const auto error = deviceManager.initialise (0, 2, saved.get(), true);
         deviceManager.addAudioCallback (&io);
         deviceManager.addChangeListener (this);
         enableMidiInputs();
         deviceManager.addMidiInputDeviceCallback ({}, this);   // the hardware keyboards (handleIncomingMidiMessage)
         if (error.isNotEmpty())
+        {
+            diag.write ("device error: " + error);
             showError ("The audio device could not be opened: " + error);
+        }
         readDevice();
     }
     if (opts.scanPlugins)
@@ -1247,6 +1263,10 @@ void MainComponent::readDevice()
     }
     device = state;
     deviceRate = state.running ? state.rate : 0.0;
+    // always in the log: a silent session is read from here (was a device opened, at which rate, with how many outputs)
+    diag.write ("device: " + (deviceManager.getCurrentAudioDevice() == nullptr ? juce::String ("NONE") : state.outputName + " / in " + state.inputName)
+                + " running=" + juce::String (state.running ? 1 : 0) + " rate=" + juce::String (state.rate) + " buffer=" + juce::String (state.bufferSize)
+                + " outs=" + juce::String (state.outputs) + " ins=" + juce::String (state.inputs));
 }
 
 // A change of the device (the AUDIO dialog, or the device going away): the new state is read and kept, and a take that cannot go on ends.
@@ -1848,6 +1868,7 @@ bool MainComponent::openProject (const juce::File& file)
     // Making the plugins is the slow part (a sample library scans its files while it starts, 30 s in one project): the window says which one
     // and keeps answering, since the plugins must still be made on this thread. Each one's time goes to the diagnostics log.
     loadingProject = true;
+    diag.loading.store (true);   // the freeze watchdog does not sample a load (Diagnostics.h)
     loadingOverlay.text = "Opening " + file.getFileNameWithoutExtension();
     loadingOverlay.toFront (false);
     loadingOverlay.setVisible (true);
@@ -1867,6 +1888,8 @@ bool MainComponent::openProject (const juce::File& file)
     const bool loaded = session.load (file, error);
     session.onLoadProgress = nullptr;
     loadingProject = false;
+    diag.heartbeatMs.store (juce::Time::getMillisecondCounterHiRes());   // the window is answering again: the watchdog's clock starts now
+    diag.loading.store (false);
     loadingOverlay.setVisible (false);
     diag.write ("load: " + file.getFileName() + " opened in " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - began))
                 + " ms, ok=" + juce::String (loaded ? 1 : 0));
