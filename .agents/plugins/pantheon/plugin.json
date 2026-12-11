@@ -2,5 +2,5 @@
   "name": "pantheon",
   "displayName": "Pantheon",
   "version": "1.0.0",
-  "description": "Pantheon repository subagents for building feature slices, bug hunting, code, feature and doc checking, fixing, topic-grouped commits, pull requests, visual and usability reviews, mixing and mastering in Olympus, and audio QA."
+  "description": "Pantheon repository subagents in three tiers (repo, suite, one per plugin or app) for checking, bug hunting, building feature slices, fixing, topic-grouped commits, pull requests, visual and usability reviews, mixing and mastering in Olympus, and audio QA."
 }

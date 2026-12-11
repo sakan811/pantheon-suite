@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The Pantheon authors
+#
+# The facts an agent would otherwise guess or grep for, computed by the shell in one call. Agents run this first and quote it: a count, a
+# name or a list in a report comes from here, never from memory. It reads the working tree only (no network, no build, no writes).
+#
+#   scripts/facts.sh repo             counts, layout, licence headers, CI rules, links, agent files: lines `ok|FAIL <check> - <detail>`
+#   scripts/facts.sh suite            dependency direction, who uses each shared/ header, what every module has: lines as above
+#   scripts/facts.sh module <name>    one plugin or app: targets, test groups, files, outline of its CLAUDE.md and README (line numbers)
+#   scripts/facts.sh route [base]     the agents that own the changed files (default base: main), one `agent: files` line each
+#
+# A FAIL line is a mechanical fact (a file is missing, a header absent): it needs no judgement and no second look. What it cannot decide
+# (does a caption match its picture, is a design right) is left to the agents, which say so.
+set -uo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+
+modules() { for d in plugins/* apps/*; do [ -f "$d/CMakeLists.txt" ] && echo "$d"; done; }
+say() { printf '%s %s - %s\n' "$1" "$2" "$3"; }          # status check detail
+src_files() { git ls-files -- '*.h' '*.cpp' '*.mm' '*.sh' '*.cmake' '*.yml' 2>/dev/null | grep -vE '^(third_party/|\.github/dependabot\.yml)'; }
+
+cmd_repo()
+{
+    local np na
+    np=$(ls -d plugins/*/ 2>/dev/null | wc -l | tr -d ' '); na=$(ls -d apps/*/ 2>/dev/null | wc -l | tr -d ' ')
+    say ok counts "$np plugins, $na apps, $(ls .claude/agents/*.md 2>/dev/null | wc -l | tr -d ' ') agents, $(ls -d .claude/skills/*/ 2>/dev/null | wc -l | tr -d ' ') skills, $(ls .github/workflows/*.yml | wc -l | tr -d ' ') workflows"
+    if [ -L AGENTS.md ] && [ "$(readlink AGENTS.md)" = "CLAUDE.md" ]; then say ok agents-link "AGENTS.md -> CLAUDE.md"; else say FAIL agents-link "AGENTS.md is not a link to CLAUDE.md"; fi
+
+    local m missing
+    for m in $(modules); do
+        missing=""
+        for f in README.md CLAUDE.md CMakeLists.txt Source Tests docs; do
+            # Themis alone splits core/ + plugin/ and tests/ (root CLAUDE.md, start-here map)
+            [ "$m" = "plugins/themis" ] && case "$f" in Source) f=core;; Tests) f=tests;; esac
+            [ -e "$m/$f" ] || missing="$missing $f"
+        done
+        [ -z "$missing" ] || say FAIL module-files "$m lacks:$missing"
+    done
+
+    local bad
+    bad=$(src_files | while read -r f; do
+              [ -f "$f" ] || continue
+              head -4 "$f" | grep -q 'SPDX-License-Identifier: AGPL-3.0-or-later' || echo "$f"
+          done)
+    if [ -z "$bad" ]; then say ok spdx "every tracked source file starts with the licence line"
+    else say FAIL spdx "no SPDX line in: $(echo "$bad" | head -8 | tr '\n' ' ')($(echo "$bad" | wc -l | tr -d ' ') files)"; fi
+    bad=$(src_files | while read -r f; do [ -f "$f" ] && ! head -5 "$f" | grep -q 'Copyright (C) 2026 The Pantheon authors' && echo "$f"; done)
+    if [ -z "$bad" ]; then say ok copyright "every tracked source file has the copyright line"
+    else say FAIL copyright "no copyright line in: $(echo "$bad" | head -8 | tr '\n' ' ')($(echo "$bad" | wc -l | tr -d ' ') files)"; fi
+
+    bad=$(grep -nE '^\s+paths(-ignore)?:' .github/workflows/*.yml | head -5)
+    if [ -z "$bad" ]; then say ok ci-paths "no workflow filters its triggers by paths:"; else say FAIL ci-paths "paths: filter at $(echo "$bad" | tr '\n' ' ')"; fi
+    bad=$(grep -nE '^\s*-?\s*uses:\s' .github/workflows/*.yml | grep -vE 'uses:\s+[^ @]+@[0-9a-f]{40}\b|uses:\s+\./' | head -5)
+    if [ -z "$bad" ]; then say ok ci-pins "every action is pinned to a commit SHA"; else say FAIL ci-pins "not SHA-pinned: $(echo "$bad" | tr '\n' ' ')"; fi
+    bad=$(grep -LE '^permissions:' .github/workflows/*.yml | tr '\n' ' ')
+    if [ -z "$bad" ]; then say ok ci-permissions "every workflow sets permissions:"; else say FAIL ci-permissions "no top-level permissions: in $bad"; fi
+    bad=$(grep -nE 'actions/(upload|download)-artifact|softprops/action-gh-release|gh release' .github/workflows/*.yml | head -3)
+    if [ -z "$bad" ]; then say ok ci-no-release "no artifact upload or release step"; else say FAIL ci-no-release "$(echo "$bad" | tr '\n' ' ')"; fi
+
+    bad=$(git ls-files -- '*.md' | grep -v '^third_party/' | xargs grep -nE 'JUCE[ -]v?[0-9]+(\.[0-9]+)*' 2>/dev/null | head -5)
+    if [ -z "$bad" ]; then say ok juce-version "no document names a JUCE version"; else say FAIL juce-version "$(echo "$bad" | tr '\n' ' ')"; fi
+
+    # relative links and images of every tracked markdown file
+    bad=$(git ls-files -- '*.md' | python3 -I -c '
+import sys, re, os
+for md in sys.stdin.read().split():
+    if not os.path.isfile(md): continue
+    text = open(md, encoding="utf-8", errors="replace").read()
+    text = re.sub(r"```.*?```", "", text, flags=re.S)
+    for m in re.finditer(r"\]\(([^)\s]+)\)", text):
+        t = m.group(1).split("#")[0]
+        if not t or re.match(r"^[a-z]+:", t): continue
+        if not os.path.exists(os.path.normpath(os.path.join(os.path.dirname(md), t))): print(md + " -> " + m.group(1))
+' | head -8)
+    if [ -z "$bad" ]; then say ok md-links "every relative link and image resolves"; else say FAIL md-links "$(echo "$bad" | tr '\n' ';')"; fi
+
+    # agents: frontmatter name = file name, the mirror has the same set
+    bad=""
+    for f in .claude/agents/*.md; do
+        n=$(sed -n 's/^name: //p' "$f" | head -1)
+        [ "$n" = "$(basename "$f" .md)" ] || bad="$bad $f(name=$n)"
+        grep -q '^description: ' "$f" || bad="$bad $f(no description)"
+        grep -q '^model: ' "$f" || bad="$bad $f(no model)"
+    done
+    if [ -z "$bad" ]; then say ok agents-frontmatter "every agent file has name, description and model"; else say FAIL agents-frontmatter "$bad"; fi
+    bad=$(diff <(ls .claude/agents | sort) <(ls .agents/plugins/pantheon/agents 2>/dev/null | sort) | grep '^[<>]' | tr '\n' ' ')
+    if [ -z "$bad" ]; then say ok agents-mirror ".agents mirrors the same agent files"; else say FAIL agents-mirror "$bad"; fi
+    if [ -x scripts/agents.sh ]; then
+        if scripts/agents.sh check >/dev/null 2>&1; then say ok agents-generated "generated agent files match their source"; else say FAIL agents-generated "run scripts/agents.sh gen (scripts/agents.sh check says what differs)"; fi
+    fi
+    bad=$(grep -oE '\.claude/skills/[a-z-]+' CLAUDE.md | sort -u | while read -r p; do [ -d "$p" ] || echo "$p"; done | tr '\n' ' ')
+    if [ -z "$bad" ]; then say ok skills-exist "every skill the root CLAUDE.md names exists"; else say FAIL skills-exist "$bad"; fi
+}
+
+cmd_suite()
+{
+    local m f bad
+    # shared/ knows nothing of a plugin; a plugin or app never reaches into another one
+    bad=$(grep -rnE '#include\s+["<][^">]*(plugins|apps)/' shared 2>/dev/null | head -5)
+    if [ -z "$bad" ]; then say ok shared-independent "shared/ includes nothing from plugins/ or apps/"; else say FAIL shared-independent "$bad"; fi
+    for m in $(modules); do
+        bad=$(grep -rnE '#include\s+"[^"]*\.\./(\.\./)*(plugins|apps)/' "$m/Source" "$m/Tests" 2>/dev/null | grep -v "$m" | head -3)
+        [ -z "$bad" ] || say FAIL cross-module "$m: $(echo "$bad" | tr '\n' ' ')"
+        bad=$(grep -rnE 'add_subdirectory\s*\([^)]*(plugins|apps)/' "$m/CMakeLists.txt" | head -2)
+        [ -z "$bad" ] || say FAIL cross-module-cmake "$m: $bad"
+    done
+    say ok dependency "checked: shared/ -> plugins|apps includes, module -> module includes and add_subdirectory"
+
+    # who uses each shared header (by file name, in its Source and Tests)
+    echo "-- shared users (header: modules)"
+    for f in $(git ls-files shared | grep -E '\.h$'); do
+        local h users=""
+        h=$(basename "$f")
+        for m in $(modules); do grep -rqF "$h" "$m/Source" "$m/Tests" 2>/dev/null && users="$users $(basename "$m")"; done
+        echo "${f#shared/}:${users:- (none)}"
+    done
+
+    echo "-- module conformity"
+    for m in $(modules); do
+        local pics embedded=0 total=0 cmake_name tests
+        pics=$(ls "$m"/docs/*.png "$m"/docs/*.gif 2>/dev/null)
+        for f in $pics; do total=$((total + 1)); grep -q "docs/$(basename "$f")" "$m/README.md" && embedded=$((embedded + 1)); done
+        grep -q 'showcase.gif' "$m/README.md" || say FAIL readme-showcase "$m/README.md does not embed docs/showcase.gif"
+        [ "$embedded" = "$total" ] || say FAIL docs-images "$m: $embedded of $total images embedded in README"
+        grep -q '^## Build & develop' "$m/README.md" || say FAIL readme-build "$m/README.md has no '## Build & develop'"
+        tests=$(ls "$m"/Tests/*.cpp 2>/dev/null | wc -l | tr -d ' ')
+        echo "$(basename "$m"): $tests test files, $total images, CLAUDE.md $(wc -l < "$m/CLAUDE.md" | tr -d ' ') lines"
+    done
+}
+
+cmd_module()
+{
+    local name="${1:-}" m=""
+    [ -n "$name" ] || { echo "usage: scripts/facts.sh module <name>" >&2; exit 2; }
+    for b in plugins apps; do [ -f "$b/$name/CMakeLists.txt" ] && m="$b/$name"; done
+    [ -n "$m" ] || { echo "no plugin or app called '$name'" >&2; exit 2; }
+    echo "module: $m ($(echo "$m" | cut -d/ -f1 | sed 's/s$//'))"
+    echo "build: scripts/build.sh $name [check|tests|ui|snap|app|vst3|au|all]"
+    echo "targets: $(grep -hoE '(add_executable|juce_add_[a-z_]+)\s*\(\s*[A-Za-z0-9_]+' "$m/CMakeLists.txt" | sed -E 's/.*\(\s*//' | sort -u | tr '\n' ' ')"
+    local srcd="$m/Source" testd="$m/Tests"
+    [ "$m" = "plugins/themis" ] && { srcd="$m/core $m/plugin"; testd="$m/tests"; }
+    echo "source: $(git ls-files $srcd | wc -l | tr -d ' ') files, $(git ls-files $srcd | xargs cat 2>/dev/null | wc -l | tr -d ' ') lines; tests: $(git ls-files $testd | wc -l | tr -d ' ') files"
+    local last
+    last=$(grep -hoE '(// \[[0-9]{1,3}\]|printf \("\[[0-9]{1,3}\])' "$m"/Tests/*.cpp "$m"/tests/*.cpp 2>/dev/null | grep -oE '[0-9]+' | sort -n | tail -1)
+    echo "highest test group number: ${last:-none found}"
+    echo "docs: $(ls "$m"/docs 2>/dev/null | tr '\n' ' ')"
+    echo "shared used:$(for h in $(git ls-files shared | grep -E '\.h$'); do grep -rqF "$(basename "$h")" "$m/Source" 2>/dev/null && printf ' %s' "${h#shared/}"; done)"
+    echo "recent: $(git log -3 --format='%h %s' -- "$m" | tr '\n' '|')"
+    echo "-- $m/CLAUDE.md outline (line: heading) - read only the range you need"
+    grep -nE '^#{1,3} ' "$m/CLAUDE.md" | head -30
+    echo "-- $m/README.md outline"
+    grep -nE '^#{1,3} ' "$m/README.md" | head -30
+}
+
+cmd_route()
+{
+    local base="${1:-main}" files
+    files=$( { git diff --name-only "$base"... 2>/dev/null; git diff --name-only; git diff --name-only --cached; git ls-files --others --exclude-standard; } | sort -u | grep -v '^$')
+    [ -n "$files" ] || { echo "no changed files against $base"; return 0; }
+    echo "$files" | python3 -I -c '
+import sys, collections
+owners = collections.OrderedDict()
+def add(a, f): owners.setdefault(a, []).append(f)
+for f in sys.stdin.read().split("\n"):
+    if not f: continue
+    p = f.split("/")
+    if p[0] in ("plugins", "apps") and len(p) > 2: add("m-" + p[1], f)
+    elif p[0] == "shared": add("suite-shared", f)
+    elif p[0] == ".github": add("repo-ci", f)
+    elif p[0] in (".claude", ".agents") or f == "scripts/agents.sh" or f.startswith("scripts/agents/"): add("repo-agents", f)
+    elif f in ("LICENSE", "NOTICE.md", "SECURITY.md", "CONTRIBUTING.md"): add("repo-license", f)
+    elif p[0] in ("cmake", "scripts"): add("repo-build", f)
+    else: add("repo-docs", f)
+for a, fs in owners.items(): print(a + ": " + " ".join(fs[:6]) + (" (+%d)" % (len(fs) - 6) if len(fs) > 6 else ""))
+if any(a.startswith("m-") for a in owners) and len([a for a in owners if a.startswith("m-")]) > 1: print("also: suite-consistency (more than one module changed)")
+'
+}
+
+case "${1:-}" in
+    repo)   cmd_repo ;;
+    suite)  cmd_suite ;;
+    module) shift; cmd_module "${1:-}" ;;
+    route)  shift; cmd_route "${1:-}" ;;
+    *) sed -n '5,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
