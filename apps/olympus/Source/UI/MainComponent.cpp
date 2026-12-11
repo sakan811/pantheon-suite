@@ -28,14 +28,57 @@ juce::String timeText (juce::int64 sample, double rate)
     return juce::String (minutes).paddedLeft ('0', 2) + ":" + juce::String (std::fmod (s, 60.0), 2).paddedLeft ('0', 5);
 }
 
-// True when a device's output array holds a channel it does not use: JUCE leaves those pointers unspecified (CoreAudio and ALSA compact
-// them, so this is hardening), and nothing may read or write through one (DeviceCallback::deviceBlock).
-bool hasNullChannel (float* const* channels, int numChannels)
+// True when the device's output array has at least one non-null channel pointer.
+bool hasValidOutputChannel (float* const* channels, int numChannels)
 {
+    if (channels == nullptr || numChannels <= 0)
+        return false;
     for (int ch = 0; ch < numChannels; ++ch)
-        if (channels[ch] == nullptr)
+        if (channels[ch] != nullptr)
             return true;
     return false;
+}
+
+// Safely clears [startOffset, startOffset + numSamples) across all non-null channels of `buffer`.
+void clearOutputRange (juce::AudioBuffer<float>& buffer, int startOffset, int numSamples)
+{
+    if (numSamples <= 0)
+        return;
+    const int numOut = buffer.getNumChannels();
+    for (int ch = 0; ch < numOut; ++ch)
+        if (auto* dst = buffer.getWritePointer (ch))
+            juce::FloatVectorOperations::clear (dst + startOffset, numSamples);
+}
+
+// Routes a stereo chunk to an output buffer with arbitrary channel count (mono sum, stereo copy,
+// or stereo copy + clear extra channels for 5.1/7.1/HDMI) while tolerating sparse null channel pointers.
+void copyStereoToOutput (const juce::AudioSourceChannelInfo& info, int destOffset,
+                         const juce::AudioBuffer<float>& stereo, int numSamples)
+{
+    if (info.buffer == nullptr || numSamples <= 0)
+        return;
+    const int numOut = info.buffer->getNumChannels();
+    if (numOut <= 0)
+        return;
+    const float* srcL = stereo.getReadPointer (0);
+    const float* srcR = stereo.getNumChannels() > 1 ? stereo.getReadPointer (1) : srcL;
+    if (numOut == 1)
+    {
+        if (auto* dst = info.buffer->getWritePointer (0))
+        {
+            float* d = dst + destOffset;
+            for (int i = 0; i < numSamples; ++i)
+                d[i] = 0.5f * (srcL[i] + srcR[i]);
+        }
+        return;
+    }
+    if (auto* dstL = info.buffer->getWritePointer (0))
+        juce::FloatVectorOperations::copy (dstL + destOffset, srcL, numSamples);
+    if (auto* dstR = info.buffer->getWritePointer (1))
+        juce::FloatVectorOperations::copy (dstR + destOffset, srcR, numSamples);
+    for (int ch = 2; ch < numOut; ++ch)
+        if (auto* dst = info.buffer->getWritePointer (ch))
+            juce::FloatVectorOperations::clear (dst + destOffset, numSamples);
 }
 
 // "5.2.480  00:09.50": bar, beat and tick of the position (from the tempo map), then the time.
@@ -240,8 +283,7 @@ void MainComponent::Source::monitorFrom (const juce::AudioSourceChannelInfo& inf
         owner.session.liveInputOffset = info.startSample + at;
         owner.session.processMonitoringOnly (chunk, held);
         owner.session.processMonitor (chunk);
-        for (int ch = 0; ch < info.buffer->getNumChannels(); ++ch)
-            info.buffer->copyFrom (ch, info.startSample + at, chunk, juce::jmin (ch, 1), 0, n);
+        copyStereoToOutput (info, info.startSample + at, chunk, n);
     }
 }
 
@@ -256,7 +298,8 @@ void MainComponent::Source::getNextAudioBlock (const juce::AudioSourceChannelInf
         {
             // nothing plays the notes while no track monitors or is an armed MIDI track: they are dropped now, not kept for a track armed later
             owner.session.dropLiveMidi (info.numSamples);
-            info.clearActiveBufferRegion();
+            if (info.buffer != nullptr)
+                clearOutputRange (*info.buffer, info.startSample, info.numSamples);
         }
         return;
     }
@@ -293,8 +336,7 @@ void MainComponent::Source::getNextAudioBlock (const juce::AudioSourceChannelInf
                 owner.session.processMonitor (chunk);
             }
             Session::addMetronomeWith (chunk, countInTotal - clickLeft + at, countInMap, true);
-            for (int ch = 0; ch < info.buffer->getNumChannels(); ++ch)
-                info.buffer->copyFrom (ch, info.startSample + at, chunk, juce::jmin (ch, 1), 0, n);
+            copyStereoToOutput (info, info.startSample + at, chunk, n);
         }
         done = k;
         juce::int64 expected = clickLeft;
@@ -316,8 +358,7 @@ void MainComponent::Source::getNextAudioBlock (const juce::AudioSourceChannelInf
         owner.session.liveInputOffset = info.startSample + done;   // where this chunk's inputs start in the device block (Session::setLiveInputs)
         owner.session.processBlock (chunk, pos);
         owner.session.processMonitor (chunk); // the headphones' chain: playback only (Session::processMonitor)
-        for (int ch = 0; ch < info.buffer->getNumChannels(); ++ch)
-            info.buffer->copyFrom (ch, info.startSample + done, chunk, juce::jmin (ch, 1), 0, n);
+        copyStereoToOutput (info, info.startSample + done, chunk, n);
         pos += n;
         done += n;
     }
@@ -326,8 +367,8 @@ void MainComponent::Source::getNextAudioBlock (const juce::AudioSourceChannelInf
         // the transport stopped at the end of the audio inside this block: the rest is the monitoring tracks, or silence
         if (owner.session.anyMonitoring.load())
             monitorFrom (info, done, pos);
-        else
-            info.buffer->clear (info.startSample + done, info.numSamples - done);
+        else if (info.buffer != nullptr)
+            clearOutputRange (*info.buffer, info.startSample + done, info.numSamples - done);
     }
     // The playhead moves on from where this block started, and only from there: a seek or a rate's scaled write that landed while the block
     // was being built is the newer decision, so it stands and this one is dropped (a plain store here would swallow it).
@@ -375,19 +416,10 @@ void MainComponent::DeviceCallback::deviceBlock (const float* const* in, int num
     }
     else
         owner.recorder.push (in, numIn, n, owner.source.position.load());
-    if (out == nullptr || numOut <= 0 || hasNullChannel (out, numOut))
+    if (! hasValidOutputChannel (out, numOut))
     {
-        // no outputs to write (none at all, or one the device left null): the channels the device can play are cleared, like the silent
-        // guard above does (a channel left to the last block would be heard again); the transport still advances, into the scratch, so a
-        // take on an input-only device runs and the playhead with it
-        if (out != nullptr)
-            for (int ch = 0; ch < numOut; ++ch)
-                if (out[ch] != nullptr)
-                    juce::FloatVectorOperations::clear (out[ch], n);
-        // the transport runs in chunks of the prepared scratch, so a block bigger than it still advances the playhead (and the take's
-        // start with it). A chunk whose scratch lock is missed advances the position alone while playing, with the same compare-exchange
-        // the block's end uses: a seek that landed meanwhile stands and this advance is dropped. No allocation, and the lock is never held
-        // across chunks.
+        // no valid output channels at all: the transport still advances into the scratch, so a take on an input-only device runs
+        // and the playhead advances with it.
         for (int offset = 0; offset < n;)
         {
             const juce::SpinLock::ScopedTryLockType sl (scratchLock);
@@ -438,11 +470,15 @@ void MainComponent::DeviceCallback::deviceBlock (const float* const* in, int num
     // FloatVectorOperations::clip does not define NaN (SSE turns it into +1.0, full-scale DC), so each sample is limited here: NaN becomes 0,
     // an infinity the rail. No allocation, no lock.
     for (int ch = 0; ch < numOut; ++ch)
+    {
+        if (out[ch] == nullptr)
+            continue;
         for (int i = 0; i < n; ++i)
         {
             const float x = out[ch][i];
             out[ch][i] = juce::jlimit (-1.0f, 1.0f, x == x ? x : 0.0f);
         }
+    }
 }
 
 // Before the device's callbacks start (also when the device changes). A take cannot go on across a change of rate or block size, so it
@@ -837,9 +873,10 @@ MainComponent::MainComponent (Options options) : opts (options)
 
     if (opts.audioDevice)
     {
-        // the device the user chose last time, else the default one (initialise falls back to it)
+        // the device the user chose last time, else default output-only (0 inputs, 2 outputs) so macOS does not
+        // unconditionally open an input/Bluetooth HFP mic or CoreAudio aggregate device until the user selects inputs in Audio Settings.
         const auto saved = juce::parseXML (settings.audioDeviceState);
-        const auto error = deviceManager.initialise (32, 2, saved.get(), true);
+        const auto error = deviceManager.initialise (0, 2, saved.get(), true);
         deviceManager.addAudioCallback (&io);
         deviceManager.addChangeListener (this);
         enableMidiInputs();
@@ -1719,9 +1756,13 @@ void MainComponent::refreshMasterFxButton()
 {
     if (session.renderRunning())
         return;
+    const auto rev = session.revision.load (std::memory_order_acquire);
+    if (rev == lastMasterFxRevision)
+        return;
     const juce::ScopedTryLock sl (session.lock);
     if (! sl.isLocked())
         return;
+    lastMasterFxRevision = rev;
     const int n = (int) session.masterChain.size();
     const auto text = n > 0 ? ("FX (" + juce::String (n) + ")") : juce::String ("FX");
     if (masterFxButton.getButtonText() != text)
@@ -2748,6 +2789,7 @@ void MainComponent::showTrackMenu (int track)
             const int scTrack = chain[(size_t) s]->sidechainTrack;
             juce::PopupMenu sub;
             sub.addItem ("Open", ! missing && ! frozen, false, [safe, track, s] { if (safe != nullptr) safe->openEditor (track, s); });
+            sub.addItem ("Controllers (Generic UI)...", ! missing && ! frozen, false, [safe, track, s] { if (safe != nullptr) safe->openEditor (track, s, true); });
             sub.addItem (bypassed ? "Switch on" : "Bypass", ! frozen, false, [safe, track, s, bypassed]
             {
                 if (safe == nullptr) return;
@@ -3012,6 +3054,8 @@ void MainComponent::showInstrumentMenu (int track)
             const bool bypassed = trk.instrument->bypass;
             menu.addItem ("Open " + trk.instrument->plugin, ! missing && ! frozen, false,
                           [safe, track] { if (safe != nullptr) safe->openInstrumentEditor (track); });
+            menu.addItem ("Controllers (Generic UI)...", ! missing && ! frozen, false,
+                          [safe, track] { if (safe != nullptr) safe->openInstrumentEditor (track, true); });
             menu.addItem (bypassed ? "Switch on" : "Bypass", ! frozen, false, [safe, track, bypassed]
             {
                 if (safe == nullptr) return;
@@ -3109,6 +3153,7 @@ void MainComponent::showMasterMenu()
             const float wet = chain[(size_t) s]->wet;
             juce::PopupMenu sub;
             sub.addItem ("Open", ! missing, false, [safe, s] { if (safe != nullptr) safe->openEditor (-2, s); });
+            sub.addItem ("Controllers (Generic UI)...", ! missing, false, [safe, s] { if (safe != nullptr) safe->openEditor (-2, s, true); });
             sub.addItem (bypassed ? "Switch on" : "Bypass", [safe, s, bypassed]
             {
                 if (safe == nullptr) return;
@@ -3195,6 +3240,7 @@ void MainComponent::showMixerSlotMenu (int track, int slot, juce::Rectangle<int>
         const bool frozen = track >= 0 && session.tracks[(size_t) track]->frozen;
 
         menu.addItem ("Open", ! missing && ! frozen, false, [safe, track, slot] { if (safe != nullptr) safe->openEditor (track, slot); });
+        menu.addItem ("Controllers (Generic UI)...", ! missing && ! frozen, false, [safe, track, slot] { if (safe != nullptr) safe->openEditor (track, slot, true); });
         menu.addItem (bypassed ? "Switch on" : "Bypass", ! frozen, false, [safe, track, slot, bypassed]
         {
             if (safe == nullptr) return;
@@ -3258,10 +3304,13 @@ Slot* MainComponent::slotOf (int track, int slot, juce::String& error)
     return nullptr;
 }
 
-void MainComponent::openSlotEditor (Slot* s, const juce::String& title, bool isTrackEditor)
+void MainComponent::openSlotEditor (Slot* s, const juce::String& title, bool isTrackEditor, bool forceGeneric)
 {
-    if (auto it = windows.find (s); it != windows.end()) { it->second->toFront (true); return; }
-    juce::AudioProcessorEditor* pluginEditor = s->instance->hasEditor() ? s->instance->createEditorAndMakeActive() : new juce::GenericAudioProcessorEditor (*s->instance);
+    const bool useGeneric = forceGeneric || ! s->instance->hasEditor();
+    const std::pair<const Slot*, bool> key { s, useGeneric };
+    if (auto it = windows.find (key); it != windows.end()) { it->second->toFront (true); return; }
+    juce::AudioProcessorEditor* pluginEditor = useGeneric ? static_cast<juce::AudioProcessorEditor*> (new juce::GenericAudioProcessorEditor (*s->instance))
+                                                          : s->instance->createEditorAndMakeActive();
     if (pluginEditor == nullptr)
     {
         showError (s->plugin + " has no editor window");   // a plugin that says it has one but gives none: said, not silent
@@ -3271,16 +3320,17 @@ void MainComponent::openSlotEditor (Slot* s, const juce::String& title, bool isT
     // be the state as it is now: the periodic read only runs every 15 ticks, and an edit made and its window closed inside half a second
     // would never be noticed
     const bool firstTrackEditor = isTrackEditor && ! hasOpenTrackEditor();
-    windows[s] = makeEditorWindow (title, pluginEditor,
-                                   [s, safe = juce::Component::SafePointer<MainComponent> (this)]
-                                   {
-                                       juce::MessageManager::callAsync ([safe, s]
-                                       {
-                                           if (safe == nullptr) return;
-                                           safe->windows.erase (s);
-                                           safe->monitorEditorClosed (s);   // its state may have changed in the window: saved if it is a monitor plugin
-                                       });
-                                   });
+    const auto winTitle = forceGeneric ? (title + " (Controllers)") : title;
+    windows[key] = makeEditorWindow (winTitle, pluginEditor,
+                                     [key, safe = juce::Component::SafePointer<MainComponent> (this)]
+                                     {
+                                         juce::MessageManager::callAsync ([safe, key]
+                                         {
+                                             if (safe == nullptr) return;
+                                             safe->windows.erase (key);
+                                             safe->monitorEditorClosed (key.first);   // its state may have changed in the window: saved if it is a monitor plugin
+                                         });
+                                     });
     if (firstTrackEditor)
     {
         const juce::ScopedTryLock sl (session.lock);
@@ -3289,11 +3339,11 @@ void MainComponent::openSlotEditor (Slot* s, const juce::String& title, bool isT
     }
 }
 
-void MainComponent::openEditor (int track, int slot)
+void MainComponent::openEditor (int track, int slot, bool forceGeneric)
 {
     if (track >= 0 && slot == -1)
     {
-        openInstrumentEditor (track);
+        openInstrumentEditor (track, forceGeneric);
         return;
     }
     if (track >= 0 && juce::isPositiveAndBelow (track, (int) session.tracks.size()) && session.tracks[(size_t) track]->frozen)
@@ -3311,10 +3361,10 @@ void MainComponent::openEditor (int track, int slot)
     const auto owner = track == -1 ? juce::String ("Monitor")
                      : track == -2 ? juce::String ("Master")
                                    : session.tracks[(size_t) track]->name;
-    openSlotEditor (s, owner + " - " + s->plugin, track != -1);
+    openSlotEditor (s, owner + " - " + s->plugin, track != -1, forceGeneric);
 }
 
-void MainComponent::openInstrumentEditor (int track)
+void MainComponent::openInstrumentEditor (int track, bool forceGeneric)
 {
     if (session.renderRunning())
     {
@@ -3338,7 +3388,7 @@ void MainComponent::openInstrumentEditor (int track)
         showError (s == nullptr ? error : "That plugin is not installed here, so there is nothing to open.");
         return;
     }
-    openSlotEditor (s, "Track " + juce::String (track + 1) + juce::String::fromUTF8 (" \xe2\x80\x94 ") + s->plugin, true);
+    openSlotEditor (s, "Track " + juce::String (track + 1) + juce::String::fromUTF8 (" \xe2\x80\x94 ") + s->plugin, true, forceGeneric);
 }
 
 void MainComponent::closeEditors() { windows.clear(); }
@@ -3350,7 +3400,7 @@ void MainComponent::closeTrackEditors()
     {
         bool monitorSlot = false;
         for (auto& m : session.monitor)
-            monitorSlot = monitorSlot || m.get() == it->first;
+            monitorSlot = monitorSlot || m.get() == it->first.first;
         it = monitorSlot ? std::next (it) : windows.erase (it);
     }
 }
@@ -3458,7 +3508,8 @@ void MainComponent::removeMonitorPlugin (int index)
     juce::String error;
     auto* slot = session.monitorSlotAt (index, error);
     if (slot == nullptr) { showError (error); return; }
-    if (auto it = windows.find (slot); it != windows.end()) windows.erase (it);   // its editor closes with it
+    windows.erase ({ slot, false });
+    windows.erase ({ slot, true });   // its editors close with it
     if (! session.removeMonitorPlugin (index, error)) { showError (error); return; }
     saveMonitorChain();
     refreshMonitorStrip();
@@ -3558,6 +3609,12 @@ void MainComponent::showMonitorMenu (int index)
         if (safe == nullptr) return;
         for (int i = 0; i < (int) safe->session.monitor.size(); ++i)
             if (safe->session.monitor[(size_t) i].get() == slot) { safe->openEditor (-1, i); return; }
+    });
+    menu.addItem ("Controllers (Generic UI)...", ! missing, false, [safe, slot]
+    {
+        if (safe == nullptr) return;
+        for (int i = 0; i < (int) safe->session.monitor.size(); ++i)
+            if (safe->session.monitor[(size_t) i].get() == slot) { safe->openEditor (-1, i, true); return; }
     });
     menu.addItem (bypassed ? "Switch on" : "Bypass", [safe, slot, bypassed]
     {
@@ -3713,11 +3770,11 @@ void MainComponent::recoverFrom (const juce::File& autosave, const juce::File& p
 
 bool MainComponent::hasOpenTrackEditor() const
 {
-    for (const auto& [slot, win] : windows)
+    for (const auto& [key, win] : windows)
     {
         bool isMonitor = false;
         for (const auto& m : session.monitor)
-            if (m.get() == slot) { isMonitor = true; break; }
+            if (m.get() == key.first) { isMonitor = true; break; }
         if (! isMonitor)
             return true;
     }

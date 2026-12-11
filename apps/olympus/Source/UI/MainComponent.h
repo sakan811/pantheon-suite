@@ -304,8 +304,8 @@ public:
     bool isScanQueued() const { return scanQueued; }
     bool isScanning() const { return scanning; }
     // Opens the editor of a plugin: track `track`'s chain slot `slot`, with track -1 a plugin of the monitor chain, or with track -2 a plugin of the master chain. One window per plugin.
-    void openEditor (int track, int slot);
-    void openInstrumentEditor (int track);
+    void openEditor (int track, int slot, bool forceGeneric = false);
+    void openInstrumentEditor (int track, bool forceGeneric = false);
     int openEditors() const { return (int) windows.size(); }
     void closeEditors();
     // Closes the editors of the project's plugins (tracks and master), not those of the monitor chain (which stay open across NEW and OPEN).
@@ -554,7 +554,7 @@ private:
     bool hasOpenTrackEditor() const;
     juce::int64 trackPluginStateHash() const;
     Slot* slotOf (int track, int slot, juce::String& error);  // a track's chain slot, the monitor chain's (-1), or the master chain's (-2)
-    void openSlotEditor (Slot* s, const juce::String& title, bool isTrackEditor);
+    void openSlotEditor (Slot* s, const juce::String& title, bool isTrackEditor, bool forceGeneric = false);
 
     Options opts;
     bool monitorLoaded = false;                     // the chain is read: until then no save writes monitor.xml
@@ -572,7 +572,7 @@ private:
     HardwareLookAndFeel look;
     std::unique_ptr<AudioDialog> audioDialog;
     juce::Component::SafePointer<juce::CallOutBox> pickerBox;
-    std::map<const Slot*, std::unique_ptr<juce::Component>> windows;
+    std::map<std::pair<const Slot*, bool>, std::unique_ptr<juce::Component>> windows;
     juce::String shownTitle;
     juce::String lastPositionText;
     bool lastRecordingState = false;
@@ -612,6 +612,7 @@ private:
     double masterHoldMs = -1.0e9;
     bool clipLatched = false;
     juce::uint64 lastMasterRevision = 0;
+    juce::uint64 lastMasterFxRevision = 0;
     std::unique_ptr<Editor::Gesture> masterGesture;
     void updateMasterFader();                       // the fader follows the session (undo, a project): not while it is dragged
     void refreshMasterFxButton();                   // the master FX button's label, lamp and tooltip follow session.masterChain
