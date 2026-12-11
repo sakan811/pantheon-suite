@@ -330,6 +330,43 @@ public:
         return formats.createPluginInstance (all.getReference (at), sampleRate, blockSize, error);
     }
 
+    // True when the format of `name` must have the message loop running while it makes the instance (JUCE then refuses the
+    // synchronous call on this thread): such a plugin is made with createAsync and the loop pumped until it answers.
+    bool needsMessageLoop (const juce::String& name) const
+    {
+        juce::String error;
+        const int at = indexOf (name, error);
+        if (at < 0 || at < (int) internals.size())
+            return false;
+        const auto& description = all.getReference (at);
+        for (int f = 0; f < formats.getNumFormats(); ++f)
+            if (auto* format = formats.getFormat (f); format != nullptr && format->getName().equalsIgnoreCase (description.pluginFormatName))
+                return format->requiresUnblockedMessageThreadDuringCreation (description);
+        return false;
+    }
+
+    // The same instance as create, delivered to `done` (null and the reason on failure). Internal plugins answer at once; the others
+    // answer on the message thread, from the loop, so the caller must pump it until `done` has run.
+    using Created = std::function<void (std::unique_ptr<juce::AudioPluginInstance>, const juce::String&)>;
+    void createAsync (const juce::String& name, double sampleRate, int blockSize, Created done)
+    {
+        juce::String error;
+        const int at = indexOf (name, error);
+        if (at < 0)
+        {
+            done (nullptr, error);
+            return;
+        }
+        if (at < (int) internals.size())
+        {
+            done (internals[(size_t) at].factory (sampleRate, blockSize), {});
+            return;
+        }
+        formats.createPluginInstanceAsync (all.getReference (at), sampleRate, blockSize,
+                                           [finish = std::move (done)] (std::unique_ptr<juce::AudioPluginInstance> instance, const juce::String& problem)
+                                           { finish (std::move (instance), problem); });
+    }
+
 private:
     // The index in `all` of the plugin `name` means: its label, or its name when no other plugin has it. Otherwise -1, with the reason.
     int indexOf (const juce::String& name, juce::String& error) const
