@@ -173,7 +173,7 @@ private:
     {
         const auto trackRef = prop ("string", "Track number (from 0) or name");
         const auto chainTargetRef = prop ("string", "Track number (from 0), track name, or 'master' for the master bus");
-        const auto slotRef = prop ("string", "Position in the chain (from 0) or the plugin's name");
+        const auto slotRef = prop ("string", "Position in the chain (from 0), the plugin's name, or -1 / 'instrument' for a MIDI track's instrument");
         juce::Array<juce::var> list;
         list.add (tool ("list_plugins", "The plugins that are installed (VST3, and Audio Units on macOS) and can be put on a track.", {}));
         list.add (tool ("project_info", "The whole session: tracks, faders, chains, latency.", {}));
@@ -1407,25 +1407,51 @@ private:
             return ok ? session.describe() : juce::var();
         }
 
-        const int slot = isMaster ? findSlotInChain (session.masterChain, a["slot"], "on the master bus", error)
-                                  : findSlot (track, a["slot"], error);
-        if (slot < 0) return {};
+        auto isInstrumentSlotArg = [] (const juce::var& v) -> bool
+        {
+            int n = 0;
+            if (wholeNumber (v, n))
+                return n == -1;
+            if (v.isString())
+            {
+                const auto s = v.toString().trim();
+                return s == "-1" || s.equalsIgnoreCase ("instrument") || s.equalsIgnoreCase ("inst");
+            }
+            return false;
+        };
+        const bool isInstrumentSlot = isInstrumentSlotArg (a["slot"]);
+        if (isInstrumentSlot && isMaster)
+        {
+            error = "Master bus has no track instrument.";
+            return {};
+        }
+        const int slot = isInstrumentSlot ? -1
+                       : isMaster         ? findSlotInChain (session.masterChain, a["slot"], "on the master bus", error)
+                                          : findSlot (track, a["slot"], error);
+        if (! isInstrumentSlot && slot < 0) return {};
         if (name == "remove_plugin")
         {
-            const bool ok = isMaster ? editor.removeMasterPlugin (slot, error)
-                                     : editor.removePlugin (track, slot, error);
+            const bool ok = isInstrumentSlot ? editor.removeTrackInstrument (track, error)
+                          : isMaster         ? editor.removeMasterPlugin (slot, error)
+                                             : editor.removePlugin (track, slot, error);
             if (! ok) return {};
             return session.describe();
         }
         if (name == "bypass_plugin")
         {
             if (! a.hasProperty ("bypass") || ! a["bypass"].isBool()) { error = "Give 'bypass' (true or false)."; return {}; }
-            const bool ok = isMaster ? editor.bypassMasterPlugin (slot, (bool) a["bypass"], error)
-                                     : editor.bypassPlugin (track, slot, (bool) a["bypass"], error);
+            const bool ok = isInstrumentSlot ? editor.bypassTrackInstrument (track, (bool) a["bypass"], error)
+                          : isMaster         ? editor.bypassMasterPlugin (slot, (bool) a["bypass"], error)
+                                             : editor.bypassPlugin (track, slot, (bool) a["bypass"], error);
             return ok ? session.describe() : juce::var();
         }
         if (name == "set_plugin_wet")
         {
+            if (isInstrumentSlot)
+            {
+                error = "Track instrument does not support wet/dry or sidechain.";
+                return {};
+            }
             const bool hasWet = a.hasProperty ("wet");
             const bool hasSc = a.hasProperty ("sidechainTrack") && ! a["sidechainTrack"].isVoid();
             if (! hasWet && ! hasSc)
@@ -1490,9 +1516,22 @@ private:
         // other chain change does (one Session, three users). This is the message-thread path JUCE expects a plugin to be touched
         // from; the audio callback only tries the lock and goes silent for a block, so the hold here is a momentary one.
         const juce::ScopedLock sl (session.lock);
-        const auto& chain = isMaster ? session.masterChain : session.tracks[(size_t) track]->chain;
-        if (! juce::isPositiveAndBelow (slot, (int) chain.size())) { error = "No plugin " + juce::String (slot) + (isMaster ? " on the master bus." : " on that track."); return {}; }
-        auto* instance = chain[(size_t) slot]->instance.get();
+        juce::AudioPluginInstance* instance = nullptr;
+        if (isInstrumentSlot)
+        {
+            if (! juce::isPositiveAndBelow (track, (int) session.tracks.size()) || session.tracks[(size_t) track]->instrument == nullptr)
+            {
+                error = "No instrument on track " + juce::String (track) + ".";
+                return {};
+            }
+            instance = session.tracks[(size_t) track]->instrument->instance.get();
+        }
+        else
+        {
+            const auto& chain = isMaster ? session.masterChain : session.tracks[(size_t) track]->chain;
+            if (! juce::isPositiveAndBelow (slot, (int) chain.size())) { error = "No plugin " + juce::String (slot) + (isMaster ? " on the master bus." : " on that track."); return {}; }
+            instance = chain[(size_t) slot]->instance.get();
+        }
         if (instance == nullptr) { error = "That plugin is not installed on this machine, so it has no settings to read or change."; return {}; }
         if (name == "list_parameters")
             return parameters (*instance);

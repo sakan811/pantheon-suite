@@ -561,6 +561,7 @@ public:
         return out;
     }
     double sampleRate = 0.0; // 0 until the first clip is added
+    std::atomic<double> atomicSampleRate { 44100.0 }; // lock-free mirror for audio-thread reads before acquiring lock
     juce::File projectFile;
     juce::String name { "Untitled" };
     bool dirty = false;
@@ -632,6 +633,8 @@ public:
         dst.layered = layered;
         dst.crossfadeSamples = crossfadeSamples;
         dst.sampleRate = sampleRate;
+        if (sampleRate > 0.0)
+            atomicSampleRate.store (sampleRate, std::memory_order_relaxed);
         dst.tempo = tempo;
         dst.metronomeOn = metronomeOn;
         activeSnapshot.store (next, std::memory_order_release);
@@ -2351,14 +2354,17 @@ public:
         if (n <= 0 || ! std::isfinite (map.sampleRate) || map.sampleRate <= 0.0)
             return;
 
+        const juce::int64 blockEnd = start + n;
         auto forEachValidNote = [&] (auto&& fn)
         {
             for (const auto& mc : midiClips)
             {
                 if (mc.mute || mc.length <= 0)
                     continue;
-                const double clipStartBeats = map.samplesToBeats ((double) mc.start);
                 const juce::int64 clipEnd = mc.end();
+                if (clipEnd < start || mc.start >= blockEnd)
+                    continue;
+                const double clipStartBeats = map.samplesToBeats ((double) mc.start);
                 for (const auto& note : mc.notes)
                 {
                     if (! std::isfinite (note.startBeat) || ! std::isfinite (note.durationBeats)
@@ -2569,7 +2575,7 @@ public:
         // through their live input), rather than bursting at the next play
         const double nowMs = juce::Time::getMillisecondCounterHiRes();   // read once per block: every event is placed against the same time
         liveMidiFifo.drain (liveMidiScratch, n);
-        inputMidiFifo.drain (inputMidiScratch, n, sampleRate, nowMs);
+        inputMidiFifo.drain (inputMidiScratch, n, atomicSampleRate.load (std::memory_order_relaxed), nowMs);
         // the take keeps the hardware notes only (not the piano roll's preview). Taken before the try-lock, so the snapshot fallback records too.
         if (rollingPass.load (std::memory_order_relaxed) && midiRecorder.isRecording())
             captureMidiInput (inputMidiScratch, start);
@@ -2758,7 +2764,7 @@ public:
         liveMidiScratch.clear();
         inputMidiScratch.clear();
         liveMidiFifo.drain (liveMidiScratch, juce::jmax (1, n));
-        inputMidiFifo.drain (inputMidiScratch, juce::jmax (1, n), sampleRate, juce::Time::getMillisecondCounterHiRes());
+        inputMidiFifo.drain (inputMidiScratch, juce::jmax (1, n), atomicSampleRate.load (std::memory_order_relaxed), juce::Time::getMillisecondCounterHiRes());
     }
 
     // Audio thread. The hardware notes of a block that the take keeps: note on and off, sustain (CC 64) and pitch bend, each at `start` plus its
@@ -4334,6 +4340,7 @@ private:
     {
         const bool changed = std::abs (r - sampleRate) > 0.5;
         sampleRate = r;
+        atomicSampleRate.store (r > 0.0 ? r : 44100.0, std::memory_order_relaxed);
         if (r > 0.0)
             tempo.sampleRate = r;
         updateCrossfadeLocked(); // the crossfade is a time, so its length in samples follows the rate
@@ -5154,11 +5161,12 @@ private:
             return false;
         const auto sStr = rest.substring (0, colon);
         const auto pStr = rest.substring (colon + 1);
-        if (! sStr.containsOnly ("0123456789") || ! pStr.containsOnly ("0123456789"))
+        const bool isInst = (sStr == "-1");
+        if ((! isInst && ! sStr.containsOnly ("0123456789")) || ! pStr.containsOnly ("0123456789"))
             return false;
-        slotIndex = sStr.getIntValue();
+        slotIndex = isInst ? -1 : sStr.getIntValue();
         paramIndex = pStr.getIntValue();
-        return slotIndex >= 0 && paramIndex >= 0;
+        return slotIndex >= -1 && paramIndex >= 0;
     }
 
     static juce::String pluginTargetId (int slot, int param)
@@ -5227,7 +5235,8 @@ private:
         t.automation.erase (std::remove_if (t.automation.begin(), t.automation.end(),
                                             [] (const AutomationLane& l) { return l.slotIndex >= 0; }),
                             t.automation.end());
-        if (t.activeAutoTarget.startsWith ("plugin:"))
+        int s = -1, p = -1;
+        if (parsePluginTarget (t.activeAutoTarget, s, p) && s >= 0)
             t.activeAutoTarget = "volume";
     }
 
@@ -5621,6 +5630,14 @@ private:
                     t.activeNotes.updateFromBuffer (midiScratch);
                 if (t.instrument != nullptr && t.instrument->instance != nullptr && ! t.instrument->bypass)
                 {
+                    for (const auto& lane : t.automation)
+                    {
+                        if (! lane.enabled || lane.overriding || lane.points.empty() || lane.slotIndex != -1 || lane.paramIndex < 0)
+                            continue;
+                        const auto& params = t.instrument->instance->getParameters();
+                        if (juce::isPositiveAndBelow (lane.paramIndex, params.size()) && params[lane.paramIndex] != nullptr)
+                            params[lane.paramIndex]->setValue (lane.evaluateAt (start));
+                    }
                     if (t.scratch.getNumChannels() >= 4)
                     {
                         t.scratch.clear (2, 0, n);
