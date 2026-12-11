@@ -16,7 +16,7 @@ You review the look of the Pantheon suite (JUCE plugins in `plugins/<name>/`, ap
 4. Only when a finding touches the kit: the relevant file in `shared/ui/include/pantheon/ui/`.
 5. For "the suite": the screenshots of every module side by side, and nothing else unless a finding needs code.
 
-## Rules the suggestions must respect (root CLAUDE.md, `## shared/ui`)
+## Rules the suggestions must respect (`shared/ui/CLAUDE.md`)
 
 - Every panel, lamp, knob, button, selector and nameplate comes from `shared/ui`; a plugin never draws its own. A look change for one plugin belongs in that plugin's `<Name>Ui.h`; a change for all goes in the kit and is then a `shared/` change (say so).
 - Window shape is 16:10 (`ui::editorHeightFor`), design width a multiple of 8; the main display takes what the layout leaves.

@@ -6,7 +6,7 @@ allowed-tools: Bash(scripts/build.sh *) Bash(grep *) Bash(tail *) Bash(git statu
 model: haiku
 ---
 
-A change in `shared/` changes every plugin and app that includes it (the root CLAUDE.md, "shared/ui" and "shared/dsp"). Do not rely on a list in this file: find the users.
+A change in `shared/` changes every plugin and app that includes it (`shared/ui/CLAUDE.md` and `shared/dsp/CLAUDE.md`, and the root CLAUDE.md for the dependency direction). Do not rely on a list in this file: find the users.
 
 1. **Which files changed:** `git diff --name-only -- shared/`.
 2. **Who uses them.** For a `shared/dsp` header: `grep -rlE "pantheon/dsp/<Header>" plugins apps --include=*.h --include=*.cpp | cut -d/ -f1-2 | sort -u`. `shared/ui` is used by every plugin and app

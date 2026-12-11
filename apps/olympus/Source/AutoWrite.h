@@ -89,46 +89,49 @@ public:
         // The plugins' gestures: a control held since an earlier tick, and one begun and let go since the last tick (both happen in one tick).
         std::vector<Hold> begins, ends;
         std::map<const Slot*, Hold> held;
+        auto pollSlot = [&] (int t, int slotIdx, Slot& slot)
+        {
+            auto previous = heldPlugins.find (&slot);
+            Hold active = previous != heldPlugins.end() ? previous->second : Hold { -1, {} };
+            const int param = slot.touch.touchedParam.exchange (-1);
+            if (slot.touch.touching.load())
+            {
+                if (param >= 0)
+                {
+                    const auto target = pluginTarget (slotIdx, param);
+                    if (active.track != t || active.target != target)
+                    {
+                        if (active.track >= 0)
+                            ends.push_back (active);
+                        begins.push_back ({ t, target });
+                        active = { t, target };
+                    }
+                }
+            }
+            else
+            {
+                if (active.track >= 0)
+                {
+                    ends.push_back (active);
+                    active = { -1, {} };
+                }
+                if (param >= 0)
+                {
+                    const auto target = pluginTarget (slotIdx, param);
+                    begins.push_back ({ t, target });
+                    ends.push_back ({ t, target });
+                }
+            }
+            if (active.track >= 0)
+                held[&slot] = active;
+        };
         for (int t = 0; t < (int) session.tracks.size(); ++t)
         {
             auto& track = *session.tracks[(size_t) t];
+            if (track.instrument != nullptr)
+                pollSlot (t, -1, *track.instrument);
             for (int s = 0; s < (int) track.chain.size(); ++s)
-            {
-                auto& slot = *track.chain[(size_t) s];
-                auto previous = heldPlugins.find (&slot);
-                Hold active = previous != heldPlugins.end() ? previous->second : Hold { -1, {} };
-                const int param = slot.touch.touchedParam.exchange (-1);
-                if (slot.touch.touching.load())
-                {
-                    if (param >= 0)
-                    {
-                        const auto target = pluginTarget (s, param);
-                        if (active.track != t || active.target != target)
-                        {
-                            if (active.track >= 0)
-                                ends.push_back (active);
-                            begins.push_back ({ t, target });
-                            active = { t, target };
-                        }
-                    }
-                }
-                else
-                {
-                    if (active.track >= 0)
-                    {
-                        ends.push_back (active);
-                        active = { -1, {} };
-                    }
-                    if (param >= 0)
-                    {
-                        const auto target = pluginTarget (s, param);
-                        begins.push_back ({ t, target });
-                        ends.push_back ({ t, target });
-                    }
-                }
-                if (active.track >= 0)
-                    held[&slot] = active;
-            }
+                pollSlot (t, s, *track.chain[(size_t) s]);
         }
         heldPlugins = std::move (held);
 
@@ -281,9 +284,13 @@ private:
             return false;
         const int slot = rest.substring (0, colon).getIntValue();
         const int param = rest.substring (colon + 1).getIntValue();
-        if (! juce::isPositiveAndBelow (slot, (int) t.chain.size()))
+        const juce::AudioPluginInstance* instance = nullptr;
+        if (slot == -1)
+            instance = t.instrument != nullptr ? t.instrument->instance.get() : nullptr;
+        else if (juce::isPositiveAndBelow (slot, (int) t.chain.size()))
+            instance = t.chain[(size_t) slot]->instance.get();
+        else
             return false;
-        const auto* instance = t.chain[(size_t) slot]->instance.get();
         if (instance == nullptr)
             return false;
         const auto& params = instance->getParameters();

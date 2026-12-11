@@ -3053,10 +3053,13 @@ int main()
             for (float& v : out0)
                 v = 1.0f;                                     // what the block before left in the channel the device does use
             w->io.deviceBlock (inPtr, 4, outPtr, 2, 256);
-            bool silent = true;
+            bool hasAudio = false, overwritten = false;
             for (float v : out0)
-                silent = silent && v == 0.0f;
-            test::check (silent, "and the channel that is not null is cleared, not left to be heard again from the block before");
+            {
+                hasAudio = hasAudio || std::abs (v) > 0.01f;
+                overwritten = overwritten || v != 1.0f;
+            }
+            test::check (hasAudio && overwritten, "and the channel that is not null receives rendered audio instead of stale data or silence");
         }
 
         // The notes (finding 6): while the lock is busy the window shows what it read under the lock, and never reads the session unlocked.
@@ -3203,11 +3206,18 @@ int main()
         float* outPtr[2] = { out0.data(), nullptr };
         const juce::int64 before = w->position();
         w->io.deviceBlock (inPtr, 1, outPtr, 2, 1000);
-        test::check (w->position() == before + 1000, "a null output channel on an oversized block still advances the transport");
-        bool silent = true;
+        test::check (w->position() == before + 1000, "a sparse null output channel on an oversized block still advances the transport");
+        bool hasAudio = false, overwritten = false;
         for (float v : out0)
-            silent = silent && v == 0.0f;
-        test::check (silent, "and the channel that is not null is cleared");
+        {
+            hasAudio = hasAudio || std::abs (v) > 0.01f;
+            overwritten = overwritten || v != 1.0f;
+        }
+        test::check (hasAudio && overwritten, "and the valid channel still receives rendered audio instead of being silenced");
+        float* allNullOut[2] = { nullptr, nullptr };
+        const juce::int64 beforeAllNull = w->position();
+        w->io.deviceBlock (inPtr, 1, allNullOut, 2, 1000);
+        test::check (w->position() == beforeAllNull + 1000, "an all-null output array still advances the transport");
     }
     {
         // the scratch-miss path, forced without contention: no device was set, so the scratch is empty and every chunk misses it. A

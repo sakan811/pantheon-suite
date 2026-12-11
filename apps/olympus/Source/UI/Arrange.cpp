@@ -865,42 +865,26 @@ std::shared_ptr<const ArrangeSnapshot> ArrangeView::snapshotPtr (bool takePeaks)
 {
     // Fast path when the session's revision has not changed since lastSnapshot was built:
     // - without peaks (paint, hit testing), return lastSnapshot immediately without acquiring session.lock;
-    // - with peaks (30 Hz refresh), try-lock briefly to exchange the track peaks into peakScratch, release before cloning, and avoid
-    //   allocating when all peaks are 0.0f (lastSnapshot always keeps 0.0f peaks). Never sleep/spin if the lock is busy.
+    // - with peaks (30 Hz refresh), try-lock briefly to exchange track peaks into livePeaks and return lastSnapshot
+    //   directly without cloning ArrangeSnapshot. Never sleep/spin if the lock is busy.
     if (lastSnapshot != nullptr && session.revision.load (std::memory_order_acquire) == lastSnapshotRevision)
     {
-        if (! takePeaks)
-            return lastSnapshot;
-
-        bool lockedAndMatched = false;
-        bool anyPeak = false;
+        if (takePeaks)
         {
             const juce::ScopedTryLock sl (session.lock);
             if (sl.isLocked() && session.tracks.size() == lastSnapshot->tracks.size())
             {
-                lockedAndMatched = true;
                 const size_t n = session.tracks.size();
-                peakScratch.resize (n);
+                livePeaks.resize (n);
                 for (size_t i = 0; i < n; ++i)
-                {
-                    const float pL = session.tracks[i]->peakL.exchange (0.0f);
-                    const float pR = session.tracks[i]->peakR.exchange (0.0f);
-                    peakScratch[i] = { pL, pR };
-                    if (pL != 0.0f || pR != 0.0f)
-                        anyPeak = true;
-                }
+                    livePeaks[i] = { session.tracks[i]->peakL.exchange (0.0f), session.tracks[i]->peakR.exchange (0.0f) };
+            }
+            else
+            {
+                livePeaks.assign (lastSnapshot->tracks.size(), { 0.0f, 0.0f });
             }
         }
-        if (! lockedAndMatched || ! anyPeak)
-            return lastSnapshot;
-
-        auto copy = std::make_shared<ArrangeSnapshot> (*lastSnapshot);
-        for (size_t i = 0; i < copy->tracks.size(); ++i)
-        {
-            copy->tracks[i].peakL = peakScratch[i].first;
-            copy->tracks[i].peakR = peakScratch[i].second;
-        }
-        return copy;
+        return lastSnapshot;
     }
 
     // Rebuild path (first snapshot or revision changed). Try-lock first; never sleep/spin if another thread holds the lock when a
@@ -925,8 +909,11 @@ std::shared_ptr<const ArrangeSnapshot> ArrangeView::snapshotPtr (bool takePeaks)
         s->crossfadeSamples = session.crossfadeSamples;
         const size_t n = session.tracks.size();
         if (takePeaks)
-            peakScratch.resize (n);
-        bool anyPeak = false;
+            livePeaks.resize (n);
+        auto isMidiCcPassthrough = [] (const juce::String& name)
+        {
+            return name.startsWithIgnoreCase ("MIDI CC ") || name.startsWithIgnoreCase ("MIDI CC#");
+        };
         for (size_t i = 0; i < n; ++i)
         {
             const auto& t = session.tracks[i];
@@ -956,40 +943,33 @@ std::shared_ptr<const ArrangeSnapshot> ArrangeView::snapshotPtr (bool takePeaks)
             v.showTakes = t->showTakes;
             v.activeAutoTarget = t->activeAutoTarget;
             v.automation = t->automation;
+            // the names were read when each slot was made (Slot::paramNames): this runs under the session's lock, which the audio
+            // callback needs every block, so it must not ask the plugins anything
+            if (t->instrument != nullptr && t->instrument->instance != nullptr)
+            {
+                for (const auto& pn : t->instrument->paramNames)
+                {
+                    if (isMidiCcPassthrough (pn.name)) continue;
+                    v.pluginParams.push_back ({ -1, pn.index, "INST:" + pn.name });
+                }
+            }
             for (int si = 0; si < (int) t->chain.size(); ++si)
             {
-                const auto* inst = t->chain[(size_t) si]->instance.get();
-                if (inst == nullptr) continue;
-                const auto& params = inst->getParameters();
-                for (int pi = 0; pi < params.size(); ++pi)
+                if (t->chain[(size_t) si]->instance == nullptr) continue;
+                for (const auto& pn : t->chain[(size_t) si]->paramNames)
                 {
-                    if (params[pi] != nullptr)
-                        v.pluginParams.push_back ({ si, pi, "FX" + juce::String (si + 1) + ":" + params[pi]->getName (24) });
+                    if (isMidiCcPassthrough (pn.name)) continue;
+                    v.pluginParams.push_back ({ si, pn.index, "FX" + juce::String (si + 1) + ":" + pn.name.substring (0, 24) });
                 }
             }
             if (takePeaks)
-            {
-                const float pL = t->peakL.exchange (0.0f);
-                const float pR = t->peakR.exchange (0.0f);
-                peakScratch[i] = { pL, pR };
-                if (pL != 0.0f || pR != 0.0f)
-                    anyPeak = true;
-            }
+                livePeaks[i] = { t->peakL.exchange (0.0f), t->peakR.exchange (0.0f) };
             s->length = juce::jmax (s->length, t->length());
             s->tracks.push_back (std::move (v));
         }
         lastSnapshot = s;
         lastSnapshotRevision = rev;
-        if (! takePeaks || ! anyPeak)
-            return s;
-
-        auto copy = std::make_shared<ArrangeSnapshot> (*s);
-        for (size_t i = 0; i < copy->tracks.size(); ++i)
-        {
-            copy->tracks[i].peakL = peakScratch[i].first;
-            copy->tracks[i].peakR = peakScratch[i].second;
-        }
-        return copy;
+        return s;
     };
 
     {
@@ -1435,7 +1415,10 @@ void ArrangeView::syncHeaders (const ArrangeSnapshot& s, bool readMeters)
             h.addPeaks (peak, peak);
         }
         else
-            h.addPeaks (t.peakL, t.peakR);
+        {
+            const auto pk = (size_t) i < livePeaks.size() ? livePeaks[(size_t) i] : std::pair<float, float> { 0.0f, 0.0f };
+            h.addPeaks (pk.first, pk.second);
+        }
     }
 
     // a selection the model no longer has is dropped
@@ -1493,7 +1476,7 @@ void ArrangeView::refresh()
 
     const bool fullVisualChanged = ! hasRefreshed
         || lastRefreshSnapshot == nullptr
-        || ! sameArrangeVisual (s, *lastRefreshSnapshot)
+        || (sp != lastRefreshSnapshot && ! sameArrangeVisual (s, *lastRefreshSnapshot))
         || ! juce::exactlyEqual (scrollSamples, lastRefreshScrollSamples)
         || scrollY != lastRefreshScrollY
         || ! juce::exactlyEqual (zoom, lastRefreshZoom)
@@ -3823,9 +3806,37 @@ void ArrangeView::autoTargetMenu (int track)
     addItem ("pan", "Pan");
     if (! t.pluginParams.empty())
     {
-        menu.addSeparator();
+        juce::PopupMenu instSub;
+        bool hasInstParams = false;
+        bool hasFxParams = false;
         for (const auto& pp : t.pluginParams)
-            addItem ("plugin:" + juce::String (pp.slot) + ":" + juce::String (pp.param), pp.name);
+        {
+            if (pp.slot == -1)
+            {
+                hasInstParams = true;
+                const auto targetId = "plugin:-1:" + juce::String (pp.param);
+                targets.push_back (targetId);
+                const auto label = pp.name.startsWith ("INST:") ? pp.name.substring (5) : pp.name;
+                instSub.addItem ((int) targets.size(), label, true, t.activeAutoTarget == targetId);
+            }
+            else
+            {
+                hasFxParams = true;
+            }
+        }
+        if (hasInstParams)
+        {
+            menu.addSeparator();
+            const auto instTitle = "INST: " + (t.instrumentName.isNotEmpty() ? t.instrumentName : juce::String ("Instrument"));
+            menu.addSubMenu (instTitle, instSub);
+        }
+        if (hasFxParams)
+        {
+            menu.addSeparator();
+            for (const auto& pp : t.pluginParams)
+                if (pp.slot >= 0)
+                    addItem ("plugin:" + juce::String (pp.slot) + ":" + juce::String (pp.param), pp.name);
+        }
     }
 
     if (dialogFlag()) return;

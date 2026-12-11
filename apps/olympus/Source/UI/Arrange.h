@@ -267,7 +267,7 @@ private:
     // snapshotPtr returns this without waiting or rebuilding.
     mutable std::shared_ptr<const ArrangeSnapshot> lastSnapshot;
     mutable juce::uint64 lastSnapshotRevision = 0;
-    mutable std::vector<std::pair<float, float>> peakScratch;
+    mutable std::vector<std::pair<float, float>> livePeaks;
     std::shared_ptr<const ArrangeSnapshot> snapshotPtr (bool takePeaks = false) const;
     ArrangeSnapshot snapshot (bool takePeaks = false) const;
     double pxPerSample (double rate) const;

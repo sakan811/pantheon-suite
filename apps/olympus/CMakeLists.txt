@@ -167,6 +167,20 @@ target_link_libraries(OlympusUiCheck
 set_target_properties(OlympusUiCheck PROPERTIES EXCLUDE_FROM_ALL TRUE OSX_ARCHITECTURES "${CMAKE_HOST_SYSTEM_PROCESSOR}")
 
 # ---------------------------------------------------------------------------------------
+# Playback probe: plays a real project (real plugins) through the window's device path in real time and reports the blocks that ran
+# long, the ones the lock missed and the silent ones.
+#   cmake --build build --target OlympusPlaybackProbe
+# ---------------------------------------------------------------------------------------
+juce_add_console_app(OlympusPlaybackProbe PRODUCT_NAME "OlympusPlaybackProbe")
+target_sources(OlympusPlaybackProbe PRIVATE Tests/PlaybackProbe.cpp)
+target_include_directories(OlympusPlaybackProbe PRIVATE Tests)
+target_link_libraries(OlympusPlaybackProbe
+    PRIVATE OlympusCore
+    PUBLIC
+        juce::juce_recommended_config_flags)
+set_target_properties(OlympusPlaybackProbe PROPERTIES EXCLUDE_FROM_ALL TRUE OSX_ARCHITECTURES "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+
+# ---------------------------------------------------------------------------------------
 # Snapshot: renders the real window to a PNG over four synthetic stems, for design review and the README.
 #   cmake --build build --target OlympusSnapshot
 # ---------------------------------------------------------------------------------------

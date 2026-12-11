@@ -2894,11 +2894,12 @@ private:
             {
                 const auto sStr = rest.substring (0, colon);
                 const auto pStr = rest.substring (colon + 1);
-                if (sStr.containsOnly ("0123456789") && pStr.containsOnly ("0123456789"))
+                const bool isInst = (sStr == "-1");
+                if ((isInst || sStr.containsOnly ("0123456789")) && pStr.containsOnly ("0123456789"))
                 {
-                    slotIndex = sStr.getIntValue();
+                    slotIndex = isInst ? -1 : sStr.getIntValue();
                     paramIndex = pStr.getIntValue();
-                    if (slotIndex >= 0 && paramIndex >= 0)
+                    if (slotIndex >= -1 && paramIndex >= 0)
                         return true;
                 }
             }
