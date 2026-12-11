@@ -5,6 +5,7 @@
 
 #include "Advice.h"
 #include "Arrange.h"
+#include "Diagnostics.h"
 #include "LampButton.h"
 #include "MixerView.h"
 #include "PianoRoll.h"
@@ -405,6 +406,21 @@ public:
     mutable bool cachedNotesSuiteOnly = false;
     mutable int cachedNotesCatalogCount = -1;
 
+    // Over the whole window while a project's plugins are made (it takes the clicks, so nothing edits the session meanwhile).
+    struct LoadingOverlay : juce::Component
+    {
+        juce::String text;
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (juce::Colours::black.withAlpha (0.72f));
+            g.setColour (juce::Colours::white);
+            g.setFont (juce::FontOptions (18.0f));
+            g.drawFittedText (text, getLocalBounds().reduced (40), juce::Justification::centred, 4);
+        }
+    };
+    LoadingOverlay loadingOverlay;
+    bool loadingProject = false;   // openProject is running: its pump keeps the window answering, and every other action waits
+
     bool keyPressed (const juce::KeyPress& key) override;
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -561,6 +577,11 @@ private:
     bool monitorSkipped = false;                    // a pedal found at start: the chain is not read until PLUGINS reads it
     bool projectSkipped = false;                    // a pedal found at start: the last project is not opened again
     Source source { *this };
+    int diagTick = 0;
+    AudioDiagnostics diag;                     // the callback's counts and the app's log (Diagnostics.h)
+#if JUCE_MAC
+    std::unique_ptr<FreezeWatchdog> watchdog;  // the app only: it samples the process when the window thread stops
+#endif
     Recorder recorder;
     std::unique_ptr<juce::FileChooser> chooser;
     bool autosaveFailing = false;              // the last autosave failed: its error was shown, the next failure is not shown again

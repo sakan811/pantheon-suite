@@ -393,6 +393,8 @@ void MainComponent::DeviceCallback::deviceBlock (const float* const* in, int num
                     juce::FloatVectorOperations::clear (out[ch], n);
         return;
     }
+    const AudioDiagnostics::Scope timing (owner.diag, n, owner.session.atomicSampleRate.load (std::memory_order_relaxed), out, numOut,
+                                           owner.source.playing.load());
     // the take's first sample and its first write are one event: push() is given this block's playhead (read here, before the block plays)
     // and latches it itself, inside the busy scope Recorder::stop() waits for, so a stop cannot come between the write and its start.
     // The blocks that arrive while the take's files open are not written at all; they are counted, so the stop says how much of the head
@@ -420,6 +422,7 @@ void MainComponent::DeviceCallback::deviceBlock (const float* const* in, int num
     {
         // no valid output channels at all: the transport still advances into the scratch, so a take on an input-only device runs
         // and the playhead advances with it.
+        owner.diag.noOutput.fetch_add (1, std::memory_order_relaxed);
         for (int offset = 0; offset < n;)
         {
             const juce::SpinLock::ScopedTryLockType sl (scratchLock);
@@ -733,6 +736,7 @@ MainComponent::MainComponent (Options options) : opts (options)
         resized();
     };
     addChildComponent (splitterBar);
+    addChildComponent (loadingOverlay);
 
     for (auto* b : { &newButton, &openButton, &saveButton, &saveAsButton, &addTrackButton, &addMidiButton, &addBusButton, &importButton, &pluginsButton, &renderButton, &exportButton, &audioButton,
                      &rewindButton, &undoButton, &redoButton, &zoomOutButton, &zoomInButton, &zoomFitButton })
@@ -916,12 +920,24 @@ MainComponent::MainComponent (Options options) : opts (options)
 
     syncTransport();
     updateTransport();
+    if (opts.audioDevice)
+    {
+        diag.file = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Logs/Olympus/diagnostics.log");
+        diag.write ("started");
+#if JUCE_MAC
+        watchdog = std::make_unique<FreezeWatchdog> (diag);
+        watchdog->startThread();
+#endif
+    }
     startTimerHz (30);
 }
 
 MainComponent::~MainComponent()
 {
     stopTimer();
+#if JUCE_MAC
+    watchdog.reset();
+#endif
     cancelPendingUpdate();
     saveMonitorChain();   // the state of a monitor plugin whose window is still open is kept
     // a take still running keeps its files (Record.h: the takes are never deleted); the project is going away with the window
@@ -1066,6 +1082,8 @@ bool MainComponent::refuseWhileBusy()
         showError ("A render is running: wait for it or cancel it first.");
         return true;
     }
+    if (loadingProject)
+        return true;     // a project is being opened: its plugins are still being made
     return dialogOpen;   // a dialog is open: its answer is the one that counts
 }
 
@@ -1824,8 +1842,35 @@ bool MainComponent::openProject (const juce::File& file)
     stopRecording();
     closeTrackEditors();
     source.playing = false;
+    if (loadingProject)
+        return false;
     juce::String error;
-    if (! session.load (file, error))
+    // Making the plugins is the slow part (a sample library scans its files while it starts, 30 s in one project): the window says which one
+    // and keeps answering, since the plugins must still be made on this thread. Each one's time goes to the diagnostics log.
+    loadingProject = true;
+    loadingOverlay.text = "Opening " + file.getFileNameWithoutExtension();
+    loadingOverlay.toFront (false);
+    loadingOverlay.setVisible (true);
+    const auto began = juce::Time::getMillisecondCounterHiRes();
+    session.onLoadProgress = [this, &file] (const Session::LoadProgress& p)
+    {
+        diag.heartbeatMs.store (juce::Time::getMillisecondCounterHiRes());
+        if (p.ms >= 0.0)
+            diag.write ("load: " + p.plugin + " took " + juce::String (juce::roundToInt (p.ms)) + " ms (" + juce::String (p.done) + "/"
+                        + juce::String (p.total) + ")");
+        loadingOverlay.text = "Opening " + file.getFileNameWithoutExtension() + "\n\n" + (p.ms < 0.0 ? "Loading " : "Loaded ") + p.plugin
+                              + "   (" + juce::String (p.done) + " of " + juce::String (p.total) + ")";
+        loadingOverlay.repaint();
+        if (isShowing())
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (1);
+    };
+    const bool loaded = session.load (file, error);
+    session.onLoadProgress = nullptr;
+    loadingProject = false;
+    loadingOverlay.setVisible (false);
+    diag.write ("load: " + file.getFileName() + " opened in " + juce::String (juce::roundToInt (juce::Time::getMillisecondCounterHiRes() - began))
+                + " ms, ok=" + juce::String (loaded ? 1 : 0));
+    if (! loaded)
     {
         showError (error);
         return false;
@@ -3859,6 +3904,15 @@ bool MainComponent::checkExternalProjectChange()
 // ---- timer, keys, layout -----------------------------------------------------------------------------------------------------
 void MainComponent::timerCallback()
 {
+    diag.heartbeatMs.store (juce::Time::getMillisecondCounterHiRes());
+    if (loadingProject)
+        return;   // the open's pump runs this timer too; nothing of the old session is read while the new one is built
+    if (++diagTick >= 30)
+    {
+        diagTick = 0;
+        diag.flush ("lockMissed=" + juce::String (session.missedBlocks.load()) + " playing=" + juce::String (isPlaying() ? 1 : 0) + " pos="
+                    + juce::String ((double) position() / juce::jmax (1.0, session.sampleRate), 2) + "s " + deviceSummary());
+    }
     // A render holds the session's lock for its whole run and writes the plugins: while it runs the timer never waits for the lock (the
     // arrangement tries it) and reads no plugin. The latency flag stays set until the render is over.
     const bool rendering = session.renderRunning();
@@ -3925,6 +3979,8 @@ void MainComponent::timerCallback()
 // Keys typed into a text editor never get here (or are ignored by the window).
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
+    if (loadingProject)
+        return true;
     const auto code = key.getKeyCode();
     const auto text = lowerCase (key.getTextCharacter());
     const auto mods = key.getModifiers();
@@ -3977,6 +4033,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
 void MainComponent::resized()
 {
+    loadingOverlay.setBounds (getLocalBounds());
     auto r = getLocalBounds();
     const int w = r.getWidth();
     const int rowA = 12, rowB = 46, h = 26, hb = 30, hc = 28;

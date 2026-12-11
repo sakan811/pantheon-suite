@@ -943,28 +943,23 @@ std::shared_ptr<const ArrangeSnapshot> ArrangeView::snapshotPtr (bool takePeaks)
             v.showTakes = t->showTakes;
             v.activeAutoTarget = t->activeAutoTarget;
             v.automation = t->automation;
+            // the names were read when each slot was made (Slot::paramNames): this runs under the session's lock, which the audio
+            // callback needs every block, so it must not ask the plugins anything
             if (t->instrument != nullptr && t->instrument->instance != nullptr)
             {
-                const auto& params = t->instrument->instance->getParameters();
-                for (int pi = 0; pi < params.size(); ++pi)
+                for (const auto& pn : t->instrument->paramNames)
                 {
-                    if (params[pi] == nullptr) continue;
-                    const auto pName = params[pi]->getName (32);
-                    if (isMidiCcPassthrough (pName)) continue;
-                    v.pluginParams.push_back ({ -1, pi, "INST:" + pName });
+                    if (isMidiCcPassthrough (pn.name)) continue;
+                    v.pluginParams.push_back ({ -1, pn.index, "INST:" + pn.name });
                 }
             }
             for (int si = 0; si < (int) t->chain.size(); ++si)
             {
-                const auto* inst = t->chain[(size_t) si]->instance.get();
-                if (inst == nullptr) continue;
-                const auto& params = inst->getParameters();
-                for (int pi = 0; pi < params.size(); ++pi)
+                if (t->chain[(size_t) si]->instance == nullptr) continue;
+                for (const auto& pn : t->chain[(size_t) si]->paramNames)
                 {
-                    if (params[pi] == nullptr) continue;
-                    const auto pName = params[pi]->getName (24);
-                    if (isMidiCcPassthrough (pName)) continue;
-                    v.pluginParams.push_back ({ si, pi, "FX" + juce::String (si + 1) + ":" + pName });
+                    if (isMidiCcPassthrough (pn.name)) continue;
+                    v.pluginParams.push_back ({ si, pn.index, "FX" + juce::String (si + 1) + ":" + pn.name.substring (0, 24) });
                 }
             }
             if (takePeaks)

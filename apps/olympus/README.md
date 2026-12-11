@@ -109,7 +109,10 @@ scripts/showcase.sh olympus         # regenerate docs/showcase.gif
 scripts/build.sh olympus app        # standalone app
 scripts/build.sh olympus OlympusMcp # 48-tool MCP stdio server
 OLYMPUS_PLUGIN_DIR=$PWD/plugins/hermes/build scripts/build.sh olympus tests
+scripts/build.sh olympus OlympusPlaybackProbe   # then run it: the listening test's stand-in, below
 ```
+
+**When playback stutters or is silent.** `OlympusPlaybackProbe <project.olympus> <plugin folder> [seconds] [buffer] [rate] [start] [solo track]` opens a real project with its real plugins (the folder holds only the plugins it uses, so the scan stays short) and plays it through the window's own device path in real time, with the window's timer and paints running. It prints the callback's mean and worst time against the block's length, the blocks that ran over, the blocks the session's lock missed, the silent blocks, and the peak per second; `solo track` times one plugin alone. The app itself writes `~/Library/Logs/Olympus/diagnostics.log` (a line each second when a block ran over, a playing transport's block was silent, or the device gave no output) and, when its window stops answering for three seconds, a `freeze-<time>.txt` stack sample beside it.
 
 Plain CMake & MCP registration (from `apps/olympus`):
 

@@ -338,6 +338,18 @@ void projectChecks()
         test::check (std::abs (s.tracks[0]->gainDb + 3.0f) < 1e-6f && s.tracks[0]->solo && s.tracks[0]->chain[1]->bypass, "fader, solo and bypass are back");
         test::check (s.warnings.isEmpty(), "nothing to warn about");
     }
+    {
+        // the window follows a slow load: one "before" and one "after" per saved plugin, the after with its time
+        Session s;
+        test::addTestPlugins (s.catalog);
+        std::vector<Session::LoadProgress> seen;
+        s.onLoadProgress = [&seen] (const Session::LoadProgress& p) { seen.push_back (p); };
+        test::check (s.load (dir.getChildFile ("song.olympus"), err), "loads with a progress listener: " + err);
+        int before = 0, after = 0;
+        for (const auto& p : seen) { if (p.ms < 0.0) ++before; else ++after; }
+        test::check (before == 2 && after == 2 && seen.back().done == 2 && seen.back().total == 2 && seen.back().ms >= 0.0,
+                     test::fmt ("a load reports each plugin before and after (%d, %d)", before, after));
+    }
     // the folder is moved: the relative path still finds the audio
     const auto moved = tempFolder().getChildFile ("proj-moved");
     dir.copyDirectoryTo (moved);
@@ -6167,6 +6179,49 @@ static void trackInstrumentSlotChecks()
         if (auto* p = dynamic_cast<juce::RangedAudioParameter*> (missingSession.tracks[0]->instrument->instance->getParameters()[0]))
             test::check (std::abs (p->convertFrom0to1 (p->getValue()) + 6.0f) < 0.05f,
                          "retryMissing() restores saved instrument parameter state");
+    }
+
+    // 2. A block the lock missed plays no plugin: the notes that sound across it start again in the next block, and a slot's parameter
+    // names are read once, when it is made (the arrangement's snapshot, built under the lock, reads that list and asks no plugin)
+    {
+        Session s;
+        test::addTestPlugins (s.catalog);
+        registerSynth (s.catalog);
+        Editor ed (s);
+        const int mi = ed.addMidiTrack ("Pad");
+        test::check (ed.setTrackInstrument (mi, "Test Synth", err), "resume: Test Synth is the instrument");
+        ed.addMidiClip (mi, 0, 480000, "Pad", err);
+        ed.addMidiNote (mi, 0, 0.0, 8.0, 60, 100, err);
+
+        juce::AudioBuffer<float> b (2, 512);
+        s.processBlock (b, 0);
+        test::check (b.getMagnitude (0, 0, 512) > 0.2f, "resume: the held note sounds in the first block");
+
+        std::atomic<bool> held { false }, release { false };
+        std::thread holder ([&s, &held, &release]
+        {
+            const juce::ScopedLock sl (s.lock);
+            held = true;
+            while (! release.load())
+                std::this_thread::sleep_for (std::chrono::milliseconds (1));
+        });
+        while (! held.load())
+            std::this_thread::sleep_for (std::chrono::milliseconds (1));
+        juce::AudioBuffer<float> missed (2, 512);
+        s.processBlock (missed, 512);
+        release = true;
+        holder.join();
+
+        juce::AudioBuffer<float> after (2, 512), later (2, 512);
+        s.processBlock (after, 1024);
+        s.processBlock (later, 1536);
+        test::check (after.getMagnitude (0, 0, 512) > 0.2f && later.getMagnitude (0, 0, 512) > 0.2f,
+                     "resume: the note that spans the missed block sounds again in the next block and goes on");
+
+        test::check (ed.setTrackInstrument (mi, "Test Gain", err) && s.tracks[0]->instrument != nullptr, "names: Test Gain is the instrument");
+        const auto& slot = *s.tracks[0]->instrument;
+        test::check (! slot.paramNames.empty() && (int) slot.paramNames.size() == slot.instance->getParameters().size(),
+                     "names: the slot holds one name per parameter, read when it was made");
     }
 
     dir.deleteRecursively();

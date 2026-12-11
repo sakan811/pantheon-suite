@@ -83,6 +83,10 @@ struct Slot
     juce::MemoryBlock savedState;                        // what a missing plugin had, kept so a project that is saved again does not lose it
     LatencyWatch* watch = nullptr;                       // the session's listener on `instance`, removed before the instance goes
     ParamTouchWatch touch;                               // hears the gestures of the instance's parameters (listenToParameters)
+    // The parameters' names, read once when the slot is made (message thread, outside Session::lock). A plugin with thousands of parameters
+    // (a sampler) takes long to name them all, and the arrangement's snapshot is rebuilt under the lock on every edit: it reads this list.
+    struct ParamName { int index = 0; juce::String name; };
+    std::vector<ParamName> paramNames;
 
     Slot() = default;
     Slot (const Slot&) = delete;
@@ -91,6 +95,18 @@ struct Slot
     {
         stopListeningToParameters(); // while the instance still exists: its parameters hold the listener's pointer
         if (instance != nullptr && watch != nullptr) instance->removeListener (watch);
+    }
+
+    void cacheParamNames()
+    {
+        paramNames.clear();
+        if (instance == nullptr)
+            return;
+        const auto& params = instance->getParameters();
+        paramNames.reserve ((size_t) params.size());
+        for (int i = 0; i < params.size(); ++i)
+            if (params[i] != nullptr)
+                paramNames.push_back ({ i, params[i]->getName (32) });
     }
 
     void listenToParameters()
@@ -528,6 +544,13 @@ public:
     LatencyWatch latencyWatch;                 // declared before the slots: they remove their listener from it (Slot::~Slot)
     Catalog catalog;
     mutable juce::CriticalSection lock;
+    // Message thread: told before each saved plugin is made (`ms` < 0) and after it (`ms` is how long it took), while a project loads, so the
+    // window can show where a slow load is and keep answering. Empty for the server and the checks.
+    struct LoadProgress { int done = 0, total = 0; juce::String plugin; double ms = -1.0; };
+    std::function<void (const LoadProgress&)> onLoadProgress;
+    int loadSlotsDone = 0, loadSlotsTotal = 0;
+
+    std::atomic<int> missedBlocks { 0 };       // processBlock calls whose try-lock failed (PlaybackProbe reads it; nothing else does)
     // true while renderStems runs: it holds `lock` for the whole render, so the message thread (the timer, the paint) must not wait for
     // it: it tries the lock or skips, and reads the plugins only when this is false.
     std::atomic<bool> renderBusy { false };
@@ -2583,6 +2606,7 @@ public:
         const juce::ScopedTryLock sl (lock);
         if (! sl.isLocked())
         {
+            missedBlocks.fetch_add (1, std::memory_order_relaxed);
             // the snapshot plays the clips, so the stopped pass, which plays none, does not take it: its block stays silent
             if (rollingPass.load (std::memory_order_relaxed) && snapshotValid.load (std::memory_order_acquire))
                 processBlockFromSnapshot (out, start);
@@ -2662,7 +2686,9 @@ public:
                     continue;
                 }
                 const juce::MidiBuffer* live = (! t.isBus() && t.isMidi && t.armed) ? &liveMidiScratch : nullptr;
-                runChain (t, blockStart, count, live, done);
+                // the first block after a block the lock missed: the notes that sound across it start again, so a held bass or pad does not
+                // stay silent until its next note (the missed block played none of them, see processBlockFromSnapshot)
+                runChain (t, blockStart, count, live, done, wasFallback && done == 0);
 
                 for (const auto& snd : t.sends)
                 {
@@ -3378,6 +3404,8 @@ public:
         if (! (initialRate > 0.0) && savedRateText.isNotEmpty() && savedRateText != "0")
             initialProblem = "The saved sample rate '" + savedRateText + "' is not a rate Olympus can use, so it is unknown until the device sets one.";
 
+        loadSlotsDone = 0;
+        loadSlotsTotal = countSavedPlugins (*xml);
         auto parsed = parseXml (*xml, file.getParentDirectory(), initialRate, initialProblem);
 
         const juce::ScopedLock sl (lock);
@@ -3875,6 +3903,7 @@ public:
         slot->watch = &latencyWatch;
         slot->instance->addListener (&latencyWatch);
         slot->listenToParameters();
+        slot->cacheParamNames();
         return slot;
     }
 
@@ -3939,6 +3968,7 @@ public:
             fresh->stopListeningToParameters();            // the listener is the slot's: it is re-attached to the instance it now holds
             slot.instance = std::move (fresh->instance);   // fresh keeps no instance, so its destructor removes nothing
             slot.watch = fresh->watch;
+            slot.paramNames = std::move (fresh->paramNames);
             slot.listenToParameters();
             ++count;
         };
@@ -4438,6 +4468,20 @@ private:
         c->setAttribute ("state", stateOf (s).toBase64Encoding());
     }
 
+    // How many plugins a project file names (instruments, chain slots and the master chain), for the load's progress line.
+    static int countSavedPlugins (const juce::XmlElement& xml)
+    {
+        int n = 0;
+        for (auto* e : xml.getChildWithTagNameIterator ("Track"))
+        {
+            if (e->getChildByName ("Instrument") != nullptr) ++n;
+            for (auto* c : e->getChildWithTagNameIterator ("Slot")) { juce::ignoreUnused (c); ++n; }
+        }
+        if (auto* mc = xml.getChildByName ("MasterChain"))
+            for (auto* c : mc->getChildWithTagNameIterator ("Slot")) { juce::ignoreUnused (c); ++n; }
+        return n;
+    }
+
     std::unique_ptr<Slot> readSlotXml (const juce::XmlElement& c, double rate, const juce::String& ownerLabel,
                                        juce::StringArray& problems, std::vector<double>& slotPreparedRates)
     {
@@ -4445,7 +4489,14 @@ private:
         state.fromBase64Encoding (c.getStringAttribute ("state"));
         juce::String problem;
         const double slotRate = rate > 0.0 ? rate : (sampleRate > 0.0 ? sampleRate : 48000.0);
-        auto slot = makeSlot (c.getStringAttribute ("plugin"), &state, problem, rate);
+        const auto pluginName = c.getStringAttribute ("plugin");
+        if (onLoadProgress)
+            onLoadProgress ({ loadSlotsDone, loadSlotsTotal, pluginName, -1.0 });
+        const auto began = juce::Time::getMillisecondCounterHiRes();
+        auto slot = makeSlot (pluginName, &state, problem, rate);
+        ++loadSlotsDone;
+        if (onLoadProgress)
+            onLoadProgress ({ loadSlotsDone, loadSlotsTotal, pluginName, juce::Time::getMillisecondCounterHiRes() - began });
         if (slot == nullptr)
         {
             problems.add (ownerLabel + ": " + problem);
@@ -5588,7 +5639,8 @@ private:
         }
     }
 
-    void runChain (Track& t, juce::int64 start, int n, const juce::MidiBuffer* liveMidi = nullptr, int liveOffset = 0)
+    void runChain (Track& t, juce::int64 start, int n, const juce::MidiBuffer* liveMidi = nullptr, int liveOffset = 0,
+                   bool resumeSpanning = false)
     {
         if (n <= 0)
             return;
@@ -5623,7 +5675,7 @@ private:
                     t.pendingNoteFlush = false;
                 }
                 if (rolling)   // the stopped pass plays no clip MIDI (its clips are not played either)
-                    collectMidiEvents (t.midiClips, tempo, start, n, midiScratch);
+                    collectMidiEvents (t.midiClips, tempo, start, n, midiScratch, resumeSpanning);
                 if (liveMidi != nullptr)
                     appendLiveMidiSlice (*liveMidi, liveOffset, n, midiScratch);
                 if (! rendering())
