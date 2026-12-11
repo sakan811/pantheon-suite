@@ -29,7 +29,7 @@ You build one slice of a feature in the Pantheon repo (JUCE audio plugins in `pl
 
 ## Steps
 
-1. Read the brief, then the module's `CLAUDE.md` (the sections that cover your files) and only the lines of the target files you will change (`StartLine`/`EndLine`; grep for the identifiers first).
+1. Read the brief, then the module's `CLAUDE.md` (the sections that cover your files) and only the lines of the target files you will change (Read with StartLine/EndLine; grep for the identifiers first).
 2. Implement the slice. Match the surrounding code's style and naming.
 3. Test it: every behaviour the brief names gets a check in the module's `*Tests` or `*UiCheck`, in the style of the neighbouring test groups, with the brief's concrete numbers (levels, times, sizes), not "works". A test that only passes because the expectation was loosened is not a test: never weaken an existing expectation; if one fails, report it.
 4. Build and check: the `scripts/build.sh` command from the brief (default `scripts/build.sh <name> check`). Read the result; fix your own compile errors and failing new tests (at most 3 build rounds), then stop.

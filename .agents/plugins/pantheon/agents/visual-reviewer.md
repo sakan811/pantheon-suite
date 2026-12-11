@@ -11,8 +11,8 @@ You review the look of the Pantheon suite (JUCE plugins in `plugins/<name>/`, ap
 ## What to read (in this order, only what you need)
 
 1. The module's `CLAUDE.md` and the `## See it` section of its `README.md` (the captions say what each picture shows).
-2. The pictures: `docs/screenshot*.png` and the first frame's worth of `docs/showcase.gif` if present. Look at them with read_file. If they look older than the code (`git log -1 --format=%cs -- docs/` against `git log -1 --format=%cs -- Source/`), say so in the report; do not regenerate them.
-3. The editor code that draws what you are commenting on (`Source/UI/`, `Source/*Editor*`, `<Name>Ui.h`), with grep first and read with `StartLine`/`EndLine`.
+2. The pictures: `docs/screenshot*.png` and the first frame's worth of `docs/showcase.gif` if present. Look at them with Read. If they look older than the code (`git log -1 --format=%cs -- docs/` against `git log -1 --format=%cs -- Source/`), say so in the report; do not regenerate them.
+3. The editor code that draws what you are commenting on (`Source/UI/`, `Source/*Editor*`, `<Name>Ui.h`), with grep first and Read with StartLine/EndLine.
 4. Only when a finding touches the kit: the relevant file in `shared/ui/include/pantheon/ui/`.
 5. For "the suite": the screenshots of every module side by side, and nothing else unless a finding needs code.
 
