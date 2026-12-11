@@ -93,6 +93,8 @@ Audio Inputs ──► [Recorder: 32-bit float WAV] ──(stop: -latency clip)�
 
 ### Limits
 
+- **What comes next** (the plan, its order, its rules and the agent contract each new tool must meet) is in [docs/ROADMAP.md](docs/ROADMAP.md).
+
 - **No time-stretching;** fader/pan live in track headers; plugin UIs open in separate windows (no inline panel).
 - **Loop recording:** needs layered clips (refused at `REC` otherwise); each pass is cut at the stop, and a pass under `100 ms` is dropped; a note held across the loop's wrap ends at the loop's end; a take with a punch is not a loop take (the punch wins).
 - **Recording & hardware unverified by ear:** Never tested on a real audio interface, the macOS microphone prompt, a real disk stall (`~6 s` writer buffer; closing writers on stop can briefly block the UI) or a real third-party correction plugin. Punch-in, loop recording, comping, take lanes, input monitoring and MIDI keyboard input have not been played on real hardware either.
