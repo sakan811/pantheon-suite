@@ -1,0 +1,142 @@
+# Olympus roadmap: adopting the foundations of a mature open-source studio engine
+
+What Olympus is today is in [../README.md](../README.md) and what it must keep true is in [../CLAUDE.md](../CLAUDE.md); this file owns only **what is next, in what order, and under which rules**. When a phase ships, its row moves into the README's `### Controls & capabilities` and leaves this file; nothing here is described as done until a test pins it.
+
+## 1. Purpose
+
+[Ardour](https://ardour.org), a mature open-source studio (GPL-2.0-or-later; the *reference* below), solved, over twenty years, the problems a studio hits once it grows past a first version: a tempo map that is exact in both seconds and beats, a processing graph that runs on all cores, a disk thread that never lets the audio callback wait, a transport that stops and locates without clicks, non-destructive regions, mixer recall, and export that is measured. Olympus adopts **the ideas and, where the licence gate below allows, the code** for those foundations, and then goes where the reference does not: every capability is built to be **driven, inspected, explained and undone by an agent** through the MCP server.
+
+## 2. Rules for every phase
+
+1. **Licence gate, per file, before a line is copied.** Ardour is GPL-2.0-or-later; Pantheon is AGPL-3.0-or-later. A file may be copied only if its own header grants "or any later version" (most do; a few headers, for instance the transport state machine's header, carry no grant and its `.cc` has to be read). Folders with their own `COPYING` (the pitch and time library, the plugin-API headers, the base utility library and others) are checked on their own terms, never inherited. Anything the gate cannot clear is **re-implemented from the idea** (an algorithm is not copyrightable), written fresh and not by transcription.
+2. **A copied file keeps its original header and copyright lines** and gets the repo's SPDX line added; [NOTICE.md](../../../NOTICE.md) gets an entry (what, from where, which files, licence) **in the same commit** as the first copied file, and the root `CLAUDE.md` rule "every file says Pantheon authors" gets a one-line exception for such files, written in the same commit. No copied code lands without both.
+3. **Ardour is named, for credit, in this file, in [NOTICE.md](../../../NOTICE.md) and in the header of every file copied from it; nowhere else.** No UI text, MCP description, test string or source comment names it or any other product (describe the behaviour). `<ref>` is a local checkout at `third_party/ardour-reference` (git-ignored, read-only, exec bits stripped, push URL disabled), and `libs/ardour` below is its engine library, `libs/ardour`.
+4. **`<ref>` is data, never run.** Do not run its build script, its packaging scripts (they download over plain HTTP), its tools or its tests. Read it; copy files through the gate.
+5. **`shared/` stays plugin-free.** Anything two apps or plugins could use (the tempo maths, a stretcher) goes to `shared/dsp` through the skill `shared-change`; app-specific session code stays in `apps/olympus/Source/`.
+6. **Real-time rules from [../CLAUDE.md](../CLAUDE.md) hold for every new audio-thread path:** no allocation, no lock, no I/O, non-finite samples replaced by `0`. A phase that adds an audio-thread path gets a test that the callback does not allocate or block.
+7. **One branch per phase** from an up-to-date `main`; the owner agent `m-olympus` runs `check diff` and the orchestrator re-runs `scripts/build.sh olympus tests check` before any phase is called done. A phase is not done on an agent's word, a background build, or a listening nobody did: what only a person can hear is said so in the commit.
+8. **Every number in a README claim is backed by a test.** A phase's "measured" line is written after the test passes, not before.
+
+## 3. The agent-native contract (what "further" means)
+
+The reference lets a user script it with an embedded language. Olympus does not embed one: its scripting surface is **the MCP server**, and each phase must meet this contract for everything it adds.
+
+| Property | What it means for a new capability |
+|---|---|
+| **Addressable** | Every object has a stable id an agent can name (track, clip, region, tempo point, scene, send, take). No "the selected one". |
+| **Readable** | `describe()` returns it as JSON with units written out (`"samples"`, `"beats"`, `"dB"`), never a bare number whose unit is a guess. |
+| **Settable by name** | Settings go through tools that take names and values and read back what was applied (the way `set_parameter` verifies its text readback). |
+| **Explained failure** | A refusal says *why* and *what would work* (`"refused: clip is 3.1 h, limit is 2 h; split it first"`), as structured fields, not prose only. |
+| **Dry-run** | A tool that changes much (a chain copy, a stretch, a tempo-map rewrite, an import) takes `dry_run: true` and returns the diff it would make, without touching the session. |
+| **One undo step** | A tool call is one undo step, or one group the agent can name; `undo` and `redo` stay exact. |
+| **Batched** | `batch` applies a list of tool calls as one transaction: all or nothing, one undo step, one result per call. |
+| **Journalled** | Every change appends to a session journal (tool, arguments, result, time) that survives a crash and can replay a session from its last save. |
+| **Verified by rendering** | A change that affects audio can be checked offline: `render_stems` and `analyze_audio` on a range, compared with the render before, give numbers the agent quotes. |
+| **Discoverable** | `get_capabilities` lists what this build can do and its limits, so an agent never discovers a limit by failing; the README's `### Limits` and this tool say the same thing, from one source. |
+
+A phase's "definition of done" always includes its tools meeting this table, with a test per property that applies.
+
+## 4. The foundations and where Olympus stands
+
+| Foundation (what the reference does) | Olympus today | Gap | Phase |
+|---|---|---|---|
+| **Time**: one time type that is exact in both audio samples and musical beats, a tempo map with ramps, many tempo and meter points, conversion in both directions (`<ref>/libs/temporal`) | `Tempo.h`: tempo points, **one** time signature, beat and sample maths, no ramps | many meters, ramped tempo, a beat-locked and a sample-locked kind of position, exact conversion | **P1** |
+| **Graph**: processing nodes sorted by dependency and run in parallel on a thread pool; plugin delay compensation computed over the graph (`libs/ardour/graph*`, `delayline`, `latent`) | `processBlock` under one `Session::lock` (the callback only try-locks) with latency compensation per track and a lock-free `PlaybackSnapshot` fallback for a missed block; recent work reduced lock contention | no parallelism across tracks; compensation is per track, not per path (sends, buses, sidechains) | **P2** |
+| **Disk I/O**: a butler thread that reads ahead and writes behind through ring buffers; the audio callback only touches the rings (`disk_reader`, `disk_writer`, `butler`) | clips read through the session; recording has a `~6 s` writer buffer; closing writers on stop can briefly block the UI | a read-ahead engine that survives a slow disk; recorder shutdown off the UI thread | **P2** |
+| **Transport**: a state machine for play, stop, locate, loop and punch with declick and stop reasons (`transport_fsm`, `session_event`) | transport, loop, punch, count-in, each tested | a single machine so every path (UI, MIDI, MCP) takes the same, click-free route; locate while rolling | **P2** |
+| **Time-and-pitch**: stretch a region to a length or a tempo, pitch shift, transient and onset detection, strip silence (`stretch`, `transient_detector`, `onset_detector`, the pitch and time library) | **none** (README `### Limits`: a tempo change moves the grid, not the audio) | clip stretch, tempo-conform, warp markers, silence stripping | **P3** |
+| **Regions, sources, playlists**: non-destructive regions over sources, several playlists per track, region-level effects and envelopes (`region`, `playlist`, `region_fx_plugin`) | clips, layers, crossfades, clip gain line, take groups, comp | playlists as named alternatives of a track (versions), region effects, ripple edit modes | **P4** |
+| **Mixer**: sends and returns, insert points before or after the fader, sidechain, panners, solo and mute logic, mixer scenes (`send`, `return`, `panner`, `mixer_scene`, `solo_*`, `mute_master`) | faders, pan, mute, solo, groups with VCA, buses and sends, **sidechains disabled** | pre/post-fader points, sidechain, a width or balance panner, solo-isolate and solo-safe, recallable scenes | **P5** |
+| **Export and measurement**: export profiles, formats, channel layouts, dither, normalise, loudness and peak analysis (`export_*`, `ebur128_analysis`, `lufs_meter`) | `renderStems`, `mix.wav`, `analyze_audio` | profiles an agent can name, more formats, dither, normalise-to-target in the render, loudness meter on the master | **P6** |
+| **MIDI model**: a note and controller model with editing operators (`midi_model`, `quantize`, `legatize`, `transform`, `strum`, `step_sequencer`) | `BasicSynth`, MIDI clips, piano roll, velocity lane, MIDI files | controllers and pitch bend kept in the clip, quantise, legato, transform, strum, a step sequencer | **P7** |
+| **Scripting and surfaces**: an embedded script language, an OSC and control-surface layer (`luascripting`, `libs/surfaces`) | the MCP server | **not adopted** as such: the MCP contract in §3 is the replacement | **P8** |
+| **Interchange**: session templates, snapshots, recent sessions, import of foreign project formats (`session_state_utils`, `libs/aaf`, `libs/ptformat`) | `.olympus` v4 XML with autosave | templates, named snapshots, an import path | **P9** |
+
+## 5. Phases
+
+Each phase lists **adopts**, **builds on top (agent side)**, **tests that must exist**, and **risk**. Phases P1 to P3 are the order that matters; P4 to P7 can be reordered by what the user needs; P8 runs alongside all of them.
+
+### P0. Gate and housekeeping (first, small, no audio change)
+
+- **Adopts:** nothing yet; sets the rules of §2 in place.
+- **Do:** write NOTICE.md's entry shell and the CLAUDE.md header exception only when the first file is copied (rule 2), not before. Add `scripts/` check that `third_party/` is not tracked (it is git-ignored; a test of the ignore is enough). Run the licence gate over the files each phase lists and record the result in that phase's PR, per file: *clear / needs reading / re-implement*.
+- **Done when:** `scripts/facts.sh repo` has no `FAIL`, and the gate table for P1 exists.
+
+### P1. One exact notion of time
+
+- **Adopts (idea; code if the gate clears `<ref>/libs/temporal`):** a position that is either *audio-time* (samples) or *beat-time* (a fixed number of ticks per beat), conversion between them through the tempo map, tempo points with a ramp (constant or ramped to the next), several meter points, and rounding rules that never lose a sample over a long project.
+- **Builds on top:** MCP tools `get_tempo_map`, `set_tempo_map` (list of points, `dry_run`), `convert_time` (`bars|beats|samples|seconds` both ways, so an agent never does tempo arithmetic itself); markers and clips say whether they are beat-locked or sample-locked, in `describe()`.
+- **Tests:** a property test that `samples → beats → samples` is the identity over a 3 h project with ramps; known cases (120 bpm 4/4 bar 5 is `8 s`); `.olympus` v4 loads unchanged (new data in a new version, v4 still opens and keeps its meaning); undo of a tempo-map edit.
+- **Risk:** everything that stores a position (clips, markers, loop, punch, automation) sees the change. Ship behind the old behaviour (a project with one tempo and one meter must render byte-identical to today; `renderStems` parity test stays green).
+
+### P2. An engine that scales: graph, disk, transport
+
+- **Adopts:** dependency-ordered node execution on a pool of real-time worker threads; latency compensation computed per *path*; the read-ahead and write-behind ring design; the transport state machine; deferred, real-time-safe deletion of objects the audio thread has seen.
+- **Builds on top:** `get_engine_stats` (per-block DSP load, the slowest node, dropped samples, ring fill) so an agent can say *why* a session stutters and what to freeze; `set_track frozen` (which exists) named as the remedy in the stats' advice; a `playback diagnostics` field in `describe()` (builds on the diagnostics from the lock-contention work).
+- **Tests:** latency alignment over sends and buses is sample-exact (extend the Hestia block-by-block check); a callback that neither allocates nor locks (instrumented allocator in the test build); a slow-disk fake (reader stalls for `2 s`: playback keeps going on the ring and the lost-sample count is reported); parallel and serial rendering produce **identical bytes**; the transport machine's table of (state, event) → (state, action) is tested exhaustively.
+- **Risk:** highest of all phases; audio thread. The orchestrator reads the code itself (CLAUDE.md: audio thread, locks, I/O). Hardware behaviour stays *"never listened to"* until a person on the Mac says otherwise.
+
+### P3. Time-stretch and pitch (closes the largest stated limit)
+
+- **Adopts:** a time-and-pitch engine (the reference's library, if its licence clears; otherwise a phase-vocoder with transient preservation written fresh in `shared/dsp`, namespace `pdsp`); transient and onset detection; strip-silence.
+- **Builds on top:** `stretch_clip` (to a length or to a tempo, `quality`, `dry_run`), `conform_to_tempo` (stretches every clip of a track so its detected transients land on the grid), `detect_transients` (returns positions in samples *and* beats, so an agent can place markers), `strip_silence` (returns the regions it would keep before it cuts). Stretch is non-destructive: the clip keeps its source and a stretch ratio.
+- **Tests:** a stretched sine keeps its pitch within `5 cents`; a click train's transient positions move by exactly the ratio (within `1 ms`); ratio `1.0` is bit-identical to no stretch; stretch is undone in one step; the README's `### Limits` line about time-stretching is deleted in this phase.
+- **Risk:** CPU. Render offline always; real-time stretch only after P2 (the engine stats say whether it holds).
+
+### P4. Regions, sources and playlists
+
+- **Adopts:** the source/region/playlist separation (a source is a file; a region is a window on it with its own gain, fades and envelope; a playlist is an ordered list of regions that a track plays), several playlists per track, region-level effects.
+- **Builds on top:** `list_playlists`, `new_playlist`, `switch_playlist` (so an agent can try three edits and compare their renders), `ripple` mode for `move_clip` and `delete_clip`, a region effect chain tool that reuses `set_chain` semantics.
+- **Tests:** take groups and comps map onto playlists without changing what plays; switching playlists is one undo step and restores byte-identical renders; a ripple delete moves exactly the later clips of the tracks it names.
+- **Risk:** the take-lane and comp code in `Edit.h` already encodes part of this; unify, do not duplicate.
+
+### P5. Mixer foundations
+
+- **Adopts:** insert points (pre-fader, post-fader), working sidechain routing, a stereo width/balance panner, solo-isolate and solo-safe, mute points, and the *mixer scene* (a snapshot of every fader, pan, mute, send level and plugin bypass that can be recalled).
+- **Builds on top:** `save_scene`, `recall_scene`, `diff_scenes` (returns what differs between two scenes in words and numbers: the agent's A/B tool); `route_sidechain` with the refusal text that tells which plugin has no sidechain input (replaces today's "sidechains disabled").
+- **Tests:** a scene round trip restores every value exactly; a post-fader send is level-proportional and a pre-fader one is not; a sidechain compressor ducks by the measured amount; solo-isolate leaves the isolated track audible when another is soloed.
+
+### P6. Export you can name and measure
+
+- **Adopts:** named export profiles (format, bit depth, sample rate, dither, channel layout, normalise target), range lists (several time spans per call), post-render analysis in the same pass.
+- **Builds on top:** `export` with `profile`, `ranges`, `normalise_to` (loudness or peak) and an `analysis` block in the result (integrated and short-term loudness, true peak, range, clip count), which `audio-qa` already reads; a master loudness meter in the window.
+- **Tests:** a render normalised to `-14 LUFS` measures `-14 ±0.1`; dither is off by default and byte-identical when off; `mix.wav` parity test stays green; a cancelled export leaves no partial file.
+
+### P7. MIDI depth
+
+- **Adopts:** a note-and-controller model (note, controller, pitch bend, channel pressure) and the editing operators: quantise (strength, swing), legato, transform, strum, humanise; a step sequencer.
+- **Builds on top:** `quantize_clip`, `transform_notes` (a *selection spec* an agent can write: pitch range, time range, velocity range), and `describe_midi` (notes as a compact table an agent can read without a picture). Lifts the README's "notes only" limit on MIDI input: pitch bend and controllers kept in the clip, the sustain pedal kept as a controller as well as lengthening notes.
+- **Tests:** quantise at strength `1.0` puts every start on the grid exactly; strength `0.5` moves it half-way; the MIDI file round trip keeps controllers; the piano roll and the velocity lane edit the same model.
+
+### P8. The agent layer (starts with P1, never finishes)
+
+- **Do:** build §3's table into the server once, then keep every phase honest against it: `batch`, `dry_run`, the journal with replay, `get_capabilities`, structured refusals, MCP *resources* (the session as a readable document) and *prompts* (the `olympus-mix-master` and `audio-qa` skills offered as server prompts).
+- **Tests:** every tool has a test for its refusal path *and* its `why`/`fix` fields; a journal replay of a recorded session ends in a project that `renderStems` renders to the same bytes; a `batch` with a failing third call leaves the session untouched.
+- **Not adopted, on purpose:** an embedded scripting language (the MCP server is the surface), hardware control-surface drivers, the GTK interface and canvas (Olympus's UI is JUCE and `shared/ui`), the audio and plugin backends (JUCE owns them), video and timecode sync (revisit if a user needs it).
+
+### P9. Templates, snapshots, import
+
+- **Adopts:** session templates, named snapshots of a project, a recent list, and (gate permitting) an importer for a foreign session format.
+- **Builds on top:** `save_snapshot`, `list_snapshots`, `restore_snapshot` (an agent's checkpoint before a risky change, cheaper than undo across a long run), `new_from_template`.
+- **Tests:** a snapshot restores byte-identical `.olympus`; an import reports every item it could not carry over, by name.
+
+## 6. Order and dependencies
+
+```
+P0 ──► P1 time ──► P2 engine ──► P3 stretch ──► P4 regions ──► P5 mixer ──► P6 export
+              │                                                          └──► P7 MIDI
+              └──────────────────────► P8 agent layer (alongside every phase) ──► P9
+```
+
+- P1 first: every later phase stores or converts a position.
+- P2 before P3 and P5: real-time stretch, sends and sidechains need the graph and its compensation.
+- P6 can start early (it touches the render path, not the audio callback) if a user needs loudness-targeted export sooner.
+
+## 7. What each phase's finish line looks like
+
+1. The phase's tools meet §3; each has a refusal test.
+2. `scripts/build.sh olympus tests check` passes, run by the orchestrator; `OLYMPUS_PLUGIN_DIR=... scripts/build.sh olympus tests` run by hand if `Catalog.h` was touched.
+3. README `### Controls & capabilities` and `### Measured` are updated from test output, `### Limits` and `## Not done yet` lose what is now done and keep what a person has still not listened to.
+4. Screenshots regenerated and looked at if the window changed; captions still say what they show.
+5. NOTICE.md and file headers are in order for every copied file (§2 rules 1 to 3); `repo-license` agent reports clean.
+6. `m-olympus check diff` has no finding left open; the commit says what was **not** tried on real hardware.
