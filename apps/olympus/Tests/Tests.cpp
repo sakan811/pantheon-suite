@@ -17,6 +17,7 @@
 #include "TempoTests.h"
 #include "TestPlugin.h"
 #include "../Source/Transport.h"
+#include "ProtocolOutTests.h"
 
 #include <atomic>
 #include <cstdlib>
@@ -9682,6 +9683,7 @@ int main()
     masterChecks();
     describeChecks();
     mcpChecks();
+    protocolOutChecks();
     mcpTimelineChecks();
     realPlugins();
     splitChecks();
