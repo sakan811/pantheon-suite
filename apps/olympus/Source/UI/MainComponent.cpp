@@ -725,8 +725,9 @@ void MainComponent::applyDeviceStart (const DeviceStart& start)
             pendingDeviceStart.reset();
         return;
     }
-    if (session.renderRunning())
+    if (session.renderRunning() || closingTake)
     {
+        // a take's close holds the start like a render does: the new device's scratch and recorder wait until the close is over
         pendingDeviceStart = start;
         deviceStarting = true;   // the device is already the new one and its scratch and recorder are not: hold its blocks silent, and keep
                                  // the flag set across the deferrals (the timer's apply is what lets go of it)
@@ -1274,7 +1275,8 @@ void MainComponent::askToDiscard (const juce::String& action, std::function<void
         if (safe == nullptr || ! saved) return;
         juce::MessageManager::callAsync ([safe, proceed]
         {
-            if (safe != nullptr) proceed();
+            // not over a take that is still being written: the action would replace the session the take is placed on
+            if (safe != nullptr && ! safe->closingTake) proceed();
         });
     });
 }
@@ -1288,6 +1290,8 @@ bool MainComponent::refuseWhileBusy()
     }
     if (loadingProject)
         return true;     // a project is being opened: its plugins are still being made
+    if (closingTake)
+        return true;     // a take's files are being closed on a slow disk: the session is what the take is placed on
     return dialogOpen;   // a dialog is open: its answer is the one that counts
 }
 
@@ -1627,6 +1631,12 @@ bool MainComponent::startRecording()
 {
     if (recorder.isRecording())
         return true;
+    // the last take's files are still being closed (a slow disk): the next take waits for them, as Recorder::start refuses it
+    if (closingTake)
+    {
+        showError ("The last take is still being written: wait for it to be placed.");
+        return false;
+    }
     // A render holds the session's lock for its whole run, and the set-up below waits for it three times (the take's latency, the session's
     // prepare, the transport's copy): refused like every other action that runs while a render does (refuseWhileBusy).
     if (session.renderRunning())
@@ -1784,11 +1794,37 @@ void MainComponent::stopRecording (const juce::String& problem)
     source.playing = false;
     // the transport's position at the stop: a note still held ends there (finishRecordingTakes)
     const juce::int64 stopAt = position();
-    const auto takes = recorder.stop();
+    // the MIDI take ends now, before the files close: what is played while a slow disk is written is not part of the take
+    session.midiRecorder.stop();
+    // Closing the files flushes the writers' FIFOs, which on a slow disk takes seconds: it runs on a worker, and if it is still running after
+    // 100 ms the window shows that it is writing and keeps answering (closingTake holds the actions a project load holds). The takes are placed
+    // after it returns, as before, so the caller sees a synchronous stop.
+    const auto takes = recorder.stop ([this] (const std::function<void()>& job)
+    {
+        struct Released
+        {
+            MainComponent& m;
+            ~Released()
+            {
+                m.closingTake = false;
+                m.loadingOverlay.setVisible (false);
+                m.diag.loading.store (false);
+                m.diag.heartbeatMs.store (juce::Time::getMillisecondCounterHiRes());   // the window answered: the watchdog's clock starts now
+            }
+        } released { *this };
+        runPumpedIfSlow (job, 100, [this]
+        {
+            closingTake = true;
+            juce::PopupMenu::dismissAllActiveMenus();   // the overlay cannot cover a menu, and its action would edit the session
+            diag.loading.store (true);   // the freeze watchdog does not sample a close (as for a load, Diagnostics.h)
+            loadingOverlay.text = "Writing the take";
+            loadingOverlay.toFront (false);
+            loadingOverlay.setVisible (true);
+        });
+    });
     source.loopRecording.store (false);   // the take is over: the transport's wrap is its loop again, which is off while not recording
     session.recording = false;
-    // the MIDI take: its events are stopped and read here, on the message thread (MidiRecorder::stop waits for a push in flight)
-    session.midiRecorder.stop();
+    // the MIDI take's events are read here, on the message thread (MidiRecorder::stop, above, waited for a push in flight)
     std::vector<MidiRecorder::Event> midi;
     session.midiRecorder.drainAll (midi);
     const juce::int64 midiLost = session.midiRecorder.lostEvents();
@@ -2252,14 +2288,14 @@ void MainComponent::addBusTrack()
 
 void MainComponent::undoEdit()
 {
-    if (recorder.isRecording()) return;
+    if (recorder.isRecording() || closingTake) return;   // a take being written is placed by track index
     editor.undo();
     refreshNow();
 }
 
 void MainComponent::redoEdit()
 {
-    if (recorder.isRecording()) return;
+    if (recorder.isRecording() || closingTake) return;   // a take being written is placed by track index
     editor.redo();
     refreshNow();
 }
@@ -2368,6 +2404,8 @@ void MainComponent::removeTrack (int index)
         showError ("Stop the recording before you remove a track.");
         return;
     }
+    if (closingTake)
+        return;   // the same while the take's files are being written: it is not placed yet
     closeTrackEditors();
     juce::String error;
     if (editor.removeTrack (index, error))
@@ -2403,7 +2441,7 @@ juce::String MainComponent::renderTo (const juce::File& folder, const std::funct
 
 void MainComponent::togglePlay()
 {
-    if (session.renderRunning()) return;
+    if (session.renderRunning() || closingTake) return;
     if (recorder.isRecording()) { stopRecording(); return; }
     if (source.playing.load()) { source.playing = false; return; }
     if (session.tracks.empty() || (session.length() <= 0 && ! session.loopOn && ! session.metronomeOn))
@@ -2442,6 +2480,7 @@ void MainComponent::jumpToMarker (bool forward)
 
 void MainComponent::rewind()
 {
+    if (closingTake) return;
     seek (session.loopOn && session.loopEnd > session.loopStart ? session.loopStart : 0);
 }
 
@@ -4082,7 +4121,7 @@ juce::int64 MainComponent::trackPluginStateHash() const
 
 bool MainComponent::checkExternalProjectChange()
 {
-    if (session.projectFile == juce::File() || session.renderRunning() || dialogOpen || recorder.isRecording() || isPlaying()
+    if (session.projectFile == juce::File() || session.renderRunning() || dialogOpen || closingTake || recorder.isRecording() || isPlaying()
         || masterGesture != nullptr || masterFader.isMouseButtonDown() || arrange.isInteracting() || mixer.isInteracting())
         return false;
     if (! session.projectFile.existsAsFile())
@@ -4131,8 +4170,8 @@ bool MainComponent::checkExternalProjectChange()
 void MainComponent::timerCallback()
 {
     diag.heartbeatMs.store (juce::Time::getMillisecondCounterHiRes());
-    if (loadingProject)
-        return;   // the open's pump runs this timer too; nothing of the old session is read while the new one is built
+    if (loadingProject || closingTake)
+        return;   // the open's or the take's pump runs this timer too; nothing of the session is read while it is built or closed
     if (++diagTick >= 30)
     {
         diagTick = 0;
@@ -4144,7 +4183,11 @@ void MainComponent::timerCallback()
     const bool rendering = session.renderRunning();
     // a device start that found a render holding the session's lock: tried again here, where waiting for that lock is allowed again
     if (! rendering && pendingDeviceStart.has_value())
-        applyDeviceStart (*pendingDeviceStart);
+    {
+        // a copy: applying it may stop a take, whose pump can put a newer start in pendingDeviceStart
+        const auto pending = *pendingDeviceStart;
+        applyDeviceStart (pending);
+    }
     // The audio copy of the transport is not taken here: every change that moves it calls syncTransport (refreshNow, the loop, the arrangement's
     // edits). A timer that took the session's lock would make the audio callback's try-lock miss a block now and then.
     syncPlayhead();
@@ -4205,7 +4248,7 @@ void MainComponent::timerCallback()
 // Keys typed into a text editor never get here (or are ignored by the window).
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
-    if (loadingProject)
+    if (loadingProject || closingTake)
         return true;
     const auto code = key.getKeyCode();
     const auto text = lowerCase (key.getTextCharacter());
