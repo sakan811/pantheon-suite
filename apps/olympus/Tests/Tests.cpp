@@ -8849,11 +8849,15 @@ namespace allocationProbe
 {
     thread_local bool counting = false;
     thread_local std::size_t allocations = 0;
+    // every thread counts (the scheduler's workers included) while this is set; the count is shared
+    std::atomic<bool> everyThread { false };
+    std::atomic<std::size_t> everyThreadCount { 0 };
 }
 
 void* operator new (std::size_t size)
 {
     if (allocationProbe::counting) ++allocationProbe::allocations;
+    if (allocationProbe::everyThread.load (std::memory_order_relaxed)) allocationProbe::everyThreadCount.fetch_add (1, std::memory_order_relaxed);
     if (void* p = std::malloc (size > 0 ? size : 1)) return p;
     throw std::bad_alloc();
 }
@@ -8861,6 +8865,7 @@ void* operator new (std::size_t size)
 void* operator new[] (std::size_t size)
 {
     if (allocationProbe::counting) ++allocationProbe::allocations;
+    if (allocationProbe::everyThread.load (std::memory_order_relaxed)) allocationProbe::everyThreadCount.fetch_add (1, std::memory_order_relaxed);
     if (void* p = std::malloc (size > 0 ? size : 1)) return p;
     throw std::bad_alloc();
 }
@@ -8888,6 +8893,22 @@ void realtimeAllocationChecks()
     allocationProbe::counting = false;
     const auto made = allocationProbe::allocations;
     test::check (made == 0, test::fmt ("processBlock made %d allocations in 50 blocks of 37 samples (expected none)", (int) made));
+
+    // with parallelTracks on, every thread counts: the workers' blocks make no allocation either (the pool is made before the count)
+    Session p;
+    buildRouteSession (p, 3, "route-alloc-par");
+    p.prepare (false);
+    p.setParallelTracks (true);
+    test::check (p.trackWorkers() > 0, "the parallel session has workers (" + juce::String (p.trackWorkers()) + ")");
+    juce::AudioBuffer<float> pl (2, 37);
+    p.processBlock (pl, 0);
+    allocationProbe::everyThreadCount = 0;
+    allocationProbe::everyThread = true;
+    for (int b = 1; b <= 50; ++b)
+        p.processBlock (pl, (juce::int64) b * 37);
+    allocationProbe::everyThread = false;
+    const auto madeParallel = allocationProbe::everyThreadCount.load();
+    test::check (madeParallel == 0, test::fmt ("with parallelTracks on, every thread made %d allocations in 50 blocks of 37 samples (expected none)", (int) madeParallel));
 }
 
 // [83] A send's compensation line belongs to its route: when a send before it is removed, the send that stays keeps its own line (its own
@@ -9353,6 +9374,285 @@ void engineResetChecks()
 }
 
 
+// [91] Parallel tracks (P2 slice 5): the scheduler's output is the serial loop's bytes. A project of eight tracks with buses, pre- and post-fader
+// sends, a sidechain, latent plugins and a plugin that shares state (serial-only) is run in blocks of 37, 512 and 1000 frames, serially and with
+// the workers, and the outputs compare bit for bit; the same with the setting switched on and off between blocks, and renderStems' mix.wav.
+// The workers really run on more than one thread (the thread probe), a serial-only plugin runs on the caller, and the pool's construction
+// and destruction cycles hold. The setting round-trips through settings.xml and get_engine_stats takes and restores it.
+namespace {
+juce::File schedulerWav (const juce::String& name, double freq, float level)
+{
+    return makeWav (name, 48000.0, 2, 9600, level, freq);
+}
+
+// The scheduler project: 0..7 tracks (0 is the sidechain source, 7 has the sidechain), 8 and 9 buses. Tracks 0-3 feed bus 8, 4-7 master; 2
+// sends post-fader to bus 9, 3 pre-fader to bus 9 and 8 and post to 9. Track 1 has a thread probe, 5 a second one, 6 the serial-only probe.
+void buildSchedulerSession (Session& s, const juce::String& tag)
+{
+    s.catalog.addInternal (test::GainPlugin::description ("Test Late"), [] (double, int) { return std::make_unique<test::GainPlugin> ("Test Late", 100); });
+    s.catalog.addInternal (test::ThreadProbePlugin::description ("Thread Probe"), [] (double, int) { return std::make_unique<test::ThreadProbePlugin> ("Thread Probe"); });
+    s.catalog.addInternal (test::ThreadProbePlugin::description ("Hestia Probe"), [] (double, int) { return std::make_unique<test::ThreadProbePlugin> ("Hestia Probe"); });
+    test::addTestPlugins (s.catalog);
+    test::addSidechainPlugin (s.catalog);
+    juce::String err;
+    for (int i = 0; i < 8; ++i)
+    {
+        const auto file = schedulerWav (tag + "-" + juce::String (i) + ".wav", 200.0 + 170.0 * i, 0.2f + 0.05f * (float) i);
+        test::check (s.addTrack (file, "T" + juce::String (i), err), "scheduler track " + juce::String (i) + ": " + err);
+        s.tracks[(size_t) i]->gainDb = -1.5f * (float) i;
+        s.tracks[(size_t) i]->pan = (i % 2 == 0) ? -0.3f : 0.4f;
+    }
+    test::check (s.addPlugin (0, "test late", -1, err) && s.addPlugin (2, "test late", -1, err) && s.addPlugin (3, "test delay", -1, err), "latent plugins: " + err);
+    test::check (s.addPlugin (1, "thread probe", -1, err) && s.addPlugin (4, "thread probe", -1, err) && s.addPlugin (5, "thread probe", -1, err), "thread probes: " + err);
+    test::check (s.addPlugin (6, "hestia probe", -1, err), "a serial-only plugin: " + err);
+    test::check (s.addPlugin (7, "test sidechain", -1, err) && s.setSlotSidechain (7, 0, 0, err), "a sidechain from track 0: " + err);
+    const int busA = s.addBusTrack ("Bus A", err);
+    const int busB = s.addBusTrack ("Bus B", err);
+    test::check (busA == 8 && busB == 9, "two buses");
+    for (int i = 0; i < 4; ++i)
+        test::check (s.setTrackOutput (i, busA, err), "track " + juce::String (i) + " feeds bus A: " + err);
+    test::check (s.setTrackSend (2, busB, -6.0f, false, false, err), "track 2 sends to bus B post-fader: " + err);
+    test::check (s.setTrackSend (3, busB, -4.0f, true, false, err) && s.setTrackSend (3, busA, -9.0f, true, false, err), "track 3 sends pre-fader to both buses: " + err);
+    test::check (s.setTrackSend (5, busB, -3.0f, false, false, err), "track 5 sends to bus B: " + err);
+    s.prepare (false);
+}
+
+// Runs `blocks` blocks of `frames` frames from the start and returns the output's samples, two channels, one after the other. `toggleEvery`
+// flips the setting every that many blocks (0: never), so a switch lands between blocks.
+std::vector<float> runScheduler (Session& s, int frames, int blocks, int toggleEvery = 0)
+{
+    std::vector<float> all;
+    juce::AudioBuffer<float> out (2, frames);
+    const bool first = s.parallelTracks();
+    for (int b = 0; b < blocks; ++b)
+    {
+        if (toggleEvery > 0 && b > 0 && b % toggleEvery == 0)
+            s.setParallelTracks (! s.parallelTracks());
+        s.processBlock (out, (juce::int64) b * frames);
+        for (int ch = 0; ch < 2; ++ch)
+            all.insert (all.end(), out.getReadPointer (ch), out.getReadPointer (ch) + frames);
+    }
+    s.setParallelTracks (first);
+    return all;
+}
+
+bool sameBits (const std::vector<float>& a, const std::vector<float>& b)
+{
+    return a.size() == b.size() && (a.empty() || std::memcmp (a.data(), b.data(), a.size() * sizeof (float)) == 0);
+}
+
+// The index of the first sample that differs (-1: none), and the two values there, for a failure message.
+std::size_t firstDifference (const std::vector<float>& a, const std::vector<float>& b, float& va, float& vb)
+{
+    const auto n = juce::jmin (a.size(), b.size());
+    for (std::size_t i = 0; i < n; ++i)
+        if (std::memcmp (&a[i], &b[i], sizeof (float)) != 0)
+        {
+            va = a[i];
+            vb = b[i];
+            return i;
+        }
+    return a.size() == b.size() ? (std::size_t) -1 : n;
+}
+
+juce::MemoryBlock fileBytes (const juce::File& f)
+{
+    juce::MemoryBlock m;
+    f.loadFileAsData (m);
+    return m;
+}
+}
+
+void parallelTrackChecks()
+{
+    std::printf ("[91] Parallel tracks: serial and parallel processBlock and renderStems give the same bytes (many tracks, buses, sends, sidechain, latency, a serial-only plugin); the workers run on more than one thread; the serial-only plugin on the caller; the workers that do not start are dropped; the pool's cycles; the setting and the tool's argument\n");
+
+    // identical bytes: serial against parallel, at three block sizes, and parallel against parallel
+    const int sizes[] = { 37, 512, 1000 };
+    for (int frames : sizes)
+    {
+        Session serial;
+        buildSchedulerSession (serial, "par-serial-" + juce::String (frames));
+        serial.setParallelTracks (false);
+        const auto ref = runScheduler (serial, frames, 48000 / frames);
+        Session par;
+        buildSchedulerSession (par, "par-par-" + juce::String (frames));
+        par.setParallelTracks (true);
+        test::check (par.trackWorkers() > 0, "the parallel session has workers at " + juce::String (frames) + " frames");
+        const auto got = runScheduler (par, frames, 48000 / frames);
+        float va = 0.0f, vb = 0.0f;
+        const auto where = firstDifference (ref, got, va, vb);
+        test::check (! ref.empty() && sameBits (ref, got), test::fmt ("parallel processBlock equals serial bit for bit at %d-frame blocks (first difference at sample %d: serial %.9g, parallel %.9g)",
+                                                                       frames, (int) where, (double) va, (double) vb));
+        const auto again = runScheduler (par, frames, 48000 / frames);
+        test::check (sameBits (got, again), test::fmt ("repeated parallel runs are identical at %d-frame blocks", frames));
+    }
+
+    // the setting switched on and off between blocks, in the middle of the playback
+    {
+        Session serial;
+        buildSchedulerSession (serial, "par-switch-ref");
+        serial.setParallelTracks (false);
+        const auto ref = runScheduler (serial, 512, 60);
+        Session sw;
+        buildSchedulerSession (sw, "par-switch");
+        sw.setParallelTracks (false);
+        const auto got = runScheduler (sw, 512, 60, 7);
+        test::check (sameBits (ref, got), "switching the setting on and off every 7 blocks does not change a sample");
+    }
+
+    // renderStems: the stems and mix.wav bytes, serial against parallel (renderStems stays serial: the check pins that the setting leaves it alone)
+    {
+        Session serial, par;
+        buildSchedulerSession (serial, "par-render-a");
+        buildSchedulerSession (par, "par-render-b");
+        par.setParallelTracks (true);
+        RenderOptions oa, ob;
+        oa.folder = tempFolder().getChildFile ("par-render-serial");
+        ob.folder = tempFolder().getChildFile ("par-render-parallel");
+        RenderResult ra, rb;
+        juce::String err;
+        test::check (serial.renderStems (oa, ra, err) && par.renderStems (ob, rb, err), "both renders run: " + err);
+        const auto mixA = fileBytes (oa.folder.getChildFile ("mix.wav"));
+        const auto mixB = fileBytes (ob.folder.getChildFile ("mix.wav"));
+        test::check (mixA.getSize() > 0 && mixA.getSize() == mixB.getSize() && std::memcmp (mixA.getData(), mixB.getData(), mixA.getSize()) == 0,
+                     "mix.wav is the same bytes with the setting on");
+        test::check (ra.stems.size() == rb.stems.size() && ! ra.stems.empty(), test::fmt ("the same stems (%d and %d)", (int) ra.stems.size(), (int) rb.stems.size()));
+        bool stemsSame = true;
+        for (size_t i = 0; i < ra.stems.size(); ++i)
+        {
+            const auto a = fileBytes (oa.folder.getChildFile (ra.stems[i].file));
+            const auto b = fileBytes (ob.folder.getChildFile (rb.stems[i].file));
+            stemsSame = stemsSame && a.getSize() == b.getSize() && a.getSize() > 0 && std::memcmp (a.getData(), b.getData(), a.getSize()) == 0;
+        }
+        test::check (stemsSame, "every stem is the same bytes with the setting on");
+    }
+
+    // the workers really run on more than one thread; the caller takes its share too
+    {
+        Session s;
+        buildSchedulerSession (s, "par-threads");
+        s.setParallelTracks (true);
+        test::check (s.trackWorkers() > 0, "the probe session has workers");
+        test::probeClear();
+        juce::AudioBuffer<float> out (2, 512);
+        for (int b = 0; b < 200; ++b)
+            s.processBlock (out, (juce::int64) b * 512);
+        const int threads = test::probeDistinctThreads();
+        test::check (threads >= 2, test::fmt ("the thread probes ran on %d threads (expected at least 2: the caller and a worker)", threads));
+    }
+
+    // a plugin that shares state runs on the caller thread only
+    {
+        Session s;
+        s.catalog.addInternal (test::ThreadProbePlugin::description ("Hestia Probe"), [] (double, int) { return std::make_unique<test::ThreadProbePlugin> ("Hestia Probe"); });
+        juce::String err;
+        test::check (s.addTrack (schedulerWav ("par-serial-only.wav", 300.0, 0.3f), "Hestia", err) && s.addPlugin (0, "hestia probe", -1, err), "a serial-only track: " + err);
+        test::check (s.addTrack (schedulerWav ("par-serial-only-b.wav", 400.0, 0.3f), "Other", err), "a second track: " + err);
+        s.setParallelTracks (true);
+        s.prepare (false);
+        test::probeClear();
+        juce::AudioBuffer<float> out (2, 512);
+        for (int b = 0; b < 50; ++b)
+            s.processBlock (out, (juce::int64) b * 512);
+        const auto caller = test::probeIdOf (std::this_thread::get_id());
+        test::check (test::probeBlocks.load() == 50 && test::probeDistinctThreads() == 1 && test::probeThreadIds[0].load() == caller,
+                     "a plugin that shares state ran its 50 blocks on the caller's thread only");
+    }
+
+    // a worker that does not start is dropped: with every start failing the pool is empty and the caller runs every node (the bytes are the
+    // serial ones); with only the real-time start failing, the workers start as plain threads and run
+    {
+        Session serial;
+        buildSchedulerSession (serial, "par-fail-ref");
+        serial.setParallelTracks (false);
+        const auto ref = runScheduler (serial, 512, 200);
+
+        Session none;
+        buildSchedulerSession (none, "par-fail-none");
+        Session::workerStartFault.store (2, std::memory_order_relaxed);
+        none.setParallelTracks (true);
+        const int noneWorkers = none.trackWorkers();
+        const auto gotNone = runScheduler (none, 512, 200);
+        Session::workerStartFault.store (0, std::memory_order_relaxed);
+        test::check (noneWorkers == 0 && none.trackWorkers() == 0 && ! ref.empty() && sameBits (ref, gotNone),
+                     test::fmt ("with every worker start failing the pool is empty (%d workers) and the bytes equal serial", noneWorkers));
+
+        Session plain;
+        buildSchedulerSession (plain, "par-fail-rt");
+        Session::workerStartFault.store (1, std::memory_order_relaxed);
+        plain.setParallelTracks (true);
+        const int plainWorkers = plain.trackWorkers();
+        test::probeClear();
+        const auto gotPlain = runScheduler (plain, 512, 200);
+        const int threads = test::probeDistinctThreads();
+        Session::workerStartFault.store (0, std::memory_order_relaxed);
+        test::check (plainWorkers > 0 && ! ref.empty() && sameBits (ref, gotPlain),
+                     test::fmt ("with only the real-time start failing the workers start as threads (%d) and the bytes equal serial", plainWorkers));
+        test::check (threads >= 2, test::fmt ("the workers started without real-time priority still run (the probes ran on %d threads)", threads));
+    }
+
+    // the pool's construction and destruction cycles, and sessions destroyed with a pool
+    {
+        Session s;
+        bool cyclesOk = true;
+        for (int i = 0; i < 40; ++i)
+        {
+            s.setParallelTracks (true);
+            cyclesOk = cyclesOk && s.trackWorkers() > 0 && s.parallelTracks();
+            s.setParallelTracks (false);
+            cyclesOk = cyclesOk && s.trackWorkers() == 0 && ! s.parallelTracks();
+        }
+        test::check (cyclesOk, "40 construct and destroy cycles of the pool: workers up with the setting on, none with it off");
+        for (int i = 0; i < 10; ++i)
+        {
+            Session t;
+            buildSchedulerSession (t, "par-cycle-" + juce::String (i));
+            t.setParallelTracks (true);
+            juce::AudioBuffer<float> out (2, 512);
+            t.processBlock (out, 0);
+        }
+        test::check (true, "ten sessions with a pool are built, run and destroyed");
+    }
+
+    // the setting round-trips through settings.xml (the window and the server read it from there)
+    {
+        const auto file = tempFolder().getChildFile ("parallel-settings.xml");
+        file.deleteFile();
+        Settings on;
+        on.parallelTracks = true;
+        on.save (file);
+        test::check (Settings::load (file).parallelTracks, "parallelTracks on is saved and loaded");
+        Settings off;
+        off.save (file);
+        test::check (! Settings::load (file).parallelTracks, "parallelTracks off is saved and loaded");
+        const auto missing = tempFolder().getChildFile ("parallel-settings-none.xml");
+        missing.deleteFile();
+        test::check (! Settings::load (missing).parallelTracks, "a settings file without the attribute is off");
+    }
+
+    // get_engine_stats: the argument switches the setting for that measure only; a bad value is refused with why and fix
+    {
+        Session s;
+        buildSchedulerSession (s, "par-tool");
+        McpServer server (s);
+        const auto revision = s.revision.load();
+        const auto bad = toolCall (server, "get_engine_stats", "{\"parallel\":1}");
+        test::check ((bool) bad["isError"] && bad["structuredContent"]["why"].toString().isNotEmpty() && bad["structuredContent"]["fix"].toString().isNotEmpty(),
+                     "get_engine_stats with a non-boolean parallel is refused with why and fix");
+        test::check (s.revision.load() == revision && ! s.parallelTracks(), "the refusal changes nothing");
+        const auto on = toolCall (server, "get_engine_stats", "{\"seconds\":0.1,\"parallel\":true}");
+        test::check (! (bool) on["isError"], "a measure with parallel true runs: " + toolText (on));
+        const auto m = toolJson (on)["measured"];
+        test::check (m["parallel"].isBool() && (bool) m["parallel"] && (int) m["workers"] > 0, "measured reports parallel true and the workers used");
+        test::check (! s.parallelTracks() && s.trackWorkers() == 0, "the setting is put back after the measure");
+        const auto plain = toolCall (server, "get_engine_stats", "{\"seconds\":0.1}");
+        test::check (! (bool) plain["isError"] && ! (bool) toolJson (plain)["measured"]["parallel"], "without the argument the setting (off) is used and reported");
+        const auto info = s.describe();
+        test::check (! (bool) info["playback_diagnostics"]["parallel_tracks"], "describe() says parallel tracks are off");
+    }
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -9447,6 +9747,7 @@ int main()
     mcpEngineStatsChecks();
     engineReportChecks();
     engineResetChecks();
+    parallelTrackChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }

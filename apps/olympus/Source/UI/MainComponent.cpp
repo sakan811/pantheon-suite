@@ -739,12 +739,21 @@ void MainComponent::applyDeviceStart (const DeviceStart& start)
     if (recorder.isRecording())
         stopRecording ("The audio device changed while recording: the take was kept up to where it changed.");
     readDevice();
+    // the scheduler's workers join the device's workgroup (macOS), so their share of a block is scheduled with the device's callback; a device
+    // that stopped leaves them none. The pool is made again after the rate is adopted (its real-time period is the device's), and before the
+    // callbacks run. It is made again with no device too, so the old workers leave the old workgroup.
     if (! start.hasDevice)
+    {
+        session.setDeviceWorkgroup (juce::AudioWorkgroup {});
         return;
+    }
     deviceRate = start.rate;
     io.prepareScratch (start.bufSize);
     recorder.prepare (start.rate, start.bufSize, start.activeInputs);
     adoptDeviceRate();
+    session.setDeviceWorkgroup (deviceManager.getCurrentAudioDevice() != nullptr
+                                    ? deviceManager.getCurrentAudioDevice()->getWorkgroup()
+                                    : juce::AudioWorkgroup {});
     if (start.refresh)
         refreshNow();
 }
@@ -765,6 +774,7 @@ MainComponent::MainComponent (Options options) : opts (options)
     setLookAndFeel (&look);
     setWantsKeyboardFocus (true);
     settings = Settings::load (opts.settingsFile);
+    session.setParallelTracks (settings.parallelTracks);   // the scheduler's workers (Session::setParallelTracks), off unless the file says so
     lastAutosaveMs = juce::Time::getMillisecondCounterHiRes();
     // a pedal the last start left: it died loading the monitor chain or the last project, which are skipped this time (Settings.h)
     monitorSkipped = Settings::takePedal (Settings::monitorPedalFile (opts.settingsFile));
