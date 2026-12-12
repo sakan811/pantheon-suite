@@ -776,7 +776,8 @@ public:
             channels.push_back (audio.getReadPointer (ch) + from);
         if (channels.empty() || count < 1)
             return {};
-        return pdsp::detectTransients (channels, count, rate, sensitivity);
+        const auto found = pdsp::detectTransients (channels, count, rate, sensitivity);
+        return { found.begin(), found.end() }; // int64_t is not juce::int64 on Linux
     }
 
     // The transients of a clip's played part, as timeline samples (the clip plays audio sample `offset` at `start`). Read only.
