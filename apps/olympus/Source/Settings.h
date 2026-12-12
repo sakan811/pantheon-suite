@@ -26,6 +26,8 @@ struct Settings
     bool renderStems = true;
     // The count-in before a take (F5): 0, 1 or 2 bars of clicks before the take starts. A preference of the machine, saved beside the render's.
     int countInBars = 0;
+    // Tracks rendered on helper threads (Session::setParallelTracks): off by default, never tried on a real device. The output is the same bytes.
+    bool parallelTracks = false;
 
     // OLYMPUS_SETTINGS names another file (the tests use it, so they never touch the real one).
     static juce::File defaultFile()
@@ -72,6 +74,7 @@ struct Settings
             s.renderBits = (bits == 16 || bits == 24 || bits == 32) ? bits : 32;
             s.renderStems = xml->getBoolAttribute ("renderStems", true);
             s.countInBars = juce::jlimit (0, 2, xml->getIntAttribute ("countInBars", 0));
+            s.parallelTracks = xml->getBoolAttribute ("parallelTracks", false);
             if (auto* device = xml->getChildByName ("AudioDevice"); device != nullptr && device->getFirstChildElement() != nullptr)
                 s.audioDeviceState = device->getFirstChildElement()->toString();
         }
@@ -95,6 +98,7 @@ struct Settings
         xml.setAttribute ("renderBits", renderBits);
         xml.setAttribute ("renderStems", renderStems ? 1 : 0);
         xml.setAttribute ("countInBars", juce::jlimit (0, 2, countInBars));
+        xml.setAttribute ("parallelTracks", parallelTracks ? 1 : 0);
         for (auto& f : pluginFolders)
             xml.createNewChildElement ("PluginFolder")->setAttribute ("path", f);
         if (auto device = juce::parseXML (audioDeviceState); device != nullptr)

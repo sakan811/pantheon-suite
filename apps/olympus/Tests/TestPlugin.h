@@ -5,7 +5,12 @@
 
 #include "Catalog.h"
 
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <functional>
 #include <limits>
+#include <thread>
 
 // Plugins made in code for the tests, so the session, the render and the server are checked without a built plugin:
 // a gain with two presets, and the same with a latency (a delay that reports it, like a look-ahead limiter does).
@@ -319,6 +324,47 @@ inline void addStandIn (olympus::Catalog& catalog, const juce::String& name, int
 {
     catalog.addInternal (GainPlugin::description (name), [name, latency] (double, int) { return std::make_unique<GainPlugin> (name, latency); });
 }
+
+// Records the threads its processBlock runs on, in a fixed table of atomics (no lock, no allocation: the scheduler's checks read it), and spins
+// for a few microseconds per block so that a worker that is woken gets a share of a level's nodes. The scheduler's checks use it.
+inline std::atomic<std::uint64_t> probeThreadIds[16];
+inline std::atomic<int> probeBlocks { 0 };
+inline std::uint64_t probeIdOf (std::thread::id id) { return (std::uint64_t) std::hash<std::thread::id>{} (id) | 1u; }
+inline void probeClear()
+{
+    for (auto& a : probeThreadIds)
+        a.store (0);
+    probeBlocks.store (0);
+}
+inline int probeDistinctThreads()
+{
+    int n = 0;
+    for (auto& a : probeThreadIds)
+        if (a.load() != 0)
+            ++n;
+    return n;
+}
+class ThreadProbePlugin : public GainPlugin
+{
+public:
+    explicit ThreadProbePlugin (const juce::String& pluginName) : GainPlugin (pluginName, 0) {}
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& m) override
+    {
+        const auto id = probeIdOf (std::this_thread::get_id());
+        for (auto& slot : probeThreadIds)
+        {
+            std::uint64_t current = slot.load();
+            if (current == id)
+                break;
+            if (current == 0 && slot.compare_exchange_strong (current, id))
+                break;
+        }
+        probeBlocks.fetch_add (1);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds (20);
+        while (std::chrono::steady_clock::now() < until) {}
+        GainPlugin::processBlock (b, m);
+    }
+};
 
 inline void addTestPlugins (olympus::Catalog& catalog)
 {

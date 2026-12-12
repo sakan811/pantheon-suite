@@ -433,7 +433,8 @@ private:
                         "figures from its last play or record are in `window`.",
                         { { "seconds", prop ("number", "Seconds to measure: above 0, at most 60 (default 10)") },
                           { "from_seconds", prop ("number", "Where the measure starts, in seconds from the start: 0 or later (default 0)") },
-                          { "block_frames", prop ("integer", "Frames per block, from 16 to 8192 (default 512)") } }));
+                          { "block_frames", prop ("integer", "Frames per block, from 16 to 8192 (default 512)") },
+                          { "parallel", prop ("boolean", "Whether the tracks run on helper threads for this measure only (default: the setting in Settings.h)") } }));
         return list;
     }
 
@@ -855,8 +856,21 @@ private:
             if (a.hasProperty ("block_frames") && (! wholeNumber (a["block_frames"], blockFrames) || blockFrames < 16 || blockFrames > 8192))
                 return refuse (TempoMap::Refusal { "'block_frames' must be a whole number from 16 to 8192.", "Give e.g. {\"block_frames\":512}, or leave it out for 512." }, error);
 
+            if (a.hasProperty ("parallel") && ! a["parallel"].isBool())
+                return refuse (TempoMap::Refusal { "'parallel' must be true or false.", "Give e.g. {\"parallel\":true}, or leave it out for the setting." }, error);
+            // the setting is changed for this measure only and put back after it; a render holds the engine, so none is changed then
+            const bool previousParallel = session.parallelTracks();
+            const bool wantParallel = a.hasProperty ("parallel") ? (bool) a["parallel"] : previousParallel;
+            if (session.renderRunning())
+                return refuse (TempoMap::Refusal { "A render is running, and it holds the engine.", "Wait for the render to finish, or cancel it, then measure." }, error);
+            if (wantParallel != previousParallel)
+                session.setParallelTracks (wantParallel);
             TempoMap::Refusal refusal;
-            if (! session.measureEngine (fromSeconds, seconds, blockFrames, refusal))
+            const bool measureOk = session.measureEngine (fromSeconds, seconds, blockFrames, refusal);
+            const int workersUsed = session.trackWorkers();
+            if (wantParallel != previousParallel)
+                session.setParallelTracks (previousParallel);
+            if (! measureOk)
                 return refuse (refusal, error);
 
             std::vector<Session::EngineNodeReport> nodes;
@@ -876,9 +890,10 @@ private:
             }
             const double averagePercent = blocks > 0 ? 100.0 * loadSum / (double) blocks : 0.0;
             const double peakPercent = 100.0 * loadPeak;
-            const auto measured = object ({ { "blocks", blocks }, { "block_frames", blockFrames }, { "sample_rate", rate },
+            const auto measuredJson = object ({ { "blocks", blocks }, { "block_frames", blockFrames }, { "sample_rate", rate },
                                             { "load_percent_average", averagePercent }, { "load_percent_peak", peakPercent },
-                                            { "over_budget_blocks", overBudget } });
+                                            { "over_budget_blocks", overBudget }, { "parallel", wantParallel },
+                                            { "workers", wantParallel ? workersUsed : 0 } });
             juce::Array<juce::var> nodeList;
             for (const auto& node : nodes)
                 nodeList.add (engineNodeJson (node));
@@ -923,7 +938,7 @@ private:
             juce::Array<juce::var> adviceList;
             for (const auto& line : advice)
                 adviceList.add (line);
-            return object ({ { "measured", measured }, { "nodes", nodeList },
+            return object ({ { "measured", measuredJson }, { "nodes", nodeList },
                              { "slowest", nodes.empty() ? juce::var() : engineNodeJson (nodes.front()) },
                              { "advice", adviceList }, { "window", windowJson } });
         }

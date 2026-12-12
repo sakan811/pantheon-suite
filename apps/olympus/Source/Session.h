@@ -11,6 +11,12 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#if defined(__APPLE__)
+#include <dispatch/dispatch.h>
+#else
+#include <semaphore.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -490,6 +496,7 @@ struct Track
     juce::AudioBuffer<float> scratch;
     juce::AudioBuffer<float> busInput;                   // 2 x kBlockSize, accumulated audio for Bus tracks
     juce::AudioBuffer<float> postScratch;                // 2 x kBlockSize, post-fader/pan stereo output for sends/buses/sidechains
+    juce::MidiBuffer midi;                               // this node's own MIDI scratch (runChain), sized by updateLatenciesLocked: nodes run side by side
     DelayLine mainDelay;                                 // the main output's compensation: to the bus it feeds, or to Master (see updateLatenciesLocked)
     std::vector<DelayLine> sendDelays;                   // parallel to sends: each send's own compensation, to its bus
     std::vector<const Track*> sendLineBus;               // parallel to sendDelays: the bus each line was made for (nullptr: none)
@@ -2941,7 +2948,6 @@ public:
         }
         computeTrackAudibilityLocked (cachedAudibleScratch);
         const int channels = juce::jmin (2, out.getNumChannels());
-        const juce::int64 maxLat = (juce::int64) cachedMaxLatency;
         bool hasMasterPlugin = false;
         for (const auto& s : masterChain)
             if (s->instance != nullptr && ! s->bypass) { hasMasterPlugin = true; break; }
@@ -2954,73 +2960,15 @@ public:
                 if (t->isBus())
                     t->busInput.clear (0, count);
 
-            for (int ti : cachedTopoOrder)
-            {
-                auto& t = *tracks[(size_t) ti];
-                EngineScope nodeTime (t.engine.seconds);   // this node's share of the block: its chain, instrument, fader and sends
-                const bool isAudible = (size_t) ti < cachedAudibleScratch.size() && cachedAudibleScratch[(size_t) ti];
-                // a track plays its clips, or its input while it monitors (monitoringInput); the stopped pass plays nothing else
-                const bool monitors = monitoringInput (t, rolling);
-                // an armed MIDI track is a source in the stopped pass too: its live input plays (its clips do not, see runChain)
-                const bool hasSource = t.isBus() || monitors || (t.isMidi && t.armed)
-                                       || (rolling && ((t.frozen && t.frozenAudio != nullptr) || ! t.clips.empty() || ! t.midiClips.empty() || t.isMidi));
-                if (! isAudible || ! hasSource)
-                {
-                    if (t.synth != nullptr)
-                        t.synth->reset();
-                    if (t.activeNotes.any())
-                    {
-                        if (t.scratch.getNumChannels() >= 2)
-                        {
-                            midiScratch.clear();
-                            t.activeNotes.appendNoteOffs (midiScratch, 0);
-                            t.scratch.clear (0, count);
-                            juce::AudioBuffer<float> instView (t.scratch.getArrayOfWritePointers(), t.scratch.getNumChannels(), count);
-                            if (t.instrument != nullptr && t.instrument->instance != nullptr && ! t.instrument->bypass)
-                                processSlot (*t.instrument, instView, midiScratch);
-                            for (auto& s : t.chain)
-                                if (s->instance != nullptr && ! s->bypass && s->instance->acceptsMidi())
-                                    processSlot (*s, instView, midiScratch);
-                        }
-                        t.activeNotes.reset();
-                    }
-                    t.pendingNoteFlush = false;
-                    // skipped: its delays must not come back with stale audio when it plays again
-                    if (t.delayDirty)
-                        clearDelayLines (t);
-                    t.scratch.clear (0, count);
-                    t.postScratch.clear (0, count);
-                    continue;
-                }
-                const juce::MidiBuffer* live = (! t.isBus() && t.isMidi && t.armed) ? &liveMidiScratch : nullptr;
-                // the first block after a block the lock missed: the notes that sound across it start again, so a held bass or pad does not
-                // stay silent until its next note (the missed block played none of them, see processBlockFromSnapshot)
-                runChain (t, blockStart, count, live, done, wasFallback && done == 0);
-                t.delayDirty = true;
-
-                for (size_t si = 0; si < t.sends.size(); ++si)
-                    if (t.sends[si].preFader)
-                        sendBlock (t, si, t.scratch, count);
-
-                t.postScratch.clear (0, count);
-                float pL = 0.0f, pR = 0.0f;
-                // the fader's signal is the track's output, which is its own latency late (the compensation comes after the fader)
-                const juce::int64 autoOffset = ((size_t) ti < cachedOutLat.size()) ? (juce::int64) cachedOutLat[(size_t) ti] : maxLat;
-                mixTrackBlock (t.scratch, t.postScratch, 0, count, blockStart - autoOffset, t.gainDb, t.pan,
-                               findActiveLane (t.automation, "volume"), findActiveLane (t.automation, "pan"),
-                               vcaDbOfLocked (ti), &pL, &pR);
-                if (std::isfinite (pL)) t.peakL = juce::jmax (t.peakL.load(), pL);
-                if (std::isfinite (pR)) t.peakR = juce::jmax (t.peakR.load(), pR);
-
-                for (size_t si = 0; si < t.sends.size(); ++si)
-                    if (! t.sends[si].preFader)
-                        sendBlock (t, si, t.postScratch, count);
-
-                if (juce::isPositiveAndBelow (t.outputTrack, (int) tracks.size()) && tracks[(size_t) t.outputTrack]->isBus())
-                    t.mainDelay.pushAndAdd (t.postScratch, count, tracks[(size_t) t.outputTrack]->busInput, 0, 2, 1.0f);
-                else
-                    t.mainDelay.pushAndAdd (t.postScratch, count, out, done, channels, 1.0f);
-            }
+            BlockChunk chunk;
+            chunk.blockStart = blockStart;
+            chunk.done = done;
+            chunk.count = count;
+            chunk.channels = channels;
+            chunk.resumeSpanning = wasFallback && done == 0;
+            chunk.rolling = rolling;
+            chunk.out = &out;
+            runNodesOfChunk (chunk);
             EngineScope masterTime (engineStats.master.seconds);
             if (hasMasterPlugin && channels > 0 && masterScratch.getNumChannels() >= 2)
             {
@@ -3055,6 +3003,284 @@ public:
         if (rolling)
             lastProcessedEnd = start + n;
         recordEngineBlock (began, n);
+    }
+
+    // One chunk (at most kBlockSize frames) of a locked processBlock: where it starts on the timeline and in the output.
+    struct BlockChunk
+    {
+        juce::int64 blockStart;
+        int done;
+        int count;
+        int channels;
+        bool resumeSpanning;   // the first chunk after a block the lock missed (see runChain)
+        bool rolling;          // the rolling pass (false: the stopped pass, see processMonitoringOnly)
+        juce::AudioBuffer<float>* out;
+    };
+
+    // A counting semaphore that the audio thread posts and a worker waits on. No mutex or condition variable is involved on either side
+    // (dispatch_semaphore on macOS, sem_t elsewhere; sem_init is not available on macOS).
+    class WakeSignal
+    {
+    public:
+        WakeSignal()
+        {
+#if defined(__APPLE__)
+            sem = dispatch_semaphore_create (0);
+#else
+            sem_init (&sem, 0, 0);
+#endif
+        }
+        ~WakeSignal()
+        {
+#if defined(__APPLE__)
+            dispatch_release (sem);
+#else
+            sem_destroy (&sem);
+#endif
+        }
+        WakeSignal (const WakeSignal&) = delete;
+        WakeSignal& operator= (const WakeSignal&) = delete;
+
+        void post() noexcept
+        {
+#if defined(__APPLE__)
+            dispatch_semaphore_signal (sem);
+#else
+            sem_post (&sem);
+#endif
+        }
+        void wait() noexcept
+        {
+#if defined(__APPLE__)
+            dispatch_semaphore_wait (sem, DISPATCH_TIME_FOREVER);
+#else
+            while (sem_wait (&sem) != 0) {}   // EINTR: wait again
+#endif
+        }
+
+    private:
+#if defined(__APPLE__)
+        dispatch_semaphore_t sem;
+#else
+        sem_t sem;
+#endif
+    };
+
+    // The scheduler's workers (parallelTracks on): a fixed set of real-time threads made off the audio thread, each woken by its own WakeSignal
+    // for one level. A worker runs renderNodeFirst on nodes that the level hands out by an atomic index, and the audio thread takes nodes too.
+    // The level's barrier is two counts: the nodes finished and the woken workers that went back to sleep, so no worker is still in a level
+    // when the next one starts. Joined in the destructor (the session rebuilds the pool when the device or the setting changes).
+    class NodeWorkers
+    {
+    public:
+        NodeWorkers (Session& s, int count, const juce::AudioWorkgroup* group, double rate) : session (s), workgroup (group)
+        {
+            const int fault = workerStartFault.load (std::memory_order_relaxed);
+            for (int i = 0; i < count; ++i)
+            {
+                auto w = std::make_unique<Worker> (*this);
+                // A worker that does not start is dropped: a level waits for the workers it woke, so only the started ones may be counted.
+                // A real-time start that fails falls back to a normal thread at the highest priority.
+                bool started = fault == 0 && w->startRealtimeThread (juce::Thread::RealtimeOptions{}.withApproximateAudioProcessingTime (kBlockSize, rate));
+                if (! started && fault != 2)
+                    started = w->startThread (juce::Thread::Priority::highest);
+                if (started)
+                    workers.push_back (std::move (w));
+            }
+        }
+
+        ~NodeWorkers()
+        {
+            stopping.store (true, std::memory_order_release);
+            for (auto& w : workers)
+                w->wake.post();
+            for (auto& w : workers)
+                w->stopThread (-1);   // joins: each worker leaves its loop and its workgroup
+        }
+
+        NodeWorkers (const NodeWorkers&) = delete;
+        NodeWorkers& operator= (const NodeWorkers&) = delete;
+
+        int workerCount() const noexcept { return (int) workers.size(); }
+
+        // Audio thread: the first parts of `nodes` (one level's tracks that are not serial), with up to workerCount() workers. The caller
+        // takes nodes too, so a level of n nodes wakes at most n - 1 workers; the caller waits for every node and every woken worker.
+        void runLevel (const std::vector<int>& nodes, const BlockChunk& c) noexcept
+        {
+            const int total = (int) nodes.size();
+            const int woken = juce::jmax (0, juce::jmin ((int) workers.size(), total - 1));
+            levelNodes = nodes.data();
+            levelTotal = total;
+            levelChunk = &c;
+            nextIndex.store (0, std::memory_order_relaxed);
+            doneNodes.store (0, std::memory_order_relaxed);
+            acked.store (0, std::memory_order_relaxed);
+            for (int i = 0; i < woken; ++i)   // the post publishes the fields above to the worker
+                workers[(size_t) i]->wake.post();
+            drain();
+            while (doneNodes.load (std::memory_order_acquire) < total || acked.load (std::memory_order_acquire) < woken)
+                std::this_thread::yield();
+        }
+
+    private:
+        struct Worker : public juce::Thread
+        {
+            explicit Worker (NodeWorkers& o) : juce::Thread ("Olympus track worker"), owner (o) {}
+            void run() override { owner.serve (wake); }
+            NodeWorkers& owner;
+            WakeSignal wake;
+        };
+
+        // Worker thread: joins the device's workgroup once (when it has one), then runs one level per wake-up.
+        void serve (WakeSignal& wake) noexcept
+        {
+            juce::ScopedNoDenormals noDenormals;   // the same float results as the audio thread (its own denormal state)
+            juce::WorkgroupToken token;
+            if (workgroup != nullptr && *workgroup)
+                workgroup->join (token);
+            for (;;)
+            {
+                wake.wait();
+                if (stopping.load (std::memory_order_acquire))
+                    return;
+                drain();
+                acked.fetch_add (1, std::memory_order_release);
+            }
+        }
+
+        // Any thread: takes nodes of the current level until none is left, and renders the first part of each.
+        void drain() noexcept
+        {
+            for (;;)
+            {
+                const int idx = nextIndex.fetch_add (1, std::memory_order_relaxed);
+                if (idx >= levelTotal)
+                    return;
+                // the node's flag is the second part's go-ahead (runNodesOfChunk), so it is stored where the caller reads it after the barrier
+                session.nodeActive[(size_t) levelNodes[idx]] = session.renderNodeFirst (levelNodes[idx], *levelChunk);
+                doneNodes.fetch_add (1, std::memory_order_release);
+            }
+        }
+
+        Session& session;
+        const juce::AudioWorkgroup* workgroup;
+        std::vector<std::unique_ptr<Worker>> workers;
+        std::atomic<bool> stopping { false };
+        const int* levelNodes = nullptr;
+        int levelTotal = 0;
+        const BlockChunk* levelChunk = nullptr;
+        std::atomic<int> nextIndex { 0 }, doneNodes { 0 }, acked { 0 };
+    };
+
+    // Audio thread: runs the scheduler over one chunk. Serial (the topological loop, as before the scheduler) unless parallelTracks is on and
+    // the graph has levels. With it on, a level's first parts run on the workers, then its second parts and the serial-only nodes run here
+    // in the topological order. Within a level the first parts are independent; the second parts (every write into a shared destination)
+    // run in the topological order, so the sums match the serial loop.
+    void runNodesOfChunk (const BlockChunk& c)
+    {
+        juce::ScopedNoDenormals noDenormals;   // the caller and the workers round the same way: denormals flushed in both paths
+        if (! cachedParallelOk || ! parallelTracksOn.load (std::memory_order_relaxed))
+        {
+            for (int ti : cachedTopoOrder)
+                if (renderNodeFirst (ti, c))
+                    renderNodeSecond (ti, c);
+            return;
+        }
+        for (size_t L = 0; L < cachedLevels.size(); ++L)
+        {
+            const auto& parallel = cachedLevelParallel[L];
+            if (nodeWorkers != nullptr && parallel.size() >= 2)
+                nodeWorkers->runLevel (parallel, c);
+            else
+                for (int ti : parallel)
+                    nodeActive[(size_t) ti] = renderNodeFirst (ti, c);
+            for (int ti : cachedLevels[L])
+            {
+                // a node whose plugins share state runs here, on the audio thread, in the serial order
+                if (cachedSerialOnly[(size_t) ti])
+                    nodeActive[(size_t) ti] = renderNodeFirst (ti, c);
+                if (nodeActive[(size_t) ti])
+                    renderNodeSecond (ti, c);
+            }
+        }
+    }
+
+    // Part one of a node: its clips or input, its MIDI and chain, the polarity and the fader and pan into its postScratch. It writes only the
+    // node's own buffers, its peaks and its clocks. Returns false when the node is silent for this chunk (then there is no part two).
+    bool renderNodeFirst (int ti, const BlockChunk& c)
+    {
+        auto& t = *tracks[(size_t) ti];
+        EngineScope nodeTime (t.engine.seconds);   // this node's share of the block: its chain, instrument and fader (part two adds its sends)
+        const bool isAudible = (size_t) ti < cachedAudibleScratch.size() && cachedAudibleScratch[(size_t) ti];
+        const bool rolling = c.rolling;
+        // a track plays its clips, or its input while it monitors (monitoringInput); the stopped pass plays nothing else
+        const bool monitors = monitoringInput (t, rolling);
+        // an armed MIDI track is a source in the stopped pass too: its live input plays (its clips do not, see runChain)
+        const bool hasSource = t.isBus() || monitors || (t.isMidi && t.armed)
+                               || (rolling && ((t.frozen && t.frozenAudio != nullptr) || ! t.clips.empty() || ! t.midiClips.empty() || t.isMidi));
+        if (! isAudible || ! hasSource)
+        {
+            if (t.synth != nullptr)
+                t.synth->reset();
+            if (t.activeNotes.any())
+            {
+                if (t.scratch.getNumChannels() >= 2)
+                {
+                    t.midi.clear();
+                    t.activeNotes.appendNoteOffs (t.midi, 0);
+                    t.scratch.clear (0, c.count);
+                    juce::AudioBuffer<float> instView (t.scratch.getArrayOfWritePointers(), t.scratch.getNumChannels(), c.count);
+                    if (t.instrument != nullptr && t.instrument->instance != nullptr && ! t.instrument->bypass)
+                        processSlot (*t.instrument, instView, t.midi);
+                    for (auto& s : t.chain)
+                        if (s->instance != nullptr && ! s->bypass && s->instance->acceptsMidi())
+                            processSlot (*s, instView, t.midi);
+                }
+                t.activeNotes.reset();
+            }
+            t.pendingNoteFlush = false;
+            // skipped: its delays must not come back with stale audio when it plays again
+            if (t.delayDirty)
+                clearDelayLines (t);
+            t.scratch.clear (0, c.count);
+            t.postScratch.clear (0, c.count);
+            return false;
+        }
+        const juce::MidiBuffer* live = (! t.isBus() && t.isMidi && t.armed) ? &liveMidiScratch : nullptr;
+        // the first block after a block the lock missed: the notes that sound across it start again, so a held bass or pad does not
+        // stay silent until its next note (the missed block played none of them, see processBlockFromSnapshot)
+        runChain (t, c.blockStart, c.count, live, c.done, c.resumeSpanning);
+        t.delayDirty = true;
+
+        t.postScratch.clear (0, c.count);
+        float pL = 0.0f, pR = 0.0f;
+        // the fader's signal is the track's output, which is its own latency late (the compensation comes after the fader)
+        const juce::int64 autoOffset = ((size_t) ti < cachedOutLat.size()) ? (juce::int64) cachedOutLat[(size_t) ti] : (juce::int64) cachedMaxLatency;
+        mixTrackBlock (t.scratch, t.postScratch, 0, c.count, c.blockStart - autoOffset, t.gainDb, t.pan,
+                       findActiveLane (t.automation, "volume"), findActiveLane (t.automation, "pan"),
+                       vcaDbOfLocked (ti), &pL, &pR);
+        if (std::isfinite (pL)) t.peakL = juce::jmax (t.peakL.load(), pL);
+        if (std::isfinite (pR)) t.peakR = juce::jmax (t.peakR.load(), pR);
+        return true;
+    }
+
+    // Part two of a node, in the serial loop's order: its pre-fader sends (from its scratch), its post-fader sends, then its main output's line.
+    // Every write into a shared destination (a bus, the device's output) is here, and the levels make the destinations' adds come in topological order.
+    void renderNodeSecond (int ti, const BlockChunk& c)
+    {
+        auto& t = *tracks[(size_t) ti];
+        EngineScope nodeTime (t.engine.seconds);
+        for (size_t si = 0; si < t.sends.size(); ++si)
+            if (t.sends[si].preFader)
+                sendBlock (t, si, t.scratch, c.count);
+        for (size_t si = 0; si < t.sends.size(); ++si)
+            if (! t.sends[si].preFader)
+                sendBlock (t, si, t.postScratch, c.count);
+
+        if (juce::isPositiveAndBelow (t.outputTrack, (int) tracks.size()) && tracks[(size_t) t.outputTrack]->isBus())
+            t.mainDelay.pushAndAdd (t.postScratch, c.count, tracks[(size_t) t.outputTrack]->busInput, 0, 2, 1.0f);
+        else
+            t.mainDelay.pushAndAdd (t.postScratch, c.count, *c.out, c.done, c.channels, 1.0f);
     }
 
     // Audio thread, under `lock`, at the end of a locked block: the block's load and each node's share of it, then the nodes' clocks are
@@ -4004,6 +4230,8 @@ public:
         diagnostics->setProperty ("missed_blocks", (juce::int64) missedBlocks.load());
         diagnostics->setProperty ("blocks_timed", engineStats.whole.blocks);
         diagnostics->setProperty ("over_budget_blocks", engineStats.overBudget);
+        diagnostics->setProperty ("parallel_tracks", parallelTracks());
+        diagnostics->setProperty ("track_workers", trackWorkers());
         root->setProperty ("playback_diagnostics", juce::var (diagnostics));
 
         juce::Array<juce::var> groupList;
@@ -4294,6 +4522,30 @@ public:
 
     void updateLatencies() { const juce::ScopedLock sl (lock); updateLatenciesLocked(); }
 
+    // Message thread: the setting (Settings.h, parallelTracks). On, processBlock runs the scheduler with the workers; off, the serial loop. The
+    // two give the same bytes (tests [91]). Takes the lock, so a change lands between two blocks.
+    void setParallelTracks (bool on)
+    {
+        const juce::ScopedLock sl (lock);
+        parallelTracksOn.store (on, std::memory_order_relaxed);
+        rebuildWorkersLocked();
+    }
+    bool parallelTracks() const noexcept { return parallelTracksOn.load (std::memory_order_relaxed); }
+    // The pool's size (0: none, or the setting is off). The message thread reads it; the pool is rebuilt under the lock.
+    int trackWorkers() const noexcept { return workerCountNow.load (std::memory_order_relaxed); }
+    // Check hook, read when a pool's workers start: 1 makes the real-time start fail (a plain thread is tried), 2 makes every start fail.
+    // The app never sets it; tests [91] do.
+    static inline std::atomic<int> workerStartFault { 0 };
+    // Message thread, as the device starts (before its callbacks run): the device's workgroup for the workers, and the pool made again with it.
+    void setDeviceWorkgroup (juce::AudioWorkgroup&& group)
+    {
+        const juce::ScopedLock sl (lock);
+        nodeWorkers.reset();   // the old workers leave the old workgroup before its token is replaced
+        workerCountNow.store (0, std::memory_order_relaxed);
+        deviceWorkgroup = std::move (group);
+        rebuildWorkersLocked();
+    }
+
     // Message thread, under the lock: every missing plugin of the tracks and of the monitor chain gets another try, since a scan may have found
     // it since. One that now loads takes its slot and is given the saved state the slot kept. Returns how many came back.
     int retryMissing()
@@ -4527,6 +4779,17 @@ private:
     std::vector<int> cachedOutLat;
     int cachedMaxLatency = 0;                 // the longest route (maxLatency), kept for the audio thread
     std::vector<bool> cachedAudibleScratch;
+    // The scheduler (computeScheduleLocked): the levels in topological order, the tracks that run on the audio thread whatever the workers do,
+    // and a flag that the levels are usable (false: a cycle, or levels out of topological order, and the serial loop runs).
+    std::vector<std::vector<int>> cachedLevels;
+    std::vector<bool> cachedSerialOnly;
+    std::vector<char> nodeActive;   // per track, this chunk: its first part rendered (see runNodesOfChunk)
+    std::vector<std::vector<int>> cachedLevelParallel;   // per level: its tracks that are not serial-only (the workers' share)
+    bool cachedParallelOk = false;
+    std::atomic<bool> parallelTracksOn { false };        // the setting (Settings.h parallelTracks), read by the audio thread
+    std::atomic<int> workerCountNow { 0 };               // the pool's size, for the stats and describe(); written under lock
+    juce::AudioWorkgroup deviceWorkgroup;                // the device's workgroup, joined by the workers (empty: none)
+    std::unique_ptr<NodeWorkers> nodeWorkers;            // made and destroyed under lock (rebuildWorkersLocked)
 
     // The audio pool: a file's buffer, shared by the clips that play it. Held weakly, so a buffer goes when its last clip does.
     // Message thread only; the audio thread never reads it.
@@ -5521,12 +5784,15 @@ private:
         int most = 0;
         for (int lat : cachedOutLat) most = juce::jmax (most, lat);
         cachedMaxLatency = most;
+        computeScheduleLocked();
 
         for (size_t i = 0; i < tracks.size(); ++i)
         {
             auto& t = tracks[i];
             t->busInput.setSize (2, kBlockSize, false, true, false);
             t->postScratch.setSize (2, kBlockSize, false, true, false);
+            // a node's own MIDI scratch, sized here so the audio thread never grows it (the same size as the serial one it replaces)
+            t->midi.ensureSize (32768);
             // the buffer the chain runs in has the channels of its widest plugin (two at least), so no plugin is handed more than it owns
             int channels = 2;
             if (t->instrument != nullptr)
@@ -5591,6 +5857,95 @@ private:
         if (masterChannels != masterScratch.getNumChannels() || masterScratch.getNumSamples() != kBlockSize)
             masterScratch.setSize (masterChannels, kBlockSize, false, true, false);
         bumpRevision();
+    }
+
+    // Message thread, under `lock`, after computeRoutingLocked: the scheduler's levels. A node is one level after every track it feeds (its output
+    // and its sends) and after its sidechain sources, so the nodes of one level depend on nothing in that level. The levels hold the tracks in
+    // topological order (Kahn's queue is sorted by longest path), which keeps the destinations' adds in the serial loop's order.
+    void computeScheduleLocked()
+    {
+        const int n = (int) tracks.size();
+        cachedLevels.clear();
+        cachedSerialOnly.assign ((size_t) n, false);
+        nodeActive.assign ((size_t) n, 0);
+        cachedLevelParallel.clear();
+        for (int i = 0; i < n; ++i)
+            cachedSerialOnly[(size_t) i] = sharesPluginState (*tracks[(size_t) i]);
+        cachedParallelOk = n > 0 && (int) cachedTopoOrder.size() == n;
+        if (! cachedParallelOk)
+            return;
+
+        std::vector<std::vector<int>> successors ((size_t) n);
+        auto addEdge = [&] (int u, int v)
+        {
+            if (u >= 0 && u < n && v >= 0 && v < n && u != v)
+                successors[(size_t) u].push_back (v);
+        };
+        for (int i = 0; i < n; ++i)
+        {
+            const auto& t = *tracks[(size_t) i];
+            if (t.outputTrack >= 0)
+                addEdge (i, t.outputTrack);
+            for (const auto& s : t.sends)
+                if (s.targetTrack >= 0)
+                    addEdge (i, s.targetTrack);
+            for (const auto& slot : t.chain)
+                if (slot->sidechainTrack >= 0)
+                    addEdge (slot->sidechainTrack, i);
+        }
+        std::vector<int> level ((size_t) n, 0);
+        for (int u : cachedTopoOrder)
+            for (int v : successors[(size_t) u])
+                level[(size_t) v] = juce::jmax (level[(size_t) v], level[(size_t) u] + 1);
+        int previous = 0;
+        for (int u : cachedTopoOrder)
+        {
+            if (level[(size_t) u] < previous)
+            {
+                cachedParallelOk = false;
+                cachedLevels.clear();
+                return;
+            }
+            previous = level[(size_t) u];
+            if ((int) cachedLevels.size() <= previous)
+                cachedLevels.resize ((size_t) previous + 1);
+            cachedLevels[(size_t) previous].push_back (u);
+        }
+        cachedLevelParallel.resize (cachedLevels.size());
+        for (size_t L = 0; L < cachedLevels.size(); ++L)
+            for (int u : cachedLevels[L])
+                if (! cachedSerialOnly[(size_t) u])
+                    cachedLevelParallel[L].push_back (u);
+    }
+
+    // Message thread (the setting, the device's start and the message thread's stats), under `lock`: the pool is made when parallelTracks is on
+    // and the device has a worker count, and joined (destroyed) otherwise. The audio thread's try-lock misses a block while it is rebuilt.
+    void rebuildWorkersLocked()
+    {
+        nodeWorkers.reset();
+        workerCountNow.store (0, std::memory_order_relaxed);
+        if (! parallelTracksOn.load (std::memory_order_relaxed))
+            return;
+        // one thread is the audio thread's; the rest are capped so a small machine is not overrun
+        const int count = juce::jlimit (0, 7, juce::SystemStats::getNumCpus() - 1);
+        if (count <= 0)
+            return;
+        nodeWorkers = std::make_unique<NodeWorkers> (*this, count, &deviceWorkgroup, sampleRate > 0.0 ? sampleRate : 48000.0);
+        workerCountNow.store (nodeWorkers->workerCount(), std::memory_order_relaxed);   // the workers that started (none: the caller runs every node)
+    }
+
+    // The tracks whose plugins share state between instances run on the audio thread, in the serial order, whatever the workers do: Hestia's
+    // instances read each other through a process-wide bus (plugins/hestia/Source/DSP/Bus.h) and Iris' through a process-wide peer ring
+    // (plugins/iris/Source/DSP/Peers.h). Matched by the plugin's catalog name; a new plugin with the same kind of state is added here.
+    static bool sharesPluginState (const Track& t)
+    {
+        auto shares = [] (const Slot& s) { return s.plugin.containsIgnoreCase ("Hestia") || s.plugin.containsIgnoreCase ("Iris"); };
+        if (t.instrument != nullptr && shares (*t.instrument))
+            return true;
+        for (const auto& s : t.chain)
+            if (shares (*s))
+                return true;
+        return false;
     }
 
     // A fader (or a volume lane's value) in dB with a VCA offset added. -100 is silence, the fader's bottom, whatever the offset: the
@@ -6061,7 +6416,7 @@ private:
         }
         else
         {
-            midiScratch.clear();
+            t.midi.clear();
             if (t.isBus())
             {
                 t.scratch.clear (0, n);
@@ -6079,16 +6434,16 @@ private:
                     t.scratch.clear (0, n);   // the stopped pass plays no clips: an armed MIDI track sounds its live input only
                 if (! rendering() && t.pendingNoteFlush)
                 {
-                    t.activeNotes.appendNoteOffs (midiScratch, 0);
+                    t.activeNotes.appendNoteOffs (t.midi, 0);
                     t.activeNotes.reset();
                     t.pendingNoteFlush = false;
                 }
                 if (rolling)   // the stopped pass plays no clip MIDI (its clips are not played either)
-                    collectMidiEvents (t.midiClips, tempo, start, n, midiScratch, resumeSpanning);
+                    collectMidiEvents (t.midiClips, tempo, start, n, t.midi, resumeSpanning);
                 if (liveMidi != nullptr)
-                    appendLiveMidiSlice (*liveMidi, liveOffset, n, midiScratch);
+                    appendLiveMidiSlice (*liveMidi, liveOffset, n, t.midi);
                 if (! rendering())
-                    t.activeNotes.updateFromBuffer (midiScratch);
+                    t.activeNotes.updateFromBuffer (t.midi);
                 if (t.instrument != nullptr && t.instrument->instance != nullptr && ! t.instrument->bypass)
                 {
                     for (const auto& lane : t.automation)
@@ -6105,7 +6460,7 @@ private:
                         t.scratch.clear (3, 0, n);
                     }
                     juce::AudioBuffer<float> instView (t.scratch.getArrayOfWritePointers(), t.scratch.getNumChannels(), n);
-                    processSlot (*t.instrument, instView, midiScratch);
+                    processSlot (*t.instrument, instView, t.midi);
                 }
                 else
                 {
@@ -6121,7 +6476,7 @@ private:
                     if (t.isMidi && t.synth != nullptr && ! pluginAcceptsMidi)
                     {
                         juce::AudioBuffer<float> synthView (t.scratch.getArrayOfWritePointers(), t.scratch.getNumChannels(), n);
-                        t.synth->process (synthView, midiScratch);
+                        t.synth->process (synthView, t.midi);
                     }
                 }
             }
@@ -6166,7 +6521,7 @@ private:
                         t.scratch.clear (3, 0, n);
                     }
                 }
-                processSlot (*s, view, midiScratch);
+                processSlot (*s, view, t.midi);
             }
         }
     }
