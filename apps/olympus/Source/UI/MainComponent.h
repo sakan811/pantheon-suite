@@ -16,6 +16,7 @@
 #include "LevelMeter.h"
 #include "Session.h"
 #include "Settings.h"
+#include "../Transport.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -480,12 +481,45 @@ private:
         explicit Source (MainComponent& m) : owner (m) {}
         void getNextAudioBlock (const juce::AudioSourceChannelInfo& info);
         void monitorFrom (const juce::AudioSourceChannelInfo& info, int from, juce::int64 held);   // F6: the monitoring tracks, while not rolling
+        // The span of one rolling run: the loop, the end of the audio and the take's wrap, as the block was set up (see renderRolling).
+        struct Span
+        {
+            juce::int64 start = 0, end = 0, audioEnd = 0;
+            bool wrap = false, recording = false, clickOnly = false;
+        };
+        int renderRolling (const juce::AudioSourceChannelInfo& info, int at, int count, juce::int64& pos, const Span& span, bool& ended);
+        void rampOutput (const juce::AudioSourceChannelInfo& info, int from, int count) const;
+        // Audio thread: a start or a locate begins a fade in that runs on across blocks (fadeInFrames). The output is 0 for fadeDelay frames
+        // (the latency the delay lines were cleared to, read when it begins), then ramps over kDeclickSamples. Without latency that is the
+        // same ramp over the first kDeclickSamples frames, which may span blocks.
+        void beginFade();
+        void fadeInFrames (const juce::AudioSourceChannelInfo& info, int from, int count);
+        // Audio thread: the lines' clear is still pending, so these frames are muted and the fade in starts again from the frame after them.
+        void restartFade (const juce::AudioSourceChannelInfo& info, int from, int count);
+        // Message thread: stops the transport with no tail (a session about to be replaced, or rendered).
+        void halt() { haltRequested.store (true); playing.store (false); }
+        // Message thread: the plugins are set up again (a device start): the transport keeps playing, and the next block starts it again with a fade in.
+        void resetRun() { resetRequested.store (true); }
+        // Audio thread: the device had no output to render into, so the transport moved (position) without rendering; the state follows it.
+        void movedUnrendered();
         MainComponent& owner;
         std::atomic<juce::int64> position { 0 };
         std::atomic<bool> playing { false };
+        // The transport's state machine (Transport.h), audio thread only: where the last rendered block ended, and whether it was rolling.
+        // rolledTo is what was rendered, so a seek that moved position since is a Jump, and a stop's tail continues from it.
+        transport::State state = transport::State::Stopped;
+        juce::int64 rolledTo = 0;
+        std::atomic<bool> haltRequested { false };   // set by halt(), consumed by the audio thread first (event Halt: no tail)
+        std::atomic<bool> resetRequested { false };  // set by resetRun(), consumed by the audio thread first (the state becomes Stopped)
         std::atomic<bool> loopOn { false };
         std::atomic<bool> metronomeOn { false };
         std::atomic<juce::int64> loopStart { 0 }, loopEnd { 0 }, endOfAudio { 0 };
+        // The longest route's latency (Session::maxLatency), written by syncTransport: the frames a fade in holds at 0.
+        std::atomic<int> declickLatency { 0 };
+        // The pending fade in, audio thread only: fadeAge counts the transport's frames since it began, capped at fadeDelay + kDeclickSamples.
+        bool fading = false;
+        int fadeDelay = 0;
+        int fadeAge = 0;
         // Loop recording (F8): decided at REC and fixed for the take. While a loop take runs the transport wraps at the take's own loop points
         // (takeLoopStart, takeLoopEnd), which startRecording stores before the recorder starts; the playback loop may then not change.
         std::atomic<bool> loopRecording { false };

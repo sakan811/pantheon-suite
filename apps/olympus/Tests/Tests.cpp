@@ -15,6 +15,7 @@
 #include "Settings.h"
 #include "TempoTests.h"
 #include "TestPlugin.h"
+#include "../Source/Transport.h"
 
 #include <atomic>
 #include <cstdlib>
@@ -8931,6 +8932,47 @@ void sendLineIdentityChecks()
     test::check (same, "the remaining send (to bus B) keeps its own line with its own audio, not the removed send's line");
 }
 
+// [84] The transport's state machine (Transport.h): each of the eight (state, event) pairs is in the table exactly once, with the next state and
+// the action the table gives; the declick ramp is 128 samples. The table is read back for every pair, so a missing or doubled row fails.
+void transportTableChecks()
+{
+    std::printf ("[84] Transport table: every (state, event) pair gives its next state and action (Stopped and Rolling x Play, Jump, Stop, Halt); the declick ramp is 128 samples\n");
+    using namespace olympus::transport;
+    struct Row { State from; Event event; State next; Action action; };
+    const Row table[] = {
+        { State::Stopped, Event::Play,  State::Rolling, Action::Start },
+        { State::Stopped, Event::Jump,  State::Rolling, Action::Start },
+        { State::Stopped, Event::Stop,  State::Stopped, Action::Idle },
+        { State::Stopped, Event::Halt,  State::Stopped, Action::Idle },
+        { State::Rolling, Event::Play,  State::Rolling, Action::Continue },
+        { State::Rolling, Event::Jump,  State::Rolling, Action::Locate },
+        { State::Rolling, Event::Stop,  State::Stopped, Action::FadeOut },
+        { State::Rolling, Event::Halt,  State::Stopped, Action::Cut },
+    };
+    const State states[] = { State::Stopped, State::Rolling };
+    const Event events[] = { Event::Play, Event::Jump, Event::Stop, Event::Halt };
+    const char* stateNames[] = { "Stopped", "Rolling" };
+    const char* eventNames[] = { "Play", "Jump", "Stop", "Halt" };
+    int pairs = 0;
+    for (const State from : states)
+        for (const Event event : events)
+        {
+            int rows = 0;
+            bool agrees = false;
+            for (const auto& row : table)
+                if (row.from == from && row.event == event)
+                {
+                    ++rows;
+                    const Step got = step (from, event);
+                    agrees = got.next == row.next && got.action == row.action;
+                }
+            ++pairs;
+            test::check (rows == 1 && agrees, test::fmt ("%s + %s: one row, and step() gives its next state and action", stateNames[(int) from], eventNames[(int) event]));
+        }
+    test::check (pairs == 8 && sizeof table / sizeof table[0] == 8, "the table has exactly the eight pairs, no more");
+    test::check (kDeclickSamples == 128, "kDeclickSamples is 128 frames");
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -9018,6 +9060,7 @@ int main()
     routeLatencyChecks();
     realtimeAllocationChecks();
     sendLineIdentityChecks();
+    transportTableChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }
