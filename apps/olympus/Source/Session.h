@@ -405,6 +405,31 @@ struct TrackGroup
     float vcaDb = 0.0f;                // -100..+12
 };
 
+// The engine stats of one node (a track, a bus, the master): its share of each timed block as a fraction of the block's time (1 = the whole
+// block). `seconds` is this block's time, summed over the block's chunks, and is cleared when the block is recorded; the rest is over the
+// timed blocks. Written on the audio thread under Session::lock, read there or under the same lock.
+struct EngineNode
+{
+    double seconds = 0.0;
+    double loadSum = 0.0, loadPeak = 0.0;
+    juce::int64 blocks = 0;
+    void addLoad (double load) noexcept
+    {
+        loadSum += load;
+        if (load > loadPeak) loadPeak = load;
+        ++blocks;
+    }
+};
+
+// Audio thread: adds the time its scope takes to `seconds`. It reads the clock twice and allocates nothing, takes no lock.
+struct EngineScope
+{
+    explicit EngineScope (double& accumulator) noexcept : seconds (accumulator), began (juce::Time::getHighResolutionTicks()) {}
+    ~EngineScope() { seconds += juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - began); }
+    double& seconds;
+    const juce::int64 began;
+};
+
 struct Track
 {
     using TrackKind = ::olympus::TrackKind;
@@ -472,6 +497,7 @@ struct Track
     bool delayDirty = false;                             // a line holds audio from a block that ran (cleared when the track is skipped)
     ActiveNoteMask activeNotes;
     bool pendingNoteFlush = false;
+    EngineNode engine;                                   // this track's engine stats (Session::engineStats): with the track, so a removed one takes them
 };
 
 struct RenderOptions
@@ -566,6 +592,15 @@ public:
     int loadSlotsDone = 0, loadSlotsTotal = 0;
 
     std::atomic<int> missedBlocks { 0 };       // processBlock calls whose try-lock failed (PlaybackProbe reads it; nothing else does)
+    // Engine stats of the real-time path (processBlock's locked blocks; not the snapshot fallback, not renderStems): the whole block's load, the
+    // master chain's, and the blocks over budget (a load above 1). Under `lock`; resetEngineStats and measureEngine clear them.
+    struct EngineStats
+    {
+        EngineNode whole;                 // the blocks timed: whole.blocks is their count
+        EngineNode master;                // the master chain's share
+        juce::int64 overBudget = 0;       // blocks whose time is longer than the time they last
+    };
+    EngineStats engineStats;
     // true while renderStems runs: it holds `lock` for the whole render, so the message thread (the timer, the paint) must not wait for
     // it: it tries the lock or skips, and reads the plugins only when this is false.
     std::atomic<bool> renderBusy { false };
@@ -1139,6 +1174,119 @@ public:
         publishPlaybackSnapshotLocked();
         dirty = true;
         return true;
+    }
+
+    // Clears the engine stats of every node and of the session (the message thread; the audio thread writes them under the same lock).
+    void resetEngineStats()
+    {
+        const juce::ScopedLock sl (lock);
+        engineStats = {};
+        for (auto& t : tracks)
+            t->engine = {};
+    }
+
+    // Message thread (get_engine_stats, the checks): plays the session as processBlock does, over [fromSeconds, fromSeconds + seconds), in blocks
+    // of `blockFrames` through one buffer made here, so the engine stats (cleared first) describe this run and nothing else. It changes no
+    // project state: not the XML, the dirty flag, the revision or the undo. A muted track, or one a solo leaves silent, is skipped by
+    // processBlock and costs little, so it adds little to the load. The next playback starts from cleared delay lines. Returns false with the
+    // reason and the fix in `refusal` when it cannot run, and then changes nothing.
+    bool measureEngine (double fromSeconds, double seconds, int blockFrames, TempoMap::Refusal& refusal)
+    {
+        if (tracks.empty())
+        {
+            refusal = { "The session has no tracks, so there is nothing to measure.", "Add a track (add_track) or open a project, then measure again." };
+            return false;
+        }
+        if (! (sampleRate > 0.0))
+        {
+            refusal = { "The session has no sample rate yet.", "Add an audio file or open a project first, so the rate is set." };
+            return false;
+        }
+        if (renderRunning())
+        {
+            refusal = { "A render is running, and it holds the engine.", "Wait for the render to finish, or cancel it, then measure." };
+            return false;
+        }
+        if (recording.load())
+        {
+            refusal = { "A take is recording.", "Stop recording, then measure." };
+            return false;
+        }
+        const juce::int64 total = (juce::int64) std::llround (seconds * sampleRate);
+        const juce::int64 from = (juce::int64) std::llround (fromSeconds * sampleRate);
+        if (total <= 0 || blockFrames < 1 || blockFrames > 8192)
+        {
+            refusal = { "The measure needs a length above 0 and a block of 1 to 8192 frames.", "Give 'seconds' above 0 and 'block_frames' from 16 to 8192." };
+            return false;
+        }
+        juce::AudioBuffer<float> buffer (2, blockFrames);   // made once here: the loop below allocates nothing
+        resetEngineStats();
+        missedBlocks.store (0);
+        for (juce::int64 done = 0; done < total;)
+        {
+            const int n = (int) juce::jmin ((juce::int64) blockFrames, total - done);
+            juce::AudioBuffer<float> view (buffer.getArrayOfWritePointers(), 2, n);
+            processBlock (view, from + done);
+            done += n;
+        }
+        requestDelayClear (true);
+        return true;
+    }
+
+    struct EngineNodeReport
+    {
+        juce::String kind;                 // "track", "bus" or "master"
+        int track = -1;                    // the track's index; -1 for the master
+        juce::String name;
+        bool frozen = false;
+        bool freezable = false;            // set_track frozen would take it: a track (not a bus), not frozen, with a plugin or a synth, and clips
+        juce::StringArray plugins;         // the instrument's and the chain's plugin names, in order
+        juce::int64 blocks = 0;            // the timed blocks it was in
+        double loadAverage = 0.0, loadPeak = 0.0;   // fractions of a block's time
+    };
+
+    // Under `lock`: every node with its stats, the slowest first (by average load, then peak). A removed track is not in the list.
+    std::vector<EngineNodeReport> engineNodesLocked() const
+    {
+        std::vector<EngineNodeReport> out;
+        const auto fill = [] (const EngineNode& node, EngineNodeReport& r)
+        {
+            r.blocks = node.blocks;
+            r.loadAverage = node.blocks > 0 ? node.loadSum / (double) node.blocks : 0.0;
+            r.loadPeak = node.loadPeak;
+        };
+        const auto addNames = [] (const std::vector<std::unique_ptr<Slot>>& chain, juce::StringArray& names)
+        {
+            for (const auto& slot : chain)
+                if (slot != nullptr)
+                    names.add (slot->plugin);
+        };
+        for (std::size_t i = 0; i < tracks.size(); ++i)
+        {
+            const auto& t = *tracks[i];
+            EngineNodeReport r;
+            r.kind = t.isBus() ? "bus" : "track";
+            r.track = (int) i;
+            r.name = t.name;
+            r.frozen = t.frozen;
+            if (t.instrument != nullptr)
+                r.plugins.add (t.instrument->plugin);
+            addNames (t.chain, r.plugins);
+            r.freezable = ! t.isBus() && ! t.frozen && t.length() > 0 && (! r.plugins.isEmpty() || t.synth != nullptr);
+            fill (t.engine, r);
+            out.push_back (std::move (r));
+        }
+        EngineNodeReport master;
+        master.kind = "master";
+        master.name = "Master";
+        addNames (masterChain, master.plugins);
+        fill (engineStats.master, master);
+        out.push_back (std::move (master));
+        std::stable_sort (out.begin(), out.end(), [] (const EngineNodeReport& a, const EngineNodeReport& b)
+        {
+            return a.loadAverage != b.loadAverage ? a.loadAverage > b.loadAverage : a.loadPeak > b.loadPeak;
+        });
+        return out;
     }
 
     // Renders `track` through its clips/MIDI/automation/chain with chain latency trimmed from the front into a 32-bit float WAV
@@ -2741,6 +2889,7 @@ public:
         const int n = out.getNumSamples();
         if (n <= 0)
             return;
+        const juce::int64 began = juce::Time::getHighResolutionTicks();   // the block's whole time, for the engine stats (recordEngineBlock)
         out.clear();
         liveMidiScratch.clear();
         inputMidiScratch.clear();
@@ -2808,6 +2957,7 @@ public:
             for (int ti : cachedTopoOrder)
             {
                 auto& t = *tracks[(size_t) ti];
+                EngineScope nodeTime (t.engine.seconds);   // this node's share of the block: its chain, instrument, fader and sends
                 const bool isAudible = (size_t) ti < cachedAudibleScratch.size() && cachedAudibleScratch[(size_t) ti];
                 // a track plays its clips, or its input while it monitors (monitoringInput); the stopped pass plays nothing else
                 const bool monitors = monitoringInput (t, rolling);
@@ -2871,6 +3021,7 @@ public:
                 else
                     t.mainDelay.pushAndAdd (t.postScratch, count, out, done, channels, 1.0f);
             }
+            EngineScope masterTime (engineStats.master.seconds);
             if (hasMasterPlugin && channels > 0 && masterScratch.getNumChannels() >= 2)
             {
                 const int viewChannels = masterScratch.getNumChannels();
@@ -2903,6 +3054,27 @@ public:
         }
         if (rolling)
             lastProcessedEnd = start + n;
+        recordEngineBlock (began, n);
+    }
+
+    // Audio thread, under `lock`, at the end of a locked block: the block's load and each node's share of it, then the nodes' clocks are
+    // cleared for the next block. Without a sample rate there is no block time to divide by, so nothing is counted.
+    void recordEngineBlock (juce::int64 began, int n) noexcept
+    {
+        const double seconds = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - began);
+        const double duration = sampleRate > 0.0 ? (double) n / sampleRate : 0.0;
+        if (duration > 0.0)
+        {
+            const double load = seconds / duration;
+            engineStats.whole.addLoad (load);
+            if (load > 1.0) ++engineStats.overBudget;
+            engineStats.master.addLoad (engineStats.master.seconds / duration);
+            for (auto& t : tracks)
+                t->engine.addLoad (t->engine.seconds / duration);
+        }
+        engineStats.master.seconds = 0.0;
+        for (auto& t : tracks)
+            t->engine.seconds = 0.0;
     }
 
     // The stopped transport (F6): what the monitoring tracks hear, through their chains, the buses, the master chain and the fader, as
@@ -3569,6 +3741,8 @@ public:
         }
         publishPlaybackSnapshotLocked();
         dirty = false;
+        resetEngineStats();   // the counts describe the project just opened (an undo restores structure, not the counts)
+        missedBlocks.store (0);
         bumpRevision();
         return true;
     }
@@ -3725,6 +3899,8 @@ public:
     void newProject (const juce::String& projectName)
     {
         const juce::ScopedLock sl (lock);
+        resetEngineStats();   // the engine's counts describe this project, not the one before
+        missedBlocks.store (0);
         for (auto& t : tracks)
         {
             if (t->instrument != nullptr && t->instrument->instance != nullptr)
@@ -3823,6 +3999,12 @@ public:
         root->setProperty ("grid", juce::String (gridName (grid)));
         root->setProperty ("layered", layered);
         root->setProperty ("crossfade_ms", crossfadeMs);
+        // what the playback has counted: the lock's misses, the timed blocks and those over budget (the engine stats, measureEngine)
+        auto* diagnostics = new juce::DynamicObject();
+        diagnostics->setProperty ("missed_blocks", (juce::int64) missedBlocks.load());
+        diagnostics->setProperty ("blocks_timed", engineStats.whole.blocks);
+        diagnostics->setProperty ("over_budget_blocks", engineStats.overBudget);
+        root->setProperty ("playback_diagnostics", juce::var (diagnostics));
 
         juce::Array<juce::var> groupList;
         int gi = 0;

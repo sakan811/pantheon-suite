@@ -448,6 +448,15 @@ public:
     // The master section's read-outs. updateMaster (the timer) reads the session's peaks, the only reader; the checks call it with their own times.
     static constexpr double kMasterHoldMs = 2000.0;  // the peak read-out holds the highest peak this long
     void updateMaster (double nowMs);
+    // The engine report for the MCP server (engine.json beside the diagnostics log, Diagnostics.h). A run is a play or record, from the first
+    // tick that sees it to the first tick that sees it stop: each run starts with reset engine stats and the counts' baselines, and reports
+    // what happened since. A report is written at the start, once a second while it runs, and at the stop. The session's stats are read with
+    // a try-lock; a tick that misses it, or a render, tries again on the next one.
+    void updateEngineReport (double nowMs);
+    double engineReportAt = -1.0e9;                  // when a report was last written (ms); the first is due at once
+    bool engineRunning = false;                      // a run is in progress (a tick has seen it play or record)
+    juce::int64 engineRunMissed = 0, engineRunOverruns = 0;   // the lock's misses and the callback's overruns when the run began
+    double engineRunWorstFill = 0.0;                 // the fullest writer FIFO seen over the run (sampled on every tick)
     float masterPeakDb() const { return masterHoldDb; }   // the held peak, dBFS (-100 when silent)
     bool masterClipLatched() const { return clipLatched; }
     void clearMasterClip();                               // CLIP's click: the lamp goes out
@@ -463,6 +472,9 @@ public:
     // Checks only: make the take's close slow (Recorder::closeDelayForTest), and read whether a slow close is running and its overlay is up.
     void closeDelayForTest (int ms) { recorder.closeDelayForTest (ms); }
     bool closingTakeForChecks() const { return closingTake; }
+    void setPlayingForChecks (bool on) { source.playing.store (on); }
+    void setDiagnosticsFileForChecks (const juce::File& file) { diag.file = file; }
+    void updateEngineReportForChecks (double nowMs) { updateEngineReport (nowMs); }
     bool writingOverlayVisibleForChecks() const { return loadingOverlay.isVisible(); }
     void expireAutosaveForChecks() { lastAutosaveMs = -1.0e9; }
     juce::Rectangle<int> positionBox;                // the position read-out (bars.beats.ticks and mm:ss.ss)

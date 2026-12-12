@@ -1960,6 +1960,67 @@ void MainComponent::updateRecording()
     repaint ({ positionBox.getX() - 148, kRowC, 140, 28 });
 }
 
+// The engine report, on the timer (Diagnostics.h). A run is a play or record: the tick that first sees it resets the engine stats and takes
+// the baselines of the lock's misses and the callback's overruns (those counters are not zeroed: the log and the probe read them), and every
+// figure of its report is what happened since. The worst FIFO fill is sampled on every tick of the run, so the stop report keeps it.
+void MainComponent::updateEngineReport (double nowMs)
+{
+    const bool active = isPlaying() || recorder.isRecording();
+    if (! active && ! engineRunning)
+        return;
+    if (diag.file == juce::File() || session.renderRunning())
+        return;   // the checks and the probe keep no log; a render holds the session's lock, so nothing is read while it runs
+    const bool starting = active && ! engineRunning;
+    const bool stopping = ! active && engineRunning;
+    const bool due = active && nowMs - engineReportAt >= 1000.0;
+    if (! starting && ! stopping && ! due)
+    {
+        engineRunWorstFill = juce::jmax (engineRunWorstFill, recorder.ringFillPercent());
+        return;
+    }
+    EngineReport r;
+    {
+        const juce::ScopedTryLock sl (session.lock);
+        if (! sl.isLocked())
+            return;   // nothing above has changed: the next tick tries again
+        if (starting)
+        {
+            session.resetEngineStats();
+            engineRunMissed = session.missedBlocks.load();
+            engineRunOverruns = diag.overruns.load();
+            engineRunWorstFill = 0.0;
+            engineRunning = true;
+        }
+        engineRunWorstFill = juce::jmax (engineRunWorstFill, recorder.ringFillPercent());
+        const auto& whole = session.engineStats.whole;
+        r.blocksTimed = whole.blocks;
+        if (whole.blocks > 0)
+            r.loadPercentAverage = 100.0 * whole.loadSum / (double) whole.blocks;
+        r.loadPercentPeak = 100.0 * whole.loadPeak;
+        r.overBudgetBlocks = session.engineStats.overBudget;
+        const auto missedNow = session.missedBlocks.load();
+        if (missedNow < engineRunMissed) engineRunMissed = missedNow;   // a reset under the run (a new project): count from there
+        r.missedBlocks = missedNow - engineRunMissed;
+        r.writtenAt = juce::Time::currentTimeMillis();
+        r.project = session.projectFile.getFullPathName();
+        const auto nodes = session.engineNodesLocked();
+        if (! nodes.empty())
+            r.slowestNode = nodes.front().name;
+    }
+    const auto overrunsNow = diag.overruns.load();
+    if (overrunsNow < engineRunOverruns) engineRunOverruns = overrunsNow;
+    r.overruns = overrunsNow - engineRunOverruns;
+    r.droppedSamples = recorder.samplesDropped();
+    r.ringFillPercent = engineRunWorstFill;
+    // the file is written outside the lock: the audio thread's try-lock would miss blocks while it waited on the disk
+    const auto file = diag.file.getSiblingFile ("engine.json");
+    if (! writeEngineReport (file, r))
+        diag.write ("engine report: cannot write " + file.getFullPathName());
+    engineReportAt = nowMs;
+    if (stopping)
+        engineRunning = false;
+}
+
 // The master section, on the timer. The session's peaks are read here and only here (exchange resets them). They are read before the device's
 // output ceiling, so an over shows on CLIP although the device is held at full scale.
 void MainComponent::updateMaster (double nowMs)
@@ -4197,6 +4258,7 @@ void MainComponent::timerCallback()
     if (mixer.isVisible())
         mixer.tickMeters();
     updateMaster (juce::Time::getMillisecondCounterHiRes());   // the master's meter, peak read-out and CLIP: the only reader of the master's peaks
+    updateEngineReport (juce::Time::getMillisecondCounterHiRes());   // the engine report for the server (engine.json), while it plays or records
     // a plugin reported a new latency (its listener only sets a flag): the tracks' delays follow it, and the read-outs below show it
     if (! rendering && session.takeLatencyChange())
     {

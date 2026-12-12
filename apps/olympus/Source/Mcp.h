@@ -8,6 +8,7 @@
 #include "Edit.h"
 #include "Session.h"
 #include "Tempo.h"
+#include "UI/Diagnostics.h"
 
 #include <algorithm>
 #include <cmath>
@@ -27,6 +28,10 @@ class McpServer
 {
 public:
     explicit McpServer (Session& s) : session (s), editor (s) {}
+
+    // The window's engine report (engine.json, Diagnostics.h) that get_engine_stats reads as "window". Empty: none is read. The server and the
+    // window are separate processes, so the report is the only way the window's own load reaches an agent.
+    void setWindowReport (const juce::File& file) { windowReport = file; }
 
     // One incoming message; the reply, or a void var for a notification (which has none).
     juce::var handle (const juce::var& request)
@@ -98,6 +103,7 @@ public:
 private:
     Session& session;
     Editor editor; // every timeline edit goes through it (the lock, the undo steps); the server never edits the timeline any other way
+    juce::File windowReport;
 
     // What one call is allowed to spin up: every entry of these arrays instantiates a plugin (or copies a chain onto a track),
     // so an unbounded array would make one tool call build thousands of instances.
@@ -202,6 +208,65 @@ private:
         if (! obj[key].isBool()) { error = juce::String ("'") + key + "' must be true or false."; return false; }
         out = (bool) obj[key];
         return true;
+    }
+
+    // One node of get_engine_stats: the kind, its track index (absent for the master), name, frozen, plugins and the load in percent.
+    static juce::var engineNodeJson (const Session::EngineNodeReport& node)
+    {
+        juce::Array<juce::var> plugins;
+        for (const auto& name : node.plugins)
+            plugins.add (name);
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("kind", node.kind);
+        if (node.track >= 0)
+            o->setProperty ("track", node.track);
+        o->setProperty ("name", node.name);
+        o->setProperty ("frozen", node.frozen);
+        o->setProperty ("plugins", plugins);
+        o->setProperty ("load_percent_average", 100.0 * node.loadAverage);
+        o->setProperty ("load_percent_peak", 100.0 * node.loadPeak);
+        return juce::var (o);
+    }
+
+    // The advice of get_engine_stats. A peak of 70 % or more, or any block over budget, names the slowest node and the remedy that works for its
+    // kind; otherwise the measure says it went fine, and that this offline measure is not the audio device.
+    static juce::StringArray engineAdvice (const std::vector<Session::EngineNodeReport>& nodes, double peakPercent, juce::int64 overBudget,
+                                           juce::int64 blocks, int blockFrames)
+    {
+        juce::StringArray out;
+        if (nodes.empty())
+            return out;
+        const auto& slow = nodes.front();
+        if (peakPercent < 70.0 && overBudget == 0)
+        {
+            out.add ("Measured fine: the busiest block took " + juce::String (peakPercent, 1) + "% of its time, and no block of " + juce::String (blocks)
+                     + " was over budget at " + juce::String (blockFrames) + " frames. This machine, offline, is not the audio device: the device's buffer,"
+                     " its driver and the other applications are not in this number.");
+            return out;
+        }
+        const juce::String slowLabel = slow.kind == "master" ? juce::String ("the master chain")
+                                     : slow.kind == "bus" ? "bus " + juce::String (slow.track) + " ('" + slow.name + "')"
+                                     : "track " + juce::String (slow.track) + " ('" + slow.name + "')";
+        out.add ("Peak load is " + juce::String (peakPercent, 1) + "% with " + juce::String (overBudget) + " block(s) over budget. The slowest node is "
+                 + slowLabel + ", averaging " + juce::String (100.0 * slow.loadAverage, 1) + "% of a block.");
+        if (slow.kind == "track" && slow.freezable)
+            out.add ("Freeze it: set_track {\"track\": " + juce::String (slow.track) + ", \"frozen\": true} renders its chain once to a file and plays that"
+                     " file, so its plugins stop running.");
+        else if (slow.kind == "track" && slow.frozen)
+            out.add ("It is already frozen, so its plugins are not what costs the time now: look at its clips and sends, or at the other tracks.");
+        else if (slow.kind == "track")
+            out.add ("It has no plugin or synth that set_track frozen could bake, so there is nothing to freeze: its time is in its clips, fader and sends.");
+        else if (slow.plugins.isEmpty())
+            out.add ("It has no plugin to bypass: its time is the sum of the tracks sent to it, so look at those.");
+        else
+        {
+            juce::String slots;
+            for (int i = 0; i < slow.plugins.size(); ++i)
+                slots << (i > 0 ? ", " : "") << juce::String (i) << " " << slow.plugins[i];
+            const juce::String target = slow.kind == "master" ? juce::String ("\"master\"") : juce::String (slow.track);
+            out.add ("bypass_plugin {\"track\": " + target + ", \"slot\": N, \"bypass\": true} switches one of its plugins off (slots: " + slots + ").");
+        }
+        return out;
     }
 
     static juce::var tools()
@@ -360,6 +425,15 @@ private:
                           { "colour", prop ("string", "\"#RRGGBB\" or \"auto\"") } }, { "group" }));
         list.add (tool ("remove_group", "Removes a group: its members are in no group, and the groups after it move down one index. One undo step.",
                         { { "group", prop ("integer", "Group index from 0") } }, { "group" }));
+        list.add (tool ("get_engine_stats",
+                        "Measures the engine offline: plays the session as the device would (processBlock) over `seconds` from `from_seconds`, in blocks of "
+                        "`block_frames`, and reports the load of each block against the time it lasts: the whole block, each track's, bus's and the master chain's "
+                        "share (slowest first), the plugins on each, and advice (what to freeze or bypass). A muted track, or one a solo leaves silent, is skipped "
+                        "and costs little. Changes no project state: not saved, not undoable. This machine offline is not the audio device; the window's own "
+                        "figures from its last play or record are in `window`.",
+                        { { "seconds", prop ("number", "Seconds to measure: above 0, at most 60 (default 10)") },
+                          { "from_seconds", prop ("number", "Where the measure starts, in seconds from the start: 0 or later (default 0)") },
+                          { "block_frames", prop ("integer", "Frames per block, from 16 to 8192 (default 512)") } }));
         return list;
     }
 
@@ -769,6 +843,90 @@ private:
             return d;
         }
 
+        if (name == "get_engine_stats")
+        {
+            // every argument is checked before anything runs: a refusal measures nothing and changes nothing
+            double seconds = 10.0, fromSeconds = 0.0;
+            int blockFrames = 512;
+            if (a.hasProperty ("seconds") && (! finiteNumber (a["seconds"], seconds) || seconds <= 0.0 || seconds > 60.0))
+                return refuse (TempoMap::Refusal { "'seconds' must be a number above 0 and at most 60.", "Give e.g. {\"seconds\":10}, or leave it out for 10 s." }, error);
+            if (a.hasProperty ("from_seconds") && (! finiteNumber (a["from_seconds"], fromSeconds) || fromSeconds < 0.0))
+                return refuse (TempoMap::Refusal { "'from_seconds' must be a number, 0 or later.", "Give where the measure starts in seconds, e.g. {\"from_seconds\":0}, or leave it out." }, error);
+            if (a.hasProperty ("block_frames") && (! wholeNumber (a["block_frames"], blockFrames) || blockFrames < 16 || blockFrames > 8192))
+                return refuse (TempoMap::Refusal { "'block_frames' must be a whole number from 16 to 8192.", "Give e.g. {\"block_frames\":512}, or leave it out for 512." }, error);
+
+            TempoMap::Refusal refusal;
+            if (! session.measureEngine (fromSeconds, seconds, blockFrames, refusal))
+                return refuse (refusal, error);
+
+            std::vector<Session::EngineNodeReport> nodes;
+            juce::int64 blocks = 0, overBudget = 0;
+            double loadSum = 0.0, loadPeak = 0.0, rate = 0.0;
+            bool projectOpen = false;
+            juce::String openProject;
+            {
+                const juce::ScopedLock sl (session.lock);
+                nodes = session.engineNodesLocked();
+                blocks = session.engineStats.whole.blocks;
+                loadSum = session.engineStats.whole.loadSum;
+                loadPeak = session.engineStats.whole.loadPeak;
+                overBudget = session.engineStats.overBudget;
+                rate = session.sampleRate;
+                openProject = session.projectFile.getFullPathName();
+            }
+            const double averagePercent = blocks > 0 ? 100.0 * loadSum / (double) blocks : 0.0;
+            const double peakPercent = 100.0 * loadPeak;
+            const auto measured = object ({ { "blocks", blocks }, { "block_frames", blockFrames }, { "sample_rate", rate },
+                                            { "load_percent_average", averagePercent }, { "load_percent_peak", peakPercent },
+                                            { "over_budget_blocks", overBudget } });
+            juce::Array<juce::var> nodeList;
+            for (const auto& node : nodes)
+                nodeList.add (engineNodeJson (node));
+
+            // the window's own report: read, not waited for; a missing or corrupt one is a note
+            juce::var windowJson;
+            juce::StringArray advice = engineAdvice (nodes, peakPercent, overBudget, blocks, blockFrames);
+            if (windowReport == juce::File())
+            {
+                windowJson = object ({ { "note", "This server has no window report path, so the window's own figures are not read." } });
+                advice.add ("No window report yet: play or record in the Olympus window, and its load, overruns and ring fill are written beside its log.");
+            }
+            else
+            {
+                gui::EngineReport win;
+                juce::String note;
+                if (gui::readEngineReport (windowReport, win, note))
+                {
+                    const auto now = juce::Time::currentTimeMillis();
+                    windowJson = gui::engineReportToVar (win);   // a var owns its object: the pointer is taken from it, not from a temporary
+                    auto* o = windowJson.getDynamicObject();
+                    o->setProperty ("path", windowReport.getFullPathName());
+                    o->setProperty ("age_seconds", (double) (now - win.writtenAt) / 1000.0);
+                    o->setProperty ("project_is_open_here", win.project.isNotEmpty() && juce::File (win.project) == juce::File (openProject));
+                    // only this project's report is compared: another project's (or an unsaved session's) figures say nothing about this one
+                    if (o->getProperty ("project_is_open_here"))
+                        advice.add ("The window's last report (" + juce::String ((now - win.writtenAt) / 1000) + " s old) gives load "
+                                    + juce::String (win.loadPercentAverage, 1) + "% average and " + juce::String (win.loadPercentPeak, 1) + "% peak, "
+                                    + juce::String (win.overruns) + " overruns, " + juce::String (win.droppedSamples) + " dropped samples and a ring fill of "
+                                    + juce::String (win.ringFillPercent, 1) + "%: those are the device's own counts, so trust them over this offline measure.");
+                    else if (win.project.isEmpty())
+                        advice.add ("The window's last report is for an unsaved session, not this project, so it is not compared with this measure.");
+                    else
+                        advice.add ("The window's last report is for another project (" + win.project + "), not this one, so it is not compared with this measure.");
+                }
+                else
+                {
+                    windowJson = object ({ { "path", windowReport.getFullPathName() }, { "note", note } });
+                    advice.add ("No window report yet: play or record in the Olympus window, and its load, overruns and ring fill are written beside its log.");
+                }
+            }
+            juce::Array<juce::var> adviceList;
+            for (const auto& line : advice)
+                adviceList.add (line);
+            return object ({ { "measured", measured }, { "nodes", nodeList },
+                             { "slowest", nodes.empty() ? juce::var() : engineNodeJson (nodes.front()) },
+                             { "advice", adviceList }, { "window", windowJson } });
+        }
         if (name == "analyze_audio")
         {
             const bool hasFile = a.hasProperty ("file") && ! a["file"].isVoid();

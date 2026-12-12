@@ -433,7 +433,7 @@ void mcpChecks()
     juce::var list;
     juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", list);
     const auto tools = server.handle (list)["result"]["tools"];
-    test::check (tools.size() == 51 && tools[0]["inputSchema"]["type"].toString() == "object", test::fmt ("tools/list: %d tools, each with a schema", (int) tools.size()));
+    test::check (tools.size() == 52 && tools[0]["inputSchema"]["type"].toString() == "object", test::fmt ("tools/list: %d tools, each with a schema", (int) tools.size()));
 
     juce::var note;
     juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", note);
@@ -579,7 +579,7 @@ void mcpTimelineChecks()
                            "add_marker", "remove_marker", "set_loop", "set_master" })
         for (auto& t : *tools.getArray())
             if (t["name"].toString() == n) ++known;
-    test::check (tools.size() == 51 && known == 12, test::fmt ("tools/list: %d tools, %d of the 12 timeline tools among them", (int) tools.size(), known));
+    test::check (tools.size() == 52 && known == 12, test::fmt ("tools/list: %d tools, %d of the 12 timeline tools among them", (int) tools.size(), known));
 
     // clips
     test::check (! failed (call ("add_clip", "{\"track\":0,\"file\":\"" + path + "\",\"start_seconds\":1}")) && s.tracks[0]->clips.size() == 2 && s.tracks[0]->clips[1].start == 48000,
@@ -5843,11 +5843,11 @@ void busSendSidechainChecks()
         const auto wavPathA = dcA.getFullPathName().replace ("\\", "\\\\");
         const auto wavPathB = dcB.getFullPathName().replace ("\\", "\\\\");
 
-        // Tool count is 51
+        // Tool count is 52
         juce::var listReq;
         juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", listReq);
         const auto tools = server.handle (listReq)["result"]["tools"];
-        test::check (tools.size() == 51, test::fmt ("MCP tool count is 51 (got %d)", (int) tools.size()));
+        test::check (tools.size() == 52, test::fmt ("MCP tool count is 52 (got %d)", (int) tools.size()));
 
         test::check (! failed (call ("add_track", "{\"file\":\"" + wavPathA + "\",\"name\":\"Pad\"}")), "MCP add_track audio");
         test::check (! failed (call ("add_track", "{\"file\":\"" + wavPathB + "\",\"name\":\"Kick\"}")), "MCP add_track kick");
@@ -8973,6 +8973,386 @@ void transportTableChecks()
     test::check (kDeclickSamples == 128, "kDeclickSamples is 128 frames");
 }
 
+// The engine-stats checks' session: "Light" is a track with a clip and no plugin, "Heavy" a track with a clip and a Test Gain that spins
+// `heavyBusyMs` in every block (0 for none), so one track is clearly the slowest. The rate is the clips' (48000).
+void buildEngineSession (Session& s, const juce::String& tag, double heavyBusyMs)
+{
+    test::addTestPlugins (s.catalog);
+    juce::String err;
+    const auto wav = makeWav (tag + ".wav", 48000.0, 2, 48000, 0.5f, 440.0);
+    test::check (s.addTrack (wav, "Light", err) && s.addTrack (wav, "Heavy", err) && s.addPlugin (1, "Test Gain", -1, err),
+                 "the engine session: a light and a heavy track, the heavy one with a Test Gain: " + err);
+    if (auto* gain = dynamic_cast<test::GainPlugin*> (s.tracks[1]->chain[0]->instance.get()))
+        gain->busyMs = heavyBusyMs;
+    else
+        test::check (false, "the Test Gain on the heavy track is a GainPlugin");
+    s.prepare (false);
+}
+
+// processBlock over `blocks` blocks of `frames` frames from the start, as the device's callback gives them.
+void runEngineBlocks (Session& s, int blocks, int frames)
+{
+    juce::AudioBuffer<float> out (2, frames);
+    for (int b = 0; b < blocks; ++b)
+        s.processBlock (out, (juce::int64) b * frames);
+}
+
+// The node called `name` in the session's list (engineNodesLocked), or a node with an empty name when there is none.
+Session::EngineNodeReport engineNode (Session& s, const juce::String& name)
+{
+    const juce::ScopedLock sl (s.lock);
+    for (const auto& node : s.engineNodesLocked())
+        if (node.name == name)
+            return node;
+    return {};
+}
+
+// [85] Engine stats (P2 slice 4): processBlock times each locked block and each node's share of it (a track's chain, instrument, fader and
+// sends; the master chain). A Test Gain that spins 3 ms a block makes its track the slowest, at a load of at least 0.25 of a 512-frame block
+// (3 ms of 10.7 ms); the nodes are listed slowest first, the master last with no track index; describe() counts the timed blocks.
+void engineStatsChecks()
+{
+    std::printf ("[85] Engine stats: processBlock times each node (Heavy, 3 ms a block, is first at a load of at least 0.25 of 512 frames), the master last, and describe() counts the blocks\n");
+    Session s;
+    buildEngineSession (s, "engine-stats", 3.0);
+    s.resetEngineStats();
+    runEngineBlocks (s, 20, 512);
+    std::vector<Session::EngineNodeReport> nodes;
+    {
+        const juce::ScopedLock sl (s.lock);
+        nodes = s.engineNodesLocked();
+    }
+    test::check (nodes.size() == 3 && nodes[0].name == "Heavy" && nodes[0].track == 1 && nodes[0].kind == "track",
+                 "the slowest node is Heavy (track 1), listed first, of three nodes (Light, Heavy, Master)");
+    test::check (nodes.back().kind == "master" && nodes.back().track == -1 && nodes.back().name == "Master",
+                 "the master node is last and has no track index");
+    test::check (nodes[0].blocks == 20 && nodes[0].plugins.size() == 1 && nodes[0].plugins[0] == "Test Gain",
+                 "Heavy is timed in all 20 blocks and lists its Test Gain");
+    test::check (nodes[0].loadAverage >= 0.25,
+                 test::fmt ("Heavy's average load is at least 0.25 of a 512-frame block (3 ms of 10.7 ms; got %.3f)", nodes[0].loadAverage));
+    test::check (nodes[0].loadAverage >= nodes[1].loadAverage && nodes[0].loadAverage >= nodes.back().loadAverage,
+                 "the list is sorted by average load, slowest first");
+    {
+        const juce::ScopedLock sl (s.lock);
+        test::check (s.engineStats.whole.blocks == 20 && s.engineStats.whole.loadSum / 20.0 >= nodes[0].loadAverage,
+                     "the block's load is at least the slowest node's share of it (a node's time is inside the block's)");
+    }
+    const auto d = s.describe();
+    test::check ((juce::int64) d["playback_diagnostics"]["blocks_timed"] == 20 && (juce::int64) d["playback_diagnostics"]["missed_blocks"] == 0
+                     && (juce::int64) d["playback_diagnostics"]["over_budget_blocks"] == s.engineStats.overBudget,
+                 "describe() playback_diagnostics: 20 blocks timed, no missed block, the over-budget count");
+}
+
+// [86] The stats belong to their track: resetEngineStats clears them; removing Light leaves Heavy with its own 10 blocks, unchanged, and a track
+// added afterwards starts at 0; a muted track is skipped, so its Test Gain (50 ms a block here) does not run and its peak stays under 2 blocks'
+// time, where the running plugin would show at least 4.7 (50 ms of 10.7 ms).
+void engineStatsOwnershipChecks()
+{
+    std::printf ("[86] Engine stats: reset clears them; a removed track takes its own stats, a new track starts at 0; a muted track's plugin does not run\n");
+    Session s;
+    buildEngineSession (s, "engine-own", 3.0);
+    runEngineBlocks (s, 10, 512);
+    const auto before = engineNode (s, "Heavy");
+    test::check (before.blocks == 10 && before.loadAverage > 0.0, "ten blocks before the reset: Heavy has its own stats");
+    s.resetEngineStats();
+    {
+        const juce::ScopedLock sl (s.lock);
+        test::check (s.engineStats.whole.blocks == 0 && s.engineStats.overBudget == 0 && engineNode (s, "Heavy").blocks == 0,
+                     "resetEngineStats clears the session's and the nodes' stats");
+    }
+    runEngineBlocks (s, 10, 512);
+    const auto heavyTen = engineNode (s, "Heavy");
+    juce::String err;
+    Editor ed (s);
+    test::check (ed.removeTrack (0, err), "Light is removed: " + err);
+    const auto heavyAfter = engineNode (s, "Heavy");
+    test::check (heavyAfter.track == 0 && heavyAfter.blocks == heavyTen.blocks && heavyAfter.loadAverage == heavyTen.loadAverage
+                     && heavyAfter.loadPeak == heavyTen.loadPeak,
+                 "after Light is removed, Heavy keeps its own stats unchanged (its index moved to 0)");
+    test::check (engineNode (s, "Light").name.isEmpty(), "Light is no longer a node");
+    s.addEmptyTrack ("Late");
+    runEngineBlocks (s, 3, 512);
+    const auto late = engineNode (s, "Late");
+    test::check (late.blocks == 3, "a track added afterwards is timed from its own first block (3 blocks, not 13)");
+
+    // a muted track: its plugin does not run
+    Session m;
+    buildEngineSession (m, "engine-mute", 50.0);
+    int heavyIndex = -1;
+    for (int i = 0; i < (int) m.tracks.size(); ++i)
+        if (m.tracks[(size_t) i]->name == "Heavy") heavyIndex = i;
+    Editor muting (m);
+    test::check (heavyIndex == 1 && muting.setTrackMute (heavyIndex, true, err), "Heavy is muted: " + err);
+    m.resetEngineStats();
+    runEngineBlocks (m, 2, 512);
+    const auto muted = engineNode (m, "Heavy");
+    test::check (muted.blocks == 2 && muted.loadPeak < 2.0,
+                 test::fmt ("muted Heavy is skipped: its peak is under 2 blocks' time (its plugin would take 4.7; got %.2f)", muted.loadPeak));
+}
+
+// [87] measureEngine (the get_engine_stats run): refused with its reason and the fix when there are no tracks, no sample rate, a render or a
+// take running, or a zero length or block; a run changes no project state (the XML, the dirty flag, the revision, the undo steps) and times
+// exactly the blocks its range needs (0.5 s from 0.5 s at 512 frames is ceil(24000 / 512) = 47 blocks).
+void measureEngineChecks()
+{
+    std::printf ("[87] measureEngine: refused with why and fix (no tracks, no rate, a render, a take, a bad length or block); a run changes no project state and times ceil(24000 / 512) = 47 blocks\n");
+    TempoMap::Refusal r;
+    Session none;
+    test::check (! none.measureEngine (0.0, 1.0, 512, r) && ! r.why.empty() && ! r.fix.empty() && r.why.find ("tracks") != std::string::npos,
+                 "no tracks: refused, and the reason and the fix are given");
+    Session rateless;
+    rateless.addEmptyTrack ("Bare");
+    test::check (! rateless.measureEngine (0.0, 1.0, 512, r) && r.why.find ("sample rate") != std::string::npos && ! r.fix.empty(),
+                 "no sample rate: refused, and the reason and the fix are given");
+
+    Session s;
+    buildEngineSession (s, "engine-measure", 0.0);
+    s.renderBusy.store (true);
+    test::check (! s.measureEngine (0.0, 1.0, 512, r) && r.why.find ("render") != std::string::npos && ! r.fix.empty(),
+                 "a render running: refused, and the fix says to wait or cancel it");
+    s.renderBusy.store (false);
+    s.recording.store (true);
+    test::check (! s.measureEngine (0.0, 1.0, 512, r) && r.why.find ("recording") != std::string::npos && r.fix.find ("Stop") != std::string::npos,
+                 "a take recording: refused, and the fix says to stop it");
+    s.recording.store (false);
+    test::check (! s.measureEngine (0.0, 0.0, 512, r) && ! r.why.empty() && ! r.fix.empty(), "a zero length is refused with the reason and the fix");
+    test::check (! s.measureEngine (0.0, 1.0, 0, r) && ! r.why.empty() && ! r.fix.empty(), "a zero block is refused with the reason and the fix");
+
+    juce::String err;
+    Editor ed (s);
+    test::check (ed.setTrackGain (0, -3.0f, err), "a fader step before the run: " + err);
+    const auto xmlBefore = s.toXml (tempFolder())->toString();
+    const auto revisionBefore = s.revision.load();
+    const bool dirtyBefore = s.dirty;
+    test::check (s.measureEngine (0.5, 0.5, 512, r), "a measure of half a second from 0.5 s runs: " + r.why);
+    test::check (s.toXml (tempFolder())->toString() == xmlBefore, "the run leaves the project XML as it was");
+    test::check (s.revision.load() == revisionBefore && s.dirty == dirtyBefore, "the run leaves the revision and the dirty flag as they were");
+    {
+        const juce::ScopedLock sl (s.lock);
+        test::check (s.engineStats.whole.blocks == 47, "the run times ceil(24000 / 512) = 47 blocks, and nothing else");
+    }
+    test::check (ed.canUndo() && ed.undo() && std::abs (s.tracks[0]->gainDb) < 0.01f,
+                 "the undo step is still the fader's: the run pushed none, and undo takes the fader back to 0 dB");
+}
+
+// [88] MCP get_engine_stats: bad arguments are refused with why and fix and measure nothing; the result holds measured, nodes (slowest first,
+// with the track index, the plugins), slowest and advice; a block of 8 ms in 10.7 ms (a peak of 70 % or more) names set_track frozen for the
+// heavy track, and freezing it halves its load at least; the window's report is read as "window": none set, missing, corrupt, and a fresh
+// one with its project open here or not.
+void mcpEngineStatsChecks()
+{
+    std::printf ("[88] MCP get_engine_stats: refusals with why and fix change nothing; nodes slowest first; a peak of 70 %% names set_track frozen for Heavy; freezing halves its load; the window's report is read\n");
+    Session s;
+    buildEngineSession (s, "mcp-engine", 8.0);
+    McpServer server (s);
+    const auto call = [&server] (const char* tool, const juce::String& args) { return toolCall (server, tool, args); };
+    const auto failed = [] (const juce::var& r) { return (bool) r["isError"]; };
+    const auto revision = s.revision.load();
+    const bool dirtyBefore = s.dirty;
+    const char* bad[] = { "{\"seconds\":0}", "{\"seconds\":61}", "{\"seconds\":\"ten\"}", "{\"from_seconds\":-1}", "{\"block_frames\":15}",
+                          "{\"block_frames\":8193}", "{\"block_frames\":512.5}" };
+    for (const char* args : bad)
+    {
+        const auto r = call ("get_engine_stats", args);
+        const auto why = r["structuredContent"]["why"].toString();
+        const auto fix = r["structuredContent"]["fix"].toString();
+        test::check (failed (r) && why.isNotEmpty() && fix.isNotEmpty(), test::fmt ("get_engine_stats %s is refused with why and fix", args));
+    }
+    test::check (s.revision.load() == revision && s.dirty == dirtyBefore, "the refused calls measure nothing and change nothing");
+
+    const auto ok = call ("get_engine_stats", "{\"seconds\":0.2,\"block_frames\":512}");
+    test::check (! failed (ok), "a measure of 0.2 s at 512 frames runs: " + toolText (ok));
+    const auto out = toolJson (ok);
+    const auto measured = out["measured"];
+    test::check ((juce::int64) measured["blocks"] == 19 && (int) measured["block_frames"] == 512 && (double) measured["sample_rate"] == 48000.0,
+                 "measured: ceil(9600 / 512) = 19 blocks at 512 frames and 48000 Hz");
+    test::check ((double) measured["load_percent_peak"] >= 70.0, "measured: the peak block took at least 70 % of its time (8 ms of 10.7 ms)");
+    const auto nodes = out["nodes"];
+    test::check (nodes.size() == 3 && nodes[0]["name"].toString() == "Heavy" && (int) nodes[0]["track"] == 1 && nodes[0]["kind"].toString() == "track"
+                     && nodes[2]["kind"].toString() == "master" && ! nodes[2].hasProperty ("track"),
+                 "nodes: Heavy first with its track index, the master last with no track index");
+    test::check (nodes[0]["plugins"][0].toString() == "Test Gain" && ! (bool) nodes[0]["frozen"] && (double) nodes[0]["load_percent_peak"] >= 70.0,
+                 "Heavy lists its Test Gain, is not frozen, and its peak is at least 70 %");
+    test::check (out["slowest"]["name"].toString() == "Heavy", "slowest is the first node: Heavy");
+    bool namesFreeze = false, namesWindow = false;
+    for (int i = 0; i < out["advice"].size(); ++i)
+    {
+        namesFreeze = namesFreeze || out["advice"][i].toString().contains ("set_track {\"track\": 1, \"frozen\": true}");
+        namesWindow = namesWindow || out["advice"][i].toString().contains ("window");
+    }
+    test::check (namesFreeze, "advice names set_track frozen for the heavy track (track 1)");
+    test::check (namesWindow, "advice says there is no window report yet, since none is set");
+    test::check (out["window"]["note"].toString().isNotEmpty() && ! failed (ok), "window: a note when no report path is set");
+
+    // freezing the heavy track: its plugin no longer runs, so its load falls to under half what it was
+    const auto before = (double) nodes[0]["load_percent_average"];
+    const auto fr = call ("set_track", "{\"track\":1,\"frozen\":true}");
+    test::check (! failed (fr), "set_track frozen: true freezes Heavy: " + toolText (fr));
+    const auto after = toolJson (call ("get_engine_stats", "{\"seconds\":0.2,\"block_frames\":512}"));
+    double afterHeavy = -1.0;
+    for (int i = 0; i < after["nodes"].size(); ++i)
+        if (after["nodes"][i]["name"].toString() == "Heavy") afterHeavy = (double) after["nodes"][i]["load_percent_average"];
+    test::check (afterHeavy >= 0.0 && afterHeavy * 2.0 < before,
+                 test::fmt ("frozen Heavy's average load is under half its unfrozen one (%.2f%% against %.2f%%)", afterHeavy, before));
+
+    // the window's report
+    const auto dir = tempFolder().getChildFile ("engine-mcp");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    McpServer missing (s);
+    missing.setWindowReport (dir.getChildFile ("engine.json"));
+    const auto none = toolJson (toolCall (missing, "get_engine_stats", "{\"seconds\":0.05}"));
+    test::check (! (bool) toolCall (missing, "get_engine_stats", "{\"seconds\":0.05}")["isError"]
+                     && none["window"]["note"].toString().contains ("no engine report yet"),
+                 "a missing window report is a note, not an error");
+    dir.getChildFile ("engine.json").replaceWithText ("{\"written_at\": ");
+    const auto corrupt = toolCall (missing, "get_engine_stats", "{\"seconds\":0.05}");
+    test::check (! (bool) corrupt["isError"] && toolJson (corrupt)["window"]["note"].toString().contains ("unreadable"),
+                 "a corrupt window report is a note, not an error");
+    gui::EngineReport fresh;
+    fresh.writtenAt = juce::Time::currentTimeMillis() - 5000;
+    fresh.project = dir.getChildFile ("Song.olympus").getFullPathName();
+    fresh.loadPercentAverage = 20.0;
+    fresh.loadPercentPeak = 45.0;
+    fresh.slowestNode = "Heavy";
+    test::check (gui::writeEngineReport (dir.getChildFile ("engine.json"), fresh), "a fresh window report is written");
+    {
+        const juce::ScopedLock sl (s.lock);
+        s.projectFile = dir.getChildFile ("Other.olympus");
+    }
+    const auto other = toolJson (toolCall (missing, "get_engine_stats", "{\"seconds\":0.05}"));
+    bool anotherProject = false, trustsOther = false, numbersOther = false;
+    for (int i = 0; i < other["advice"].size(); ++i)
+    {
+        const auto line = other["advice"][i].toString();
+        anotherProject = anotherProject || line.contains ("for another project");
+        trustsOther = trustsOther || line.contains ("trust");
+        numbersOther = numbersOther || line.contains ("ring fill");
+    }
+    test::check (anotherProject && ! trustsOther && ! numbersOther,
+                 "another project's report is said to be another project's, with no comparison: no trust, no figures in the advice");
+    test::check ((double) other["window"]["age_seconds"] >= 4.9 && ! (bool) other["window"]["project_is_open_here"]
+                     && (double) other["window"]["load_percent_peak"] == 45.0 && other["window"]["slowest_node"].toString() == "Heavy",
+                 "the window's report is read with its age, and it is not this project (project_is_open_here false)");
+    {
+        const juce::ScopedLock sl (s.lock);
+        s.projectFile = dir.getChildFile ("Song.olympus");
+    }
+    const auto same = toolJson (toolCall (missing, "get_engine_stats", "{\"seconds\":0.05}"));
+    test::check ((bool) same["window"]["project_is_open_here"], "the report's project is the one open here: project_is_open_here true");
+    bool trustsSame = false;
+    for (int i = 0; i < same["advice"].size(); ++i)
+        trustsSame = trustsSame || same["advice"][i].toString().contains ("trust them");
+    test::check (trustsSame, "the same project's report is compared: its advice says to trust the device's counts");
+    dir.deleteRecursively();
+}
+
+// [89] The window's engine report (engine.json): the file round-trips every field; a second write replaces the first and leaves no temporary
+// file; a missing file, a corrupt one and one without a time are notes, not errors; the writers' fill is taken minus written over the FIFO,
+// never below 0; a take's dropped count is the frames its takes lost, and after the stop no FIFO is left.
+void engineReportChecks()
+{
+    std::printf ("[89] Engine report: engine.json round-trips, is replaced whole, and a missing or corrupt file is a note; the writers' fill and the dropped count\n");
+    const auto dir = tempFolder().getChildFile ("engine-report");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const auto file = dir.getChildFile ("engine.json");
+    gui::EngineReport r;
+    r.writtenAt = 1700000000123;
+    r.project = dir.getChildFile ("Song.olympus").getFullPathName();
+    r.blocksTimed = 480;
+    r.loadPercentAverage = 12.5;
+    r.loadPercentPeak = 88.25;
+    r.overBudgetBlocks = 3;
+    r.missedBlocks = 2;
+    r.overruns = 4;
+    r.droppedSamples = 1024;
+    r.ringFillPercent = 37.5;
+    r.slowestNode = "Heavy";
+    test::check (gui::writeEngineReport (file, r), "the report is written");
+    gui::EngineReport back;
+    juce::String note;
+    test::check (gui::readEngineReport (file, back, note) && back.writtenAt == r.writtenAt && back.project == r.project && back.blocksTimed == 480
+                     && back.loadPercentAverage == 12.5 && back.loadPercentPeak == 88.25 && back.overBudgetBlocks == 3 && back.missedBlocks == 2
+                     && back.overruns == 4 && back.droppedSamples == 1024 && back.ringFillPercent == 37.5 && back.slowestNode == "Heavy",
+                 "the round trip keeps every field");
+    r.blocksTimed = 500;
+    test::check (gui::writeEngineReport (file, r) && gui::readEngineReport (file, back, note) && back.blocksTimed == 500
+                     && ! dir.getChildFile ("engine.tmp").existsAsFile(),
+                 "a second write replaces the first whole and leaves no temporary file");
+    test::check (! gui::readEngineReport (dir.getChildFile ("none.json"), back, note) && note.contains ("no engine report yet"),
+                 "a missing file is a note: no engine report yet");
+    file.replaceWithText ("{\"written_at\": ");
+    test::check (! gui::readEngineReport (file, back, note) && note.contains ("unreadable"), "a corrupt file is a note: unreadable");
+    file.replaceWithText ("{\"blocks_timed\": 3}");
+    test::check (! gui::readEngineReport (file, back, note) && note.contains ("unreadable"), "a file with no time it was written is unreadable");
+    file.replaceWithText ("{\"written_at\": \"soon\"}");
+    test::check (! gui::readEngineReport (file, back, note), "a time that is not a number is unreadable");
+
+    test::check (Recorder::fillPercent (65536, 0, 65536) == 100.0 && Recorder::fillPercent (1000, 1000, 65536) == 0.0
+                     && Recorder::fillPercent (100, 200, 65536) == 0.0 && Recorder::fillPercent (32768, 0, 65536) == 50.0
+                     && Recorder::fillPercent (5, 0, 0) == 0.0,
+                 "the FIFO fill is taken minus written over the capacity: full is 100, drained is 0, never below 0");
+
+    const auto takeDir = dir.getChildFile ("take");
+    takeDir.createDirectory();
+    Recorder rec;
+    rec.prepare (48000.0, 512);
+    Session s;
+    s.addEmptyTrack ("Vox");
+    juce::String err;
+    test::check (s.setTrackArm (0, true, err) && s.setTrackInput (0, 0, 1, err), "a track armed on inputs 1 and 2: " + err);
+    test::check (rec.ringFillPercent() == 0.0, "no take runs: the fill is 0");
+    test::check (beginRecording (rec, s, takeDir, 48000.0, err), "the take starts: " + err);
+    const int frames = 48000;
+    const std::vector<std::vector<float>> in (2, std::vector<float> ((size_t) frames, 0.25f));
+    feedRecorder (rec, in, frames);
+    const double fill = rec.ringFillPercent();
+    test::check (fill >= 0.0 && fill <= 100.0, test::fmt ("during a take the fill is a percent of the FIFO (got %.2f)", fill));
+    const auto done = rec.stop();
+    juce::int64 lost = 0;
+    for (const auto& f : done)
+        lost += f.lost;
+    test::check (done.size() == 1 && done[0].frames + done[0].lost == frames, "the take holds every frame it was given: written or lost");
+    test::check (rec.samplesDropped() == lost, "the dropped count is the frames the takes lost");
+    test::check (rec.ringFillPercent() == 0.0, "after the stop no FIFO is left, so the fill is 0");
+    dir.deleteRecursively();
+}
+// [90] The engine stats describe the project open now: new_project and open_project reset them (and the missed count), so describe() never
+// shows the counts of the project before.
+void engineResetChecks()
+{
+    std::printf ("[90] Engine stats reset on new_project and open_project: describe() shows no count from the project before\n");
+    const auto dir = tempFolder().getChildFile ("engine-reset");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    Session s;
+    buildEngineSession (s, "engine-reset", 0.0);
+    McpServer server (s);
+    const auto call = [&server] (const char* tool, const juce::String& args) { return toolCall (server, tool, args); };
+    const auto failed = [] (const juce::var& r) { return (bool) r["isError"]; };
+    const auto blocksTimed = [&s] { return (juce::int64) s.describe()["playback_diagnostics"]["blocks_timed"]; };
+    const auto missedAndOver = [&s]
+    {
+        const auto d = s.describe()["playback_diagnostics"];
+        return (juce::int64) d["missed_blocks"] + (juce::int64) d["over_budget_blocks"];
+    };
+    runEngineBlocks (s, 5, 512);
+    test::check (blocksTimed() == 5, "five blocks timed in the project");
+    const auto path = dir.getChildFile ("Reset.olympus").getFullPathName().replace ("\\", "\\\\");
+    test::check (! failed (call ("save_project", "{\"path\":\"" + path + "\"}")), "the project is saved");
+    runEngineBlocks (s, 3, 512);
+    test::check (blocksTimed() == 8, "three more blocks are timed after the save");
+    test::check (! failed (call ("open_project", "{\"path\":\"" + path + "\"}")), "the project is opened again");
+    test::check (blocksTimed() == 0 && missedAndOver() == 0, "open_project resets the counts: none of the 8 blocks is left");
+    runEngineBlocks (s, 2, 512);
+    test::check (blocksTimed() == 2, "the counts after the open are the new project's own blocks");
+    test::check (! failed (call ("new_project", "{\"name\":\"Fresh\"}")) && blocksTimed() == 0 && missedAndOver() == 0,
+                 "new_project resets the counts");
+    dir.deleteRecursively();
+}
+
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -9061,6 +9441,12 @@ int main()
     realtimeAllocationChecks();
     sendLineIdentityChecks();
     transportTableChecks();
+    engineStatsChecks();
+    engineStatsOwnershipChecks();
+    measureEngineChecks();
+    mcpEngineStatsChecks();
+    engineReportChecks();
+    engineResetChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }

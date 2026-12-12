@@ -17,6 +17,7 @@ public:
     double preparedRate = 0.0; // the rate of the last prepareToPlay (the rate checks read it)
     bool emitNan = false;      // when set, one NaN at the start of every block it outputs (the render's sanitising checks); off by default
     bool rateLatency = false;  // when set, the latency follows the prepared rate (preparedRate / 100 samples); off by default
+    double busyMs = 0.0;       // when above 0, every block spins this long first: a plugin that makes its track the slowest (the engine-stats checks)
     explicit GainPlugin (int latencyInSamples = 0) : GainPlugin (latencyInSamples > 0 ? "Test Delay" : "Test Gain", latencyInSamples) {}
     GainPlugin (const juce::String& pluginName, int latencyInSamples) : displayName (pluginName), latency (latencyInSamples)
     {
@@ -64,6 +65,11 @@ public:
     }
     void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
     {
+        if (busyMs > 0.0)
+        {
+            const auto until = juce::Time::getMillisecondCounterHiRes() + busyMs;
+            while (juce::Time::getMillisecondCounterHiRes() < until) {}
+        }
         const auto g = juce::Decibels::decibelsToGain (gain->get());
         for (int ch = 0; ch < juce::jmin (2, b.getNumChannels()); ++ch)
         {
