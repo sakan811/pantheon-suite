@@ -35,15 +35,32 @@ inline constexpr double kMidiMinNoteBeats = 1.0 / 16.0; // a note with no note-o
 
 inline const char* kSmpteRefusal = "This MIDI file counts time in SMPTE frames; only files in beats (PPQ) can be read.";
 
-// Reads the file. A track with no notes is skipped. `firstBpm`, `num` and `den` come from the first tempo and time-signature
-// events (0 when the file has none). Returns false, with the reason in `error`, for a missing file, a file that is not MIDI, and
-// an SMPTE file.
-inline bool readMidiFile (const juce::File& file, std::vector<ImportedMidiTrack>& out, double& firstBpm, int& num, int& den, juce::String& error)
+// Every tempo and time-signature event of a file, in beats, in file order (the first one is the earliest).
+struct MidiTempoEvent
+{
+    double beat = 0.0;
+    double bpm = 120.0;
+};
+
+struct MidiMeterEvent
+{
+    double beat = 0.0;
+    int numerator = 4;
+    int denominator = 4;
+};
+
+struct MidiTimeInfo
+{
+    std::vector<MidiTempoEvent> tempos;
+    std::vector<MidiMeterEvent> meters;
+};
+
+// Reads the file. A track with no notes is skipped. `time` holds every tempo and time-signature event. Returns false, with the
+// reason in `error`, for a missing file, a file that is not MIDI, and an SMPTE file.
+inline bool readMidiFile (const juce::File& file, std::vector<ImportedMidiTrack>& out, MidiTimeInfo& time, juce::String& error)
 {
     out.clear();
-    firstBpm = 0.0;
-    num = 0;
-    den = 0;
+    time = MidiTimeInfo();
 
     if (! file.existsAsFile())
     {
@@ -78,10 +95,6 @@ inline bool readMidiFile (const juce::File& file, std::vector<ImportedMidiTrack>
     }
     const double ticksPerQuarter = (double) timeFormat;
 
-    // the first tempo and time signature, by tick (ties go to the earlier track)
-    double tempoTick = std::numeric_limits<double>::infinity();
-    double signatureTick = std::numeric_limits<double>::infinity();
-
     for (int t = 0; t < midi.getNumTracks(); ++t)
     {
         juce::MidiMessageSequence seq (*midi.getTrack (t));
@@ -91,22 +104,19 @@ inline bool readMidiFile (const juce::File& file, std::vector<ImportedMidiTrack>
         {
             const auto* holder = seq.getEventPointer (i);
             const auto& msg = holder->message;
-            if (msg.isTempoMetaEvent() && msg.getTimeStamp() < tempoTick && msg.getTempoSecondsPerQuarterNote() > 0.0)
+            if (msg.isTempoMetaEvent() && msg.getTempoSecondsPerQuarterNote() > 0.0)
             {
-                tempoTick = msg.getTimeStamp();
                 // rounded to 1/1000 bpm: a tempo of 90 is stored as microseconds, and that does not come back exactly
-                firstBpm = std::round (60.0 / msg.getTempoSecondsPerQuarterNote() * 1000.0) / 1000.0;
+                const double bpm = std::round (60.0 / msg.getTempoSecondsPerQuarterNote() * 1000.0) / 1000.0;
+                if (std::isfinite (bpm) && bpm > 0.0)
+                    time.tempos.push_back ({ msg.getTimeStamp() / ticksPerQuarter, bpm });
             }
-            if (msg.isTimeSignatureMetaEvent() && msg.getTimeStamp() < signatureTick)
+            if (msg.isTimeSignatureMetaEvent())
             {
                 int n = 0, d = 0;
                 msg.getTimeSignatureInfo (n, d);
-                if (n > 0 && d > 0)
-                {
-                    signatureTick = msg.getTimeStamp();
-                    num = n;
-                    den = d;
-                }
+                if (n > 0 && n <= 32 && TempoMap::validDenominator (d))
+                    time.meters.push_back ({ msg.getTimeStamp() / ticksPerQuarter, n, d });
             }
         }
 
@@ -165,9 +175,61 @@ inline bool readMidiFile (const juce::File& file, std::vector<ImportedMidiTrack>
         out.push_back (std::move (imported));
     }
 
-    if (firstBpm < 0.0 || ! std::isfinite (firstBpm))
-        firstBpm = 0.0;
+    // the file's order of events is the track order, so a stable sort keeps the earlier track first on a tie
+    std::stable_sort (time.tempos.begin(), time.tempos.end(), [] (const MidiTempoEvent& a, const MidiTempoEvent& b) { return a.beat < b.beat; });
+    std::stable_sort (time.meters.begin(), time.meters.end(), [] (const MidiMeterEvent& a, const MidiMeterEvent& b) { return a.beat < b.beat; });
     return true;
+}
+
+// The first tempo and time signature only, for callers that need one of each. 0 when the file has none.
+inline bool readMidiFile (const juce::File& file, std::vector<ImportedMidiTrack>& out, double& firstBpm, int& num, int& den, juce::String& error)
+{
+    MidiTimeInfo time;
+    firstBpm = 0.0;
+    num = 0;
+    den = 0;
+    if (! readMidiFile (file, out, time, error))
+        return false;
+    if (! time.tempos.empty())
+        firstBpm = time.tempos.front().bpm;
+    if (! time.meters.empty())
+    {
+        num = time.meters.front().numerator;
+        den = time.meters.front().denominator;
+    }
+    return true;
+}
+
+// Makes the map's tempo and metre the file's: the tempo points and the meters are replaced by the file's events when it has any
+// of each. A meter starts on the bar line of the bar it falls in (floor), since a meter change is always on a bar line.
+inline void applyMidiTimeInfo (TempoMap& map, const MidiTimeInfo& time)
+{
+    if (! time.tempos.empty())
+    {
+        map.points.assign (1, TempoPoint { 0.0, 120.0, false });
+        map.setTempo (0.0, time.tempos.front().bpm);
+        for (const auto& t : time.tempos)
+            map.setTempo (t.beat, t.bpm);
+    }
+
+    if (time.meters.empty())
+        return;
+
+    map.meters.assign (1, MeterPoint { 1, 4, 4 });
+    map.setSignature (time.meters.front().numerator, time.meters.front().denominator);
+    double startBeat = 0.0;
+    int startBar = 1;
+    double bpb = TempoMap::beatsPerBarOf (map.meters.front());
+    for (std::size_t i = 1; i < time.meters.size(); ++i)
+    {
+        const auto& m = time.meters[i];
+        const double bars = std::max (0.0, std::floor ((m.beat - startBeat) / bpb + TempoMap::kGridEps));
+        const int bar = startBar + static_cast<int> (std::min (bars, 1.0e6));
+        startBeat += bars * bpb;
+        startBar = bar;
+        map.setMeter (bar, m.numerator, m.denominator);
+        bpb = m.numerator * 4.0 / m.denominator;
+    }
 }
 
 // Writes a type 1 file: track 0 holds the tempo map and the time signature, then one track per entry of `tracks`. Note-offs go
@@ -179,13 +241,23 @@ inline bool writeMidiFile (const juce::File& target, const std::vector<ExportMid
     midi.setTicksPerQuarterNote (kMidiTicksPerQuarter);
     const auto tick = [] (double beats) { return (juce::int64) std::llround (std::max (0.0, beats) * kMidiTicksPerQuarter); };
 
+    // A ramp has no tempo event of its own in a file, so it is written as one tempo event on every beat it covers.
     juce::MidiMessageSequence tempoTrack;
-    for (const auto& p : map.points)
+    const auto addTempo = [&] (double beat, double bpm)
     {
-        const double bpm = std::max (1.0, p.bpm);
-        tempoTrack.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::llround (60000000.0 / bpm)), (double) tick (p.beat));
+        tempoTrack.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::llround (60000000.0 / std::max (1.0, bpm))), (double) tick (beat));
+    };
+    for (std::size_t i = 0; i < map.points.size(); ++i)
+    {
+        const auto& p = map.points[i];
+        addTempo (p.beat, p.bpm);
+        if (! p.ramp || i + 1 >= map.points.size())
+            continue;
+        for (double beat = p.beat + 1.0; beat < map.points[i + 1].beat - TempoMap::kBeatEps; beat += 1.0)
+            addTempo (beat, map.bpmAtBeat (beat));
     }
-    tempoTrack.addEvent (juce::MidiMessage::timeSignatureMetaEvent (map.numerator, map.denominator), 0.0);
+    for (const auto& m : map.meters)
+        tempoTrack.addEvent (juce::MidiMessage::timeSignatureMetaEvent (m.numerator, m.denominator), (double) tick (map.beatOfBar (m.bar)));
     tempoTrack.sort();
     midi.addTrack (tempoTrack);
 

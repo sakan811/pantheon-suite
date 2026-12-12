@@ -143,7 +143,7 @@ PianoRollView::PianoRollView (Session& s, Editor& e) : session (s), editor (e)
         if (! targetRef.valid()) return;
         const auto sp = snapshotPtr();
         if (! sp->valid) return;
-        const double bpb = sp->tempo.beatsPerBar();
+        const double bpb = sp->tempo.beatsPerBarAt (sp->tempo.samplesToBeats ((double) sp->clip.start));
         const double curBeats = clipBeats (*sp);
         double newBeats = curBeats + deltaBars * bpb;
         if (deltaBars < 0)
@@ -335,7 +335,7 @@ void PianoRollView::syncToolbar (const PianoRollSnapshot& s)
 
     if (s.valid)
     {
-        const double bars = clipBeats (s) / juce::jmax (0.25, s.tempo.beatsPerBar());
+        const double bars = clipBeats (s) / juce::jmax (0.25, s.tempo.beatsPerBarAt (s.tempo.samplesToBeats ((double) s.clip.start)));
         juce::String barText;
         if (std::abs (bars - std::round (bars)) < 0.005)
         {
@@ -508,7 +508,7 @@ void PianoRollView::duplicateSelectedNotes()
         minStart = juce::jmin (minStart, n.startBeat);
         maxEnd = juce::jmax (maxEnd, n.startBeat + n.durationBeats);
     }
-    const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid));
+    const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid, sp->tempo.samplesToBeats ((double) sp->clip.start)));
     const double span = (maxEnd > minStart + 1e-6) ? (maxEnd - minStart) : step;
     juce::String error;
     const auto created = editor.duplicateMidiNotes (targetRef.track, targetRef.clip, selectedNotes, span, error);
@@ -984,19 +984,20 @@ void PianoRollView::paint (juce::Graphics& g)
         }
 
         // Grid lines
-        const double step = juce::jmax (0.125, s.tempo.gridBeats (s.grid));
+        const double step = juce::jmax (0.125, s.tempo.gridBeats (s.grid, s.tempo.samplesToBeats ((double) s.clip.start)));
         double drawStep = step;
         while (drawStep * pxPerBeat < 8.0)
             drawStep *= 2.0;
-        const double bpb = s.tempo.beatsPerBar();
+        // the map's bars, from the clip's start: the lines are the clip-relative beats of the absolute grid lines
+        const double clipStartBeat = s.tempo.samplesToBeats ((double) s.clip.start);
         const double startBeat = juce::jmax (0.0, scrollBeats);
         const double endBeat = xToBeat (grid.getRight());
-        for (double b = std::floor (startBeat / drawStep) * drawStep; b <= endBeat + drawStep; b += drawStep)
+        for (const auto& line : s.tempo.gridLines (clipStartBeat + startBeat, clipStartBeat + endBeat + drawStep, drawStep))
         {
-            if (b < 0.0) continue;
+            const double b = line.beat - clipStartBeat;
             const int x = juce::roundToInt (beatToX (b));
             if (x < grid.getX() || x > grid.getRight()) continue;
-            const bool isBar = std::abs (std::fmod (b / bpb + 1.0e-9, 1.0)) < 1.0e-6;
+            const bool isBar = line.isBar;
             const bool isBeat = std::abs (b - std::round (b)) < 1.0e-6;
             g.setColour (colours::dim.withAlpha (isBar ? 0.42f : isBeat ? 0.24f : 0.11f));
             g.drawVerticalLine (x, (float) grid.getY(), (float) grid.getBottom());
@@ -1061,22 +1062,22 @@ void PianoRollView::paint (juce::Graphics& g)
     {
         g.saveState();
         g.reduceClipRegion (ruler);
-        const double bpb = s.tempo.beatsPerBar();
+        const double clipStartBeat = s.tempo.samplesToBeats ((double) s.clip.start);
         const double startBeat = juce::jmax (0.0, scrollBeats);
         const double endBeat = xToBeat (ruler.getRight());
         g.setFont (ui::labelFont (9.5f));
-        for (double b = std::floor (startBeat); b <= endBeat + 1.0; b += 1.0)
+        for (const auto& line : s.tempo.gridLines (clipStartBeat + startBeat, clipStartBeat + endBeat + 1.0, 1.0))
         {
-            if (b < 0.0) continue;
+            const double b = line.beat - clipStartBeat;
             const int x = juce::roundToInt (beatToX (b));
             if (x < ruler.getX() || x > ruler.getRight()) continue;
-            const bool isBar = std::abs (std::fmod (b / bpb + 1.0e-9, 1.0)) < 1.0e-6;
+            const bool isBar = line.isBar;
             g.setColour (colours::dim.withAlpha (isBar ? 0.85f : 0.4f));
             g.drawVerticalLine (x, (float) (ruler.getBottom() - (isBar ? 12 : 6)), (float) ruler.getBottom());
             if (isBar)
-                g.drawText (juce::String ((int) std::floor (b / bpb + 1.0e-9) + 1), x + 3, ruler.getY() + 2, 36, ruler.getHeight() - 4, juce::Justification::centredLeft);
+                g.drawText (juce::String (line.bar), x + 3, ruler.getY() + 2, 36, ruler.getHeight() - 4, juce::Justification::centredLeft);
             else if (pxPerBeat >= 32.0)
-                g.drawText (juce::String ((int) std::fmod (std::round (b), bpb) + 1), x + 3, ruler.getY() + 4, 24, ruler.getHeight() - 6, juce::Justification::centredLeft);
+                g.drawText (juce::String (line.beatInBar), x + 3, ruler.getY() + 4, 24, ruler.getHeight() - 6, juce::Justification::centredLeft);
         }
         if (s.valid)
         {
@@ -1257,7 +1258,7 @@ void PianoRollView::mouseDoubleClick (const juce::MouseEvent& e)
     if (hitNoteAt (*sp, p) >= 0)
         return;
 
-    const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid));
+    const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid, sp->tempo.samplesToBeats ((double) sp->clip.start)));
     double beat = juce::jmax (0.0, xToBeat (p.x));
     if (sp->snapOn)
         beat = juce::jmax (0.0, std::floor (beat / step + TempoMap::kGridEps) * step);
@@ -1352,7 +1353,7 @@ void PianoRollView::mouseDown (const juce::MouseEvent& e)
             if (e.mods.isAltDown())
             {
                 const auto& n = sp->clip.notes[(size_t) hit];
-                const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid));
+                const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid, sp->tempo.samplesToBeats ((double) sp->clip.start)));
                 double splitBeat = juce::jmax (0.0, xToBeat (p.x));
                 if (sp->snapOn)
                     splitBeat = std::floor (splitBeat / step + 0.5 + TempoMap::kGridEps) * step;
@@ -1478,7 +1479,7 @@ void PianoRollView::mouseDrag (const juce::MouseEvent& e)
         const double rawDeltaBeats = (double) (p.x - pressX) / pxPerBeat;
         const int rawDeltaPitch = yToPitch (p.y) - pressPitch;
         const double rawStart = juce::jmax (0.0, origStartBeat + rawDeltaBeats);
-        const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid));
+        const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid, sp->tempo.samplesToBeats ((double) sp->clip.start)));
         const double targetStart = sp->snapOn
             ? juce::jmax (0.0, std::floor (rawStart / step + 0.5 + TempoMap::kGridEps) * step)
             : rawStart;
@@ -1535,7 +1536,7 @@ void PianoRollView::mouseDrag (const juce::MouseEvent& e)
     else if (mode == Mode::resizeNote)
     {
         const double rawDeltaBeats = (double) (p.x - pressX) / pxPerBeat;
-        const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid));
+        const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid, sp->tempo.samplesToBeats ((double) sp->clip.start)));
         const double rawEnd = origStartBeat + origDuration + rawDeltaBeats;
         double targetDur = juce::jmax (0.05, origDuration + rawDeltaBeats);
         if (sp->snapOn)
@@ -1571,7 +1572,7 @@ void PianoRollView::mouseDrag (const juce::MouseEvent& e)
     }
     else if (mode == Mode::resizeClipEnd)
     {
-        const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid));
+        const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid, sp->tempo.samplesToBeats ((double) sp->clip.start)));
         const double rawBeat = juce::jmax (0.25, xToBeat (p.x));
         const double targetBeat = sp->snapOn
             ? juce::jmax (step, std::floor (rawBeat / step + 0.5 + TempoMap::kGridEps) * step)
@@ -1743,7 +1744,7 @@ bool PianoRollView::keyPressed (const juce::KeyPress& key)
         const auto sp = snapshotPtr();
         if (! sp->valid)
             return false;
-        const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid));
+        const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid, sp->tempo.samplesToBeats ((double) sp->clip.start)));
         const double deltaBeats = (code == juce::KeyPress::rightKey) ? step : -step;
         juce::String error;
         if (! editor.moveMidiNotes (targetRef.track, targetRef.clip, selectedNotes, deltaBeats, 0, error))

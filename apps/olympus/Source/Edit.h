@@ -396,7 +396,7 @@ public:
         auto before = captureIfNeeded();
         const juce::int64 cut = at - c->start;
         Clip right = *c; // keeps the layer, the gain line and the mute: both halves are the same take
-        right.start = at;
+        session.placeStart (right.start, right.beatTicks, right.beatLocked, at); // the right half keeps the lock on its own beat
         right.offset = c->offset + cut;
         right.length = c->length - cut;
         right.fadeIn = 0;
@@ -419,8 +419,37 @@ public:
         const juce::int64 start = juce::jmax ((juce::int64) 0, newStart);
         if (start == c->start) return true;
         auto before = captureIfNeeded();
-        c->start = start;
+        session.placeStart (c->start, c->beatTicks, c->beatLocked, start);
         record (before, "Move clip");
+        return true;
+    }
+
+    // Locks a clip to the beat its start is on (`beats` true) or back to samples. A lock keeps the start on the tick's sample under the
+    // map, so the start moves to that sample at once. One undo step; nothing when the clip already has the lock.
+    bool setClipLock (int track, int clip, bool beats, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        Clip* c = clipAt (track, clip, error);
+        if (c == nullptr) return false;
+        if (c->beatLocked == beats) return true;
+        auto before = captureIfNeeded();
+        c->beatLocked = beats;
+        session.placeStart (c->start, c->beatTicks, beats, c->start);
+        record (before, beats ? "Lock clip to beats" : "Unlock clip");
+        return true;
+    }
+
+    // The same for a MIDI clip (its notes are beats already, so only its start moves).
+    bool setMidiClipLock (int track, int clip, bool beats, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        MidiClip* mc = midiClipAt (track, clip, error);
+        if (mc == nullptr) return false;
+        if (mc->beatLocked == beats) return true;
+        auto before = captureIfNeeded();
+        mc->beatLocked = beats;
+        session.placeStart (mc->start, mc->beatTicks, beats, mc->start);
+        record (before, beats ? "Lock MIDI clip to beats" : "Unlock MIDI clip");
         return true;
     }
 
@@ -436,7 +465,7 @@ public:
         auto& from = session.tracks[(size_t) track]->clips;
         Clip moved = from[(size_t) clip];
         from.erase (from.begin() + clip);
-        moved.start = juce::jmax ((juce::int64) 0, newStart);
+        session.placeStart (moved.start, moved.beatTicks, moved.beatLocked, juce::jmax ((juce::int64) 0, newStart));
         moved.layer = session.nextLayerLocked (newTrack); // on the new track it goes on top, as a new clip does
         auto& to = session.tracks[(size_t) newTrack]->clips;
         to.push_back (std::move (moved));
@@ -454,11 +483,12 @@ public:
         const juce::int64 low = juce::jmax ((juce::int64) 0, c->start - c->offset);
         const juce::int64 high = juce::jmax (low, c->end() - 1);
         const juce::int64 start = juce::jmax (low, juce::jmin (high, newStart));
-        const juce::int64 shift = start - c->start;
-        if (shift == 0) return true;
+        if (start == c->start) return true;
         auto before = captureIfNeeded();
+        const juce::int64 oldStart = c->start;
+        session.placeStart (c->start, c->beatTicks, c->beatLocked, start); // a beat-locked start lands on its tick
+        const juce::int64 shift = c->start - oldStart;
         const juce::int64 length = c->length - shift;
-        c->start = start;
         c->offset += shift;
         c->length = length;
         c->fadeIn = juce::jmin (c->fadeIn, length);
@@ -497,7 +527,7 @@ public:
         if (c == nullptr) return {};
         auto before = captureIfNeeded();
         Clip copy = *c;
-        copy.start = c->end();
+        session.placeStart (copy.start, copy.beatTicks, copy.beatLocked, c->end()); // the copy keeps the lock, on its new beat
         copy.layer = session.nextLayerLocked (track); // a copy is a new layer on top
         auto& clips = session.tracks[(size_t) track]->clips;
         clips.push_back (std::move (copy));
@@ -552,6 +582,7 @@ public:
         Clip copy = *c;
         copy.offset = c->offset + (start - c->start);
         copy.start = start;
+        copy.beatLocked = false; // a comp is cut from the take where it sits in samples (the take's lock is not carried over)
         copy.length = end - start;
         copy.fadeIn = 0;
         copy.fadeOut = 0;
@@ -834,9 +865,8 @@ public:
                          std::vector<int>* newTracks = nullptr)
     {
         std::vector<ImportedMidiTrack> imported;
-        double firstBpm = 0.0;
-        int num = 0, den = 0;
-        if (! readMidiFile (file, imported, firstBpm, num, den, error))
+        MidiTimeInfo time;
+        if (! readMidiFile (file, imported, time, error))
             return false;
         if (imported.empty())
         {
@@ -866,23 +896,16 @@ public:
                     tracksForClips.push_back (session.addMidiTrack (it.name));
 
             if (useFileTempo)
-            {
-                if (firstBpm > 0.0)
-                    session.tempo.setTempo (0.0, firstBpm);
-                if (num > 0 && den > 0)
-                    session.tempo.setSignature (num, den);
-            }
+                applyMidiTimeInfo (session.tempo, time);
             const TempoMap& map = session.tempo;
-            const double bpb = juce::jmax (1.0, map.beatsPerBar());
 
             const auto addClip = [&] (int track, const std::vector<MidiNote>& notes, const juce::String& name)
             {
                 double lastEnd = 0.0;
                 for (const auto& n : notes) lastEnd = std::max (lastEnd, n.startBeat + n.durationBeats);
-                // whole bars, at least one, measured from the clip's start
-                const double lengthBeats = std::max (1.0, std::ceil (lastEnd / bpb - 1e-9)) * bpb;
+                // whole bars, at least one, measured from the clip's start with the metres in force there
                 const double startBeat = map.samplesToBeats ((double) atSample);
-                const double lengthSamples = map.beatsToSamples (startBeat + lengthBeats) - map.beatsToSamples (startBeat);
+                const double lengthSamples = map.beatsToSamples (map.barsEndAfter (startBeat, lastEnd)) - map.beatsToSamples (startBeat);
                 MidiClip mc;
                 mc.name = name;
                 mc.start = juce::jlimit ((juce::int64) 0, kMaxSafeSample, atSample);
@@ -1003,7 +1026,7 @@ public:
         const juce::int64 start = juce::jlimit ((juce::int64) 0, kMaxSafeSample, newStart);
         if (start == mc->start) return true;
         auto before = captureIfNeeded();
-        mc->start = start;
+        session.placeStart (mc->start, mc->beatTicks, mc->beatLocked, start);
         record (before, "Move MIDI clip");
         return true;
     }
@@ -1031,10 +1054,12 @@ public:
         const juce::int64 baseEnd = (baseClip != nullptr) ? baseClip->end() : mc->end();
         const juce::int64 start = juce::jlimit ((juce::int64) 0, juce::jmax ((juce::int64) 0, baseEnd - 1), newStart);
         if (start == mc->start && baseEnd == mc->end()) return true;
-        const double deltaBeats = session.tempo.samplesToBeats ((double) start) - session.tempo.samplesToBeats ((double) baseStart);
         auto before = captureIfNeeded();
-        mc->length = baseEnd - start;
-        mc->start = start;
+        juce::int64 placed = mc->start;
+        session.placeStart (placed, mc->beatTicks, mc->beatLocked, start); // a beat-locked start lands on its tick, and the notes move by that
+        const double deltaBeats = session.tempo.samplesToBeats ((double) placed) - session.tempo.samplesToBeats ((double) baseStart);
+        mc->length = baseEnd - placed;
+        mc->start = placed;
         if (baseClip != nullptr && baseClip != mc)
             mc->notes = baseClip->notes;
         for (auto it = mc->notes.begin(); it != mc->notes.end();)
@@ -1220,19 +1245,20 @@ public:
         if (mc == nullptr) return false;
         const double s = juce::jlimit (0.0, 1.0, strength);
         const double sw = juce::jlimit (0.0, 1.0, swing);
-        const double step = session.tempo.gridBeats (grid);
-        if (! (step > 0.0) || s <= 0.0) return true;
+        const TempoMap map = session.tempo;
+        if (! (map.gridBeats (grid, 0.0) > 0.0) || s <= 0.0) return true;
         const auto targets = resolveMidiNoteTargets (*mc, notes, true);
         if (targets.empty()) return true;
         const double clipStartBeats = session.tempo.sampleRate > 0.0
                                         ? session.tempo.samplesToBeats ((double) mc->start)
                                         : 0.0;
-        auto snapBeat = [step, clipStartBeats, s, sw] (double localBeat)
+        // the grid's line is the map's (a bar is as long as the metre at the note); swing moves every other line of a note-free step
+        auto snapBeat = [map, grid, clipStartBeats, s, sw] (double localBeat)
         {
             const double timelineBeat = clipStartBeats + localBeat;
-            const double gridIdx = std::floor (timelineBeat / step + 0.5 + TempoMap::kGridEps);
-            double snapped = gridIdx * step;
-            if (sw > 0.0 && (std::llround (std::abs (gridIdx)) % 2) == 1)
+            double snapped = map.snapBeat (timelineBeat, grid);
+            const double step = map.gridBeats (grid, timelineBeat);
+            if (sw > 0.0 && grid != Grid::Bar && (std::llround (std::abs (std::floor (timelineBeat / step + 0.5 + TempoMap::kGridEps))) % 2) == 1)
                 snapped += sw * 0.5 * step;
             const double snappedLocal = juce::jlimit (0.0, 1e7, snapped - clipStartBeats);
             return juce::jlimit (0.0, 1e7, localBeat + (snappedLocal - localBeat) * s);
@@ -1693,7 +1719,7 @@ public:
             if (cc.isMidi)
             {
                 MidiClip copy = cc.midi;
-                copy.start = dstStart;
+                session.placeStart (copy.start, copy.beatTicks, copy.beatLocked, dstStart); // a paste keeps the lock, on its new beat
                 auto& clips = session.tracks[(size_t) dstTrack]->midiClips;
                 clips.push_back (std::move (copy));
                 pasted.push_back ({ dstTrack, (int) clips.size() - 1, true });
@@ -1701,7 +1727,7 @@ public:
             else
             {
                 Clip copy = cc.audio;
-                copy.start = dstStart;
+                session.placeStart (copy.start, copy.beatTicks, copy.beatLocked, dstStart); // a paste keeps the lock, on its new beat
                 copy.layer = session.nextLayerLocked (dstTrack); // each pasted clip goes on top of what is there, the earlier ones included
                 auto& clips = session.tracks[(size_t) dstTrack]->clips;
                 clips.push_back (std::move (copy));
@@ -1976,6 +2002,22 @@ public:
     }
 
     // ---- tempo, signature, loop -----------------------------------------------------------------------------------------------
+    // A frozen track plays its baked audio, so a beat-locked clip or MIDI clip on it must not move (it would move on the timeline
+    // while its sound does not). `moves` is what relockBeats lists for the new map; true, with the reason, when one would move.
+    bool frozenMoveRefused (const std::vector<Session::BeatMove>& moves, TempoMap::Refusal& refusal) const
+    {
+        for (const auto& mv : moves)
+        {
+            if (mv.track < 0 || mv.kind == "marker") continue;
+            const auto& tr = *session.tracks[(size_t) mv.track];
+            if (! tr.frozen) continue;
+            refusal.why = "Track '" + tr.name.toStdString() + "' is frozen and has a beat-locked clip that this tempo change would move:";
+            refusal.fix = "unfreeze it or set the clip's lock to samples first.";
+            return true;
+        }
+        return false;
+    }
+
     // Adds or changes the tempo at a beat (TempoMap::setTempo: the bpm is clamped to 20..300, a beat before 0 is 0).
     bool setTempo (double beat, double bpm, juce::String& error)
     {
@@ -1984,8 +2026,11 @@ public:
         TempoMap probe = session.tempo;
         probe.setTempo (beat, bpm);
         if (sameTempo (probe, session.tempo)) return true;
+        TempoMap::Refusal refusal;
+        if (frozenMoveRefused (session.relockBeats (probe, false), refusal)) { error = juce::String (refusal.why + " " + refusal.fix); return false; }
         auto before = captureIfNeeded();
         session.tempo.setTempo (beat, bpm);
+        session.relockBeats (session.tempo, true); // beat-locked items move with their beats, in this same step
         record (before, "Tempo");
         return true;
     }
@@ -2000,22 +2045,102 @@ public:
             error = index == 0 ? "The first tempo is the start of the project and cannot be removed." : "No tempo " + juce::String (index);
             return false;
         }
+        TempoMap::Refusal refusal;
+        if (frozenMoveRefused (session.relockBeats (probe, false), refusal)) { error = juce::String (refusal.why + " " + refusal.fix); return false; }
         auto before = captureIfNeeded();
         session.tempo.removeTempo (index);
+        session.relockBeats (session.tempo, true);
         record (before, "Remove tempo");
         return true;
     }
 
-    // The project's time signature. An invalid denominator is ignored (see TempoMap::setSignature).
+    // Whether the tempo point at `index` glides to the next one (TempoMap::setRamp). The last point cannot.
+    bool setTempoRamp (int index, bool ramp, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        TempoMap probe = session.tempo;
+        if (! probe.setRamp (index, ramp))
+        {
+            error = index >= 0 && index < (int) session.tempo.points.size() ? "The last tempo has nothing to ramp to." : "No tempo " + juce::String (index);
+            return false;
+        }
+        if (sameTempo (probe, session.tempo)) return true;
+        TempoMap::Refusal refusal;
+        if (frozenMoveRefused (session.relockBeats (probe, false), refusal)) { error = juce::String (refusal.why + " " + refusal.fix); return false; }
+        auto before = captureIfNeeded();
+        session.tempo.setRamp (index, ramp);
+        session.relockBeats (session.tempo, true);
+        record (before, ramp ? "Tempo ramp" : "Tempo ramp off");
+        return true;
+    }
+
+    // The project's time signature, the first meter. An invalid denominator is ignored (see TempoMap::setSignature).
     void setSignature (int num, int den)
     {
         const juce::ScopedLock sl (session.lock);
         TempoMap probe = session.tempo;
         probe.setSignature (num, den);
-        if (probe.numerator == session.tempo.numerator && probe.denominator == session.tempo.denominator) return;
+        if (sameTempo (probe, session.tempo)) return;
         auto before = captureIfNeeded();
         session.tempo.setSignature (num, den);
         record (before, "Time signature");
+    }
+
+    // Replaces the whole tempo map (points and meters) in one undo step. The lists are validated as a whole (TempoMap::validate):
+    // a refusal names the reason and the fix, and nothing changes. An identical map is not a step. `changed` says whether the
+    // map differs from the current one; dryRun checks and says that, and changes nothing.
+    // `moves` (optional) gets the beat-locked items that the map moves, listed before anything changes (dry run or not).
+    bool setTempoMap (const std::vector<TempoPoint>& points, const std::vector<MeterPoint>& meters, TempoMap::Refusal& refusal,
+                      bool dryRun, bool& changed, std::vector<Session::BeatMove>* moves = nullptr)
+    {
+        const juce::ScopedLock sl (session.lock);
+        changed = false;
+        if (! TempoMap::validate (points, meters, refusal)) return false;
+        TempoMap probe = session.tempo;
+        probe.points = points;
+        probe.meters = meters;
+        changed = ! sameTempo (probe, session.tempo);
+        const auto found = session.relockBeats (probe, false);
+        if (moves != nullptr) *moves = found;
+        if (frozenMoveRefused (found, refusal)) { changed = false; return false; }
+        if (! changed || dryRun) return true;
+        auto before = captureIfNeeded();
+        session.tempo.points = points;
+        session.tempo.meters = meters;
+        session.relockBeats (session.tempo, true);
+        record (before, "Tempo map");
+        return true;
+    }
+
+    // A meter from bar `bar` on (a bar line, 1-based; bar 1 is the first meter). Refused with a reason for a bar below 1 or a
+    // denominator that is not 1, 2, 4, 8, 16 or 32.
+    bool setMeter (int bar, int num, int den, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        if (bar < 1) { error = "The meter starts at bar 1 or later."; return false; }
+        TempoMap probe = session.tempo;
+        if (! probe.setMeter (bar, num, den)) { error = "The denominator must be 1, 2, 4, 8, 16 or 32."; return false; }
+        if (sameTempo (probe, session.tempo)) return true;
+        auto before = captureIfNeeded();
+        session.tempo.setMeter (bar, num, den);
+        record (before, "Time signature");
+        return true;
+    }
+
+    // Removes a meter. The first one is the project's start and stays.
+    bool removeMeter (int index, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        TempoMap probe = session.tempo;
+        if (! probe.removeMeter (index))
+        {
+            error = index == 0 ? "The first time signature is the start of the project and cannot be removed." : "No time signature " + juce::String (index);
+            return false;
+        }
+        auto before = captureIfNeeded();
+        session.tempo.removeMeter (index);
+        record (before, "Remove time signature");
+        return true;
     }
 
     // The loop, from `start` to `end` (both >= 0). An end that is not after the start leaves the loop off.
@@ -2066,11 +2191,12 @@ public:
 
     // ---- markers --------------------------------------------------------------------------------------------------------------
     // Adds a marker. Returns its index in the sorted list.
-    int addMarker (const juce::String& name, juce::int64 at)
+    // `beatLocked`: the marker keeps the beat its position is on, as a tempo change moves it with its beat (see Session::placeStart).
+    int addMarker (const juce::String& name, juce::int64 at, bool beatLocked = false)
     {
         const juce::ScopedLock sl (session.lock);
         auto before = captureIfNeeded();
-        const int index = session.addMarker (name, at);
+        const int index = session.addMarker (name, at, beatLocked);
         record (before, "Add marker");
         return index;
     }
@@ -2935,11 +3061,17 @@ private:
     // Two dB, pan or master values that are the same to a millionth (a value set by the editor is exact anyway).
     static bool same (float a, float b) { return std::abs (a - b) < 1e-6f; }
 
+    // The tempo points (beat, bpm, ramp) and the meters (bar, numerator, denominator), so undo and redo and the repaint see every change.
     static bool sameTempo (const TempoMap& a, const TempoMap& b)
     {
-        if (a.points.size() != b.points.size()) return false;
+        if (a.points.size() != b.points.size() || a.meters.size() != b.meters.size()) return false;
         for (size_t i = 0; i < a.points.size(); ++i)
-            if (std::abs (a.points[i].beat - b.points[i].beat) > 1e-9 || std::abs (a.points[i].bpm - b.points[i].bpm) > 1e-9)
+            if (std::abs (a.points[i].beat - b.points[i].beat) > 1e-9 || std::abs (a.points[i].bpm - b.points[i].bpm) > 1e-9
+                || a.points[i].ramp != b.points[i].ramp)
+                return false;
+        for (size_t i = 0; i < a.meters.size(); ++i)
+            if (a.meters[i].bar != b.meters[i].bar || a.meters[i].numerator != b.meters[i].numerator
+                || a.meters[i].denominator != b.meters[i].denominator)
                 return false;
         return true;
     }

@@ -79,7 +79,7 @@ double panFromText (const juce::String& text)
 // The grid step in beats for the zoom: the smallest of the usual steps (and whole bars) that leaves at least kMinGap pixels between lines.
 double chooseStepBeats (const TempoMap& tempo, double pxPerBeat)
 {
-    const double bpb = tempo.beatsPerBar();
+    const double bpb = tempo.beatsPerBarAt (0.0);   // the step is chosen once, from the first metre
     double best = -1.0, largest = 0.0;
     auto consider = [&] (double c)
     {
@@ -164,11 +164,13 @@ static bool sameArrangeVisual (const ArrangeSnapshot& a, const ArrangeSnapshot& 
         return false;
     if (a.layered != b.layered || a.crossfadeSamples != b.crossfadeSamples)
         return false;
-    if (a.tempo.numerator != b.tempo.numerator || a.tempo.denominator != b.tempo.denominator
-        || a.tempo.points.size() != b.tempo.points.size())
+    if (a.tempo.points.size() != b.tempo.points.size() || a.tempo.meters.size() != b.tempo.meters.size()
+        || ! std::equal (a.tempo.meters.begin(), a.tempo.meters.end(), b.tempo.meters.begin(),
+                         [] (const MeterPoint& x, const MeterPoint& y) { return x.bar == y.bar && x.numerator == y.numerator && x.denominator == y.denominator; }))
         return false;
     for (size_t i = 0; i < a.tempo.points.size(); ++i)
-        if (! juce::exactlyEqual (a.tempo.points[i].beat, b.tempo.points[i].beat) || ! juce::exactlyEqual (a.tempo.points[i].bpm, b.tempo.points[i].bpm))
+        if (! juce::exactlyEqual (a.tempo.points[i].beat, b.tempo.points[i].beat) || ! juce::exactlyEqual (a.tempo.points[i].bpm, b.tempo.points[i].bpm)
+            || a.tempo.points[i].ramp != b.tempo.points[i].ramp)
             return false;
     if (a.markers.size() != b.markers.size())
         return false;
@@ -2166,14 +2168,11 @@ void ArrangeView::paint (juce::Graphics& g)
     {
         const double bpm = s.tempo.bpmAtSample (leftSample);
         const double step = chooseStepBeats (s.tempo, pps * s.rate * 60.0 / bpm);
-        const double bpb = s.tempo.beatsPerBar();
         const double startBeat = s.tempo.samplesToBeats (leftSample), endBeat = s.tempo.samplesToBeats (rightSample);
-        for (double b = std::floor (std::max (0.0, startBeat) / step) * step; b <= endBeat; b += step)
+        for (const auto& line : s.tempo.gridLines (startBeat, endBeat, step))
         {
-            if (b < 0.0) continue;
-            const int x = sampleToX (s.tempo.beatsToSamples (b), pps);
-            const bool bar = std::abs (std::fmod (b / bpb + 1.0e-9, 1.0)) < 1.0e-6;
-            g.setColour (colours::dim.withAlpha (bar ? 0.35f : 0.14f));
+            const int x = sampleToX (s.tempo.beatsToSamples (line.beat), pps);
+            g.setColour (colours::dim.withAlpha (line.isBar ? 0.35f : 0.14f));
             g.drawVerticalLine (x, (float) top, (float) height);
         }
     }
@@ -2246,26 +2245,22 @@ void ArrangeView::paint (juce::Graphics& g)
     g.setColour (colours::panel.darker (0.25f));
     g.fillRect (kHeaderWidth, 0, juce::jmax (0, width - kHeaderWidth), kRulerHeight);
     {
-        const double bpb = s.tempo.beatsPerBar();
         const double bpm = s.tempo.bpmAtSample (leftSample);
         const double step = chooseStepBeats (s.tempo, pps * s.rate * 60.0 / bpm);
         const double startBeat = s.tempo.samplesToBeats (leftSample), endBeat = s.tempo.samplesToBeats (rightSample);
         g.setFont (ui::labelFont (10.0f));
-        for (double b = std::floor (std::max (0.0, startBeat) / step) * step; b <= endBeat; b += step)
+        for (const auto& line : s.tempo.gridLines (startBeat, endBeat, step))
         {
-            if (b < 0.0) continue;
+            const double b = line.beat;
             const int x = sampleToX (s.tempo.beatsToSamples (b), pps);
-            const bool bar = std::abs (std::fmod (b / bpb + 1.0e-9, 1.0)) < 1.0e-6;
+            const bool bar = line.isBar;
             const bool wholeBeat = std::abs (b - std::round (b)) < 1.0e-6;
             g.setColour (colours::dim.withAlpha (bar ? 0.9f : 0.5f));
             g.drawVerticalLine (x, (float) (kRulerHeight - (bar ? 14 : 7)), (float) kRulerHeight);
             if (bar)
-                g.drawText (juce::String ((int) std::floor (b / bpb + 1.0e-9) + 1), x + 3, 4, 60, 16, juce::Justification::centredLeft);
-            else if (wholeBeat && step < bpb)
-            {
-                const int beatInBar = (int) std::fmod (std::round (b), bpb) + 1;
-                g.drawText (juce::String (beatInBar), x + 3, 20, 40, 14, juce::Justification::centredLeft);
-            }
+                g.drawText (juce::String (line.bar), x + 3, 4, 60, 16, juce::Justification::centredLeft);
+            else if (wholeBeat && step < s.tempo.beatsPerBarAt (b))
+                g.drawText (juce::String (line.beatInBar), x + 3, 20, 40, 14, juce::Justification::centredLeft);
         }
     }
     // tempo flags: each change of tempo after the start
@@ -3192,7 +3187,9 @@ bool ArrangeView::keyPressed (const juce::KeyPress& key)
 void ArrangeView::nudgeSelected (int dx, int dy, bool bar)
 {
     const auto s = snapshot();
-    const double beats = bar ? s.tempo.beatsPerBar() : s.tempo.gridBeats (s.grid);
+    // the step is the grid (or the bar) at the playhead, the meter in force there
+    const double here = s.tempo.samplesToBeats (playhead);
+    const double beats = bar ? s.tempo.beatsPerBarAt (here) : s.tempo.gridBeats (s.grid, here);
     const double stepSamples = s.tempo.beatsToSamples (beats) - s.tempo.beatsToSamples (0.0);
     juce::String error;
 
@@ -3531,7 +3528,7 @@ void ArrangeView::createMidiClipAt (int track, juce::int64 at)
     if (! juce::isPositiveAndBelow (track, (int) s.tracks.size())) return;
     const juce::int64 start = editor.snap (juce::jmax ((juce::int64) 0, at));
     const double startBeats = s.tempo.sampleRate > 0.0 ? s.tempo.samplesToBeats ((double) start) : 0.0;
-    const double barBeats = juce::jmax (1.0, s.tempo.beatsPerBar());
+    const double barBeats = juce::jmax (1.0, s.tempo.beatsPerBarAt (startBeats));
     const juce::int64 len = s.tempo.sampleRate > 0.0
         ? juce::jmax ((juce::int64) 1, (juce::int64) std::llround (s.tempo.beatsToSamples (startBeats + barBeats) - (double) start))
         : (juce::int64) (s.rate * 2.0);

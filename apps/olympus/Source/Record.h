@@ -544,10 +544,11 @@ inline RecordedMidi buildRecordedMidi (std::vector<MidiRecorder::Event> events, 
         first = juce::jmin (first, s.on);
         last = juce::jmax (last, s.off);
     }
-    const double bar = map.beatsPerBar();
+    // the bar before the first note's bar, and the bar after the last note-off's bar, with the metre in force at each
     const double firstBeat = map.samplesToBeats ((double) first), lastBeat = map.samplesToBeats ((double) last);
-    const double startBeat = juce::jmax (0.0, (std::floor (firstBeat / bar) - 1.0) * bar);
-    const double endBeat = (std::floor (lastBeat / bar) + 1.0) * bar;
+    const double firstBar = map.barStartBeatAt (firstBeat);
+    const double startBeat = juce::jmax (0.0, firstBar - TempoMap::beatsPerBarOf (map.meterAtBeat (juce::jmax (0.0, firstBar - TempoMap::kBeatEps))));
+    const double endBeat = map.barStartBeatAt (lastBeat) + map.beatsPerBarAt (lastBeat);
     out.start = (juce::int64) std::llround (map.beatsToSamples (startBeat));
     out.length = juce::jmax ((juce::int64) 1, (juce::int64) std::llround (map.beatsToSamples (endBeat)) - out.start);
 

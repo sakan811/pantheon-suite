@@ -37,7 +37,9 @@
 // back to the lock-free playback snapshot when `lock` is held. Offline rendering holds it throughout. The audio pool is touched on the message thread only.
 namespace olympus
 {
-inline constexpr int kProjectVersion = 4; // 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
+inline constexpr int kProjectVersion = 5; // 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
+// A project with no ramp, one meter and no beat-locked item is written as version 4 exactly as before, so an older Olympus still opens it.
+inline constexpr int kProjectVersionPlain = 4;
 inline constexpr int kMonitorVersion = 1; // monitor.xml, separate from the project's version
 inline constexpr int kBlockSize = 512;
 inline constexpr int kMaxMonitorChannels = 8; // the most channels the monitor chain is handed (a device's outputs past this are not run)
@@ -132,6 +134,9 @@ struct Marker
 {
     juce::String name;
     juce::int64 start = 0;
+    // The lock (see Clip::beatLocked): a beat-locked marker keeps the beat its position is on, in ticks.
+    bool beatLocked = false;
+    juce::int64 beatTicks = 0;
 };
 
 // A point of a clip's gain line. `at` is a SOURCE sample (the frame `offset` counts in), so trimming and splitting keep the point on the
@@ -161,6 +166,10 @@ struct Clip
     int takeGroup = -1;
     int takeIndex = 0;
     bool comp = false;
+    // The lock (Tempo.h): a beat-locked clip keeps the beat its start is on, in ticks of kTicksPerBeat, and its start follows the tempo map
+    // (Session::placeStart and Session::relockBeats). Sample-locked, the default, it stays where it is in samples.
+    bool beatLocked = false;
+    juce::int64 beatTicks = 0;
 
     juce::int64 end() const { return start + length; }
 };
@@ -181,6 +190,8 @@ struct MidiClip
     juce::int64 length = 0;
     std::vector<MidiNote> notes;
     bool mute = false;
+    bool beatLocked = false; // the lock of Clip::beatLocked; the notes already stay in beats
+    juce::int64 beatTicks = 0;
 
     juce::int64 end() const { return start + length; }
 };
@@ -1404,11 +1415,105 @@ public:
         return true;
     }
 
-    // Adds a marker, kept sorted. Returns its index.
-    int addMarker (const juce::String& markerName, juce::int64 sample)
+    // Where a clip, a MIDI clip or a marker starts. A beat-locked one takes the beat of `newStart` (rounded to a tick) and its start is then
+    // the tick's sample under the tempo map, so it is always what relockBeats gives. Every start change goes through here, so the lock
+    // holds in every edit (move, trim, split, paste, duplicate, a marker's move).
+    void placeStart (juce::int64& start, juce::int64& ticks, bool locked, juce::int64 newStart) const
+    {
+        if (! locked)
+        {
+            start = newStart;
+            return;
+        }
+        ticks = beatsToTicks (tempo.samplesToBeats ((double) newStart));
+        start = lockedSample (ticks);
+    }
+
+    // The sample a beat-locked start of `ticks` lands on under the session's tempo map.
+    juce::int64 lockedSample (juce::int64 ticks) const
+    {
+        return lockedSampleUnder (tempo, ticks);
+    }
+
+    static juce::int64 lockedSampleUnder (const TempoMap& map, juce::int64 ticks)
+    {
+        const double s = map.beatsToSamples (ticksToBeats (ticks));
+        return juce::jlimit ((juce::int64) 0, kMaxSafeSample, (juce::int64) std::llround (s));
+    }
+
+    // One beat-locked object whose start a tempo change moves: its kind ("clip", "midi_clip" or "marker"), its track (-1 for a marker), its
+    // index in that list before the change, and its start in samples before and after.
+    struct BeatMove
+    {
+        juce::String kind;
+        int track = -1;
+        int index = 0;
+        juce::int64 from = 0, to = 0;
+    };
+
+    // Moves every beat-locked start to where `map` puts its beat (every tempo edit calls this inside its undo step). With `apply` false
+    // it only lists the moves, so a dry run can report them. Markers are sorted again after they move.
+    std::vector<BeatMove> relockBeats (const TempoMap& map, bool apply)
+    {
+        std::vector<BeatMove> moves;
+        for (size_t t = 0; t < tracks.size(); ++t)
+        {
+            auto& tr = *tracks[t];
+            for (size_t i = 0; i < tr.clips.size(); ++i)
+            {
+                auto& c = tr.clips[i];
+                if (! c.beatLocked) continue;
+                const juce::int64 to = lockedSampleUnder (map, c.beatTicks);
+                if (to == c.start) continue;
+                moves.push_back ({ "clip", (int) t, (int) i, c.start, to });
+                if (apply) c.start = to;
+            }
+            for (size_t i = 0; i < tr.midiClips.size(); ++i)
+            {
+                auto& mc = tr.midiClips[i];
+                if (! mc.beatLocked) continue;
+                const juce::int64 to = lockedSampleUnder (map, mc.beatTicks);
+                if (to == mc.start) continue;
+                moves.push_back ({ "midi_clip", (int) t, (int) i, mc.start, to });
+                if (apply) mc.start = to;
+            }
+        }
+        for (size_t i = 0; i < markers.size(); ++i)
+        {
+            auto& m = markers[i];
+            if (! m.beatLocked) continue;
+            const juce::int64 to = lockedSampleUnder (map, m.beatTicks);
+            if (to == m.start) continue;
+            moves.push_back ({ "marker", -1, (int) i, m.start, to });
+            if (apply) m.start = to;
+        }
+        if (apply && ! moves.empty())
+            std::stable_sort (markers.begin(), markers.end(), [] (const Marker& a, const Marker& b) { return a.start < b.start; });
+        return moves;
+    }
+
+    // Whether any clip, MIDI clip or marker is beat-locked: such a project is written as version 5 (a version 4 reader would place it in samples).
+    bool anyBeatLocked() const
+    {
+        for (const auto& t : tracks)
+        {
+            for (const auto& c : t->clips)
+                if (c.beatLocked) return true;
+            for (const auto& mc : t->midiClips)
+                if (mc.beatLocked) return true;
+        }
+        for (const auto& m : markers)
+            if (m.beatLocked) return true;
+        return false;
+    }
+
+    // Adds a marker, kept sorted. Returns its index. A beat-locked marker keeps the beat its position is on.
+    int addMarker (const juce::String& markerName, juce::int64 sample, bool beatLocked = false)
     {
         const juce::ScopedLock sl (lock);
-        Marker m { markerName, juce::jmax ((juce::int64) 0, sample) };
+        Marker m { markerName, 0 };
+        placeStart (m.start, m.beatTicks, beatLocked, juce::jmax ((juce::int64) 0, sample));
+        m.beatLocked = beatLocked;
         auto at = std::upper_bound (markers.begin(), markers.end(), m.start, [] (juce::int64 s, const Marker& o) { return s < o.start; });
         const int index = (int) (at - markers.begin());
         markers.insert (at, std::move (m));
@@ -1433,7 +1538,7 @@ public:
         if (! juce::isPositiveAndBelow (index, (int) markers.size())) { error = "No marker " + juce::String (index); return false; }
         Marker m = markers[(size_t) index];
         markers.erase (markers.begin() + index);
-        m.start = juce::jmax ((juce::int64) 0, sample);
+        placeStart (m.start, m.beatTicks, m.beatLocked, juce::jmax ((juce::int64) 0, sample));
         auto at = std::upper_bound (markers.begin(), markers.end(), m.start, [] (juce::int64 s, const Marker& o) { return s < o.start; });
         markers.insert (at, std::move (m));
         dirty = true;
@@ -2563,6 +2668,7 @@ public:
         punchEnd = scale (punchEnd);
 
         setSampleRateLocked (rate);  // also the tempo's rate, and the monitor chain
+        relockBeats (tempo, true);   // a beat-locked start is its beat at the new rate, not the scaled sample (the ticks do not change)
         prepareLocked (false);       // every plugin of every track
         publishPlaybackSnapshotLocked();
         if (old > 0.0) dirty = true;
@@ -3185,7 +3291,7 @@ public:
     std::unique_ptr<juce::XmlElement> toXml (const juce::File& relativeTo) const
     {
         auto xml = std::make_unique<juce::XmlElement> ("OlympusProject");
-        xml->setAttribute ("version", kProjectVersion);
+        xml->setAttribute ("version", (tempo.needsVersion5() || anyBeatLocked()) ? kProjectVersion : kProjectVersionPlain);
         xml->setAttribute ("name", name);
         xml->setAttribute ("sampleRate", sampleRate);
         xml->setAttribute ("masterDb", (double) masterDb);
@@ -3200,19 +3306,29 @@ public:
         xml->setAttribute ("grid", (int) grid);
         xml->setAttribute ("layered", layered);
         xml->setAttribute ("crossfadeMs", crossfadeMs);
-        xml->setAttribute ("tsNum", tempo.numerator);
-        xml->setAttribute ("tsDen", tempo.denominator);
-        for (auto& p : tempo.points)
+        xml->setAttribute ("tsNum", tempo.meters.front().numerator);
+        xml->setAttribute ("tsDen", tempo.meters.front().denominator);
+        for (std::size_t i = 0; i < tempo.points.size(); ++i)
         {
             auto* e = xml->createNewChildElement ("Tempo");
-            e->setAttribute ("beat", p.beat);
-            e->setAttribute ("bpm", p.bpm);
+            e->setAttribute ("beat", tempo.points[i].beat);
+            e->setAttribute ("bpm", tempo.points[i].bpm);
+            if (tempo.rampsFrom (i))
+                e->setAttribute ("ramp", 1);
+        }
+        for (std::size_t i = 1; i < tempo.meters.size(); ++i)
+        {
+            auto* e = xml->createNewChildElement ("Meter");
+            e->setAttribute ("bar", tempo.meters[i].bar);
+            e->setAttribute ("num", tempo.meters[i].numerator);
+            e->setAttribute ("den", tempo.meters[i].denominator);
         }
         for (auto& m : markers)
         {
             auto* e = xml->createNewChildElement ("Marker");
             e->setAttribute ("name", m.name);
             e->setAttribute ("sample", juce::String (m.start));
+            if (m.beatLocked) e->setAttribute ("beatTicks", juce::String (m.beatTicks));
         }
         auto* groupsXml = xml->createNewChildElement ("Groups");
         for (const auto& g : groups)
@@ -3282,6 +3398,7 @@ public:
                 k->setAttribute ("fadeOut", juce::String (c.fadeOut));
                 k->setAttribute ("mute", c.mute);
                 k->setAttribute ("layer", c.layer);
+                if (c.beatLocked) k->setAttribute ("beatTicks", juce::String (c.beatTicks));
                 if (c.takeGroup >= 0)
                 {
                     k->setAttribute ("takeGroup", c.takeGroup);
@@ -3302,6 +3419,7 @@ public:
                 k->setAttribute ("start", juce::String (mc.start));
                 k->setAttribute ("length", juce::String (mc.length));
                 k->setAttribute ("mute", mc.mute);
+                if (mc.beatLocked) k->setAttribute ("beatTicks", juce::String (mc.beatTicks));
                 for (auto& note : mc.notes)
                 {
                     auto* ne = k->createNewChildElement ("Note");
@@ -3656,15 +3774,26 @@ public:
         root->setProperty ("master_db", (double) masterDb);
 
         juce::Array<juce::var> tempoList;
-        for (auto& p : tempo.points)
+        for (std::size_t i = 0; i < tempo.points.size(); ++i)
         {
             auto* o = new juce::DynamicObject();
-            o->setProperty ("beat", p.beat);
-            o->setProperty ("bpm", p.bpm);
+            o->setProperty ("beat", tempo.points[i].beat);
+            o->setProperty ("bpm", tempo.points[i].bpm);
+            o->setProperty ("ramp", tempo.rampsFrom (i));
             tempoList.add (juce::var (o));
         }
         root->setProperty ("tempo", tempoList);
-        root->setProperty ("time_signature", juce::String (tempo.numerator) + "/" + juce::String (tempo.denominator));
+        root->setProperty ("time_signature", juce::String (tempo.meters.front().numerator) + "/" + juce::String (tempo.meters.front().denominator));
+        juce::Array<juce::var> meterList;
+        for (const auto& m : tempo.meters)
+        {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("bar", m.bar);
+            o->setProperty ("numerator", m.numerator);
+            o->setProperty ("denominator", m.denominator);
+            meterList.add (juce::var (o));
+        }
+        root->setProperty ("meters", meterList);
 
         juce::Array<juce::var> markerList;
         int m = 0;
@@ -3675,6 +3804,7 @@ public:
             o->setProperty ("name", mk.name);
             o->setProperty ("sample", juce::String (mk.start));
             o->setProperty ("seconds", seconds (mk.start));
+            o->setProperty ("lock", mk.beatLocked ? "beats" : "samples");
             markerList.add (juce::var (o));
         }
         root->setProperty ("markers", markerList);
@@ -3769,6 +3899,7 @@ public:
                 co->setProperty ("fade_out_seconds", seconds (c.fadeOut));
                 co->setProperty ("mute", c.mute);
                 co->setProperty ("layer", c.layer);
+                co->setProperty ("lock", c.beatLocked ? "beats" : "samples");
                 co->setProperty ("take_group", c.takeGroup);
                 co->setProperty ("take_index", c.takeIndex);
                 co->setProperty ("comp", c.comp);
@@ -4338,6 +4469,23 @@ private:
         return absFile != juce::File() ? absFile : relFile;
     }
 
+    // The beat ticks of a beat-locked element. True when it has a valid one (a whole number of ticks, 0 or more, not past the last beat the
+    // map allows); an attribute that is not one leaves the element sample-locked and sets `warning`, so the load says so.
+    static bool readBeatTicks (const juce::XmlElement& e, juce::int64& ticks, juce::String& warning)
+    {
+        if (! e.hasAttribute ("beatTicks"))
+            return false;
+        const auto text = e.getStringAttribute ("beatTicks").trim();
+        const bool digits = text.isNotEmpty() && text.length() <= 18 && text.containsOnly ("0123456789");
+        if (! digits || text.getLargeIntValue() > (juce::int64) (TempoMap::kMaxBeat * (double) kTicksPerBeat))
+        {
+            warning = "A beat-locked item has a beatTicks that is not a beat in the tempo map; it is kept in samples.";
+            return false;
+        }
+        ticks = text.getLargeIntValue();
+        return true;
+    }
+
     // One clip from a project element. A version 1 track is read as its own clip: the whole file at sample 0.
     // `index` is the clip's place in its track: a clip without a layer attribute (version 3 and older) is on the layer of its index.
     Clip readClip (const juce::XmlElement& e, const juce::File& base, double& rate, bool legacy, const juce::String& trackName, juce::StringArray& problems,
@@ -4355,6 +4503,8 @@ private:
         c.fadeIn = juce::jmax ((juce::int64) 0, e.getStringAttribute ("fadeIn", "0").getLargeIntValue());
         c.fadeOut = juce::jmax ((juce::int64) 0, e.getStringAttribute ("fadeOut", "0").getLargeIntValue());
         c.mute = e.getBoolAttribute ("mute");
+        if (juce::String why; readBeatTicks (e, c.beatTicks, why)) c.beatLocked = true;
+        else if (why.isNotEmpty()) problems.add (c.name + ": " + why);
         c.layer = e.getIntAttribute ("layer", index);
         c.takeGroup = juce::jmax (-1, e.getIntAttribute ("takeGroup", -1));
         c.takeIndex = juce::jmax (0, e.getIntAttribute ("takeIndex", 0));
@@ -4685,6 +4835,8 @@ private:
                 m.start = juce::jlimit ((juce::int64) 0, kMaxSafeSample, mc->getStringAttribute ("start", "0").getLargeIntValue());
                 m.length = juce::jlimit ((juce::int64) 0, kMaxSafeSample, mc->getStringAttribute ("length", "0").getLargeIntValue());
                 m.mute = mc->getBoolAttribute ("mute");
+                if (juce::String why; readBeatTicks (*mc, m.beatTicks, why)) m.beatLocked = true;
+                else if (why.isNotEmpty()) out.problems.add (m.name + ": " + why);
                 for (auto* ne : mc->getChildWithTagNameIterator ("Note"))
                 {
                     MidiNote note;
@@ -4849,7 +5001,7 @@ private:
             const double rawBeat = p->getDoubleAttribute ("beat", 0.0);
             const double rawBpm = p->getDoubleAttribute ("bpm", 120.0);
             if (std::isfinite (rawBeat) && std::isfinite (rawBpm))
-                points.push_back ({ juce::jmax (0.0, rawBeat), juce::jlimit (TempoMap::kMinBpm, TempoMap::kMaxBpm, rawBpm) });
+                points.push_back ({ juce::jmax (0.0, rawBeat), juce::jlimit (TempoMap::kMinBpm, TempoMap::kMaxBpm, rawBpm), p->getIntAttribute ("ramp", 0) == 1 });
         }
         std::stable_sort (points.begin(), points.end(), [] (const TempoPoint& a, const TempoPoint& b) { return a.beat < b.beat; });
         if (points.empty() || points.front().beat > TempoMap::kBeatEps)
@@ -4858,11 +5010,28 @@ private:
         for (const auto& p : points)
             if (out.tempo.points.empty() || p.beat > out.tempo.points.back().beat + TempoMap::kBeatEps)
                 out.tempo.points.push_back (p);
+        out.tempo.meters.assign (1, MeterPoint { 1, 4, 4 });
         out.tempo.setSignature (juce::jlimit (1, 32, xml.getIntAttribute ("tsNum", 4)), xml.getIntAttribute ("tsDen", 4));
+        // a meter after the first is on a bar line from bar 2, valid, and after the one before it; anything else is dropped
+        for (auto* m : xml.getChildWithTagNameIterator ("Meter"))
+        {
+            const int bar = m->getIntAttribute ("bar", 0), num = m->getIntAttribute ("num", 0), den = m->getIntAttribute ("den", 0);
+            if (bar < 2 || bar <= out.tempo.meters.back().bar)
+                out.problems.add (juce::String ("A time signature at bar ") + juce::String (bar) + " is out of order and is dropped.");
+            else if (num < 1 || num > 32 || ! TempoMap::validDenominator (den))
+                out.problems.add (juce::String ("A time signature at bar ") + juce::String (bar) + " is not valid and is dropped.");
+            else
+                out.tempo.meters.push_back ({ bar, num, den });
+        }
 
         for (auto* m : xml.getChildWithTagNameIterator ("Marker"))
-            out.markers.push_back ({ m->getStringAttribute ("name"),
-                                     juce::jlimit ((juce::int64) 0, kMaxSafeSample, m->getStringAttribute ("sample", "0").getLargeIntValue()) });
+        {
+            Marker mk { m->getStringAttribute ("name"),
+                        juce::jlimit ((juce::int64) 0, kMaxSafeSample, m->getStringAttribute ("sample", "0").getLargeIntValue()) };
+            if (juce::String why; readBeatTicks (*m, mk.beatTicks, why)) mk.beatLocked = true;
+            else if (why.isNotEmpty()) out.problems.add (mk.name + ": " + why);
+            out.markers.push_back (mk);
+        }
         std::stable_sort (out.markers.begin(), out.markers.end(), [] (const Marker& a, const Marker& b) { return a.start < b.start; });
 
         // the same range as the fader and Editor::setMasterDb (-100 is silence, +12 the top)
@@ -5381,7 +5550,8 @@ private:
     {
         const double beat = tempo.samplesToBeats ((double) start);
         head.set (start, playing, tempo.bpmAtBeat (beat), beat);
-        head.setTimeSignature (tempo.numerator, tempo.denominator);
+        const MeterPoint meter = tempo.meterAtBeat (beat);
+        head.setTimeSignature (meter.numerator, meter.denominator);
         head.setIsLooping (loopOn);
         if (loopOn)
             head.setLoopPoints (tempo.samplesToBeats ((double) loopStart), tempo.samplesToBeats ((double) loopEnd));

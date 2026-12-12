@@ -465,9 +465,9 @@ int main()
 
         // the time signature and the tempo: through the Editor, undoable
         w->signatureBox.setSelectedItemIndex (1, juce::sendNotificationSync);
-        test::check (w->session.tempo.numerator == 3 && w->session.tempo.denominator == 4, "the time signature 3/4");
+        test::check (w->session.tempo.meters.front().numerator == 3 && w->session.tempo.meters.front().denominator == 4, "the time signature 3/4");
         w->editor.undo();
-        test::check (w->session.tempo.numerator == 4, "and undo brings back 4/4");
+        test::check (w->session.tempo.meters.front().numerator == 4, "and undo brings back 4/4");
 
         gErrors.clear();
         w->bpmField.setText ("90");
