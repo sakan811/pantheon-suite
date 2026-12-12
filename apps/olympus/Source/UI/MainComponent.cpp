@@ -288,93 +288,278 @@ void MainComponent::Source::monitorFrom (const juce::AudioSourceChannelInfo& inf
     }
 }
 
-void MainComponent::Source::getNextAudioBlock (const juce::AudioSourceChannelInfo& info)
+// A linear fade out over `count` output frames from `from` (every channel): it falls from (count - 1) / count to exactly 0 on its last frame,
+// so a stop's tail ends on silence. Audio thread.
+void MainComponent::Source::rampOutput (const juce::AudioSourceChannelInfo& info, int from, int count) const
 {
-    if (! playing.load())
-    {
-        // stopped: silence, or the monitoring tracks when there are any (the position stays where it is)
-        if (owner.session.anyMonitoring.load())
-            monitorFrom (info, 0, position.load());
-        else
-        {
-            // nothing plays the notes while no track monitors or is an armed MIDI track: they are dropped now, not kept for a track armed later
-            owner.session.dropLiveMidi (info.numSamples);
-            if (info.buffer != nullptr)
-                clearOutputRange (*info.buffer, info.startSample, info.numSamples);
-        }
+    if (info.buffer == nullptr || count <= 0)
         return;
+    const float size = (float) count;
+    for (int ch = 0; ch < info.buffer->getNumChannels(); ++ch)
+    {
+        auto* d = info.buffer->getWritePointer (ch);
+        if (d == nullptr)
+            continue;
+        d += info.startSample + from;
+        for (int j = 0; j < count; ++j)
+            d[j] *= (float) (count - 1 - j) / size;
     }
-    const bool recording = owner.recorder.isRecording();
-    // a loop take wraps at its own loop points, fixed at REC (loopRecording); any other take plays on past the loop's end
-    const bool takeLoop = recording && loopRecording.load();
-    const juce::int64 start = takeLoop ? takeLoopStart.load() : loopStart.load();
-    const juce::int64 end = takeLoop ? takeLoopEnd.load() : loopEnd.load();
-    const juce::int64 audioEnd = endOfAudio.load();
-    const bool clickOnly = metronomeOn.load() && audioEnd <= 0;
-    // during a take only the REC-time flag wraps it: turning the LOOP off mid-take does not cut the take's passes short
-    const bool wrap = recording ? (loopRecording.load() && end > start) : (loopOn.load() && end > start);
-    juce::int64 pos = position.load();
-    const juce::int64 loaded = pos;
+}
+
+// Audio thread. The gain of a pending fade in at `age` frames from its start: 0 for the `delay` frames the lines hold, then linear over
+// kDeclickSamples (frame k of the ramp has gain k / kDeclickSamples), then 1.
+static float fadeInGain (int age, int delay)
+{
+    const int k = age - delay;
+    if (k < 0)
+        return 0.0f;
+    if (k >= transport::kDeclickSamples)
+        return 1.0f;
+    return (float) k / (float) transport::kDeclickSamples;
+}
+
+// Audio thread. A start or a locate begins a fade in. The latency is read now, from the copy syncTransport keeps (0 when there is none).
+void MainComponent::Source::beginFade()
+{
+    fadeDelay = juce::jmax (0, declickLatency.load());
+    fadeAge = 0;
+    fading = true;
+}
+
+// Audio thread. The lines' clear did not happen in this block (the lock was missed, so the delayed audio is not the cleared lines'): the frames
+// are muted and the fade in counts from the frame after them, so it starts from the block that clears the lines.
+void MainComponent::Source::restartFade (const juce::AudioSourceChannelInfo& info, int from, int count)
+{
+    if (info.buffer != nullptr && count > 0)
+        clearOutputRange (*info.buffer, info.startSample + from, count);
+    fadeAge = 0;
+    fading = true;
+}
+
+// Audio thread. Applies the pending fade in to `count` frames from `from`, and counts them. The counter persists across blocks, so a latency
+// longer than a block is held in every block it covers.
+void MainComponent::Source::fadeInFrames (const juce::AudioSourceChannelInfo& info, int from, int count)
+{
+    if (! fading || info.buffer == nullptr || count <= 0)
+        return;
+    const int end = fadeDelay + transport::kDeclickSamples;
+    for (int ch = 0; ch < info.buffer->getNumChannels(); ++ch)
+    {
+        auto* d = info.buffer->getWritePointer (ch);
+        if (d == nullptr)
+            continue;
+        d += info.startSample + from;
+        for (int j = 0; j < count; ++j)
+            d[j] *= fadeInGain (fadeAge + j, fadeDelay);
+    }
+    fadeAge = juce::jmin (end, fadeAge + count);
+    fading = fadeAge < end;
+}
+
+// Audio thread. Renders `count` frames of the rolling transport into the output from block index `at`, from the playhead `pos`, which moves on
+// past them. The take's loop and the loop's wrap run as in playback, and the end of the audio ends it (ended set; the caller decides what that means for playing).
+int MainComponent::Source::renderRolling (const juce::AudioSourceChannelInfo& info, int at, int count, juce::int64& pos, const Span& span, bool& ended)
+{
     int done = 0;
-    // The count-in (F5): the first samples of the block are the click only. They are not played, the position stays where it is, and
-    // countInLeft counts them down (a compare-exchange, so a stop that set it to 0 meanwhile stands). countInReading covers the read of
-    // countInMap, which startRecording waits for. No allocation: the chunk is the preallocated one, cut at kBlockSize.
-    countInReading.store (true);
-    const juce::int64 clickLeft = countInLeft.load();
-    if (clickLeft > 0)
+    while (done < count)
     {
-        const int k = (int) juce::jmin (clickLeft, (juce::int64) info.numSamples);
-        for (int at = 0; at < k; at += kBlockSize)
+        if (span.wrap && pos >= span.end)
+            pos = span.start;
+        else if (! span.wrap && ! span.recording && ! span.clickOnly && pos >= span.audioEnd)
         {
-            const int n = juce::jmin (kBlockSize, k - at);
-            chunk.setSize (2, n, false, false, true);
-            chunk.clear();
-            // the monitored inputs come first, through the chain as playback runs it; the click goes on top of them, as before
-            if (owner.session.anyMonitoring.load())
-            {
-                owner.session.liveInputOffset = info.startSample + at;
-                owner.session.processMonitoringOnly (chunk, loaded);
-                owner.session.processMonitor (chunk);
-            }
-            Session::addMetronomeWith (chunk, countInTotal - clickLeft + at, countInMap, true);
-            copyStereoToOutput (info, info.startSample + at, chunk, n);
-        }
-        done = k;
-        juce::int64 expected = clickLeft;
-        countInLeft.compare_exchange_strong (expected, clickLeft - k);
-    }
-    countInReading.store (false);
-    while (done < info.numSamples)
-    {
-        if (wrap && pos >= end)
-            pos = start;
-        else if (! wrap && ! recording && ! clickOnly && pos >= audioEnd)
-        {
-            playing = false;
+            ended = true;   // the caller stops the transport: a tail must not stop it (a Play pressed meanwhile stands)
             break;
         }
-        const juce::int64 room = wrap ? end - pos : (recording || clickOnly) ? (juce::int64) info.numSamples : audioEnd - pos;
-        const int n = (int) juce::jmin ((juce::int64) juce::jmin (kBlockSize, info.numSamples - done), room);
+        const juce::int64 room = span.wrap ? span.end - pos : (span.recording || span.clickOnly) ? (juce::int64) count : span.audioEnd - pos;
+        const int n = (int) juce::jmin ((juce::int64) juce::jmin (kBlockSize, count - done), room);
         chunk.setSize (2, n, false, false, true);
-        owner.session.liveInputOffset = info.startSample + done;   // where this chunk's inputs start in the device block (Session::setLiveInputs)
+        owner.session.liveInputOffset = info.startSample + at + done;   // where this chunk's inputs start in the device block (Session::setLiveInputs)
         owner.session.processBlock (chunk, pos);
         owner.session.processMonitor (chunk); // the headphones' chain: playback only (Session::processMonitor)
-        copyStereoToOutput (info, info.startSample + done, chunk, n);
+        copyStereoToOutput (info, info.startSample + at + done, chunk, n);
+        // the fade in is applied to what the transport renders, chunk by chunk, so it counts the frames the lines hold; a chunk that missed the
+        // clear of the lines is muted and the fade starts again after it (with no latency the lines hold nothing, so nothing is muted)
+        if (fadeDelay > 0 && owner.session.delayClearPending())
+            restartFade (info, at + done, n);
+        else
+            fadeInFrames (info, at + done, n);
         pos += n;
         done += n;
     }
-    if (done < info.numSamples)
+    return done;
+}
+
+// Audio thread. The transport's state machine (Transport.h) decides this block: a tail that fades out the last rendered frames (a stop, or the
+// start of a locate), the clicks of a count-in, a start with a fade in or a locate's rest with one, and what is left is the monitoring tracks
+// or silence. The playhead moves only when the transport renders, and then with the compare-exchange (a seek that landed meanwhile stands).
+void MainComponent::Source::getNextAudioBlock (const juce::AudioSourceChannelInfo& info)
+{
+    using transport::Action;
+    using transport::Event;
+    const int n = info.numSamples;
+    // A device restart (resetRun) makes the transport start again from Stopped, so this block fades in and the lines are cleared.
+    if (resetRequested.exchange (false))
+        state = transport::State::Stopped;
+    // The event of this block. A halt (no tail), or a render that holds the session, ends it at once; a stop, or a count-in (which holds the
+    // position), is a stop; a playhead that a seek moved since the last block is a jump; otherwise the transport plays on.
+    const bool rendering = owner.session.renderRunning();
+    const bool halted = haltRequested.exchange (false);
+    Event event = Event::Play;
+    if (halted || rendering)
+        event = Event::Halt;
+    else if (! playing.load() || countInLeft.load() > 0)
+        event = Event::Stop;
+    else if (state == transport::State::Rolling && position.load() != rolledTo)
+        event = Event::Jump;
+    const transport::Step step = transport::step (state, event);
+    state = step.next;
+    if (step.action == Action::Cut)
+        fading = false;   // a halt has no tail, and nothing it cut off fades in
+
+    // the loop, the end of the audio and the take's wrap, as this block sees them
+    const bool recording = owner.recorder.isRecording();
+    const bool takeLoop = recording && loopRecording.load();
+    Span span;
+    span.start = takeLoop ? takeLoopStart.load() : loopStart.load();
+    span.end = takeLoop ? takeLoopEnd.load() : loopEnd.load();
+    span.audioEnd = endOfAudio.load();
+    span.clickOnly = metronomeOn.load() && span.audioEnd <= 0;
+    span.recording = recording;
+    // during a take only the REC-time flag wraps it: turning the LOOP off mid-take does not cut the take's passes short
+    span.wrap = recording ? (loopRecording.load() && span.end > span.start) : (loopOn.load() && span.end > span.start);
+
+    const juce::int64 loaded = position.load();
+    juce::int64 pos = loaded;
+    int done = 0;             // frames of the block that are written (the tail, the clicks, the transport)
+    bool ended = false;       // the transport reached the end of the audio in this block
+    bool rolls = false;       // the transport renders the block from `done` on
+
+    bool tailEnded = false;   // the audio ended inside the tail: the tail does not stop the transport, but nothing follows it
+    if (step.action == Action::FadeOut || step.action == Action::Locate)
     {
-        // the transport stopped at the end of the audio inside this block: the rest is the monitoring tracks, or silence
+        // the tail: the last rendered frames, continued from rolledTo and faded out over L frames; the playhead does not move here
+        const int L = juce::jmin (transport::kDeclickSamples, n);
+        juce::int64 tailPos = rolledTo;
+        // a fade in still pending (a start whose latency is not yet out) is in the rendered frames, so the tail keeps its gain (renderRolling)
+        const int got = renderRolling (info, 0, L, tailPos, span, tailEnded);
+        rampOutput (info, 0, L);
+        fading = false;
+        if (got < L && info.buffer != nullptr)
+            clearOutputRange (*info.buffer, info.startSample + got, L - got);
+        rolledTo = tailPos;
+        done = L;
+    }
+    if (step.action == Action::Locate)
+    {
+        // the rest starts at the target: the delay lines and the synths are cleared first, then it fades in. The tail's end of the audio does not
+        // cut the rest (it is at another place). With no frames left the machine waits in Stopped and the next block starts it.
+        if (done < n)
+        {
+            owner.session.requestDelayClear (true);
+            rolls = true;
+            beginFade();
+        }
+        else
+            state = transport::State::Stopped;
+    }
+    else if (step.action == Action::Start)
+    {
+        owner.session.requestDelayClear (position.load() != rolledTo);   // the lines hold an earlier run's audio; a moved playhead also resets the synths
+        rolls = true;
+        beginFade();
+    }
+    else if (step.action == Action::Continue)
+        rolls = true;
+
+    // The count-in (F5): the click comes first in the block (after a tail). The clicks are not played: the position stays, and countInLeft
+    // counts them down (a compare-exchange, so a stop that set it to 0 meanwhile stands). countInReading covers the read of countInMap,
+    // which startRecording waits for. No allocation: the chunk is the preallocated one, cut at kBlockSize.
+    bool clicked = false;
+    if (playing.load() && done < n)
+    {
+        countInReading.store (true);
+        const juce::int64 clickLeft = countInLeft.load();
+        if (clickLeft > 0)
+        {
+            const int k = (int) juce::jmin (clickLeft, (juce::int64) (n - done));
+            for (int at = 0; at < k; at += kBlockSize)
+            {
+                const int m = juce::jmin (kBlockSize, k - at);
+                chunk.setSize (2, m, false, false, true);
+                chunk.clear();
+                // the monitored inputs come first, through the chain as playback runs it; the click goes on top of them, as before
+                if (owner.session.anyMonitoring.load())
+                {
+                    owner.session.liveInputOffset = info.startSample + done + at;
+                    owner.session.processMonitoringOnly (chunk, loaded);
+                    owner.session.processMonitor (chunk);
+                }
+                Session::addMetronomeWith (chunk, countInTotal - clickLeft + at, countInMap, true);
+                copyStereoToOutput (info, info.startSample + done + at, chunk, m);
+            }
+            clicked = true;
+            done += k;
+            juce::int64 expected = clickLeft;
+            countInLeft.compare_exchange_strong (expected, clickLeft - k);
+        }
+        countInReading.store (false);
+    }
+    // the count-in ended in this block: the transport starts after its clicks, with a fade in
+    if (! rolls && clicked && done < n && ! rendering && playing.load() && countInLeft.load() == 0)
+    {
+        owner.session.requestDelayClear (position.load() != rolledTo);   // a moved playhead also resets the synths
+        state = transport::State::Rolling;
+        rolls = true;
+        beginFade();
+    }
+
+    if (rolls && done < n)
+    {
+        const int got = renderRolling (info, done, n - done, pos, span, ended);   // the fade in is applied to the frames it renders
+        done += got;
+        rolledTo = pos;   // what was rendered: a seek that lands from here on is a jump for the next block
+        if (ended)
+        {
+            playing.store (false);   // the end of the audio stops the transport (no fade: the audio is over)
+            state = transport::State::Stopped;
+            fading = false;
+        }
+    }
+    if (rolls)
+    {
+        // The playhead moves on from where this block started, and only from there: a seek or a rate's scaled write that landed while the block
+        // was being built is the newer decision, so it stands and this one is dropped (a plain store here would swallow it).
+        juce::int64 expected = loaded;
+        position.compare_exchange_strong (expected, pos);
+    }
+    if (done < n)
+    {
+        // the transport is not rolling in the rest of this block: the monitoring tracks, or silence (the playhead stays where it is)
         if (owner.session.anyMonitoring.load())
             monitorFrom (info, done, pos);
-        else if (info.buffer != nullptr)
-            clearOutputRange (*info.buffer, info.startSample + done, info.numSamples - done);
+        else
+        {
+            // nothing plays the notes while no track monitors or is an armed MIDI track: they are dropped now, not kept for a track armed later
+            if (done == 0 && ! playing.load())
+                owner.session.dropLiveMidi (n);
+            if (info.buffer != nullptr)
+                clearOutputRange (*info.buffer, info.startSample + done, n - done);
+        }
     }
-    // The playhead moves on from where this block started, and only from there: a seek or a rate's scaled write that landed while the block
-    // was being built is the newer decision, so it stands and this one is dropped (a plain store here would swallow it).
-    juce::int64 expected = loaded;
-    position.compare_exchange_strong (expected, pos);
+}
+
+// Audio thread. The device has no scratch to run the transport into, so this block's frames moved the playhead without a render (see
+// deviceBlock). The state follows the move: a transport that starts this way starts with clean lines, and rolledTo is where it now is.
+void MainComponent::Source::movedUnrendered()
+{
+    if (! playing.load())
+        state = transport::State::Stopped;
+    else if (state == transport::State::Stopped)
+    {
+        owner.session.requestDelayClear (false);
+        state = transport::State::Rolling;
+    }
+    rolledTo = position.load();
 }
 
 // Audio thread. One device block: the inputs to the recorder, then the transport into the outputs. The take's first sample is the playhead
@@ -449,6 +634,7 @@ void MainComponent::DeviceCallback::deviceBlock (const float* const* in, int num
                     juce::int64 expected = owner.source.position.load();
                     owner.source.position.compare_exchange_strong (expected, expected + chunk - held);
                 }
+                owner.source.movedUnrendered();   // nothing was rendered: the transport's state follows the move
                 offset += chunk;
             }
         }
@@ -548,6 +734,7 @@ void MainComponent::applyDeviceStart (const DeviceStart& start)
         return;
     }
     pendingDeviceStart.reset();
+    source.resetRun();   // the plugins are set up again below: the transport goes on with a fade in, as a restart would
     if (recorder.isRecording())
         stopRecording ("The audio device changed while recording: the take was kept up to where it changed.");
     readDevice();
@@ -1839,7 +2026,7 @@ void MainComponent::newProject()
     stopRecording();
     deleteAutosaves();   // the session it replaces is gone: its autosave goes with it
     closeTrackEditors();
-    source.playing = false;
+    source.halt();
     session.newProject ("Untitled");
     lastEditorHash = 0;
     loadedProjectMtime = {};
@@ -1870,7 +2057,7 @@ bool MainComponent::openProject (const juce::File& file)
     projectSkipped = false;   // the user opened one: the note about the last start's project is no longer news
     stopRecording();
     closeTrackEditors();
-    source.playing = false;
+    source.halt();
     if (loadingProject)
         return false;
     juce::String error;
@@ -2203,7 +2390,7 @@ void MainComponent::removeTrack (int index)
 juce::String MainComponent::renderTo (const juce::File& folder, const std::function<bool (float)>& progress, bool editorsClosed,
                                      RenderOptions options, RenderResult* result)
 {
-    source.playing = false;
+    source.halt();
     if (! editorsClosed)
         closeTrackEditors();
     options.folder = folder;
@@ -2267,7 +2454,8 @@ void MainComponent::seek (juce::int64 sample)
         showError ("Stop the recording before you move the playhead.");
         return;
     }
-    session.clearDelayRings();
+    // the lines are not cleared here: a stop's tail may still be rendering from them (the audio thread takes the stop in its next block). The
+    // transport clears them at its next start or locate (Source::getNextAudioBlock), so a seek needs no clear of its own.
     source.position = juce::jmax ((juce::int64) 0, sample);
     syncPlayhead();
 }
@@ -2280,6 +2468,7 @@ void MainComponent::syncTransport()
     source.loopEnd = session.loopEnd;
     source.metronomeOn = session.metronomeOn;
     source.endOfAudio = session.length() + session.maxLatency();
+    source.declickLatency = session.maxLatency();   // the frames a fade in holds at 0 (the delay lines' clear)
 }
 
 void MainComponent::filesDropped (const juce::StringArray& files, int, int)
@@ -2501,7 +2690,7 @@ void MainComponent::runRenderJob (const juce::File& folder, RenderOptions choice
         return;
     // the message thread stops the transport, closes the tracks' plugin windows and prepares plugins for offline
     // rendering before the worker starts: a window or prepare call is never run on the worker
-    source.playing = false;
+    source.halt();
     automation.stop(); // an open pass ends here: its lanes play again, so the render takes their automation
     closeTrackEditors();
     session.prepare (true);
@@ -3816,7 +4005,7 @@ void MainComponent::recoverFrom (const juce::File& autosave, const juce::File& p
 {
     stopRecording();
     closeTrackEditors();
-    source.playing = false;
+    source.halt();
     const auto pedal = Settings::projectPedalFile (opts.settingsFile);
     pedal.getParentDirectory().createDirectory();
     pedal.replaceWithText ("recovering the last project\n");

@@ -2695,6 +2695,22 @@ public:
         clearDelayRingsLocked();
     }
 
+    // Audio thread: asks the next rolling block that gets the lock to clear the delay lines (and, with synths, to reset the synths) before it
+    // renders. The audio thread does not wait for the lock itself; a block the lock misses leaves the request pending.
+    void requestDelayClear (bool synths) noexcept
+    {
+        clearLinesRequest.store (true);
+        if (synths)
+            resetSynthsRequest.store (true);
+    }
+
+    // Audio thread: true while a requested clear has not happened yet (the block that asked for it missed the lock). The transport mutes
+    // such a block and starts its fade in again, so the fade counts from the block that clears the lines.
+    bool delayClearPending() const noexcept
+    {
+        return clearLinesRequest.load();
+    }
+
     // One send of t, from `src` (its scratch before the fader, its post-fader output after it) into the send's bus, after the send's own
     // compensation line. A muted send still feeds its line, at gain 0, so unmuting it finds the right audio in the line. Audio thread.
     void sendBlock (Track& t, size_t si, const juce::AudioBuffer<float>& src, int count)
@@ -2749,6 +2765,17 @@ public:
         // the stopped pass leaves the fallback and the discontinuity state alone: nothing plays, so nothing is discontinuous, and the synths
         // are not reset every block while the transport is stopped
         const bool rolling = rollingPass.load (std::memory_order_relaxed);
+        // a clear asked for by the transport (requestDelayClear) happens here, under the lock, before the block renders; the stopped pass leaves it pending
+        const bool resetSynths = rolling && resetSynthsRequest.exchange (false);
+        if (rolling && (clearLinesRequest.exchange (false) || resetSynths))
+        {
+            for (auto& t : tracks)
+            {
+                clearDelayLines (*t);
+                if (resetSynths && t->synth != nullptr)
+                    t->synth->reset();
+            }
+        }
         const bool wasFallback = rolling && lastBlockWasFallback;
         if (rolling)
             lastBlockWasFallback = false;
@@ -4309,6 +4336,8 @@ private:
     // false only inside processMonitoringOnly (the stopped pass). Atomic because renderStems and freezeTrack run on the message thread and read
     // it too; they never monitor, because monitoringInput checks rendering() and the frozen flag first, so the value they read does not matter.
     std::atomic<bool> rollingPass { true };
+    // requestDelayClear's flags: set by the audio thread, consumed by processBlock under the lock (rolling pass only)
+    std::atomic<bool> clearLinesRequest { false }, resetSynthsRequest { false };
     const float* const* liveInputs = nullptr;             // setLiveInputs: the device's inputs of this block, by absolute number
     int liveInputCount = 0, liveInputSamples = 0;
     std::vector<int> cachedTopoOrder;

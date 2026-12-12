@@ -10,6 +10,7 @@
 #include "Check.h"
 #include "TestPlugin.h"
 #include <thread>
+#include <future>
 #include "UI/Arrange.h"
 #include "UI/MainComponent.h"
 #include "UI/TrackColours.h"
@@ -154,6 +155,14 @@ float feedDevice (MainComponent& w, juce::int64& fed, double rate, int frames)
     return peak;
 }
 
+// A window with a settings file of its own: the monitor chain the checks above leave in the shared folder would delay the playback.
+std::unique_ptr<MainComponent> makeCleanWindow()
+{
+    const auto folder = takesFolder().getChildFile ("settings");
+    folder.createDirectory();
+    return makeWindow (true, folder.getChildFile ("settings.xml"));
+}
+
 // A click, and the message loop for the moment the button takes to act on it (JUCE answers triggerClick asynchronously).
 void press (juce::Button& b)
 {
@@ -176,6 +185,33 @@ float playPeak (MainComponent& w)
         w.togglePlay();
     juce::int64 fed = 0;
     return feedDevice (w, fed, 48000.0, 8000);
+}
+
+// A file of a constant level (both channels), so a ramp of the output reads against the level it plays.
+juce::File makeDcWav (const juce::String& name, float level, int length)
+{
+    juce::AudioBuffer<float> b (2, length);
+    for (int ch = 0; ch < 2; ++ch)
+        juce::FloatVectorOperations::fill (b.getWritePointer (ch), level, length);
+    auto file = tempFolder().getChildFile (name);
+    file.deleteFile();
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
+    auto writer = wav.createWriterFor (stream, juce::AudioFormatWriter::Options {}.withSampleRate (48000.0).withNumChannels (2).withBitsPerSample (24));
+    writer->writeFromAudioSampleBuffer (b, 0, length);
+    return file;
+}
+
+// One device block of `frames` frames with silence on the inputs: the output the device gets from the transport (the callback's own code).
+juce::AudioBuffer<float> deviceOut (MainComponent& w, int frames)
+{
+    std::vector<float> silence ((size_t) frames, 0.0f);
+    const float* inPtr[1] = { silence.data() };
+    juce::AudioBuffer<float> out (2, frames);
+    out.clear();
+    float* outPtr[2] = { out.getWritePointer (0), out.getWritePointer (1) };
+    w.io.deviceBlock (inPtr, 1, outPtr, 2, frames);
+    return out;
 }
 
 // What a file holds, byte for byte (an empty result when there is no file).
@@ -935,7 +971,8 @@ int main()
         std::vector<float> none (256, 0.0f);
         const float* noneIn[1] = { none.data() };
         w->io.deviceBlock (noneIn, 1, nullptr, 0, 256);
-        test::check (w->position() == 256 && w->isPlaying(), "a device with no outputs still advances the playhead: " + juce::String ((int) w->position()));
+        // the seek before the play is a locate: its first 128 frames are the old audio's tail, so the playhead moves by 256 - 128
+        test::check (w->position() == 128 && w->isPlaying(), "a device with no outputs still advances the playhead: " + juce::String ((int) w->position()));
     }
 
     std::printf ("[18] A take is placed minus every latency it is heard late by: the device's, the extra, the monitor's and the longest track chain's; a take that begins before 0 keeps its sound\n");
@@ -5555,6 +5592,324 @@ int main()
             w->seek (40000);
             test::check (w->isRecording() && w->position() == before, test::fmt ("a seek during a loop take is refused and the playhead stays (%d)", (int) before));
             w->stopRecording();
+        }
+    }
+
+
+    std::printf ("[66] Transport declick: play fades in from 0; a stop gives one faded tail ending at 0 and then silence, the position stays; a seek while rolling fades the old audio out and the new in, and lands at target + (frames - 128); a stop then a seek fades out the old audio; halt gives no tail; a block under 128 frames; a play after a stop replays no stale delay line\n");
+    {
+        // the clip is a constant level, so the steady level S is the last frame of a block that is past the fade in
+        constexpr double kTol = 1e-5;
+        {
+            auto w = makeCleanWindow();
+            w->addTracks ({ makeDcWav ("declick-play.wav", 0.5f, 48000).getFullPathName() });
+            w->seek (0);
+            w->togglePlay();
+            const auto a = deviceOut (*w, 512);
+            const auto b = deviceOut (*w, 512);
+            const float S = b.getSample (0, 511);
+            test::check (S > 0.1f, test::fmt ("the steady level is audible (%.4f)", (double) S));
+            test::check (a.getSample (0, 0) == 0.0f && a.getSample (1, 0) == 0.0f, "play fades in from 0: the first frame is exactly 0");
+            test::check (std::abs (a.getSample (0, 1) - S / 128.0f) < kTol && std::abs (a.getSample (0, 127) - S * 127.0f / 128.0f) < kTol,
+                         test::fmt ("the ramp is linear over 128 frames: S=%.6f frame1=%.6f frame127=%.6f", (double) S, (double) a.getSample (0, 1), (double) a.getSample (0, 127)));
+            test::check (std::abs (a.getSample (0, 128) - S) < kTol && std::abs (a.getSample (0, 511) - S) < kTol, "the level is S from frame 128 on");
+
+            // a stop: one tail of 128 frames from the last rendered frame, ending at 0, then silence; the playhead stays where it was
+            const auto before = w->position();
+            w->togglePlay();
+            const auto t = deviceOut (*w, 512);
+            const auto quiet = deviceOut (*w, 512);
+            bool tailOk = true;
+            for (int j = 0; j < 128; ++j)
+                tailOk = tailOk && std::abs (t.getSample (0, j) - S * (127.0f - (float) j) / 128.0f) < kTol;
+            test::check (tailOk && t.getSample (0, 127) == 0.0f, "a stop fades the last frames out in one 128-frame tail, its last frame exactly 0");
+            bool silent = true;
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 128; i < 512; ++i)
+                    silent = silent && t.getSample (ch, i) == 0.0f;
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 512; ++i)
+                    silent = silent && quiet.getSample (ch, i) == 0.0f;
+            test::check (silent, "after the tail the output is silence, and the next block is silence too");
+            test::check (w->position() == before && ! w->isPlaying(), test::fmt ("the position does not move with the stop (%d)", (int) before));
+        }
+        {
+            // a seek while rolling: the old audio fades out over 128 frames, the new fades in over the next 128, and the playhead lands at
+            // target + (frames - 128)
+            auto w = makeCleanWindow();
+            w->addTracks ({ makeDcWav ("declick-seek.wav", 0.5f, 48000).getFullPathName() });
+            w->seek (0);
+            w->togglePlay();
+            deviceOut (*w, 512);
+            const auto steady = deviceOut (*w, 512);
+            const float S = steady.getSample (0, 511);
+            w->seek (10000);
+            const auto c = deviceOut (*w, 512);
+            bool tailOk = true;
+            for (int j = 0; j < 128; ++j)
+                tailOk = tailOk && std::abs (c.getSample (0, j) - S * (127.0f - (float) j) / 128.0f) < kTol;
+            test::check (tailOk && c.getSample (0, 127) == 0.0f && c.getSample (0, 128) == 0.0f, "a seek while rolling fades the old audio out over 128 frames, to 0");
+            test::check (std::abs (c.getSample (0, 256) - S) < kTol, "the new audio is at the level 128 frames after the fade out ends");
+            // no step of the output is larger than one ramp step (S / 128): the seek is not a click
+            float largest = std::abs (c.getSample (0, 0) - S);
+            for (int i = 1; i < 512; ++i)
+                largest = juce::jmax (largest, std::abs (c.getSample (0, i) - c.getSample (0, i - 1)));
+            test::check (largest <= S / 128.0f + kTol, test::fmt ("no step in the seek block is larger than S/128 (largest %.6f)", (double) largest));
+            test::check (w->position() == 10000 + 512 - 128, test::fmt ("the seek lands at target + (frames - 128): %d", (int) w->position()));
+        }
+        {
+            // a stop, then a seek before the next block: the next block still fades out the audio that was rendered last
+            auto w = makeCleanWindow();
+            w->addTracks ({ makeDcWav ("declick-late.wav", 0.5f, 24000).getFullPathName() });
+            w->seek (0);
+            w->togglePlay();
+            deviceOut (*w, 512);
+            const auto steady = deviceOut (*w, 512);
+            const float S = steady.getSample (0, 511);
+            w->togglePlay();
+            w->seek (30000);   // past the clip: the new audio would be silence
+            const auto t = deviceOut (*w, 512);
+            test::check (std::abs (t.getSample (0, 0) - S * 127.0f / 128.0f) < kTol && t.getSample (0, 127) == 0.0f,
+                         "a stop then a seek before the next block: the tail is the old audio, faded out");
+            test::check (w->position() == 30000, "and the seek's position stands");
+        }
+        {
+            // halt (the session being replaced, or rendered): no tail, while a plain stop has one
+            auto w = makeCleanWindow();
+            w->addTracks ({ makeDcWav ("declick-halt.wav", 0.5f, 48000).getFullPathName() });
+            w->seek (0);
+            w->togglePlay();
+            deviceOut (*w, 512);
+            const auto steady = deviceOut (*w, 512);
+            const float S = steady.getSample (0, 511);
+            w->togglePlay();
+            const auto stopTail = deviceOut (*w, 512);
+            test::check (std::abs (stopTail.getSample (0, 0) - S * 127.0f / 128.0f) < kTol, "control: a plain stop has its tail");
+            w->togglePlay();
+            deviceOut (*w, 512);
+            w->renderTo (takesFolder().getChildFile ("halt-render"));   // a render halts the transport
+            const auto afterHalt = deviceOut (*w, 512);
+            bool none = true;
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 512; ++i)
+                    none = none && afterHalt.getSample (ch, i) == 0.0f;
+            test::check (none && ! w->isPlaying(), "halt gives no tail: the block after a render is silence");
+        }
+        {
+            // blocks under 128 frames: the ramp is over the block, and a locate that the block cannot hold leaves the playhead at the target
+            auto w = makeCleanWindow();
+            w->addTracks ({ makeDcWav ("declick-short.wav", 0.5f, 48000).getFullPathName() });
+            w->seek (0);
+            w->togglePlay();
+            // the fade in runs on across blocks: 128 frames from the start, not the 64 of this block
+            const auto a = deviceOut (*w, 64);
+            const auto a2 = deviceOut (*w, 64);
+            const auto steady = deviceOut (*w, 512);
+            const float S = steady.getSample (0, 511);
+            test::check (a.getSample (0, 0) == 0.0f && std::abs (a.getSample (0, 63) - S * 63.0f / 128.0f) < kTol,
+                         test::fmt ("a start in a 64-frame block fades over 128 frames across the blocks: S=%.6f frame63=%.6f", (double) S, (double) a.getSample (0, 63)));
+            test::check (std::abs (a2.getSample (0, 0) - S * 64.0f / 128.0f) < kTol && std::abs (a2.getSample (0, 63) - S * 127.0f / 128.0f) < kTol,
+                         "the next 64-frame block carries on the ramp from 64/128 to 127/128 of S");
+            w->togglePlay();
+            const auto t = deviceOut (*w, 64);
+            test::check (t.getSample (0, 63) == 0.0f && std::abs (t.getSample (0, 0) - S * 63.0f / 64.0f) < kTol, "a stop in a 64-frame block ends its tail on 0 in that block");
+            w->togglePlay();
+            deviceOut (*w, 64);
+            w->seek (20000);
+            const auto e = deviceOut (*w, 64);
+            // the play before it started a fade in that is still pending (frames 64..127 of it): the tail carries that gain too
+            bool eOk = true;
+            for (int j = 0; j < 64; ++j)
+                eOk = eOk && std::abs (e.getSample (0, j) - S * (float) (64 + j) / 128.0f * (63.0f - (float) j) / 64.0f) < kTol;
+            test::check (eOk && e.getSample (0, 63) == 0.0f,
+                         "a seek in a 64-frame block: the block is the old audio's tail (with the pending fade in) and nothing else");
+            test::check (w->position() == 20000, test::fmt ("the playhead is the target when no frame follows the tail (%d)", (int) w->position()));
+            const auto f = deviceOut (*w, 512);
+            test::check (f.getSample (0, 0) == 0.0f && std::abs (f.getSample (0, 127) - S * 127.0f / 128.0f) < kTol && w->position() == 20512,
+                         "the next block starts from the target with a fade in, and the playhead is at target + 512");
+        }
+        {
+            // a play after a stop replays no stale audio from a delayed route: the silent track's chain is 64 samples late, so the track that
+            // plays is delayed to line up with it, and its line keeps the audio of the last block (a play clears it)
+            auto w = makeCleanWindow();
+            w->addTracks ({ makeDcWav ("declick-line.wav", 0.5f, 48000).getFullPathName() });
+            juce::String error;
+            const int silent = w->session.addEmptyTrack ("Silent");
+            test::check (silent == 1 && w->session.setChain (1, { "test delay" }, error) && w->session.maxLatency() == 64,
+                         "a silent track with a 64-sample chain makes the playing track's route latent");
+            w->seek (0);
+            w->togglePlay();
+            const auto a = deviceOut (*w, 512);
+            const float S = a.getSample (0, 511);
+            w->togglePlay();
+            deviceOut (*w, 512);
+            deviceOut (*w, 512);
+            w->togglePlay();
+            const auto d = deviceOut (*w, 512);
+            float stale = 0.0f;
+            for (int i = 0; i < 64; ++i)
+                stale = juce::jmax (stale, std::abs (d.getSample (0, i)));
+            test::check (S > 0.1f && stale < 1e-6f, test::fmt ("the play after a stop replays nothing from the delay line in its first 64 frames (S=%.6f, stale=%.6f)", (double) S, (double) stale));
+        }
+        {
+            // a device restart (the plugins set up again) does not stop the transport: the block after it fades in again, with no silent block
+            auto w = makeCleanWindow();
+            w->addTracks ({ makeDcWav ("declick-restart.wav", 0.5f, 48000).getFullPathName() });
+            w->seek (0);
+            w->togglePlay();
+            deviceOut (*w, 512);
+            const auto steady = deviceOut (*w, 512);
+            const float S = steady.getSample (0, 511);
+            w->io.audioDeviceAboutToStart (nullptr);   // no device: the restart is applied at once, on this thread
+            const auto r = deviceOut (*w, 512);
+            test::check (w->isPlaying() && S > 0.1f, "a device restart keeps the transport playing");
+            test::check (r.getSample (0, 0) == 0.0f && std::abs (r.getSample (0, 127) - S * 127.0f / 128.0f) < kTol && std::abs (r.getSample (0, 128) - S) < kTol,
+                         "the block after the restart fades in from 0 to the level");
+        }
+        {
+            // a start with latency: the silent track's 64-sample chain makes the playing track's route late by 64, and the lines were cleared,
+            // so the output is muted for the 64 frames they hold (0 for frames 0..63), then ramps over 128 frames to S at 64 + 128. No step
+            // is larger than S / 128, whatever the block size (512 here, 32 below: the fade in runs on across blocks)
+            auto latent = [] (int blockFrames, int blocks)
+            {
+                auto w = makeCleanWindow();
+                w->addTracks ({ makeDcWav (juce::String ("declick-latent-") + juce::String (blockFrames) + ".wav", 0.5f, 48000).getFullPathName() });
+                juce::String error;
+                const int silent = w->session.addEmptyTrack ("Silent");
+                test::check (silent == 1 && w->session.setChain (1, { "test delay" }, error) && w->session.maxLatency() == 64,
+                             "a silent track with a 64-sample chain makes the playing track's route latent (for the fade in)");
+                w->syncTransport();   // the session was changed directly: the audio thread's copy of the latency follows the sync
+                w->seek (0);
+                w->togglePlay();
+                std::vector<float> out;
+                for (int b = 0; b < blocks; ++b)
+                {
+                    const auto o = deviceOut (*w, blockFrames);
+                    for (int i = 0; i < blockFrames; ++i)
+                        out.push_back (o.getSample (0, i));
+                }
+                const auto steady = deviceOut (*w, 512);
+                const float S = steady.getSample (0, 511);
+                return std::make_pair (out, S);
+            };
+            auto check = [] (const std::vector<float>& out, float S, const char* name)
+            {
+                bool muted = true;
+                for (int i = 0; i < 64; ++i)
+                    muted = muted && out[(size_t) i] == 0.0f;
+                bool ramp = true;
+                for (int k = 0; k < 128; ++k)
+                    ramp = ramp && std::abs (out[(size_t) (64 + k)] - S * (float) k / 128.0f) < kTol;
+                float largest = 0.0f;
+                for (size_t i = 1; i < out.size(); ++i)
+                    largest = juce::jmax (largest, std::abs (out[i] - out[i - 1]));
+                test::check (muted, test::fmt ("%s: frames 0..63 are exactly 0", name));
+                test::check (ramp, test::fmt ("%s: frames 64..191 ramp linearly from 0 to S (S=%.6f)", name, (double) S));
+                test::check (std::abs (out[192] - S) < kTol && std::abs (out[out.size() - 1] - S) < kTol, test::fmt ("%s: the level is S from frame 192 on", name));
+                test::check (largest <= S / 128.0f + kTol, test::fmt ("%s: no step is larger than S/128 (largest %.6f)", name, (double) largest));
+            };
+            const auto a = latent (512, 1);
+            check (a.first, a.second, "a 512-frame block");
+            const auto b = latent (32, 16);
+            check (b.first, b.second, "32-frame blocks");
+        }
+        {
+            // a start with latency while the audio thread misses the session's lock (another thread holds it): the block that misses is muted,
+            // and the fade counts from the block that clears the lines, so no latent audio steps in when they are cleared
+            auto w = makeCleanWindow();
+            w->addTracks ({ makeDcWav ("declick-missed.wav", 0.5f, 48000).getFullPathName() });
+            juce::String error;
+            const int silent = w->session.addEmptyTrack ("Silent");
+            test::check (silent == 1 && w->session.setChain (1, { "test delay" }, error) && w->session.maxLatency() == 64,
+                         "a silent track with a 64-sample chain makes the playing track's route latent (for the missed lock)");
+            w->syncTransport();
+            w->seek (0);
+            w->togglePlay();
+            std::promise<void> held, release;
+            std::thread holder ([&] { const juce::ScopedLock sl (w->session.lock); held.set_value(); release.get_future().wait(); });
+            held.get_future().wait();
+            const auto a = deviceOut (*w, 512);   // the start's block: the lock is missed
+            release.set_value();
+            holder.join();
+            const auto b = deviceOut (*w, 512);   // the first block that clears the lines
+            const auto c = deviceOut (*w, 512);
+            const float S = c.getSample (0, 511);
+            std::vector<float> out;
+            for (int i = 0; i < 512; ++i)
+                out.push_back (a.getSample (0, i));
+            for (int i = 0; i < 512; ++i)
+                out.push_back (b.getSample (0, i));
+            bool muted = true;
+            for (int i = 0; i < 512; ++i)
+                muted = muted && out[(size_t) i] == 0.0f;
+            test::check (muted, "a start whose block misses the lock is muted (the lines are not cleared yet)");
+            bool delayed = true, ramp = true;
+            for (int i = 512; i < 512 + 64; ++i)
+                delayed = delayed && out[(size_t) i] == 0.0f;
+            for (int k = 0; k < 128; ++k)
+                ramp = ramp && std::abs (out[(size_t) (512 + 64 + k)] - S * (float) k / 128.0f) < kTol;
+            test::check (delayed && ramp && std::abs (out[512 + 192] - S) < kTol,
+                         test::fmt ("the fade counts from the block that clears: 64 frames at 0, then the ramp to S=%.6f", (double) S));
+            float largest = 0.0f;
+            for (size_t i = 1; i < out.size(); ++i)
+                largest = juce::jmax (largest, std::abs (out[i] - out[i - 1]));
+            test::check (largest <= S / 128.0f + kTol, test::fmt ("no step across the missed block is larger than S/128 (largest %.6f)", (double) largest));
+        }
+        {
+            // a stop, then a seek before the audio thread takes the stop: the stop's tail is the latent route's audio still in its lines, so the
+            // seek does not clear them (the next play does)
+            auto w = makeCleanWindow();
+            w->addTracks ({ makeDcWav ("declick-tail.wav", 0.5f, 48000).getFullPathName() });
+            juce::String error;
+            const int silent = w->session.addEmptyTrack ("Silent");
+            test::check (silent == 1 && w->session.setChain (1, { "test delay" }, error) && w->session.maxLatency() == 64,
+                         "a silent track with a 64-sample chain makes the playing track's route latent (for the stop's tail)");
+            w->syncTransport();
+            w->seek (0);
+            w->togglePlay();
+            deviceOut (*w, 512);
+            const auto steady = deviceOut (*w, 512);
+            const float S = steady.getSample (0, 511);
+            w->togglePlay();
+            w->seek (10000);
+            const auto t = deviceOut (*w, 512);
+            bool tailOk = true;
+            for (int j = 0; j < 128; ++j)
+                tailOk = tailOk && std::abs (t.getSample (0, j) - S * (127.0f - (float) j) / 128.0f) < kTol;
+            test::check (tailOk && t.getSample (0, 127) == 0.0f,
+                         test::fmt ("a stop then a seek: the tail is the latent audio faded out over 128 frames (S=%.6f, first frame %.6f)", (double) S, (double) t.getSample (0, 0)));
+            test::check (w->position() == 10000 && ! w->isPlaying(), "and the seek's position stands with the transport stopped");
+        }
+        {
+            // a locate with no latency whose rest starts 4 frames before the end of a block: the rest fades in over 128 frames across the blocks,
+            // so no step is larger than S/128 (a fade that ended with its block would step by S/4 here)
+            auto w = makeCleanWindow();
+            w->addTracks ({ makeDcWav ("declick-rest.wav", 0.5f, 48000).getFullPathName() });
+            w->seek (0);
+            w->togglePlay();
+            deviceOut (*w, 512);
+            const auto steady = deviceOut (*w, 512);
+            const float S = steady.getSample (0, 511);
+            w->seek (20000);   // a locate while rolling: its 128-frame tail, then the rest from frame 128 of this 132-frame block
+            const auto l = deviceOut (*w, 132);
+            const auto m = deviceOut (*w, 512);
+            std::vector<float> out;
+            for (int i = 0; i < 132; ++i)
+                out.push_back (l.getSample (0, i));
+            for (int i = 0; i < 512; ++i)
+                out.push_back (m.getSample (0, i));
+            bool tailOk = true;
+            for (int j = 0; j < 128; ++j)
+                tailOk = tailOk && std::abs (out[(size_t) j] - S * (127.0f - (float) j) / 128.0f) < kTol;
+            bool restOk = true;
+            for (int i = 0; i + 128 < (int) out.size(); ++i)
+                restOk = restOk && std::abs (out[(size_t) (128 + i)] - S * juce::jmin (1.0f, (float) i / 128.0f)) < kTol;
+            test::check (tailOk && restOk, "a locate's rest fades in from 0 over 128 frames, across the block boundary");
+            float largest = 0.0f;
+            for (size_t i = 1; i < out.size(); ++i)
+                largest = juce::jmax (largest, std::abs (out[i] - out[i - 1]));
+            test::check (largest <= S / 128.0f + kTol, test::fmt ("no step across the locate is larger than S/128 (largest %.6f)", (double) largest));
+            test::check (w->position() == 20000 + 132 - 128 + 512, test::fmt ("the playhead is at target + (frames - 128): %d", (int) w->position()));
         }
     }
 
