@@ -269,6 +269,41 @@ private:
         return out;
     }
 
+    // A position as the timeline tools report it: samples, seconds, and the bar and beat (1-based, the beat fractional) the tempo map gives it.
+    static juce::var placeAt (const TempoMap& map, juce::int64 samples)
+    {
+        const auto bb = map.barBeatAt ((double) samples);
+        return object ({ { "samples", samples }, { "seconds", (double) samples / map.sampleRate }, { "bar", bb.bar }, { "beat", bb.beat + bb.fraction } });
+    }
+
+    // An optional number argument: left alone when absent, refused (false, with the reason) when it is not a finite number.
+    static bool numberArg (const juce::var& a, const char* key, double& value, juce::String& error)
+    {
+        if (! a.hasProperty (key))
+            return true;
+        if (! finiteNumber (a[key], value))
+        {
+            error = juce::String (key) + " must be a number.";
+            return false;
+        }
+        return true;
+    }
+
+    // An optional dry_run argument: false when absent, refused (false, with the reason) when it is not true or false.
+    static bool dryRunArg (const juce::var& a, bool& dryRun, juce::String& error)
+    {
+        dryRun = false;
+        if (! a.hasProperty ("dry_run"))
+            return true;
+        if (! a["dry_run"].isBool())
+        {
+            error = "'dry_run' must be true or false.";
+            return false;
+        }
+        dryRun = (bool) a["dry_run"];
+        return true;
+    }
+
     static juce::var tools()
     {
         const auto trackRef = prop ("string", "Track number (from 0) or name");
@@ -352,6 +387,25 @@ private:
                         { { "track", trackRef }, { "clip", clipRef },
                           { "start_seconds", pos ("New left edge, in seconds") }, { "start_beats", pos ("New left edge, in quarter notes") },
                           { "end_seconds", pos ("New right edge, in seconds") }, { "end_beats", pos ("New right edge, in quarter notes") } }, { "track", "clip" }));
+        list.add (tool ("stretch_clip", "Stretches a clip in time and/or shifts its pitch, without changing where it starts in the file. Give at most one length: 'ratio' (of the source's length), 'length_seconds' (how long the clip plays), or 'from_bpm' with 'to_bpm' (the ratio is from / to). With none, the length stays and only pitch or quality change. The warp is kept only when no length is given. One undo step; dry_run reports the lengths and changes nothing.",
+                        { { "track", trackRef }, { "clip", clipRef }, { "ratio", prop ("number", "New length over the source's length, 0.25 to 4") },
+                          { "length_seconds", prop ("number", "Wanted length of the clip as it plays, in seconds") },
+                          { "from_bpm", prop ("number", "Tempo the source is at (with to_bpm)") }, { "to_bpm", prop ("number", "Tempo the clip should play at (with from_bpm)") },
+                          { "pitch_semitones", prop ("number", "Pitch shift in semitones, -24 to +24") },
+                          { "quality", prop ("string", "\"high\" (the default setting) or \"fast\"") },
+                          { "dry_run", prop ("boolean", "true: report the lengths, change nothing (no undo step)") } }, { "track", "clip" }));
+        list.add (tool ("detect_transients", "Lists the transients (note or drum onsets) inside the part a clip plays, each as a timeline position in samples, seconds, and bar and beat. Read only.",
+                        { { "track", trackRef }, { "clip", clipRef }, { "sensitivity", prop ("number", "0 to 1, higher finds more onsets (default 0.5)") } }, { "track", "clip" }));
+        list.add (tool ("strip_silence", "Cuts the silent parts out of a clip: one clip per sounding region, each at its own place on the timeline, with short fades at the cut edges. Refused when the clip is silent throughout. A clip with nothing to cut is left as it is. One undo step; dry_run lists the regions and changes nothing.",
+                        { { "track", trackRef }, { "clip", clipRef }, { "threshold_db", prop ("number", "Level below which it is silent, -120 to 0 dB (default -50)") },
+                          { "min_silence_ms", prop ("number", "Silent gaps shorter than this are kept (default 200)") },
+                          { "pad_ms", prop ("number", "Sound kept before and after each region (default 10)") },
+                          { "fade_ms", prop ("number", "Fade at each cut edge (default 5)") },
+                          { "dry_run", prop ("boolean", "true: list the regions, change nothing (no undo step)") } }, { "track", "clip" }));
+        list.add (tool ("conform_to_tempo", "Warps the unmuted audio clips of a track so that their transients land on the nearest line of a grid. A transient within 10 ms of a clip's start moves the clip. Transients that cannot be placed (a stretch outside 0.25 to 4, or a grid line not after the previous one) are skipped and listed with the reason. Every clip is checked before any changes; all clips are one undo step. dry_run lists the plan and changes nothing.",
+                        { { "track", trackRef }, { "grid", prop ("string", "Grid: \"1 bar\", \"1/2\", \"1/4\", \"1/8\", \"1/16\" or \"1/32\" (default the snap grid)") },
+                          { "sensitivity", prop ("number", "0 to 1, higher finds more transients (default 0.5)") },
+                          { "dry_run", prop ("boolean", "true: list the plan, change nothing (no undo step)") } }, { "track" }));
         list.add (tool ("delete_clip", "Removes a clip from its track.", { { "track", trackRef }, { "clip", clipRef } }, { "track", "clip" }));
         list.add (tool ("set_clip", "Gain, fades, mute or name of a clip (give any of them). On a MIDI track the clip is a MIDI clip and 'lock' is the only setting it takes.",
                         { { "track", trackRef }, { "clip", clipRef }, { "gain_db", prop ("number", "Clip gain in dB, -100 to +24") },
@@ -1275,7 +1329,8 @@ private:
                                  || name == "remove_track" || name == "set_track" || name == "set_automation_mode"
                                  || name == "add_clip" || name == "move_clip" || name == "split_clip"
                                  || name == "trim_clip" || name == "delete_clip" || name == "set_clip"
-                                 || name == "comp_take" || name == "promote_take";
+                                 || name == "comp_take" || name == "promote_take"
+                                 || name == "stretch_clip" || name == "detect_transients" || name == "strip_silence" || name == "conform_to_tempo";
         if (! isTrackTool)
         {
             error = "Unknown tool '" + name + "'.";
@@ -1575,6 +1630,129 @@ private:
             if (clip < 0) return {};
             if (! editor.promoteTake (track, clip, error)) return {};
             return session.describe();
+        }
+        if (name == "stretch_clip")
+        {
+            const int clip = indexArg (a, "clip", error);
+            if (clip < 0) return {};
+            const bool hasRatio = a.hasProperty ("ratio"), hasLength = a.hasProperty ("length_seconds");
+            const bool hasFrom = a.hasProperty ("from_bpm"), hasTo = a.hasProperty ("to_bpm");
+            const bool hasPitch = a.hasProperty ("pitch_semitones"), hasQuality = a.hasProperty ("quality");
+            if (hasFrom != hasTo) { error = "'from_bpm' and 'to_bpm' go together: give both (the ratio is from_bpm / to_bpm)."; return {}; }
+            const int forms = (int) hasRatio + (int) hasLength + (int) hasFrom;
+            if (forms > 1) { error = "Give one length: 'ratio', 'length_seconds' or 'from_bpm' with 'to_bpm'; they cannot be combined."; return {}; }
+            if (forms == 0 && ! hasPitch && ! hasQuality)
+            { error = "Nothing to change: give a length ('ratio', 'length_seconds', or 'from_bpm' with 'to_bpm'), 'pitch_semitones' or 'quality'."; return {}; }
+            Editor::StretchRequest req;
+            double v = 0.0;
+            if (hasRatio)
+            {
+                if (! finiteNumber (a["ratio"], v) || v <= 0.0) { error = "'ratio' must be a positive number (0.25 to 4; a clip twice as long is 2)."; return {}; }
+                req.ratio = v;
+            }
+            if (hasLength)
+            {
+                if (! finiteNumber (a["length_seconds"], v) || v <= 0.0) { error = "'length_seconds' must be a positive number of seconds."; return {}; }
+                req.lengthSeconds = v;
+            }
+            if (hasFrom)
+            {
+                double from = 0.0, to = 0.0;
+                if (! finiteNumber (a["from_bpm"], from) || ! finiteNumber (a["to_bpm"], to) || from <= 0.0 || to <= 0.0)
+                { error = "'from_bpm' and 'to_bpm' must be positive numbers."; return {}; }
+                req.fromBpm = from;
+                req.toBpm = to;
+            }
+            if (hasPitch)
+            {
+                if (! finiteNumber (a["pitch_semitones"], v) || v < -24.0 || v > 24.0) { error = "'pitch_semitones' must be a number from -24 to +24."; return {}; }
+                req.pitch = v;
+            }
+            if (hasQuality)
+            {
+                if (! a["quality"].isString() || (a["quality"].toString() != "high" && a["quality"].toString() != "fast"))
+                { error = "'quality' must be \"high\" or \"fast\"."; return {}; }
+                req.fast = a["quality"].toString() == "fast";
+            }
+            bool dryRun = false;
+            if (! dryRunArg (a, dryRun, error)) return {};
+            Editor::StretchOutcome out;
+            if (! editor.stretchClipBy (track, clip, req, dryRun, out, error)) return {};
+            const juce::ScopedLock sl (session.lock);
+            const double rate = session.sampleRate;
+            return object ({ { "track", track }, { "clip", clip }, { "dry_run", dryRun },
+                             { "length_before_samples", (juce::int64) out.result.lengthBefore }, { "length_before_seconds", (double) out.result.lengthBefore / rate },
+                             { "length_after_samples", (juce::int64) out.result.lengthAfter }, { "length_after_seconds", (double) out.result.lengthAfter / rate },
+                             { "ratio", out.result.ratio }, { "pitch_semitones", out.pitch }, { "quality", out.fast ? "fast" : "high" } });
+        }
+        if (name == "detect_transients")
+        {
+            const int clip = indexArg (a, "clip", error);
+            if (clip < 0) return {};
+            double sensitivity = 0.5;
+            if (! numberArg (a, "sensitivity", sensitivity, error)) return {};
+            if (sensitivity < 0.0 || sensitivity > 1.0) { error = "'sensitivity' must be a number from 0 to 1 (0.5 by default)."; return {}; }
+            std::vector<juce::int64> at;
+            if (! editor.transientsOf (track, clip, sensitivity, at, error)) return {};
+            const juce::ScopedLock sl (session.lock);
+            juce::Array<juce::var> list;
+            for (const auto s : at)
+                list.add (placeAt (session.tempo, s));
+            return object ({ { "track", track }, { "clip", clip }, { "sensitivity", sensitivity }, { "count", (int) at.size() }, { "transients", list } });
+        }
+        if (name == "strip_silence")
+        {
+            const int clip = indexArg (a, "clip", error);
+            if (clip < 0) return {};
+            Editor::SilenceParams p;
+            if (! numberArg (a, "threshold_db", p.thresholdDb, error) || ! numberArg (a, "min_silence_ms", p.minSilenceMs, error)
+                || ! numberArg (a, "pad_ms", p.padMs, error) || ! numberArg (a, "fade_ms", p.fadeMs, error))
+                return {};
+            bool dryRun = false;
+            if (! dryRunArg (a, dryRun, error)) return {};
+            Editor::SilenceResult res;
+            if (! editor.stripSilence (track, clip, p, dryRun, res, error)) return {};
+            const juce::ScopedLock sl (session.lock);
+            juce::Array<juce::var> regions;
+            for (const auto& r : res.regions)
+                regions.add (object ({ { "from", placeAt (session.tempo, res.start + r.start) }, { "to", placeAt (session.tempo, res.start + r.end) } }));
+            return object ({ { "track", track }, { "clip", clip }, { "dry_run", dryRun }, { "nothing_to_cut", res.nothingToCut },
+                             { "regions", regions }, { "clips", (int) session.tracks[(size_t) track]->clips.size() } });
+        }
+        if (name == "conform_to_tempo")
+        {
+            Grid grid = Grid::Quarter;
+            {
+                const juce::ScopedLock sl (session.lock);
+                grid = session.grid;
+            }
+            if (a.hasProperty ("grid"))
+            {
+                bool found = false;
+                for (const Grid g : { Grid::Bar, Grid::Half, Grid::Quarter, Grid::Eighth, Grid::Sixteenth, Grid::ThirtySecond })
+                    if (a["grid"].isString() && a["grid"].toString() == gridName (g)) { grid = g; found = true; }
+                if (! found) { error = "'grid' must be one of: \"1 bar\", \"1/2\", \"1/4\", \"1/8\", \"1/16\", \"1/32\"."; return {}; }
+            }
+            double sensitivity = 0.5;
+            if (! numberArg (a, "sensitivity", sensitivity, error)) return {};
+            if (sensitivity < 0.0 || sensitivity > 1.0) { error = "'sensitivity' must be a number from 0 to 1 (0.5 by default)."; return {}; }
+            bool dryRun = false;
+            if (! dryRunArg (a, dryRun, error)) return {};
+            std::vector<Editor::ConformClip> plans;
+            if (! editor.conformToTempo (track, grid, sensitivity, dryRun, plans, error)) return {};
+            const juce::ScopedLock sl (session.lock);
+            juce::Array<juce::var> clips;
+            for (const auto& p : plans)
+            {
+                juce::Array<juce::var> moves, skipped;
+                for (const auto& m : p.moves)
+                    moves.add (object ({ { "from", placeAt (session.tempo, m.from) }, { "to", placeAt (session.tempo, m.to) } }));
+                for (const auto& s : p.skipped)
+                    skipped.add (object ({ { "at", placeAt (session.tempo, s.at) }, { "reason", s.why } }));
+                const juce::var moved = p.clipMoved ? object ({ { "from", placeAt (session.tempo, p.clipFrom) }, { "to", placeAt (session.tempo, p.clipTo) } }) : juce::var();
+                clips.add (object ({ { "clip", p.clip }, { "moved", moved }, { "moves", moves }, { "skipped", skipped }, { "ratio", p.params.ratio } }));
+            }
+            return object ({ { "track", track }, { "grid", gridName (grid) }, { "sensitivity", sensitivity }, { "dry_run", dryRun }, { "clips", clips } });
         }
         if (name == "split_clip")
         {
