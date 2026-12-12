@@ -114,7 +114,7 @@ scripts/build.sh olympus            # OlympusTests and OlympusUiCheck
 scripts/build.sh olympus snap       # docs/screenshot.png, screenshot-record.png and screenshot-mixer.png
 scripts/showcase.sh olympus         # regenerate docs/showcase.gif
 scripts/build.sh olympus app        # standalone app
-scripts/build.sh olympus OlympusMcp # 52-tool MCP stdio server
+scripts/build.sh olympus OlympusMcp # 56-tool MCP stdio server
 OLYMPUS_PLUGIN_DIR=$PWD/plugins/hermes/build scripts/build.sh olympus tests
 scripts/build.sh olympus OlympusPlaybackProbe   # then run it: the listening test's stand-in, below
 ```

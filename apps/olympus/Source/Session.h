@@ -159,7 +159,7 @@ struct ClipGainPoint
 };
 
 // A time-stretch anchor of a clip: the source sample and the sample of the stretched audio it lands on. Interior anchors only; the map adds
-// the two ends (Clip.h's stretchMap).
+// the two ends (stretchMap below).
 struct StretchWarp
 {
     juce::int64 source = 0;
@@ -1770,7 +1770,6 @@ public:
         return moves;
     }
 
-    // Whether any clip, MIDI clip or marker is beat-locked: such a project is written as version 5 (a version 4 reader would place it in samples).
     // Whether some clip is time-stretched: such a project is written as version 6 (an older reader would play the unstretched file).
     bool anyStretched() const
     {
@@ -1780,6 +1779,7 @@ public:
         return false;
     }
 
+    // Whether any clip, MIDI clip or marker is beat-locked: such a project is written as version 5 (a version 4 reader would place it in samples).
     bool anyBeatLocked() const
     {
         for (const auto& t : tracks)
