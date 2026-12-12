@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Catalog.h"
+#include "DelayLine.h"
 #include "PumpedTask.h"
 #include "Synth.h"
 #include "Tempo.h"
@@ -464,9 +465,11 @@ struct Track
     juce::AudioBuffer<float> scratch;
     juce::AudioBuffer<float> busInput;                   // 2 x kBlockSize, accumulated audio for Bus tracks
     juce::AudioBuffer<float> postScratch;                // 2 x kBlockSize, post-fader/pan stereo output for sends/buses/sidechains
-    juce::AudioBuffer<float> delayRing;
-    int delaySamples = 0, delayPos = 0;
-    bool delayDirty = false;                             // the ring holds audio from a block that ran (cleared when the track is skipped)
+    DelayLine mainDelay;                                 // the main output's compensation: to the bus it feeds, or to Master (see updateLatenciesLocked)
+    std::vector<DelayLine> sendDelays;                   // parallel to sends: each send's own compensation, to its bus
+    std::vector<const Track*> sendLineBus;               // parallel to sendDelays: the bus each line was made for (nullptr: none)
+    std::vector<bool> sendLinePreFader;                  // parallel to sendDelays: whether the send each line was made for is pre-fader
+    bool delayDirty = false;                             // a line holds audio from a block that ran (cleared when the track is skipped)
     ActiveNoteMask activeNotes;
     bool pendingNoteFlush = false;
 };
@@ -2206,6 +2209,7 @@ public:
         return n;
     }
     juce::int64 endOfAudio() const { return length(); }
+    // Message thread (the audio thread reads cachedMaxLatency, kept by updateLatenciesLocked).
     int maxLatency() const
     {
         std::vector<int> order, inLat, outLat;
@@ -2691,6 +2695,29 @@ public:
         clearDelayRingsLocked();
     }
 
+    // One send of t, from `src` (its scratch before the fader, its post-fader output after it) into the send's bus, after the send's own
+    // compensation line. A muted send still feeds its line, at gain 0, so unmuting it finds the right audio in the line. Audio thread.
+    void sendBlock (Track& t, size_t si, const juce::AudioBuffer<float>& src, int count)
+    {
+        const auto& snd = t.sends[si];
+        if (! juce::isPositiveAndBelow (snd.targetTrack, (int) tracks.size()) || ! tracks[(size_t) snd.targetTrack]->isBus())
+            return;
+        // the lines follow the sends under the lock (updateLatenciesLocked): a mismatch is not heard rather than read out of range
+        if (si >= t.sendDelays.size())
+            return;
+        const float gain = snd.mute ? 0.0f : juce::Decibels::decibelsToGain (snd.levelDb, -100.0f);
+        t.sendDelays[si].pushAndAdd (src, count, tracks[(size_t) snd.targetTrack]->busInput, 0, 2, gain);
+    }
+
+    // Empties every compensation line of t (a track that is skipped, or the lines' reset); the delays stay.
+    static void clearDelayLines (Track& t)
+    {
+        t.mainDelay.clear();
+        for (auto& line : t.sendDelays)
+            line.clear();
+        t.delayDirty = false;
+    }
+
     // `out` is overwritten with [start, start + n) of the session (two channels, cut into kBlockSize pieces so every plugin and track
     // scratch stays within kBlockSize; n <= 0 does nothing). No loop here: the caller splits blocks at the loop's end. Audio thread.
     void processBlock (juce::AudioBuffer<float>& out, juce::int64 start)
@@ -2738,7 +2765,7 @@ public:
         }
         computeTrackAudibilityLocked (cachedAudibleScratch);
         const int channels = juce::jmin (2, out.getNumChannels());
-        const juce::int64 maxLat = (juce::int64) maxLatency();
+        const juce::int64 maxLat = (juce::int64) cachedMaxLatency;
         bool hasMasterPlugin = false;
         for (const auto& s : masterChain)
             if (s->instance != nullptr && ! s->bypass) { hasMasterPlugin = true; break; }
@@ -2781,13 +2808,9 @@ public:
                         t.activeNotes.reset();
                     }
                     t.pendingNoteFlush = false;
-                    // skipped: its delay must not come back with stale audio when it plays again
+                    // skipped: its delays must not come back with stale audio when it plays again
                     if (t.delayDirty)
-                    {
-                        t.delayRing.clear();
-                        t.delayPos = 0;
-                        t.delayDirty = false;
-                    }
+                        clearDelayLines (t);
                     t.scratch.clear (0, count);
                     t.postScratch.clear (0, count);
                     continue;
@@ -2796,55 +2819,30 @@ public:
                 // the first block after a block the lock missed: the notes that sound across it start again, so a held bass or pad does not
                 // stay silent until its next note (the missed block played none of them, see processBlockFromSnapshot)
                 runChain (t, blockStart, count, live, done, wasFallback && done == 0);
+                t.delayDirty = true;
 
-                for (const auto& snd : t.sends)
-                {
-                    if (! snd.preFader || snd.mute)
-                        continue;
-                    if (juce::isPositiveAndBelow (snd.targetTrack, (int) tracks.size()) && tracks[(size_t) snd.targetTrack]->isBus())
-                    {
-                        const float sg = juce::Decibels::decibelsToGain (snd.levelDb, -100.0f);
-                        auto& dst = tracks[(size_t) snd.targetTrack]->busInput;
-                        for (int ch = 0; ch < 2; ++ch)
-                            dst.addFrom (ch, 0, t.scratch, ch, 0, count, sg);
-                    }
-                }
+                for (size_t si = 0; si < t.sends.size(); ++si)
+                    if (t.sends[si].preFader)
+                        sendBlock (t, si, t.scratch, count);
 
                 t.postScratch.clear (0, count);
                 float pL = 0.0f, pR = 0.0f;
-                const juce::int64 autoOffset = ((size_t) ti < cachedOutLat.size())
-                                                   ? (juce::int64) (cachedOutLat[(size_t) ti] + t.delaySamples)
-                                                   : maxLat;
+                // the fader's signal is the track's output, which is its own latency late (the compensation comes after the fader)
+                const juce::int64 autoOffset = ((size_t) ti < cachedOutLat.size()) ? (juce::int64) cachedOutLat[(size_t) ti] : maxLat;
                 mixTrackBlock (t.scratch, t.postScratch, 0, count, blockStart - autoOffset, t.gainDb, t.pan,
                                findActiveLane (t.automation, "volume"), findActiveLane (t.automation, "pan"),
                                vcaDbOfLocked (ti), &pL, &pR);
                 if (std::isfinite (pL)) t.peakL = juce::jmax (t.peakL.load(), pL);
                 if (std::isfinite (pR)) t.peakR = juce::jmax (t.peakR.load(), pR);
 
-                for (const auto& snd : t.sends)
-                {
-                    if (snd.preFader || snd.mute)
-                        continue;
-                    if (juce::isPositiveAndBelow (snd.targetTrack, (int) tracks.size()) && tracks[(size_t) snd.targetTrack]->isBus())
-                    {
-                        const float sg = juce::Decibels::decibelsToGain (snd.levelDb, -100.0f);
-                        auto& dst = tracks[(size_t) snd.targetTrack]->busInput;
-                        for (int ch = 0; ch < 2; ++ch)
-                            dst.addFrom (ch, 0, t.postScratch, ch, 0, count, sg);
-                    }
-                }
+                for (size_t si = 0; si < t.sends.size(); ++si)
+                    if (! t.sends[si].preFader)
+                        sendBlock (t, si, t.postScratch, count);
 
                 if (juce::isPositiveAndBelow (t.outputTrack, (int) tracks.size()) && tracks[(size_t) t.outputTrack]->isBus())
-                {
-                    auto& dst = tracks[(size_t) t.outputTrack]->busInput;
-                    for (int ch = 0; ch < 2; ++ch)
-                        dst.addFrom (ch, 0, t.postScratch, ch, 0, count, 1.0f);
-                }
+                    t.mainDelay.pushAndAdd (t.postScratch, count, tracks[(size_t) t.outputTrack]->busInput, 0, 2, 1.0f);
                 else
-                {
-                    for (int ch = 0; ch < channels; ++ch)
-                        out.addFrom (ch, done, t.postScratch, ch, 0, count, 1.0f);
-                }
+                    t.mainDelay.pushAndAdd (t.postScratch, count, out, done, channels, 1.0f);
             }
             if (hasMasterPlugin && channels > 0 && masterScratch.getNumChannels() >= 2)
             {
@@ -2985,34 +2983,13 @@ public:
             }
         }
 
+        // one route of a track into a bus, delayed like the real-time route (DelayLine.h): the same lines, not a copy of their code
         struct EdgeDelay
         {
             int dstBus = -1;
             bool preFader = false;
             float gain = 1.0f;
-            int delaySamples = 0;
-            int pos = 0;
-            juce::AudioBuffer<float> ring;
-            void pushAndAdd (const juce::AudioBuffer<float>& src, int n, juce::AudioBuffer<float>& dst)
-            {
-                if (delaySamples <= 0)
-                {
-                    for (int ch = 0; ch < 2; ++ch)
-                        dst.addFrom (ch, 0, src, ch, 0, n, gain);
-                    return;
-                }
-                for (int i = 0; i < n; ++i)
-                {
-                    for (int ch = 0; ch < 2; ++ch)
-                    {
-                        auto* r = ring.getWritePointer (ch);
-                        const float delayed = r[pos];
-                        r[pos] = src.getSample (ch, i);
-                        dst.addSample (ch, i, delayed * gain);
-                    }
-                    if (++pos >= delaySamples) pos = 0;
-                }
-            }
+            DelayLine line;
         };
         std::vector<std::vector<EdgeDelay>> edgeDelays (tracks.size());
         for (int ti = 0; ti < (int) tracks.size(); ++ti)
@@ -3027,12 +3004,7 @@ public:
                 ed.dstBus = targetBus;
                 ed.preFader = preFader;
                 ed.gain = gain;
-                ed.delaySamples = juce::jmax (0, inLat[(size_t) targetBus] - outLat[(size_t) ti]);
-                if (ed.delaySamples > 0)
-                {
-                    ed.ring.setSize (2, ed.delaySamples, false, true, false);
-                    ed.ring.clear();
-                }
+                ed.line.setDelay (inLat[(size_t) targetBus] - outLat[(size_t) ti]);
                 edgeDelays[(size_t) ti].push_back (std::move (ed));
             };
             for (const auto& snd : t.sends)
@@ -3142,7 +3114,7 @@ public:
                             dst[i] = 0.0f;
                 }
                 for (auto& ed : edgeDelays[(size_t) ti])
-                    ed.pushAndAdd (ed.preFader ? t.scratch : t.postScratch, n, tracks[(size_t) ed.dstBus]->busInput);
+                    ed.line.pushAndAdd (ed.preFader ? t.scratch : t.postScratch, n, tracks[(size_t) ed.dstBus]->busInput, 0, 2, ed.gain);
 
                 const int outIdx = trackToOut[(size_t) ti];
                 if (outIdx < 0) continue;
@@ -4342,6 +4314,7 @@ private:
     std::vector<int> cachedTopoOrder;
     std::vector<int> cachedInLat;
     std::vector<int> cachedOutLat;
+    int cachedMaxLatency = 0;                 // the longest route (maxLatency), kept for the audio thread
     std::vector<bool> cachedAudibleScratch;
 
     // The audio pool: a file's buffer, shared by the clips that play it. Held weakly, so a buffer goes when its last clip does.
@@ -4629,9 +4602,7 @@ private:
     {
         for (auto& t : tracks)
         {
-            t->delayRing.clear();
-            t->delayPos = 0;
-            t->delayDirty = false;
+            clearDelayLines (*t);
             if (t->synth != nullptr)
                 t->synth->reset();
         }
@@ -5338,6 +5309,7 @@ private:
         cachedAudibleScratch.assign (tracks.size(), false);
         int most = 0;
         for (int lat : cachedOutLat) most = juce::jmax (most, lat);
+        cachedMaxLatency = most;
 
         for (size_t i = 0; i < tracks.size(); ++i)
         {
@@ -5360,15 +5332,40 @@ private:
             }
             if (channels != t->scratch.getNumChannels())
                 t->scratch.setSize (channels, kBlockSize, false, true, false);
-            const int targetLat = (t->outputTrack >= 0 && t->outputTrack < (int) cachedInLat.size())
-                                      ? cachedInLat[(size_t) t->outputTrack]
-                                      : most;
-            const int wanted = juce::jmax (0, targetLat - cachedOutLat[i]);
-            if (wanted != t->delaySamples)
+            // Each route is compensated on its own: the main output to the bus it feeds (that bus's input latency) or to Master (the longest
+            // route), each send to its bus. A route's line keeps its samples while its delay does not change (DelayLine::setDelay).
+            const bool toBus = t->outputTrack >= 0 && t->outputTrack < (int) tracks.size() && tracks[(size_t) t->outputTrack]->isBus();
+            const int mainTargetLat = toBus ? cachedInLat[(size_t) t->outputTrack] : most;
+            t->mainDelay.setDelay (mainTargetLat - cachedOutLat[i]);
+            // A send keeps the line it had only while it feeds the same bus from the same point; a new send, or one whose route changed, gets a
+            // silent line. Lines are matched by the bus's Track object, not its index (removeTrack shifts indices), so a line of another bus is never taken.
+            std::vector<DelayLine> lines (t->sends.size());
+            std::vector<const Track*> lineBus (t->sends.size(), nullptr);
+            std::vector<bool> linePre (t->sends.size(), false);
+            std::vector<bool> taken (t->sendDelays.size(), false);
+            for (size_t si = 0; si < t->sends.size(); ++si)
             {
-                t->delaySamples = wanted;
-                t->delayRing.setSize (2, juce::jmax (1, wanted), false, true, false);
-                t->delayPos = 0;
+                const auto& snd = t->sends[si];
+                lineBus[si] = (snd.targetTrack >= 0 && snd.targetTrack < (int) tracks.size()) ? tracks[(size_t) snd.targetTrack].get() : nullptr;
+                linePre[si] = snd.preFader;
+                for (size_t j = 0; j < t->sendDelays.size() && j < t->sendLineBus.size(); ++j)
+                {
+                    if (! taken[j] && t->sendLineBus[j] == lineBus[si] && t->sendLinePreFader[j] == snd.preFader)
+                    {
+                        lines[si] = std::move (t->sendDelays[j]);
+                        taken[j] = true;
+                        break;
+                    }
+                }
+            }
+            t->sendDelays = std::move (lines);
+            t->sendLineBus = std::move (lineBus);
+            t->sendLinePreFader = std::move (linePre);
+            for (size_t si = 0; si < t->sends.size(); ++si)
+            {
+                const int target = t->sends[si].targetTrack;
+                const bool busTarget = target >= 0 && target < (int) tracks.size() && tracks[(size_t) target]->isBus();
+                t->sendDelays[si].setDelay (busTarget ? cachedInLat[(size_t) target] - cachedOutLat[i] : 0);
             }
         }
         int masterChannels = 2;
@@ -5959,71 +5956,6 @@ private:
                     }
                 }
                 processSlot (*s, view, midiScratch);
-            }
-        }
-        if (t.delaySamples > 0 && t.delayRing.getNumSamples() == t.delaySamples && ! rendering() && n > 0)
-        {
-            juce::AudioBuffer<float> view (t.scratch.getArrayOfWritePointers(), t.scratch.getNumChannels(), n);
-            const int d = t.delaySamples;
-            t.delayDirty = true;
-            if (n <= kBlockSize)
-            {
-                std::array<float, kBlockSize> tmp;
-                const int pos = t.delayPos;
-                if (n <= d)
-                {
-                    const int first = juce::jmin (n, d - pos);
-                    const int second = n - first;
-                    for (int ch = 0; ch < 2; ++ch)
-                    {
-                        auto* data = view.getWritePointer (ch);
-                        auto* ring = t.delayRing.getWritePointer (ch);
-                        juce::FloatVectorOperations::copy (tmp.data(), data, n);
-                        juce::FloatVectorOperations::copy (data, ring + pos, first);
-                        if (second > 0)
-                            juce::FloatVectorOperations::copy (data + first, ring, second);
-                        juce::FloatVectorOperations::copy (ring + pos, tmp.data(), first);
-                        if (second > 0)
-                            juce::FloatVectorOperations::copy (ring, tmp.data() + first, second);
-                    }
-                    const int next = pos + n;
-                    t.delayPos = next >= d ? next - d : next;
-                }
-                else
-                {
-                    const int firstOut = d - pos;
-                    const int newPos = (pos + n) % d;
-                    const int firstRing = d - newPos;
-                    const int tailStart = n - d;
-                    for (int ch = 0; ch < 2; ++ch)
-                    {
-                        auto* data = view.getWritePointer (ch);
-                        auto* ring = t.delayRing.getWritePointer (ch);
-                        juce::FloatVectorOperations::copy (tmp.data(), data, n);
-                        juce::FloatVectorOperations::copy (data, ring + pos, firstOut);
-                        if (pos > 0)
-                            juce::FloatVectorOperations::copy (data + firstOut, ring, pos);
-                        juce::FloatVectorOperations::copy (data + d, tmp.data(), tailStart);
-                        juce::FloatVectorOperations::copy (ring + newPos, tmp.data() + tailStart, firstRing);
-                        if (newPos > 0)
-                            juce::FloatVectorOperations::copy (ring, tmp.data() + tailStart + firstRing, newPos);
-                    }
-                    t.delayPos = newPos;
-                }
-            }
-            else
-            {
-                for (int i = 0; i < n; ++i)
-                {
-                    for (int ch = 0; ch < 2; ++ch)
-                    {
-                        auto* ring = t.delayRing.getWritePointer (ch);
-                        const float in = view.getSample (ch, i);
-                        view.setSample (ch, i, ring[t.delayPos]);
-                        ring[t.delayPos] = in;
-                    }
-                    t.delayPos = (t.delayPos + 1) % d;
-                }
             }
         }
     }

@@ -17,6 +17,8 @@
 #include "TestPlugin.h"
 
 #include <atomic>
+#include <cstdlib>
+#include <new>
 #include <cstring>
 #include <chrono>
 #include <limits>
@@ -1949,14 +1951,14 @@ void latencyChecks()
         s.addEmptyTrack ("A");
         s.addEmptyTrack ("B");
         test::check (s.setChain (0, { "test gain" }, err) && s.setChain (1, { "test delay" }, err), "track A has no latency, track B a delay of 64");
-        test::check (s.tracks[0]->delaySamples == 64 && s.tracks[1]->delaySamples == 0, "so A is delayed by 64 to line up with B");
+        test::check (s.tracks[0]->mainDelay.delay() == 64 && s.tracks[1]->mainDelay.delay() == 0, "so A is delayed by 64 to line up with B");
         auto* gain = dynamic_cast<test::GainPlugin*> (s.tracks[0]->chain[0]->instance.get());
         test::check (gain != nullptr, "A's plugin is the test gain");
         gain->changeLatency (100);   // a linear-phase switch: the plugin reports it, and the flag is set (no lock, any thread)
         test::check (s.latencyWatch.changed.load(), "the plugin's report is noticed");
         test::check (s.takeLatencyChange() && ! s.takeLatencyChange(), "takeLatencyChange reads the report once");
         s.updateLatencies();   // what the window's timer does after it
-        test::check (s.tracks[0]->delaySamples == 0 && s.tracks[1]->delaySamples == 36, "B is now delayed by 36 (100 - 64) and A by 0: the tracks follow the new latency");
+        test::check (s.tracks[0]->mainDelay.delay() == 0 && s.tracks[1]->mainDelay.delay() == 36, "B is now delayed by 36 (100 - 64) and A by 0: the tracks follow the new latency");
         test::check (s.maxLatency() == 100, "and the session's latency is the new one");
     }
 
@@ -2436,7 +2438,7 @@ void processBlockChunkChecks()
     test::check (sBig.head.getPosition()->getTimeInSamples().orFallback (-1) == sChunked.head.getPosition()->getTimeInSamples().orFallback (-1)
                      && close (sBig.head.getPosition()->getPpqPosition().orFallback (-1.0), sChunked.head.getPosition()->getPpqPosition().orFallback (-2.0)),
                  "final playhead position and ppq match chunked runs");
-    test::check (! sBig.tracks[2]->delayDirty && sBig.tracks[2]->delayPos == 0, "muted track cleared delayDirty on oversized block");
+    test::check (! sBig.tracks[2]->delayDirty && sBig.tracks[2]->mainDelay.position() == 0, "muted track cleared delayDirty on oversized block");
     tempFolder().getChildFile ("pb-chunk").deleteRecursively();
 }
 
@@ -3287,7 +3289,7 @@ void mcpAnalyzeAudioChecks()
 
 void delayRingAndRelativePathChecks()
 {
-    std::printf ("[53] Track::delayRing cleared on prepareLocked() and clearDelayRings(), and MCP relative paths\n");
+    std::printf ("[53] Track::mainDelay cleared on prepareLocked() and clearDelayRings(), and MCP relative paths\n");
     const auto dir = tempFolder().getChildFile ("delay-clear");
     dir.deleteRecursively();
     dir.createDirectory();
@@ -3299,30 +3301,30 @@ void delayRingAndRelativePathChecks()
     test::check (s.addTrack (wav, "Dry", err) && s.addTrack (wav, "Latent", err), "added Dry and Latent tracks");
     test::check (s.setChain (1, { "Test Delay" }, err), "added Test Delay to Latent track");
     s.prepare (false);
-    test::check (s.tracks[0]->delaySamples > 0, "Dry track has non-zero latency compensation delay");
+    test::check (s.tracks[0]->mainDelay.delay() > 0, "Dry track has non-zero latency compensation delay");
 
     juce::AudioBuffer<float> block (2, 32);
     s.processBlock (block, 0);
-    test::check (s.tracks[0]->delayDirty && s.tracks[0]->delayPos > 0
-                     && s.tracks[0]->delayRing.getMagnitude (0, 0, s.tracks[0]->delaySamples) > 0.0f,
-                 "processBlock populates Dry delayRing and advances delayPos");
+    test::check (s.tracks[0]->delayDirty && s.tracks[0]->mainDelay.position() > 0
+                     && s.tracks[0]->mainDelay.samples().getMagnitude (0, 0, s.tracks[0]->mainDelay.delay()) > 0.0f,
+                 "processBlock populates Dry mainDelay and advances delayPos");
 
     s.clearDelayRings();
-    test::check (! s.tracks[0]->delayDirty && s.tracks[0]->delayPos == 0
-                     && s.tracks[0]->delayRing.getMagnitude (0, 0, s.tracks[0]->delaySamples) == 0.0f
-                     && s.tracks[0]->delayRing.getMagnitude (1, 0, s.tracks[0]->delaySamples) == 0.0f,
-                 "clearDelayRings() zeroes delayRing and resets delayPos and delayDirty");
+    test::check (! s.tracks[0]->delayDirty && s.tracks[0]->mainDelay.position() == 0
+                     && s.tracks[0]->mainDelay.samples().getMagnitude (0, 0, s.tracks[0]->mainDelay.delay()) == 0.0f
+                     && s.tracks[0]->mainDelay.samples().getMagnitude (1, 0, s.tracks[0]->mainDelay.delay()) == 0.0f,
+                 "clearDelayRings() zeroes mainDelay and resets delayPos and delayDirty");
 
     s.processBlock (block, 32);
-    test::check (s.tracks[0]->delayDirty && s.tracks[0]->delayPos > 0
-                     && s.tracks[0]->delayRing.getMagnitude (0, 0, s.tracks[0]->delaySamples) > 0.0f,
-                 "second processBlock repopulates Dry delayRing");
+    test::check (s.tracks[0]->delayDirty && s.tracks[0]->mainDelay.position() > 0
+                     && s.tracks[0]->mainDelay.samples().getMagnitude (0, 0, s.tracks[0]->mainDelay.delay()) > 0.0f,
+                 "second processBlock repopulates Dry mainDelay");
 
     s.prepare (false);
-    test::check (! s.tracks[0]->delayDirty && s.tracks[0]->delayPos == 0
-                     && s.tracks[0]->delayRing.getMagnitude (0, 0, s.tracks[0]->delaySamples) == 0.0f
-                     && s.tracks[0]->delayRing.getMagnitude (1, 0, s.tracks[0]->delaySamples) == 0.0f,
-                 "prepare() / prepareLocked() zeroes delayRing and resets delayPos and delayDirty");
+    test::check (! s.tracks[0]->delayDirty && s.tracks[0]->mainDelay.position() == 0
+                     && s.tracks[0]->mainDelay.samples().getMagnitude (0, 0, s.tracks[0]->mainDelay.delay()) == 0.0f
+                     && s.tracks[0]->mainDelay.samples().getMagnitude (1, 0, s.tracks[0]->mainDelay.delay()) == 0.0f,
+                 "prepare() / prepareLocked() zeroes mainDelay and resets delayPos and delayDirty");
 
     // Relative path handling in McpServer (must not hit juce::File relative path assertion)
     Session mcpSession;
@@ -3392,7 +3394,7 @@ void batch1FixesChecks()
         test::check (s.addTrack (wav, "Latent", err) && s.setChain (0, { "Test Delay" }, err), "latent track ready");
         const int maxLat = s.tracks[0]->latency();
         const int emptyIdx = s.addEmptyTrack ("Empty");
-        test::check (maxLat > 0 && s.tracks[(size_t) emptyIdx]->delaySamples == maxLat,
+        test::check (maxLat > 0 && s.tracks[(size_t) emptyIdx]->mainDelay.delay() == maxLat,
                      "addEmptyTrack inherits maxLatency() delay compensation");
 
         RenderOptions opts;
@@ -4114,7 +4116,7 @@ void batch2FixesChecks()
         test::check (s.addClip (0, wav96, 0, err) >= 0 && s.sampleRate == 96000.0, "the first audio is a clip, not a track");
         test::check (g->preparedRate == 96000.0 && g->getLatencySamples() == 960, "the plugin is prepared at the file's rate");
         const int expected = s.maxLatency() - s.tracks[1]->latency();
-        test::check (expected == 960 && s.tracks[1]->delaySamples == expected,
+        test::check (expected == 960 && s.tracks[1]->mainDelay.delay() == expected,
                      "the other track's delay follows the new latency, without togglePlay or prepare");
     }
 
@@ -8745,6 +8747,190 @@ void beatLockChecks()
     }
 }
 
+// The routes of [81] and [82]: 0 a latent track (Test Late, 100 samples) to Master and a track's post-fader send to a bus; 1 the same send
+// pre-fader; 2 the bus has the latent plugin; 3 a bus into a bus (the first has Test Delay, 64 samples) and a send into the second.
+void buildRouteSession (Session& s, int scenario, const juce::String& tag)
+{
+    s.catalog.addInternal (test::GainPlugin::description ("Test Late"), [] (double, int) { return std::make_unique<test::GainPlugin> ("Test Late", 100); });
+    test::addTestPlugins (s.catalog);
+    juce::String err;
+    const auto sine = makeWav (tag + "-sine.wav", 48000.0, 2, 9600, 0.5f, 1000.0);
+    const auto low = makeWav (tag + "-low.wav", 48000.0, 2, 9600, 0.5f, 300.0);
+    if (scenario == 0 || scenario == 1)
+    {
+        test::check (s.addTrack (sine, "Latent", err) && s.addPlugin (0, "test late", -1, err), "a latent track (100 samples) on the Master");
+        test::check (s.addTrack (low, "Dry", err) && s.tracks[1]->gainDb == 0.0f, "a dry track");
+        s.tracks[1]->gainDb = -3.0f;
+        const int bus = s.addBusTrack ("Bus", err);
+        test::check (bus == 2 && s.setTrackSend (1, bus, -6.0f, scenario == 1, false, err), "its send to the bus, " + juce::String (scenario == 1 ? "pre" : "post") + "-fader");
+    }
+    else if (scenario == 2)
+    {
+        test::check (s.addTrack (low, "Dry", err) && s.addTrack (sine, "Latent", err) && s.addPlugin (1, "test delay", -1, err), "a dry track and a track with 64 samples");
+        s.tracks[0]->gainDb = -3.0f;
+        const int bus = s.addBusTrack ("Bus", err);
+        test::check (bus == 2 && s.addPlugin (bus, "test late", -1, err) && s.setTrackSend (0, bus, -6.0f, false, false, err), "a bus with the latent plugin, fed by a post-fader send");
+    }
+    else
+    {
+        test::check (s.addTrack (sine, "Latent", err) && s.addPlugin (0, "test late", -1, err), "a latent track (100 samples) on the Master");
+        test::check (s.addTrack (low, "Dry", err), "a dry track");
+        s.tracks[1]->gainDb = -3.0f;
+        const int busA = s.addBusTrack ("Bus A", err);
+        test::check (busA == 2 && s.addPlugin (busA, "test delay", -1, err), "bus A with 64 samples of latency");
+        const int busB = s.addBusTrack ("Bus B", err);
+        test::check (busB == 3 && s.setTrackOutput (busA, busB, err) && s.setTrackOutput (1, busA, err), "bus A feeds bus B, and the dry track feeds bus A");
+        test::check (s.setTrackSend (1, busB, -6.0f, false, false, err), "the dry track also sends to bus B (whose input is 64 samples late)");
+    }
+}
+
+// Plays `s` block by block from sample 0 in calls of 37 samples (no latency is a multiple of it), then renders it without stems. The
+// real-time output at t is mix.wav at t - maxLatency(): the whole session is delayed by its longest route, and must not be otherwise.
+// The two sum the same signals in a different order (the render by stem time, the live output by block time), so a sample can differ
+// by a rounding step; a one-sample misalignment differs by about 0.06 here, so the bound of 1e-6 still catches any misalignment.
+void checkRouteParity (Session& s, const juce::String& tag, const std::string& what)
+{
+    constexpr int blockSize = 37;
+    const juce::int64 most = s.maxLatency();
+    s.prepare (false);
+    const juce::int64 total = s.length() + most;
+    const int blocks = (int) ((total + blockSize - 1) / blockSize);
+    juce::AudioBuffer<float> live (2, blockSize);
+    juce::AudioBuffer<float> played (2, blocks * blockSize);
+    played.clear();
+    for (int b = 0; b < blocks; ++b)
+    {
+        s.processBlock (live, (juce::int64) b * blockSize);
+        for (int ch = 0; ch < 2; ++ch)
+            played.copyFrom (ch, b * blockSize, live, ch, 0, blockSize);
+    }
+
+    RenderOptions o;
+    o.folder = tempFolder().getChildFile ("route-" + tag);
+    o.writeStems = false;
+    RenderResult r;
+    juce::String err;
+    test::check (s.renderStems (o, r, err), juce::String ("the render of " + what + ": ").toStdString() + err.toStdString());
+    const auto mix = readWav (o.folder.getChildFile ("mix.wav"));
+    int misaligned = 0, first = -1;
+    float peak = 0.0f, worst = 0.0f;
+    for (int ch = 0; ch < 2; ++ch)
+        for (int i = 0; i < mix.getNumSamples(); ++i)
+        {
+            const float live1 = played.getSample (ch, (int) most + i), rendered = mix.getSample (ch, i);
+            peak = juce::jmax (peak, std::abs (rendered));
+            worst = juce::jmax (worst, std::abs (live1 - rendered));
+            if (std::abs (live1 - rendered) > 1e-6f && ++misaligned == 1)
+                first = i;
+        }
+    test::check (most > 0 && mix.getNumSamples() == s.length() && peak > 0.05f && misaligned == 0,
+                 test::fmt ("%s: processBlock is the render delayed by %d samples (%d samples off by more than 1e-6, first at %d; largest difference %.2e; mix peak %.3f)",
+                             what.c_str(), (int) most, misaligned, first, worst, peak));
+}
+
+// [81] Route latency (P2): each route is compensated on its own, so the live output equals renderStems' mix sample for sample with latent
+// tracks, a post-fader and a pre-fader send, a bus with a latent plugin, and a bus into a bus (the send into the second bus is 64 samples late).
+void routeLatencyChecks()
+{
+    std::printf ("[81] Route latency: processBlock (37-sample calls) equals renderStems' mix.wav sample for sample, delayed by the longest route, with latent tracks, sends and buses\n");
+    const char* names[] = { "a post-fader send to a bus", "a pre-fader send to a bus", "a bus with a latent plugin", "a bus into a bus, and a send into the second" };
+    for (int scenario = 0; scenario < 4; ++scenario)
+    {
+        const auto tag = "route-" + juce::String (scenario);
+        Session s;
+        buildRouteSession (s, scenario, tag);
+        checkRouteParity (s, tag, names[scenario]);
+    }
+}
+
+// Counts the allocations made on the thread that is counting (the callback's thread, while the probe is on).
+namespace allocationProbe
+{
+    thread_local bool counting = false;
+    thread_local std::size_t allocations = 0;
+}
+
+void* operator new (std::size_t size)
+{
+    if (allocationProbe::counting) ++allocationProbe::allocations;
+    if (void* p = std::malloc (size > 0 ? size : 1)) return p;
+    throw std::bad_alloc();
+}
+
+void* operator new[] (std::size_t size)
+{
+    if (allocationProbe::counting) ++allocationProbe::allocations;
+    if (void* p = std::malloc (size > 0 ? size : 1)) return p;
+    throw std::bad_alloc();
+}
+
+void operator delete (void* p) noexcept { std::free (p); }
+void operator delete[] (void* p) noexcept { std::free (p); }
+void operator delete (void* p, std::size_t) noexcept { std::free (p); }
+void operator delete[] (void* p, std::size_t) noexcept { std::free (p); }
+
+// [82] The audio callback allocates nothing once a session is prepared: processBlock with the routes of [81] (after one warm-up block) makes no allocation
+// in 50 blocks of 37 samples, on the thread that runs it.
+void realtimeAllocationChecks()
+{
+    std::printf ("[82] Real-time: processBlock makes no allocation after one warm-up block, with latent tracks, sends and buses\n");
+    Session s;
+    buildRouteSession (s, 3, "route-alloc");
+    s.prepare (false);
+    juce::AudioBuffer<float> live (2, 37);
+    s.processBlock (live, 0);
+
+    allocationProbe::allocations = 0;
+    allocationProbe::counting = true;
+    for (int b = 1; b <= 50; ++b)
+        s.processBlock (live, (juce::int64) b * 37);
+    allocationProbe::counting = false;
+    const auto made = allocationProbe::allocations;
+    test::check (made == 0, test::fmt ("processBlock made %d allocations in 50 blocks of 37 samples (expected none)", (int) made));
+}
+
+// [83] A send's compensation line belongs to its route: when a send before it is removed, the send that stays keeps its own line (its own
+// audio), not the removed send's. Both buses have the same delay, so only the route tells the two lines apart.
+void sendLineIdentityChecks()
+{
+    std::printf ("[83] Send lines: removing a send keeps the remaining send's line with its own audio, not the removed send's\n");
+    Session s;
+    s.catalog.addInternal (test::GainPlugin::description ("Test Late"), [] (double, int) { return std::make_unique<test::GainPlugin> ("Test Late", 100); });
+    test::addTestPlugins (s.catalog);
+    juce::String err;
+    const auto sine = makeWav ("sendline-sine.wav", 48000.0, 2, 9600, 0.5f, 1000.0);
+    const auto low = makeWav ("sendline-low.wav", 48000.0, 2, 9600, 0.5f, 300.0);
+    // two latent tracks, each feeding its own bus, so both buses take in 100 samples and the dry track's two sends get the same delay
+    test::check (s.addTrack (sine, "Latent A", err) && s.addPlugin (0, "test late", -1, err), "a latent track A (100 samples)");
+    test::check (s.addTrack (sine, "Latent B", err) && s.addPlugin (1, "test late", -1, err), "a latent track B (100 samples)");
+    test::check (s.addTrack (low, "Dry", err), "a dry track");
+    s.tracks[2]->gainDb = -3.0f;
+    const int busA = s.addBusTrack ("Bus A", err);
+    const int busB = s.addBusTrack ("Bus B", err);
+    test::check (busA == 3 && busB == 4 && s.setTrackOutput (0, busA, err) && s.setTrackOutput (1, busB, err), "bus A is fed by latent A, bus B by latent B");
+    test::check (s.setTrackSend (2, busA, -6.0f, true, false, err) && s.setTrackSend (2, busB, -6.0f, false, false, err),
+                 "the dry track sends to bus A pre-fader (first) and to bus B post-fader (second), so their lines hold different audio");
+
+    s.prepare (false);
+    juce::AudioBuffer<float> live (2, 37);
+    for (int b = 0; b < 60; ++b)
+        s.processBlock (live, (juce::int64) b * 37);
+
+    test::check (s.tracks[2]->sendDelays.size() == 2 && s.tracks[2]->sendDelays[0].delay() == 100 && s.tracks[2]->sendDelays[1].delay() == 100,
+                 "both send lines are 100 samples long");
+    const juce::AudioBuffer<float> kept (s.tracks[2]->sendDelays[1].samples());
+    test::check (kept.getMagnitude (0, 0, kept.getNumSamples()) > 0.01f, "the bus B line holds audio before the removal");
+
+    test::check (s.removeTrackSend (2, 0, err), "the first send (to bus A) is removed: " + err);
+
+    const auto& lines = s.tracks[2]->sendDelays;
+    bool same = lines.size() == 1 && lines[0].delay() == 100;
+    for (int ch = 0; same && ch < 2; ++ch)
+        for (int i = 0; same && i < kept.getNumSamples(); ++i)
+            same = lines[0].samples().getSample (ch, i) == kept.getSample (ch, i);
+    test::check (same, "the remaining send (to bus B) keeps its own line with its own audio, not the removed send's line");
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -8829,6 +9015,9 @@ int main()
     pumpedCreateChecks();
     tempoMapToolChecks();
     beatLockChecks();
+    routeLatencyChecks();
+    realtimeAllocationChecks();
+    sendLineIdentityChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }
