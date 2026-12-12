@@ -71,7 +71,11 @@ public:
             const auto text = failed ? error : juce::JSON::toString (out, true);
             juce::Array<juce::var> content;
             content.add (object ({ { "type", "text" }, { "text", text } }));
-            return reply (id, object ({ { "content", content }, { "isError", failed } }));
+            auto result = object ({ { "content", content }, { "isError", failed } });
+            // A refusal that carries its reason and fix (tempo tools) also says them as fields an agent can read.
+            if (failed && out.isObject())
+                result.getDynamicObject()->setProperty ("structuredContent", out);
+            return reply (id, result);
         }
         return failure (id, -32601, "Method not found: " + method);
     }
@@ -144,6 +148,37 @@ private:
         auto props = object (properties);
         return object ({ { "name", name }, { "description", juce::String::fromUTF8 (description) },
                          { "inputSchema", object ({ { "type", "object" }, { "properties", props }, { "required", req } }) } });
+    }
+
+    // A refusal: its reason and fix are the isError text and the structured fields "why" and "fix".
+    static juce::var refuse (const TempoMap::Refusal& r, juce::String& error)
+    {
+        error = juce::String::fromUTF8 ((r.why + " " + r.fix).c_str());
+        return object ({ { "why", juce::String::fromUTF8 (r.why.c_str()) }, { "fix", juce::String::fromUTF8 (r.fix.c_str()) } });
+    }
+
+    // The tempo map as the tools report it: points with their ticks, samples and seconds, meters with their bar's beat and sample.
+    static juce::var tempoMapJson (const TempoMap& m)
+    {
+        const double rate = m.sampleRate;
+        const auto secondsOf = [rate] (double sample) { return rate > 0.0 ? sample / rate : 0.0; };
+        juce::Array<juce::var> points;
+        for (std::size_t i = 0; i < m.points.size(); ++i)
+        {
+            const double sample = m.beatsToSamples (m.points[i].beat);
+            points.add (object ({ { "index", (int) i }, { "beat", m.points[i].beat }, { "ticks", (juce::int64) beatsToTicks (m.points[i].beat) },
+                                  { "bpm", m.points[i].bpm }, { "ramp", m.rampsFrom (i) }, { "sample", (juce::int64) std::llround (sample) },
+                                  { "seconds", secondsOf (sample) } }));
+        }
+        juce::Array<juce::var> meters;
+        for (std::size_t i = 0; i < m.meters.size(); ++i)
+        {
+            const double beat = m.beatOfBar (m.meters[i].bar);
+            meters.add (object ({ { "index", (int) i }, { "bar", m.meters[i].bar }, { "beat", beat },
+                                  { "sample", (juce::int64) std::llround (m.beatsToSamples (beat)) },
+                                  { "numerator", m.meters[i].numerator }, { "denominator", m.meters[i].denominator } }));
+        }
+        return object ({ { "points", points }, { "meters", meters }, { "sample_rate", rate }, { "ticks_per_beat", (int) kTicksPerBeat } });
     }
 
     // A colour argument: "auto" (0, the palette by index) or "#RRGGBB" (opaque ARGB). Anything else is refused with the reason.
@@ -253,10 +288,11 @@ private:
                           { "start_seconds", pos ("New left edge, in seconds") }, { "start_beats", pos ("New left edge, in quarter notes") },
                           { "end_seconds", pos ("New right edge, in seconds") }, { "end_beats", pos ("New right edge, in quarter notes") } }, { "track", "clip" }));
         list.add (tool ("delete_clip", "Removes a clip from its track.", { { "track", trackRef }, { "clip", clipRef } }, { "track", "clip" }));
-        list.add (tool ("set_clip", "Gain, fades, mute or name of a clip (give any of them).",
+        list.add (tool ("set_clip", "Gain, fades, mute or name of a clip (give any of them). On a MIDI track the clip is a MIDI clip and 'lock' is the only setting it takes.",
                         { { "track", trackRef }, { "clip", clipRef }, { "gain_db", prop ("number", "Clip gain in dB, -100 to +24") },
                           { "fade_in_seconds", pos ("Fade in from silence, in seconds") }, { "fade_out_seconds", pos ("Fade out to silence, in seconds") },
                           { "mute", prop ("boolean", "") }, { "name", prop ("string", "") },
+                          { "lock", prop ("string", "\"beats\": the start stays on its beat when the tempo changes (the sample moves with the map); \"samples\": it stays where it is in samples (the default)") },
                           { "gain_envelope", object ({ { "type", "array" },
                                                        { "description", "The clip's gain line, replacing the whole line: [[seconds_from_clip_start, db], ...], each db -60 to +12, linear in dB between the points and held at the ends. [] clears it." },
                                                        { "items", object ({ { "type", "array" } }) } }) },
@@ -275,10 +311,22 @@ private:
                           { "crossfade_ms", prop ("integer", "Crossfade length at an upper clip's edges, 0 to 2000 ms (default 10)") } }, {}));
         list.add (tool ("set_tempo", "Sets the tempo from a beat on (a tempo change takes effect at its beat; audio does not follow it, the grid does).",
                         { { "bpm", prop ("number", "20 to 300") }, { "beat", prop ("number", "Quarter note from the start where it takes effect (default 0: the whole project)") } }, { "bpm" }));
+        list.add (tool ("get_tempo_map", "The tempo map: the tempo points (beat, bpm, ramp, and where each sits in ticks, samples and seconds), the meters (bar, beat, sample, time signature), the sample rate and the ticks per beat (1920).", {}));
+        list.add (tool ("set_tempo_map", "Replaces the tempo points and/or the meters in one undo step. A value out of range is refused, never clamped, with the reason and the fix, and nothing changes: points strictly increasing in beat, the first at beat 0, bpm 20 to 300; meters strictly increasing in bar, the first at bar 1, numerator 1 to 32, denominator 1, 2, 4, 8, 16 or 32; at most 1000 of each. An omitted list is kept. Beat-locked clips, MIDI clips and markers move with their beats in the same step; 'moves' lists each one that moves (kind clip, midi_clip or marker; track; clip or marker index; from_samples, to_samples). dry_run checks and reports before and after, and the moves, without changing anything.",
+                        { { "points", object ({ { "type", "array" }, { "description", "The whole tempo list: [{beat, bpm, ramp?}]; ramp glides linearly to the next point's bpm" },
+                                                { "items", object ({ { "type", "object" } }) } }) },
+                          { "meters", object ({ { "type", "array" }, { "description", "The whole meter list: [{bar, numerator, denominator}]" },
+                                                { "items", object ({ { "type", "object" } }) } }) },
+                          { "dry_run", prop ("boolean", "true: check and report, change nothing (no undo step)") } }, {}));
+        list.add (tool ("convert_time", "Converts one position through the tempo map to bar and beat, beats, ticks, samples and seconds. Give exactly one of bar (1-based whole bar; with beat, the 1-based beat inside it, fractions allowed), beats, ticks, samples or seconds. Changes nothing.",
+                        { { "bar", prop ("number", "1-based bar, a whole number") }, { "beat", prop ("number", "1-based beat inside the bar, fractions allowed; needs bar") },
+                          { "beats", prop ("number", "quarter notes from the start of the project") }, { "ticks", prop ("number", "1920 per quarter note") },
+                          { "samples", prop ("number", "samples at the session's rate") }, { "seconds", prop ("number", "seconds from the start") } }, {}));
         list.add (tool ("set_time_signature", "Sets the project's time signature.",
                         { { "numerator", prop ("integer", "Beats per bar, 1 to 32") }, { "denominator", prop ("integer", "1, 2, 4, 8, 16 or 32") } }, { "numerator", "denominator" }));
         list.add (tool ("add_marker", "Adds a named marker at a position. Its number is in the answer (added_index).",
-                        { { "name", prop ("string", "Default: Marker") }, { "at_seconds", pos ("Where, in seconds") }, { "at_beats", pos ("Where, in quarter notes") } }, {}));
+                        { { "name", prop ("string", "Default: Marker") }, { "at_seconds", pos ("Where, in seconds") }, { "at_beats", pos ("Where, in quarter notes") },
+                          { "lock", prop ("string", "\"beats\": the marker follows its beat when the tempo changes; \"samples\": it stays in samples (the default)") } }, {}));
         list.add (tool ("remove_marker", "Removes a marker.", { { "marker", markerRef } }, { "marker" }));
         list.add (tool ("set_loop", "Sets the loop: from start to end (the end must be after the start), on or off (default on).",
                         { { "start_seconds", pos ("in seconds") }, { "start_beats", pos ("in quarter notes") },
@@ -456,6 +504,167 @@ private:
             if (! editor.setTempo (beat, bpm, error)) return {};
             return session.describe();
         }
+        if (name == "get_tempo_map")
+        {
+            const juce::ScopedLock sl (session.lock);
+            return tempoMapJson (session.tempo);
+        }
+        if (name == "set_tempo_map")
+        {
+            if (! a.hasProperty ("points") && ! a.hasProperty ("meters"))
+                return refuse (TempoMap::Refusal { "Nothing to set: give 'points', 'meters' or both.",
+                                                   "Give the list you want: points as [{\"beat\":0,\"bpm\":120}], meters as [{\"bar\":1,\"numerator\":4,\"denominator\":4}]; an omitted list is kept." }, error);
+            if (a.hasProperty ("dry_run") && ! a["dry_run"].isBool())
+                return refuse (TempoMap::Refusal { "'dry_run' must be true or false.", "Give true (check only) or false (apply), or leave it out." }, error);
+            const bool dryRun = a.hasProperty ("dry_run") && (bool) a["dry_run"];
+
+            // The lock is held across the read of the omitted lists and the change, so they are not stale when it lands.
+            const juce::ScopedLock sl (session.lock);
+            std::vector<TempoPoint> points = session.tempo.points;
+            std::vector<MeterPoint> meters = session.tempo.meters;
+            if (a.hasProperty ("points"))
+            {
+                if (! a["points"].isArray())
+                    return refuse (TempoMap::Refusal { "'points' must be a list of {beat, bpm, ramp}.", "Give an array, e.g. [{\"beat\":0,\"bpm\":120}]." }, error);
+                points.clear();
+                int n = 0;
+                for (const auto& item : *a["points"].getArray())
+                {
+                    TempoPoint p;
+                    if (! item.isObject() || ! finiteNumber (item["beat"], p.beat) || ! finiteNumber (item["bpm"], p.bpm))
+                        return refuse (TempoMap::Refusal { "Point " + std::to_string (n) + " needs a 'beat' and a 'bpm' that are numbers.",
+                                                           "Give each point as {\"beat\":4,\"bpm\":140}; the beat is in quarter notes from the start." }, error);
+                    if (item.hasProperty ("ramp"))
+                    {
+                        if (! item["ramp"].isBool())
+                            return refuse (TempoMap::Refusal { "Point " + std::to_string (n) + " has a 'ramp' that is not true or false.", "Give \"ramp\":true or \"ramp\":false, or leave it out." }, error);
+                        p.ramp = (bool) item["ramp"];
+                    }
+                    points.push_back (p);
+                    ++n;
+                }
+            }
+            if (a.hasProperty ("meters"))
+            {
+                if (! a["meters"].isArray())
+                    return refuse (TempoMap::Refusal { "'meters' must be a list of {bar, numerator, denominator}.", "Give an array, e.g. [{\"bar\":1,\"numerator\":4,\"denominator\":4}]." }, error);
+                meters.clear();
+                int n = 0;
+                for (const auto& item : *a["meters"].getArray())
+                {
+                    MeterPoint m;
+                    if (! item.isObject() || ! wholeNumber (item["bar"], m.bar) || ! wholeNumber (item["numerator"], m.numerator)
+                        || ! wholeNumber (item["denominator"], m.denominator))
+                        return refuse (TempoMap::Refusal { "Meter " + std::to_string (n) + " needs 'bar', 'numerator' and 'denominator' as whole numbers.",
+                                                           "Give each meter as {\"bar\":5,\"numerator\":3,\"denominator\":4}." }, error);
+                    meters.push_back (m);
+                    ++n;
+                }
+            }
+
+            const auto before = tempoMapJson (session.tempo);
+            TempoMap::Refusal refusal;
+            bool changed = false;
+            std::vector<Session::BeatMove> moves;
+            if (! editor.setTempoMap (points, meters, refusal, dryRun, changed, &moves)) return refuse (refusal, error);
+            juce::Array<juce::var> moveList;
+            for (const auto& mv : moves)
+            {
+                auto* o = new juce::DynamicObject();
+                o->setProperty ("kind", mv.kind);
+                if (mv.track >= 0) o->setProperty ("track", mv.track);
+                o->setProperty (mv.kind == "marker" ? "marker" : "clip", mv.index);
+                o->setProperty ("from_samples", juce::String (mv.from));
+                o->setProperty ("to_samples", juce::String (mv.to));
+                moveList.add (juce::var (o));
+            }
+            juce::var after;
+            if (dryRun)
+            {
+                TempoMap probe = session.tempo;
+                probe.points = points;
+                probe.meters = meters;
+                after = tempoMapJson (probe);
+            }
+            else
+            {
+                after = tempoMapJson (session.tempo);
+            }
+            return object ({ { "before", before }, { "after", after }, { "changed", changed }, { "applied", ! dryRun }, { "moves", juce::var (moveList) } });
+        }
+        if (name == "convert_time")
+        {
+            // Exactly one position; a beat only inside a bar. Every refusal says why and what would work, and nothing is changed.
+            static constexpr const char* kKeys[] = { "bar", "beats", "ticks", "samples", "seconds" };
+            int given = 0;
+            const char* key = nullptr;
+            for (auto* k : kKeys)
+                if (a.hasProperty (k)) { ++given; key = k; }
+            const bool hasBeat = a.hasProperty ("beat");
+            if (hasBeat && ! a.hasProperty ("bar"))
+                return refuse (TempoMap::Refusal { "'beat' is a place inside a bar, so it needs 'bar'.",
+                                                   "Give {\"bar\":5,\"beat\":2} (both 1-based), or 'beats' for quarter notes from the start of the project." }, error);
+            if (given != 1)
+                return refuse (TempoMap::Refusal { "Give exactly one position: bar, beats, ticks, samples or seconds (got " + std::to_string (given) + ").",
+                                                   "Give one, e.g. {\"bar\":5} or {\"seconds\":8}." }, error);
+
+            const juce::ScopedLock sl (session.lock);
+            const TempoMap& map = session.tempo;
+            if (! (map.sampleRate > 0.0))
+                return refuse (TempoMap::Refusal { "The session has no sample rate yet.", "Add an audio file or open a project first, so the rate is set." }, error);
+
+            const std::string k = key;
+            double value = 0.0;
+            if (! finiteNumber (a[key], value))
+                return refuse (TempoMap::Refusal { "'" + k + "' must be a finite number.", "Give a number, not text." }, error);
+
+            double beats = 0.0;
+            if (k == "bar")
+            {
+                if (value < 1.0 || value != std::floor (value) || value > 1.0e7)
+                    return refuse (TempoMap::Refusal { "'bar' must be a whole bar number from 1 (got " + TempoMap::numText (value) + ").",
+                                                       "Give a bar from 1 up; for a place inside the bar, add 'beat' (1-based)." }, error);
+                const int bar = (int) value;
+                const double start = map.beatOfBar (bar);
+                double offset = 0.0;
+                if (hasBeat)
+                {
+                    double beat = 0.0;
+                    if (! finiteNumber (a["beat"], beat) || beat < 1.0)
+                        return refuse (TempoMap::Refusal { "'beat' must be a number from 1 (the first beat of the bar).", "Give a beat from 1, e.g. {\"bar\":5,\"beat\":2.5}." }, error);
+                    const double length = map.beatsPerBarAt (start);
+                    offset = beat - 1.0;
+                    if (offset >= length - TempoMap::kGridEps)
+                        return refuse (TempoMap::Refusal { "beat " + TempoMap::numText (beat) + " is past the end of bar " + std::to_string (bar) + ", which has "
+                                                               + TempoMap::numText (length) + " beats.",
+                                                           "Give a beat from 1 up to, not including, " + TempoMap::numText (length + 1) + "; a later beat is in the next bar." }, error);
+                }
+                beats = start + offset;
+            }
+            else if (value < 0.0)
+            {
+                return refuse (TempoMap::Refusal { "'" + k + "' is negative (" + TempoMap::numText (value) + "); a position is 0 or later.",
+                                                   "Give 0 or a positive value." }, error);
+            }
+            else if (k == "beats")
+                beats = value;
+            else if (k == "ticks")
+                beats = value / (double) kTicksPerBeat;
+            else if (k == "samples")
+                beats = map.samplesToBeats (value);
+            else
+                beats = map.samplesToBeats (value * map.sampleRate);
+
+            if (beats > TempoMap::kMaxBeat)
+                return refuse (TempoMap::Refusal { "The position is past beat 10000000 (" + TempoMap::numText (beats) + "), the longest the map holds.",
+                                                   "Give a position before that." }, error);
+
+            const double sample = map.beatsToSamples (beats);
+            const auto bb = map.barBeatAt (sample);
+            return object ({ { "bar", bb.bar }, { "beat", bb.beat + bb.fraction }, { "beats", beats },
+                             { "ticks", (juce::int64) beatsToTicks (beats) }, { "samples", (juce::int64) std::llround (sample) },
+                             { "seconds", sample / map.sampleRate } });
+        }
         if (name == "set_layering")
         {
             // layered mode and the crossfade length: each is one undo step (a structural change; they are not grouped in a Gesture)
@@ -490,7 +699,10 @@ private:
             const auto at = position (a, "at", error);
             if (! at) return {};
             const auto label = a.hasProperty ("name") ? a["name"].toString().trim() : juce::String();
-            const int index = editor.addMarker (label.isEmpty() ? juce::String ("Marker") : label, *at);
+            if (a.hasProperty ("lock") && (! a["lock"].isString() || (a["lock"].toString() != "beats" && a["lock"].toString() != "samples")))
+            { error = "'lock' must be 'beats' or 'samples'."; return {}; }
+            const bool beatLocked = a.hasProperty ("lock") && a["lock"].toString() == "beats";
+            const int index = editor.addMarker (label.isEmpty() ? juce::String ("Marker") : label, *at, beatLocked);
             auto d = session.describe();
             d.getDynamicObject()->setProperty ("added_index", index);
             return d;
@@ -1233,9 +1445,23 @@ private:
         {
             const int clip = indexArg (a, "clip", error);
             if (clip < 0) return {};
+            // a MIDI track's clips are MIDI clips: 'lock' is the one setting they take here (their notes are edited in the piano roll)
+            if (track >= 0 && track < (int) session.tracks.size() && session.tracks[(size_t) track]->isMidi)
+            {
+                if (! a.hasProperty ("lock") || a.hasProperty ("gain_db") || a.hasProperty ("fade_in_seconds") || a.hasProperty ("fade_out_seconds")
+                    || a.hasProperty ("mute") || a.hasProperty ("name") || a.hasProperty ("gain_envelope") || a.hasProperty ("layer"))
+                { error = "A MIDI clip takes only 'lock' here ('beats' or 'samples'): gain, fades, mute, name and layer belong to audio clips, and a MIDI clip's notes are edited in the piano roll."; return {}; }
+                if (! a["lock"].isString() || (a["lock"].toString() != "beats" && a["lock"].toString() != "samples"))
+                { error = "'lock' must be 'beats' or 'samples'."; return {}; }
+                if (! editor.setMidiClipLock (track, clip, a["lock"].toString() == "beats", error)) return {};
+                return session.describe();
+            }
             const bool given = a.hasProperty ("gain_db") || a.hasProperty ("fade_in_seconds") || a.hasProperty ("fade_out_seconds")
-                               || a.hasProperty ("mute") || a.hasProperty ("name") || a.hasProperty ("gain_envelope") || a.hasProperty ("layer");
-            if (! given) { error = "Give at least one of 'gain_db', 'fade_in_seconds', 'fade_out_seconds', 'mute', 'name', 'gain_envelope' or 'layer'."; return {}; }
+                               || a.hasProperty ("mute") || a.hasProperty ("name") || a.hasProperty ("gain_envelope") || a.hasProperty ("layer")
+                               || a.hasProperty ("lock");
+            if (! given) { error = "Give at least one of 'gain_db', 'fade_in_seconds', 'fade_out_seconds', 'mute', 'name', 'gain_envelope', 'layer' or 'lock'."; return {}; }
+            if (a.hasProperty ("lock") && (! a["lock"].isString() || (a["lock"].toString() != "beats" && a["lock"].toString() != "samples")))
+            { error = "'lock' must be 'beats' or 'samples'."; return {}; }
             if (a.hasProperty ("layer") && (! a["layer"].isString() || (a["layer"].toString() != "top" && a["layer"].toString() != "bottom")))
             { error = "'layer' must be 'top' or 'bottom'."; return {}; }
             double gainDb = 0.0;
@@ -1308,6 +1534,7 @@ private:
             }
 
             Gesture g (editor, "Clip settings");
+            if (a.hasProperty ("lock") && ! editor.setClipLock (track, clip, a["lock"].toString() == "beats", error)) return {};
             if (a.hasProperty ("gain_db") && ! editor.setClipGain (track, clip, (float) gainDb, error)) return {};
             if ((fadeIn || fadeOut) && ! editor.setClipFades (track, clip, fadeIn ? *fadeIn : currentIn, fadeOut ? *fadeOut : currentOut, error)) return {};
             if (a.hasProperty ("mute") && ! editor.setClipMute (track, clip, (bool) a["mute"], error)) return {};

@@ -1,6 +1,6 @@
 # Olympus Studio
 
-A multitrack studio for the Pantheon plugins with audio and MIDI tracks, VST3/AU hosting, live recording, stem rendering, and a 48-tool MCP server.
+A multitrack studio for the Pantheon plugins with audio and MIDI tracks, VST3/AU hosting, live recording, stem rendering, and a 51-tool MCP server.
 
 **Format:** Standalone app (macOS · Linux CI; hosts VST3 + AU on macOS) + `OlympusMcp` stdio server
 
@@ -41,13 +41,13 @@ See [Quick launch](../../README.md#quick-launch) to build and run Olympus (optio
 | **Headphone correction (`MONITOR`)** | Click `+` in `MONITOR` strip, add correction last, shift-click or `CORRECTION / BYPASS` to toggle | Runs on playback only (`monitor.xml`); never baked into stems or `mix.wav`; warns if latency `> 30 ms`. |
 | **Record from interface** | Pick `IN` (`In 1`, `In 1+2`), arm `R` (meter shows live input), set `MON` (`AUTO` or `IN`) to hear the input on headphones, optionally set `COUNT` (0, 1 or 2 bars of clicks) and `PUNCH` (`I` and `O` set its ends; needs layered clips), press `REC` (or `R`), stop (`Space` / `REC`). With the loop on and layered clips, `REC` records each pass of the loop as a take, one on top of the last: `TAKES` on the track header opens a lane per take, a drag across a take's lane comps that range, and a click on its `Take N` label puts that take on top. **MIDI keyboards:** turn on the keyboard's MIDI input in `AUDIO` (every MIDI input the device lists is on by default), arm a MIDI track, play it: it sounds live even while stopped; `REC` keeps its notes and puts them on the track as a MIDI clip at the stop | Audio writes 32-bit float WAVs to `<project> Recordings/` (or `~/Music/Olympus Recordings/`); lands minus round-trip + monitor + max track latency, trimmed to the punch range. A MIDI clip is placed earlier by the output and chain latencies only (the keyboard's own delay is not in it). A MIDI track alone is a valid REC: no file is written. |
 | **Render stems / export** | **Render stems** (`32-bit float` default, `24`/`16-bit`, or `Mix only`) or **Export** (`mix.wav`) | Writes `01-Vocal.wav` etc. + `mix.wav` aligned (chain latency trimmed, up to `1 min` tail); all tracks run block-by-block so Hestia listens across stems. |
-| **Agent mixing (`OlympusMcp`)** | *"Add stems in `~/song/`, put Hestia and Hermes on each, Aegis on vocal, save `song.olympus`, render stems"* | `48` MCP tools edit via `Editor` undo; saving `.olympus` externally auto-reloads a clean window (or prompts if dirty). |
+| **Agent mixing (`OlympusMcp`)** | *"Add stems in `~/song/`, put Hestia and Hermes on each, Aegis on vocal, save `song.olympus`, render stems"* | `51` MCP tools edit via `Editor` undo; saving `.olympus` externally auto-reloads a clean window (or prompts if dirty). |
 
 > [!TIP]
 > **Shortcuts:** Double-click faders/knobs to reset to `0 dB`/default, shift-click a `MONITOR` plugin to bypass, and use `,` / `.` for markers (`Home` / `End` for audio bounds).
 
 > [!NOTE]
-> **No time-stretching & local monitor:** Changing tempo (`20–300 bpm`) moves the grid, never the audio; `monitor.xml` stays per-machine beside `settings.xml` and independent of `.olympus` projects.
+> **No time-stretching & local monitor:** Changing tempo (`20–300 bpm`) moves the grid, never the audio; a beat-locked clip, MIDI clip or marker moves to its beat (the audio is not stretched, and its length is kept); `monitor.xml` stays per-machine beside `settings.xml` and independent of `.olympus` projects.
 
 > [!IMPORTANT]
 > **Latency & sample-rate adopt:** Opening a project at a different device sample rate resamples buffers once, scales clips/markers/loop, and clears undo; takes subtract round-trip + monitor + longest track chain latency.
@@ -72,7 +72,7 @@ See [Quick launch](../../README.md#quick-launch) to build and run Olympus (optio
 | **Master, Undo & Project** | Track fader/pan (`-inf` to `+12 dB`), master fader (`-100` to `+12 dB`, applies to playback & `mix.wav` only), `2 s` peak readout & latched `CLIP`; `.olympus` XML v4 (v1 to v3 load, layered off), `120 s` autosave (`.olympus.autosave` / `autosave-untitled.olympus`), external save reload, full structural & parameter undo/redo. |
 | **Colour, Ø & Groups** | Track colour (`Auto` by index, or one of twelve swatches: a strip on the track header, a tint on its clips, a cap on its mixer strip), `Ø` polarity (both channels inverted at the source, before the chain), and groups: a group links its members' faders (one dB step, kept within `-100` to `+12`), mute, solo and arm while it is active, `Alt` (Option) acts on one track alone, and its VCA fader (`-100` to `+12 dB`, double-click for `0`) is added to every member's fader and volume lane. The track menu is a right-click on the track's name; all of it is saved in `.olympus` and undone. |
 | **Plugin Hosting & Safety** | Scans system VST3, macOS Audio Units, **PLUGINS > Look in a folder...**, `OLYMPUS_PLUGIN_PATH`, `--plugins`; caches in `plugins.xml` (`scanSuiteOnly` narrows to `suiteNames()`); `plugin-scan.pedal`, `monitor-load.pedal`, `project-load.pedal` skip crashing plugins; `Name (Maker)` disambiguates, VST3 wins over AU. |
-| **MCP Server (`OlympusMcp`)** | JSON-RPC 2.0 over stdio (`48` tools): project/track/clip/tempo/marker/loop/master CRUD, `set_punch`, `comp_take` and `promote_take` (the take lanes' comp and promote), `undo`/`redo`, `set_track` colour, polarity, group and `monitor`, `add_group`/`set_group`/`remove_group`, `add/remove/move/bypass/set_plugin_wet/set_chain/copy_chain` (`≤ 64` plugins/chain, `≤ 128` target tracks), `list/set_parameter` (text readback verified), `list/load_preset`, `get/set_plugin_state` (base64), `plugin_notes`, `import_midi`/`export_midi`, `set_clip` gain line (`gain_envelope`) and layer, `set_layering`, `set_automation_mode`, `render_stems`, `analyze_audio`. |
+| **MCP Server (`OlympusMcp`)** | JSON-RPC 2.0 over stdio (`51` tools): project/track/clip/tempo/marker/loop/master CRUD, `get_tempo_map`/`set_tempo_map` (points with ramps, meters, `dry_run`) and `convert_time` (bar, beats, ticks, samples, seconds), `set_punch`, `comp_take` and `promote_take` (the take lanes' comp and promote), `undo`/`redo`, `set_track` colour, polarity, group and `monitor`, `add_group`/`set_group`/`remove_group`, `add/remove/move/bypass/set_plugin_wet/set_chain/copy_chain` (`≤ 64` plugins/chain, `≤ 128` target tracks), `list/set_parameter` (text readback verified), `list/load_preset`, `get/set_plugin_state` (base64), `plugin_notes`, `import_midi`/`export_midi`, `set_clip` gain line (`gain_envelope`), layer and beat/sample `lock`, `add_marker` `lock`, `set_layering`, `set_automation_mode`, `render_stems`, `analyze_audio`. |
 
 ### Signal flow
 
@@ -87,7 +87,7 @@ Audio Inputs ──► [Recorder: 32-bit float WAV] ──(stop: -latency clip)�
 
 ### Measured
 
-- **`OlympusTests` (74 test groups + `TempoTests.h`):** Session, `renderStems` alignment & mix-only byte parity, latency compensation across tracks (Hestia block-by-block), XML v1–v4 & relative paths, `48` MCP tools + `analyze_audio`, layered clips, crossfades and the clip gain line [71], track colour, polarity, groups and VCA, layered clips and the clip gain line, automation modes (Write, Touch, Latch), punch, input monitoring, MIDI input recording, loop takes and comping, `Editor` undo/redo (timeline, MIDI `BasicSynth`, automation curves, structural track/plugin chains), `Recorder` start latch / `64`-input cap / chunk atomicity, clipboard, MIDI files (round trip, type 1, file tempo), `Catalog` deduplication, `0 dBFS` rail / NaN recovery.
+- **`OlympusTests` (74 test groups + `TempoTests.h`):** Session, `renderStems` alignment & mix-only byte parity, latency compensation across tracks (Hestia block-by-block), XML v1–v5 & relative paths, `51` MCP tools + `analyze_audio`, layered clips, crossfades and the clip gain line [71], track colour, polarity, groups and VCA, layered clips and the clip gain line, automation modes (Write, Touch, Latch), punch, input monitoring, MIDI input recording, loop takes and comping, `Editor` undo/redo (timeline, MIDI `BasicSynth`, automation curves, structural track/plugin chains), `Recorder` start latch / `64`-input cap / chunk atomicity, clipboard, MIDI files (round trip, type 1, file tempo), `Catalog` deduplication, `0 dBFS` rail / NaN recovery.
 - **`OlympusUiCheck` (54 UI/lifecycle groups):** `MONITOR` strip/bypass/`monitor.xml`, recording inputs & latencies, safe-start `.pedal` guards, save/autosave/recovery, external reload, render cancel cleanup without UI lock wait, `Export` mix-only, Piano Roll & Velocity Lane, automation lane UI, track colours, groups and the VCA strip, layered clips, the automation mode button, the punch lane and count-in, `MON`, take lanes, and `16:10` window layout.
 - **CI:** Runs `OlympusTests` + `OlympusUiCheck` on Linux ([.github/workflows/olympus.yml](../../.github/workflows/olympus.yml)) using stand-in `test::GainPlugin`; pass `OLYMPUS_PLUGIN_DIR=$PWD/plugins/hermes/build` to test a real VST3.
 
@@ -95,6 +95,7 @@ Audio Inputs ──► [Recorder: 32-bit float WAV] ──(stop: -latency clip)�
 
 - **What comes next** (the plan, its order, its rules and the agent contract each new tool must meet) is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
+- **Tempo map:** a point can ramp linearly (in beats) to the next point's bpm, and the map can hold several meters; both are saved (project version 5) and set by `set_tempo_map`, which is pinned by tests `[78]` to `[80]`. A clip, a MIDI clip or a marker is sample-locked by default; `set_clip` (`lock`; on a MIDI track the same `lock` sets its MIDI clip) and `add_marker` (`lock`) lock it to its beat, and a tempo change moves a locked item to that beat in the same undo step (`set_tempo_map` lists the `moves`, dry run too). The audio does not follow a tempo change.
 - **No time-stretching;** fader/pan live in track headers; plugin UIs open in separate windows (no inline panel).
 - **Loop recording:** needs layered clips (refused at `REC` otherwise); each pass is cut at the stop, and a pass under `100 ms` is dropped; a note held across the loop's wrap ends at the loop's end; a take with a punch is not a loop take (the punch wins).
 - **Recording & hardware unverified by ear:** Never tested on a real audio interface, the macOS microphone prompt, a real disk stall (`~6 s` writer buffer; closing writers on stop can briefly block the UI) or a real third-party correction plugin. Punch-in, loop recording, comping, take lanes, input monitoring and MIDI keyboard input have not been played on real hardware either.
@@ -109,7 +110,7 @@ scripts/build.sh olympus            # OlympusTests and OlympusUiCheck
 scripts/build.sh olympus snap       # docs/screenshot.png, screenshot-record.png and screenshot-mixer.png
 scripts/showcase.sh olympus         # regenerate docs/showcase.gif
 scripts/build.sh olympus app        # standalone app
-scripts/build.sh olympus OlympusMcp # 48-tool MCP stdio server
+scripts/build.sh olympus OlympusMcp # 51-tool MCP stdio server
 OLYMPUS_PLUGIN_DIR=$PWD/plugins/hermes/build scripts/build.sh olympus tests
 scripts/build.sh olympus OlympusPlaybackProbe   # then run it: the listening test's stand-in, below
 ```

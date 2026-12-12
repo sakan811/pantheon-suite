@@ -19,7 +19,8 @@ juce::String masterTooltip (double db)
 constexpr int kMargin = 16, kHeaderHeight = 116, kRowC = 80; // kRowC: the top bar's third row (the device, the position)
 constexpr int kMonitorTop = kHeaderHeight + 2, kMonitorHeight = 28; // the MONITOR strip, under the header
 constexpr int kBodyTop = kMonitorTop + kMonitorHeight + 8;
-constexpr int kTicksPerBeat = 960;
+// the ticks the position text counts in (a display unit, not the tempo map's kTicksPerBeat)
+constexpr int kDisplayTicksPerBeat = 960;
 
 juce::String timeText (juce::int64 sample, double rate)
 {
@@ -85,7 +86,7 @@ void copyStereoToOutput (const juce::AudioSourceChannelInfo& info, int destOffse
 juce::String positionText (const Session& s, juce::int64 sample)
 {
     const auto bb = s.tempo.barBeatAt ((double) sample);
-    const int ticks = juce::jlimit (0, kTicksPerBeat - 1, (int) std::floor (bb.fraction * kTicksPerBeat + 1.0e-9));
+    const int ticks = juce::jlimit (0, kDisplayTicksPerBeat - 1, (int) std::floor (bb.fraction * kDisplayTicksPerBeat + 1.0e-9));
     return juce::String (bb.bar) + "." + juce::String (bb.beat) + "." + juce::String (ticks).paddedLeft ('0', 3) + "  "
            + timeText (sample, s.sampleRate > 0.0 ? s.sampleRate : 48000.0);
 }
@@ -1119,7 +1120,11 @@ void MainComponent::updateTransport()
     snapButton.setToggleState (session.snapOn, juce::dontSendNotification);
     mixerButton.setToggleState (mixer.isVisible(), juce::dontSendNotification);
     if (gridBox.getSelectedItemIndex() != (int) session.grid) gridBox.setSelectedItemIndex ((int) session.grid, juce::dontSendNotification);
-    showSignature (session.tempo.numerator, session.tempo.denominator);
+    // the meter at the playhead; with several meters the box is read-only, as the tempo field is with several tempos
+    const MeterPoint meter = session.tempo.meterAtBeat (session.tempo.samplesToBeats ((double) position()));
+    showSignature (meter.numerator, meter.denominator);
+    const bool singleMeter = session.tempo.meters.size() <= 1;
+    if (signatureBox.isEnabled() != singleMeter) signatureBox.setEnabled (singleMeter);
     undoButton.setEnabled (editor.canUndo());
     redoButton.setEnabled (editor.canRedo());
 
@@ -1483,8 +1488,9 @@ bool MainComponent::startRecording()
     const auto heldPosition = position();
     if (takePunch.has_value())
     {
-        const double beatsPerBar = session.tempo.numerator * 4.0 / session.tempo.denominator;
-        const double preRollBeats = std::max (0.0, session.tempo.samplesToBeats ((double) takePunch->first) - 2.0 * beatsPerBar);
+        // two bars of the meter in force at the punch-in, before it
+        const double punchBeat = session.tempo.samplesToBeats ((double) takePunch->first);
+        const double preRollBeats = std::max (0.0, punchBeat - 2.0 * session.tempo.beatsPerBarAt (punchBeat));
         seek ((juce::int64) std::llround (session.tempo.beatsToSamples (preRollBeats)));
     }
     else if (loopRec && (heldPosition < loopStartAtRec || heldPosition >= loopEndAtRec))
@@ -1527,7 +1533,10 @@ bool MainComponent::startRecording()
         }
         const double bpm = clickMap.bpmAtBeat (clickMap.samplesToBeats ((double) takeFrom));
         clickMap.points.assign (1, TempoPoint { 0.0, bpm });
-        const double beatsPerBar = clickMap.numerator * 4.0 / clickMap.denominator;
+        // and the metre in force there, from bar 1: the clicks count its beats and accent its bar
+        const MeterPoint meter = clickMap.meterAtBeat (clickMap.samplesToBeats ((double) takeFrom));
+        clickMap.meters.assign (1, MeterPoint { 1, meter.numerator, meter.denominator });
+        const double beatsPerBar = TempoMap::beatsPerBarOf (meter);
         const auto total = (juce::int64) std::llround (clickMap.beatsToSamples (bars * beatsPerBar));
         // The wait is bounded (500 ms of one-millisecond sleeps). The audio thread sets countInReading only inside the one callback that
         // reads the map, so an expiry cannot normally happen; if it does, the take is stopped and REC is refused.
@@ -2107,7 +2116,7 @@ void MainComponent::togglePunch()
         {
             start = position();
             const double beat = session.tempo.samplesToBeats ((double) start);
-            end = (juce::int64) std::llround (session.tempo.beatsToSamples (beat + session.tempo.beatsPerBar()));
+            end = (juce::int64) std::llround (session.tempo.beatsToSamples (beat + session.tempo.beatsPerBarAt (beat)));
         }
     }
     juce::String error;
@@ -2123,11 +2132,16 @@ void MainComponent::setPunchEdge (bool out)
 {
     const juce::int64 at = position();
     juce::int64 start = session.punchStart, end = session.punchEnd;
-    const double bar = session.tempo.beatsPerBar();
-    const auto barAfter = [this, bar] (juce::int64 from) { return (juce::int64) std::llround (session.tempo.beatsToSamples (session.tempo.samplesToBeats ((double) from) + bar)); };
-    const auto barBefore = [this, bar] (juce::int64 from)
+    // a bar away from `from`, in the metre in force at `from` (going back, the metre before it)
+    const auto barAfter = [this] (juce::int64 from)
     {
-        return (juce::int64) std::llround (session.tempo.beatsToSamples (std::max (0.0, session.tempo.samplesToBeats ((double) from) - bar)));
+        const double beat = session.tempo.samplesToBeats ((double) from);
+        return (juce::int64) std::llround (session.tempo.beatsToSamples (beat + session.tempo.beatsPerBarAt (beat)));
+    };
+    const auto barBefore = [this] (juce::int64 from)
+    {
+        const double beat = session.tempo.samplesToBeats ((double) from);
+        return (juce::int64) std::llround (session.tempo.beatsToSamples (std::max (0.0, beat - session.tempo.beatsPerBarAt (beat - TempoMap::kBeatEps))));
     };
     if (out)
     {

@@ -430,7 +430,7 @@ void mcpChecks()
     juce::var list;
     juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", list);
     const auto tools = server.handle (list)["result"]["tools"];
-    test::check (tools.size() == 48 && tools[0]["inputSchema"]["type"].toString() == "object", test::fmt ("tools/list: %d tools, each with a schema", (int) tools.size()));
+    test::check (tools.size() == 51 && tools[0]["inputSchema"]["type"].toString() == "object", test::fmt ("tools/list: %d tools, each with a schema", (int) tools.size()));
 
     juce::var note;
     juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", note);
@@ -576,7 +576,7 @@ void mcpTimelineChecks()
                            "add_marker", "remove_marker", "set_loop", "set_master" })
         for (auto& t : *tools.getArray())
             if (t["name"].toString() == n) ++known;
-    test::check (tools.size() == 48 && known == 12, test::fmt ("tools/list: %d tools, %d of the 12 timeline tools among them", (int) tools.size(), known));
+    test::check (tools.size() == 51 && known == 12, test::fmt ("tools/list: %d tools, %d of the 12 timeline tools among them", (int) tools.size(), known));
 
     // clips
     test::check (! failed (call ("add_clip", "{\"track\":0,\"file\":\"" + path + "\",\"start_seconds\":1}")) && s.tracks[0]->clips.size() == 2 && s.tracks[0]->clips[1].start == 48000,
@@ -625,9 +625,9 @@ void mcpTimelineChecks()
     test::check (failed (call ("set_tempo", "{\"bpm\":500}")) && said (call ("set_tempo", "{\"bpm\":500}"), "20 to 300"), "set_tempo: a tempo outside 20 to 300 is refused");
     test::check (failed (call ("set_tempo", "{\"bpm\":100,\"beat\":-1}")) && said (call ("set_tempo", "{\"bpm\":100,\"beat\":-1}"), "0 or more"), "set_tempo: a beat before the start is refused");
     test::check (failed (call ("set_tempo", "{\"beat\":4}")) && said (call ("set_tempo", "{\"beat\":4}"), "Give 'bpm'"), "set_tempo: no bpm is refused");
-    test::check (! failed (call ("set_time_signature", "{\"numerator\":6,\"denominator\":8}")) && s.tempo.numerator == 6 && s.tempo.denominator == 8, "set_time_signature: 6/8");
+    test::check (! failed (call ("set_time_signature", "{\"numerator\":6,\"denominator\":8}")) && s.tempo.meters.front().numerator == 6 && s.tempo.meters.front().denominator == 8, "set_time_signature: 6/8");
     test::check (failed (call ("set_time_signature", "{\"numerator\":3,\"denominator\":3}")) && said (call ("set_time_signature", "{\"numerator\":3,\"denominator\":3}"), "denominator")
-                     && s.tempo.denominator == 8, "set_time_signature: a denominator that is not a power of two is refused");
+                     && s.tempo.meters.front().denominator == 8, "set_time_signature: a denominator that is not a power of two is refused");
     const auto verse = call ("add_marker", "{\"name\":\"Verse\",\"at_beats\":2}");
     test::check (! failed (verse) && (int) toolJson (verse)["added_index"] == 0 && s.markers.size() == 1 && s.markers[0].start == 48000, "add_marker: at beat 2, with its number in the answer");
     const auto unnamed = call ("add_marker", "{\"at_seconds\":0.5}");
@@ -833,7 +833,7 @@ void projectV2Checks()
     test::check (s.tracks[0]->clips[0].audio.get() == clip.audio.get(), "two clips of one file share the buffer again");
     test::check (close (s.tracks[0]->pan, 0.25) && close (s.tracks[0]->gainDb, -2.0) && s.tracks[0]->solo, "pan, fader and solo are back");
     test::check (s.markers.size() == 2 && s.markers[0].name == "Intro" && s.markers[1].name == "Chorus" && s.markers[1].start == 96000, "markers are back, in order");
-    test::check (s.tempo.points.size() == 2 && close (s.tempo.points[1].beat, 4.0) && close (s.tempo.points[1].bpm, 140.0) && s.tempo.numerator == 3 && s.tempo.denominator == 4,
+    test::check (s.tempo.points.size() == 2 && close (s.tempo.points[1].beat, 4.0) && close (s.tempo.points[1].bpm, 140.0) && s.tempo.meters.front().numerator == 3 && s.tempo.meters.front().denominator == 4,
                  "the tempo points and the time signature are back");
     test::check (s.loopStart == 1000 && s.loopEnd == 30000 && s.loopOn && s.metronomeOn && ! s.snapOn && s.grid == Grid::Eighth && close (s.masterDb, -2.5),
                  "the loop, the metronome, snap, the grid and the master are back");
@@ -5840,11 +5840,11 @@ void busSendSidechainChecks()
         const auto wavPathA = dcA.getFullPathName().replace ("\\", "\\\\");
         const auto wavPathB = dcB.getFullPathName().replace ("\\", "\\\\");
 
-        // Tool count is 44
+        // Tool count is 51
         juce::var listReq;
         juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", listReq);
         const auto tools = server.handle (listReq)["result"]["tools"];
-        test::check (tools.size() == 48, test::fmt ("MCP tool count is 48 (got %d)", (int) tools.size()));
+        test::check (tools.size() == 51, test::fmt ("MCP tool count is 51 (got %d)", (int) tools.size()));
 
         test::check (! failed (call ("add_track", "{\"file\":\"" + wavPathA + "\",\"name\":\"Pad\"}")), "MCP add_track audio");
         test::check (! failed (call ("add_track", "{\"file\":\"" + wavPathB + "\",\"name\":\"Kick\"}")), "MCP add_track kick");
@@ -6400,9 +6400,9 @@ void midiFileChecks()
         Session s;
         Editor ed (s);
         test::check (ed.importMidiFile (tempoFile, 0, -1, true, err), "importMidiFile with use_file_tempo succeeds");
-        test::check (std::abs (s.tempo.bpmAtBeat (0.0) - 90.0) < 0.001 && s.tempo.numerator == 3 && s.tempo.denominator == 4,
+        test::check (std::abs (s.tempo.bpmAtBeat (0.0) - 90.0) < 0.001 && s.tempo.meters.front().numerator == 3 && s.tempo.meters.front().denominator == 4,
                      "use_file_tempo sets the session to 90 bpm and 3/4");
-        test::check (ed.undo() && std::abs (s.tempo.bpmAtBeat (0.0) - 120.0) < 1e-9 && s.tempo.numerator == 4 && s.tempo.denominator == 4,
+        test::check (ed.undo() && std::abs (s.tempo.bpmAtBeat (0.0) - 120.0) < 1e-9 && s.tempo.meters.front().numerator == 4 && s.tempo.meters.front().denominator == 4,
                      "undo of the import also restores the tempo and the time signature");
     }
 
@@ -7031,10 +7031,10 @@ void layeredClipChecks()
             const auto summed = layerMix (o.tracks[0]->clips, 9600, o.layered, o.crossfadeSamples);
             const auto plain = layerMix (o.tracks[0]->clips, 9600, false, 0);
             test::check (layerDiff (summed, plain, 0, 9600) == 0.0f, "v3: the clips are summed, as they were");
-            xml->setAttribute ("version", 5);
+            xml->setAttribute ("version", 6); // 5 is the ramp and meter format, so the first version this reader refuses is 6
             xml->writeTo (v3);
             Session f;
-            test::check (! f.load (v3, err) && err.contains ("newer"), "version 5 is refused: " + err);
+            test::check (! f.load (v3, err) && err.contains ("newer"), "version 6 is refused: " + err);
         }
     }
 
@@ -8287,12 +8287,471 @@ void loopRecordingChecks()
     }
 }
 
+// [78] Tempo ramps and several meters (the maths is in TempoTests.h): a plain project is still version 4, a ramp or a second meter is
+// version 5 and loads as it was, a bad meter in a file is dropped with a warning, a MIDI file carries every ramp beat and every
+// meter, and undo and redo take a meter and a ramp back.
+void tempoProjectChecks()
+{
+    const auto dir = tempFolder().getChildFile ("tempo-ramps");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    juce::String err;
+    const auto versionOf = [] (const juce::File& f)
+    {
+        const auto xml = juce::XmlDocument::parse (f);
+        return xml != nullptr ? xml->getIntAttribute ("version", -1) : -1;
+    };
+
+    {
+        Session s;
+        s.adoptRate (48000.0, err);
+        s.tempo.setTempo (8.0, 90.0);
+        test::check (s.save (dir.getChildFile ("plain.olympus"), err) && versionOf (dir.getChildFile ("plain.olympus")) == 4,
+                     "a project with one tempo and one meter is still saved as version 4: " + err);
+    }
+
+    const auto rampFile = dir.getChildFile ("ramp.olympus");
+    {
+        Session s;
+        s.adoptRate (48000.0, err);
+        s.tempo.setTempo (0.0, 60.0);
+        s.tempo.setTempo (8.0, 120.0);
+        s.tempo.setRamp (0, true);
+        s.tempo.setMeter (3, 7, 8);
+        test::check (s.save (rampFile, err) && versionOf (rampFile) == 5, "a ramp and a second meter are saved as version 5: " + err);
+    }
+    {
+        Session s;
+        test::check (s.load (rampFile, err) && s.warnings.isEmpty(), "the version 5 project loads: " + err + " warnings: " + s.warnings.joinIntoString ("; "));
+        test::check (s.tempo.points.size() == 2 && s.tempo.points[0].ramp && ! s.tempo.points[1].ramp && std::abs (s.tempo.bpmAtBeat (4.0) - 90.0) < 1e-9,
+                     "the ramp comes back: 60 to 120 over 8 beats, 90 at beat 4");
+        test::check (s.tempo.meters.size() == 2 && s.tempo.meters[0].numerator == 4 && s.tempo.meters[1].bar == 3
+                         && s.tempo.meters[1].numerator == 7 && s.tempo.meters[1].denominator == 8,
+                     "the second meter comes back: 7/8 at bar 3, the first is 4/4");
+    }
+    {
+        // a meter at bar 1 after the one at bar 3 is out of order: it is dropped with a warning, the rest of the file loads
+        if (auto xml = juce::XmlDocument::parse (rampFile))
+        {
+            auto* bad = xml->createNewChildElement ("Meter");
+            bad->setAttribute ("bar", 1);
+            bad->setAttribute ("num", 3);
+            bad->setAttribute ("den", 4);
+            test::check (xml->writeTo (dir.getChildFile ("badmeter.olympus")), "a copy with a bad meter is written");
+        }
+        Session s;
+        test::check (s.load (dir.getChildFile ("badmeter.olympus"), err) && s.warnings.size() == 1 && s.tempo.meters.size() == 2 && s.tempo.meters[1].bar == 3,
+                     "a meter out of order is dropped with one warning and the others stay: " + s.warnings.joinIntoString ("; ") + " / " + err);
+    }
+
+    // A MIDI file: every ramp beat is one tempo event, and every meter is written where its bar starts.
+    const auto midiFile = dir.getChildFile ("ramp.mid");
+    {
+        Session s;
+        Editor ed (s);
+        const int t = ed.addMidiTrack ("T");
+        ed.setTempo (0.0, 60.0, err);
+        ed.setTempo (8.0, 120.0, err);
+        ed.setTempoRamp (0, true, err);
+        ed.setMeter (3, 7, 8, err);
+        const auto mc = ed.addMidiClip (t, 0, 48000 * 4, {}, err);
+        ed.addMidiNote (t, mc.clip, 0.0, 1.0, 60, 100, 1, err);
+        test::check (ed.exportMidi (midiFile, t, -1, err), "export_midi writes a ramp and a second meter: " + err);
+    }
+    {
+        std::vector<ImportedMidiTrack> tracks;
+        MidiTimeInfo time;
+        test::check (readMidiFile (midiFile, tracks, time, err) && time.tempos.size() == 9 && time.meters.size() == 2,
+                     "the file has 9 tempo events (beats 0 to 8) and 2 meters: " + err);
+        test::check (std::abs (time.tempos[1].beat - 1.0) < 1e-9 && std::abs (time.tempos[1].bpm - 67.5) < 0.01 && std::abs (time.tempos[8].bpm - 120.0) < 0.01,
+                     "a ramp is one tempo event on every beat: 67.5 bpm at beat 1, 120 at beat 8");
+        test::check (std::abs (time.meters[1].beat - 8.0) < 1e-9 && time.meters[1].numerator == 7 && time.meters[1].denominator == 8,
+                     "the 7/8 meter is written at beat 8, where bar 3 starts");
+    }
+    {
+        Session s;
+        Editor ed (s);
+        test::check (ed.importMidiFile (midiFile, 0, -1, true, err) && s.tempo.meters.size() == 2 && s.tempo.meters[1].bar == 3
+                         && s.tempo.meters[1].numerator == 7,
+                     "importing the file takes its meters: bar 3 is 7/8: " + err);
+    }
+
+    // Undo and redo of a meter and of a ramp edit
+    {
+        Session s;
+        Editor ed (s);
+        juce::String e;
+        test::check (ed.setMeter (3, 7, 8, e) && s.tempo.meters.size() == 2, "setMeter adds the 7/8 meter at bar 3");
+        test::check (ed.undo() && s.tempo.meters.size() == 1, "undo of the meter removes it");
+        test::check (ed.redo() && s.tempo.meters.size() == 2 && s.tempo.meters[1].numerator == 7, "redo brings the meter back");
+        ed.setTempo (0.0, 60.0, e);
+        ed.setTempo (8.0, 120.0, e);
+        test::check (ed.setTempoRamp (0, true, e) && s.tempo.points[0].ramp, "setTempoRamp turns the ramp on");
+        test::check (ed.undo() && ! s.tempo.points[0].ramp && s.tempo.points.size() == 2, "undo of the ramp edit turns it off and keeps the tempo points");
+        test::check (ed.redo() && s.tempo.points[0].ramp, "redo turns the ramp on again");
+    }
+}
+
+// [79] The tempo map tools (P1): get_tempo_map's shape; convert_time's known case (120 bpm 4/4: bar 5 is 8 s, 16 beats, 384000 samples),
+// its round trip through bars, beats, ticks, samples and seconds, and a ramp; set_tempo_map applies one undo step and undo restores;
+// dry_run changes nothing (the XML, the dirty flag, no undo step); an identical map is no step; every refusal says why and fix and changes nothing
+void tempoMapToolChecks()
+{
+    std::printf ("[79] Tempo map tools (P1): get_tempo_map's shape; convert_time's known case (120 bpm 4/4: bar 5 is 8 s, 16 beats, 384000 samples), its round trip through bars, beats, ticks, samples and seconds, a ramp and a fractional beat; set_tempo_map applies one undo step and undo restores; dry_run leaves the XML and the dirty flag alone with no undo step; an identical map is no step; each refusal has why and fix and changes nothing\n");
+    juce::String err;
+    Session s;
+    s.addEmptyTrack ("M");
+    test::check (s.adoptRate (48000.0, err), "the session takes 48 kHz");
+    McpServer server (s);
+    const auto call = [&server] (const char* tool, const juce::String& args) { return toolCall (server, tool, args); };
+    const auto failed = [] (const juce::var& r) { return (bool) r["isError"]; };
+    const auto xmlNow = [&s] { return s.toXml (s.projectFile)->toString(); };
+    const auto near = [] (double a, double b) { return std::abs (a - b) < 1e-6; };
+
+    const auto map = toolJson (call ("get_tempo_map", "{}"));
+    test::check (map["points"].size() == 1 && map["meters"].size() == 1 && (int) map["ticks_per_beat"] == 1920 && near ((double) map["sample_rate"], 48000.0)
+                     && (int) map["points"][0]["index"] == 0 && near ((double) map["points"][0]["bpm"], 120.0) && (int) map["meters"][0]["numerator"] == 4,
+                 "get_tempo_map: one 120 bpm point and one 4/4 meter at 48 kHz, 1920 ticks per beat");
+
+    const auto bar5 = toolJson (call ("convert_time", "{\"bar\":5}"));
+    test::check (! failed (call ("convert_time", "{\"bar\":5}")) && (int) bar5["bar"] == 5 && near ((double) bar5["beat"], 1.0) && near ((double) bar5["beats"], 16.0)
+                     && (int) bar5["ticks"] == 30720 && (juce::int64) bar5["samples"] == 384000 && near ((double) bar5["seconds"], 8.0),
+                 "convert_time: 120 bpm 4/4, bar 5 is 8 s, 16 beats, 30720 ticks, 384000 samples");
+
+    // The same position from each unit, back to the bar, beat, beats, ticks, samples and seconds.
+    const auto sameAs = [&] (const juce::var& r) {
+        return (int) r["bar"] == 2 && near ((double) r["beat"], 2.5) && near ((double) r["beats"], 5.5) && (int) r["ticks"] == 10560
+               && (juce::int64) r["samples"] == 132000 && near ((double) r["seconds"], 2.75);
+    };
+    test::check (sameAs (toolJson (call ("convert_time", "{\"bar\":2,\"beat\":2.5}")))
+                     && sameAs (toolJson (call ("convert_time", "{\"beats\":5.5}")))
+                     && sameAs (toolJson (call ("convert_time", "{\"ticks\":10560}")))
+                     && sameAs (toolJson (call ("convert_time", "{\"samples\":132000}")))
+                     && sameAs (toolJson (call ("convert_time", "{\"seconds\":2.75}"))),
+                 "convert_time round trip: bar 2 beat 2.5, 5.5 beats, 10560 ticks, 132000 samples and 2.75 s are one position");
+
+    // A ramp (60 to 120 over 8 beats) is exact in both directions: beats to samples and back.
+    {
+        Session r;
+        McpServer rs (r);
+        r.adoptRate (48000.0, err);
+        const auto rc = [&rs] (const char* tool, const juce::String& args) { return toolCall (rs, tool, args); };
+        test::check (! failed (rc ("set_tempo_map", "{\"points\":[{\"beat\":0,\"bpm\":60,\"ramp\":true},{\"beat\":8,\"bpm\":120}]}")), "set_tempo_map takes a ramp");
+        const auto there = toolJson (rc ("convert_time", "{\"beats\":8}"));
+        const auto back = toolJson (rc ("convert_time", "{\"samples\":" + juce::String ((juce::int64) (double) there["samples"]) + "}"));
+        // The samples are whole, so the seconds are the rounded samples over the rate, within half a sample.
+        test::check (std::abs ((double) back["beats"] - 8.0) < 1e-3 && std::abs ((double) there["seconds"] - (double) there["samples"] / 48000.0) < 1e-4,
+                     "a ramp round trip: 8 beats of 60 to 120 bpm, back to beat 8 within a millibeat");
+    }
+
+    // dry_run: the answer shows before and after, and the project is untouched.
+    s.dirty = false;
+    const auto xmlBefore = xmlNow();
+    const juce::String wanted = "{\"dry_run\":true,\"points\":[{\"beat\":0,\"bpm\":90,\"ramp\":true},{\"beat\":8,\"bpm\":150}],\"meters\":[{\"bar\":1,\"numerator\":3,\"denominator\":4}]}";
+    const auto dry = call ("set_tempo_map", wanted);
+    test::check (! failed (dry) && ! (bool) toolJson (dry)["applied"] && (bool) toolJson (dry)["changed"]
+                     && toolJson (dry)["before"]["points"].size() == 1 && toolJson (dry)["after"]["points"].size() == 2
+                     && (int) toolJson (dry)["after"]["meters"][0]["numerator"] == 3,
+                 "dry_run reports before and after, changed and not applied");
+    test::check (xmlNow() == xmlBefore && ! s.dirty && s.tempo.points.size() == 1 && s.tempo.meters.size() == 1,
+                 "dry_run leaves the project XML byte-identical and the dirty flag alone");
+    test::check (failed (call ("undo", "{}")), "dry_run is no undo step");
+
+    // Apply, then one undo restores; the points keep their ramp.
+    const auto applied = call ("set_tempo_map", "{\"points\":[{\"beat\":0,\"bpm\":90,\"ramp\":true},{\"beat\":8,\"bpm\":150}],\"meters\":[{\"bar\":1,\"numerator\":3,\"denominator\":4}]}");
+    test::check (! failed (applied) && (bool) toolJson (applied)["applied"] && s.tempo.points.size() == 2 && s.tempo.points[0].ramp
+                     && s.tempo.meters[0].numerator == 3 && s.dirty,
+                 "set_tempo_map applies the points and the meters, with the ramp");
+    test::check (! failed (call ("undo", "{}")) && s.tempo.points.size() == 1 && near (s.tempo.points[0].bpm, 120.0) && s.tempo.meters[0].numerator == 4,
+                 "one undo restores the tempo map and the 4/4 meter");
+    test::check (failed (call ("undo", "{}")), "the apply was one undo step: a second undo has nothing to take back");
+    test::check (! failed (call ("redo", "{}")) && s.tempo.points.size() == 2 && s.tempo.meters[0].numerator == 3, "redo brings the new map back");
+    test::check (! failed (call ("undo", "{}")) && s.tempo.points.size() == 1, "and undo takes it back again");
+
+    // An identical map is no change: applied, not changed, no step.
+    const auto same = call ("set_tempo_map", "{\"points\":[{\"beat\":0,\"bpm\":120}],\"meters\":[{\"bar\":1,\"numerator\":4,\"denominator\":4}]}");
+    test::check (! failed (same) && ! (bool) toolJson (same)["changed"] && (bool) toolJson (same)["applied"] && failed (call ("undo", "{}")),
+                 "an identical map is applied as no change and makes no undo step");
+
+    // Refusals: each names why and fix, and changes nothing.
+    const auto refused = [&] (const char* tool, const juce::String& args, const char* words) {
+        const auto before = xmlNow();
+        const auto r = call (tool, args);
+        return failed (r) && toolText (r).contains (words) && ! r["structuredContent"]["why"].toString().isEmpty()
+               && ! r["structuredContent"]["fix"].toString().isEmpty() && xmlNow() == before;
+    };
+    test::check (refused ("set_tempo_map", "{\"points\":[{\"beat\":0,\"bpm\":500}]}", "500 bpm"), "a bpm of 500 is refused with why and fix, not clamped");
+    test::check (refused ("set_tempo_map", "{\"points\":[{\"beat\":0,\"bpm\":10}]}", "10 bpm"), "a bpm of 10 is refused");
+    test::check (refused ("set_tempo_map", "{\"points\":[{\"beat\":1,\"bpm\":120}]}", "first tempo point is at beat 1"), "a first point not at beat 0 is refused");
+    test::check (refused ("set_tempo_map", "{\"points\":[{\"beat\":0,\"bpm\":120},{\"beat\":4,\"bpm\":100},{\"beat\":2,\"bpm\":100}]}", "not after"),
+                 "points out of beat order are refused");
+    test::check (refused ("set_tempo_map", "{\"points\":[{\"beat\":0,\"bpm\":120},{\"beat\":0,\"bpm\":90}]}", "not after"), "two points at one beat are refused");
+    test::check (refused ("set_tempo_map", "{\"points\":[{\"beat\":15000000,\"bpm\":120}]}", "10000000"), "a point past beat 1e7 is refused");
+    test::check (refused ("set_tempo_map", "{\"points\":[]}", "has no points"), "an empty tempo list is refused");
+    test::check (refused ("set_tempo_map", "{\"points\":5}", "must be a list"), "points that are not a list are refused");
+    test::check (refused ("set_tempo_map", "{\"meters\":[{\"bar\":2,\"numerator\":4,\"denominator\":4}]}", "starts at bar 2"), "a first meter not at bar 1 is refused");
+    test::check (refused ("set_tempo_map", "{\"meters\":[{\"bar\":1,\"numerator\":3,\"denominator\":3}]}", "denominator 3"), "a denominator of 3 is refused");
+    test::check (refused ("set_tempo_map", "{\"meters\":[{\"bar\":1,\"numerator\":33,\"denominator\":4}]}", "numerator 33"), "a numerator of 33 is refused");
+    test::check (refused ("set_tempo_map", "{\"meters\":[{\"bar\":1,\"numerator\":4,\"denominator\":4},{\"bar\":1,\"numerator\":3,\"denominator\":4}]}", "not after"),
+                 "meters on one bar are refused");
+    test::check (refused ("set_tempo_map", "{\"meters\":[{\"bar\":1,\"numerator\":4.5,\"denominator\":4}]}", "whole numbers"), "a fractional numerator is refused");
+    test::check (refused ("set_tempo_map", "{\"points\":[{\"beat\":0}]}", "'beat' and a 'bpm'"), "a point without a bpm is refused");
+    test::check (refused ("set_tempo_map", "{}", "Nothing to set"), "set_tempo_map with neither list is refused");
+    test::check (refused ("set_tempo_map", "{\"dry_run\":\"yes\",\"points\":[{\"beat\":0,\"bpm\":120}]}", "'dry_run' must be"), "a dry_run that is not true or false is refused");
+    {
+        juce::String many = "[";
+        for (int i = 0; i <= 1000; ++i)
+            many += (i > 0 ? "," : "") + juce::String ("{\"beat\":") + juce::String (i) + ",\"bpm\":120}";
+        many += "]";
+        test::check (refused ("set_tempo_map", "{\"points\":" + many + "}", "the most is 1000"), "1001 tempo points are refused: the cap is 1000");
+    }
+    test::check (refused ("convert_time", "{\"bar\":5,\"beat\":5}", "past the end of bar 5"), "convert_time: beat 5 of a 4/4 bar is past its end");
+    test::check (refused ("convert_time", "{\"beat\":2}", "needs 'bar'"), "convert_time: a beat without a bar is refused");
+    test::check (refused ("convert_time", "{}", "exactly one position"), "convert_time: no position is refused");
+    test::check (refused ("convert_time", "{\"bar\":5,\"seconds\":8}", "exactly one position"), "convert_time: two positions are refused");
+    test::check (refused ("convert_time", "{\"bar\":0}", "whole bar number from 1"), "convert_time: bar 0 is refused");
+    test::check (refused ("convert_time", "{\"bar\":1.5}", "whole bar number from 1"), "convert_time: a fractional bar is refused");
+    test::check (refused ("convert_time", "{\"beats\":-1}", "negative"), "convert_time: negative beats are refused");
+    test::check (refused ("convert_time", "{\"seconds\":-0.5}", "negative"), "convert_time: negative seconds are refused");
+    test::check (refused ("convert_time", "{\"samples\":\"x\"}", "finite number"), "convert_time: a value that is not a number is refused");
+    test::check (refused ("convert_time", "{\"beats\":100000000}", "past beat 10000000"), "convert_time: a position past beat 1e7 is refused");
+    test::check (failed (call ("undo", "{}")) && s.tempo.points.size() == 1 && s.tempo.meters.size() == 1 && near (s.tempo.points[0].bpm, 120.0),
+                 "after every refusal the map is the 120 bpm 4/4 one and no undo step was made");
+}
+
+// [80] Beat locks (P1): a clip, a MIDI clip or a marker is sample-locked by default (a tempo change leaves it where it is) or beat-locked,
+// which keeps the beat its start is on in ticks: a tempo edit moves it to that beat in the same undo step, and every edit that moves
+// its start (move, trim, split, paste, a marker's move) updates the ticks. The project is version 5 only when something is locked, the
+// MCP tools set the lock and list the moves of a tempo change, and a dry run lists them without changing anything
+void beatLockChecks()
+{
+    std::printf ("[80] Beat locks (P1): a sample-locked clip does not move with the tempo; a clip locked at beat 8 moves 192000 -> 384000 at 120 -> 60 bpm, its length unchanged; one undo restores the map and the position; a move, a trim, a split and a paste update the ticks (38400, 40320, 41280, 76800); a marker keeps its beat; adoptRate keeps the beat (176400 samples at 44.1 kHz); version 5 with a lock in the XML and version 4 without, and the lock survives a save and a load; set_clip and add_marker take the lock; set_tempo_map's dry_run lists the moves and changes nothing, and applying lists them and undo restores them; a bad lock is refused; a frozen track's beat-locked clip refuses a tempo edit (set_tempo, and set_tempo_map's dry_run and apply) with why and fix and changes nothing, applies once unfrozen, and a frozen track with only sample locks is not refused\n");
+    tempFolder().getChildFile ("beat").createDirectory();
+    const auto wav = makeWav ("beat/clip.wav", 48000.0, 2, 48000, 0.5f, 440.0);
+    juce::String err;
+
+    // Sample-locked, the default: a tempo change leaves the clip where it is.
+    {
+        Session plain;
+        Editor ep (plain);
+        plain.addTrack (wav, "A", err);
+        test::check (ep.moveClip (0, 0, 192000, err) && ! plain.tracks[0]->clips[0].beatLocked && plain.tracks[0]->clips[0].start == 192000,
+                     "a clip is sample-locked by default, and a move in samples keeps it sample-locked");
+        test::check (ep.setTempo (0.0, 60.0, err) && plain.tracks[0]->clips[0].start == 192000,
+                     "a sample-locked clip does not move when the tempo changes (120 -> 60 bpm, still 192000 samples)");
+        const auto xml = plain.toXml (tempFolder().getChildFile ("beat/plain.olympus"));
+        test::check (xml->getIntAttribute ("version") == 4 && ! xml->toString().contains ("beatTicks"),
+                     "a project with nothing locked is written as version 4, with no beatTicks attribute");
+    }
+
+    // Beat-locked at beat 8: 192000 samples at 120 bpm, 384000 at 60 bpm, 15360 ticks either way.
+    Session s;
+    Editor ed (s);
+    s.addTrack (wav, "B", err);
+    test::check (ed.moveClip (0, 0, 192000, err) && ed.setClipLock (0, 0, true, err) && s.tracks[0]->clips[0].beatLocked
+                     && s.tracks[0]->clips[0].beatTicks == 15360 && s.tracks[0]->clips[0].start == 192000,
+                 "a clip locked at beat 8 stores 15360 ticks and stays at 192000 samples at 120 bpm");
+    test::check (ed.setTempo (0.0, 60.0, err) && s.tracks[0]->clips[0].start == 384000 && s.tracks[0]->clips[0].length == 48000,
+                 "a beat-locked clip at beat 8 moves 192000 -> 384000 when 120 -> 60 bpm, its length unchanged");
+    test::check (ed.undo() && s.tempo.points[0].bpm == 120.0 && s.tracks[0]->clips[0].start == 192000 && s.tracks[0]->clips[0].beatTicks == 15360,
+                 "one undo restores the 120 bpm map and the clip's position and ticks");
+
+    test::check (ed.moveClip (0, 0, 480000, err) && s.tracks[0]->clips[0].beatTicks == 38400 && s.tracks[0]->clips[0].start == 480000,
+                 "a move of a locked clip to 480000 samples (beat 20 at 120 bpm) sets its ticks to 38400");
+    test::check (ed.trimStart (0, 0, 504000, err) && s.tracks[0]->clips[0].beatTicks == 40320 && s.tracks[0]->clips[0].start == 504000
+                     && s.tracks[0]->clips[0].length == 24000 && s.tracks[0]->clips[0].offset == 24000,
+                 "a left trim to 504000 sets the ticks to 40320 (beat 21); the audio stays put: offset 24000, length 24000");
+    const auto right = ed.splitClip (0, 0, 516000, err);
+    test::check (right.valid() && s.tracks[0]->clips[1].beatLocked && s.tracks[0]->clips[1].beatTicks == 41280 && s.tracks[0]->clips[1].start == 516000
+                     && s.tracks[0]->clips[0].beatTicks == 40320 && s.tracks[0]->clips[0].length == 12000,
+                 "a split keeps the lock: the right half is on beat 21.5 (41280 ticks), the left keeps 40320 and is 12000 long");
+    test::check (ed.copyClip (ClipRef { 0, 1, false }, err), "the right half is copied to the clipboard");
+    const auto pasted = ed.pasteClip (0, 960000, err);
+    test::check (pasted.valid() && s.tracks[0]->clips[(size_t) pasted.clip].beatLocked && s.tracks[0]->clips[(size_t) pasted.clip].beatTicks == 76800
+                     && s.tracks[0]->clips[(size_t) pasted.clip].start == 960000,
+                 "a paste keeps the lock on its new beat: 960000 samples is beat 40, 76800 ticks");
+
+    // Adoptrate keeps the beat, not the scaled sample: 8 beats at 120 bpm is 176400 samples at 44.1 kHz.
+    {
+        Session r;
+        Editor er (r);
+        r.addTrack (wav, "R", err);
+        er.moveClip (0, 0, 192000, err);
+        er.setClipLock (0, 0, true, err);
+        test::check (r.adoptRate (44100.0, err) && r.tracks[0]->clips[0].start == 176400 && r.tracks[0]->clips[0].beatTicks == 15360,
+                     "adoptRate keeps the beat: 8 beats at 120 bpm is 176400 samples at 44.1 kHz, the ticks unchanged");
+    }
+
+    // Markers: a beat-locked marker moves with its beat, a sample marker stays.
+    {
+        Session mk;
+        Editor em (mk);
+        mk.addTrack (wav, "M", err);
+        test::check (em.addMarker ("sample", 96000) == 0 && em.addMarker ("beat 8", 192000, true) == 1
+                         && mk.markers[1].beatLocked && mk.markers[1].beatTicks == 15360 && ! mk.markers[0].beatLocked,
+                     "a marker added with the beat lock is locked to beat 8 (15360 ticks); the other is in samples");
+        test::check (em.setTempo (0.0, 60.0, err) && mk.markers[1].start == 384000 && mk.markers[0].start == 96000,
+                     "the beat-locked marker moves to 384000 with the tempo; the sample marker stays at 96000");
+
+        // The XML: version 5 with the ticks, and a save and a load keep the lock.
+        const auto file = tempFolder().getChildFile ("beat/locked.olympus");
+        test::check (mk.save (file, err) && mk.toXml (file)->getIntAttribute ("version") == 5 && mk.toXml (file)->toString().contains ("beatTicks"),
+                     "a locked marker makes the project version 5, with beatTicks in the file");
+        Session re;
+        test::check (re.load (file, err) && re.markers.size() == 2 && re.markers[1].beatLocked && re.markers[1].beatTicks == 15360
+                         && re.markers[1].start == 384000 && ! re.markers[0].beatLocked,
+                     "a load gives the locked marker its ticks back, and the sample marker stays in samples");
+    }
+
+    // The clip's lock survives a save and a load.
+    {
+        const auto file = tempFolder().getChildFile ("beat/clip.olympus");
+        test::check (s.save (file, err), "the project with a locked clip saves");
+        Session re;
+        test::check (re.load (file, err) && re.tracks[0]->clips[0].beatLocked && re.tracks[0]->clips[0].beatTicks == 40320
+                         && re.tracks[0]->clips[0].start == 504000 && re.tracks[0]->clips[1].beatLocked && re.tracks[0]->clips[1].beatTicks == 41280,
+                     "a load gives the locked clips their ticks back: 40320 (start 504000) and the split's 41280");
+    }
+
+    // The tools: set_clip and add_marker take the lock, set_tempo_map lists the moves (dry run and applied).
+    Session v;
+    Editor ev (v);
+    v.addTrack (wav, "V", err);
+    ev.moveClip (0, 0, 192000, err);
+    McpServer server (v);
+    const auto call = [&server] (const char* tool, const juce::String& args) { return toolCall (server, tool, args); };
+    const auto failed = [] (const juce::var& r) { return (bool) r["isError"]; };
+    const auto locked = call ("set_clip", "{\"track\":0,\"clip\":0,\"lock\":\"beats\"}");
+    test::check (! failed (locked) && v.tracks[0]->clips[0].beatLocked && toolJson (locked)["tracks"][0]["clips"][0]["lock"].toString() == "beats",
+                 "set_clip with lock beats locks the clip, and describe reports lock beats");
+    test::check (failed (call ("set_clip", "{\"track\":0,\"clip\":0,\"lock\":\"bars\"}")) && v.tracks[0]->clips[0].beatLocked,
+                 "set_clip with a lock that is neither beats nor samples is refused and changes nothing");
+    const auto marked = call ("add_marker", "{\"name\":\"m\",\"at_seconds\":4,\"lock\":\"beats\"}");
+    test::check (! failed (marked) && toolJson (marked)["markers"][(int) toolJson (marked)["added_index"]]["lock"].toString() == "beats",
+                 "add_marker with lock beats: describe reports lock beats on the new marker");
+
+    const auto xmlBefore = v.toXml (tempFolder().getChildFile ("beat/v.olympus"))->toString();
+    const auto dry = call ("set_tempo_map", "{\"dry_run\":true,\"points\":[{\"beat\":0,\"bpm\":60}]}");
+    const auto moves = toolJson (dry)["moves"];
+    test::check (! failed (dry) && moves.size() == 2 && moves[0]["kind"].toString() == "clip" && (int) moves[0]["track"] == 0 && (int) moves[0]["clip"] == 0
+                     && moves[0]["from_samples"].toString().getLargeIntValue() == 192000 && moves[0]["to_samples"].toString().getLargeIntValue() == 384000,
+                 "a dry run lists the clip's move: clip 0 of track 0, 192000 -> 384000 samples");
+    test::check (toolJson (dry)["moves"][1]["kind"].toString() == "marker" && toolJson (dry)["moves"][1]["to_samples"].toString().getLargeIntValue() == 384000,
+                 "a dry run lists the locked marker's move, 192000 -> 384000 samples (the marker added at 4 s)");
+    test::check (v.toXml (tempFolder().getChildFile ("beat/v.olympus"))->toString() == xmlBefore && v.tracks[0]->clips[0].start == 192000
+                     && v.tempo.points[0].bpm == 120.0,
+                 "a dry run changes nothing: the XML, the clip and the map are as they were");
+    const auto applied = call ("set_tempo_map", "{\"points\":[{\"beat\":0,\"bpm\":60}]}");
+    test::check (! failed (applied) && toolJson (applied)["moves"].size() == 2 && v.tracks[0]->clips[0].start == 384000 && v.markers[0].start == 384000,
+                 "applying the map moves both locked items and lists the two moves");
+    test::check (! failed (call ("undo", "{}")) && v.tracks[0]->clips[0].start == 192000 && v.markers[0].start == 192000 && v.tempo.points[0].bpm == 120.0,
+                 "one undo puts the map and both positions back");
+
+    // Audio clips at 48 kHz, 120 bpm: a beat is 24000 samples and 1920 ticks, so 192000 is beat 8 (15360 ticks).
+    // A duplicate lands at the clip's end (240000, beat 10, 19200 ticks); a move to 480000 is beat 20 (38400 ticks).
+    {
+        Session lk;
+        Editor el (lk);
+        lk.addTrack (wav, "L", err);
+        lk.addTrack (wav, "M", err);
+        el.moveClip (0, 0, 192000, err);
+        el.setClipLock (0, 0, true, err);
+        const auto copy = el.duplicateClip (0, 0, err);
+        test::check (copy.valid() && lk.tracks[0]->clips[(size_t) copy.clip].beatLocked
+                         && lk.tracks[0]->clips[(size_t) copy.clip].start == 240000 && lk.tracks[0]->clips[(size_t) copy.clip].beatTicks == 19200,
+                     "a duplicate of a beat-locked clip keeps the lock: its copy is at 240000 (beat 10, 19200 ticks)");
+        const auto moved = el.moveClipToTrack (0, 0, 1, 480000, err);
+        test::check (moved.valid() && lk.tracks[1]->clips[(size_t) moved.clip].beatLocked && lk.tracks[1]->clips[(size_t) moved.clip].start == 480000
+                         && lk.tracks[1]->clips[(size_t) moved.clip].beatTicks == 38400,
+                     "a move of a locked clip to track 2 at 480000 keeps the lock: beat 20, 38400 ticks");
+    }
+
+    // MIDI clips: the lock is set on the clip, a move keeps it and updates the ticks, and set_clip's lock reaches a MIDI track's clip.
+    {
+        Session ms;
+        Editor em (ms);
+        ms.addTrack (wav, "Audio", err); // the file sets the session rate to 48 kHz, as the checks above assume
+        ms.addMidiTrack ("Lead");
+        test::check (em.addMidiClip (1, 0, 96000, "Melody", err).valid() && ms.tracks[1]->midiClips[0].start == 0, "a MIDI clip at 0 for the lock checks");
+        test::check (em.setMidiClipLock (1, 0, true, err) && ms.tracks[1]->midiClips[0].beatLocked && ms.tracks[1]->midiClips[0].beatTicks == 0,
+                     "setMidiClipLock beats locks the MIDI clip at beat 0 (0 ticks)");
+        test::check (em.moveMidiClip (1, 0, 192000, err) && ms.tracks[1]->midiClips[0].start == 192000 && ms.tracks[1]->midiClips[0].beatTicks == 15360,
+                     "MIDI clip move updates ticks: 192000 samples at 120 bpm is beat 8, 15360 ticks, and the lock stays");
+        test::check (em.moveMidiClip (1, 0, 480000, err) && ms.tracks[1]->midiClips[0].beatLocked && ms.tracks[1]->midiClips[0].beatTicks == 38400,
+                     "a second MIDI move to 480000 (beat 20) sets 38400 ticks and keeps the lock");
+        test::check (em.setTempo (0.0, 60.0, err) && ms.tracks[1]->midiClips[0].start == 960000 && ms.tracks[1]->midiClips[0].beatTicks == 38400,
+                     "a locked MIDI clip at beat 20 moves 480000 -> 960000 when 120 -> 60 bpm, its ticks unchanged");
+        test::check (em.undo() && ms.tempo.points[0].bpm == 120.0 && ms.tracks[1]->midiClips[0].start == 480000,
+                     "one undo restores the map and the MIDI clip's place");
+
+        McpServer midiServer (ms);
+        const auto callM = [&midiServer] (const char* tool, const juce::String& args) { return toolCall (midiServer, tool, args); };
+        const auto failedM = [] (const juce::var& r) { return (bool) r["isError"]; };
+        test::check (! failedM (callM ("set_clip", "{\"track\":1,\"clip\":0,\"lock\":\"samples\"}")) && ! ms.tracks[1]->midiClips[0].beatLocked,
+                     "set_clip with lock samples on a MIDI track unlocks its MIDI clip");
+        const auto locking = callM ("set_clip", "{\"track\":1,\"clip\":0,\"lock\":\"beats\"}");
+        test::check (! failedM (locking) && ms.tracks[1]->midiClips[0].beatLocked && ms.tracks[1]->midiClips[0].beatTicks == 38400,
+                     "set_clip with lock beats on a MIDI track locks the MIDI clip, 38400 ticks at beat 20");
+        const auto refused = callM ("set_clip", "{\"track\":1,\"clip\":0,\"gain_db\":-6,\"lock\":\"samples\"}");
+        test::check (failedM (refused) && toolText (refused).contains ("only 'lock'") && ms.tracks[1]->midiClips[0].beatLocked,
+                     "set_clip with gain_db on a MIDI clip is refused, saying only 'lock' applies, and the lock is kept");
+        test::check (failedM (callM ("set_clip", "{\"track\":1,\"clip\":0,\"gain_db\":-6}")) && failedM (callM ("set_clip", "{\"track\":1,\"clip\":0}")),
+                     "set_clip on a MIDI clip without lock is refused with the reason");
+        test::check (failedM (callM ("set_clip", "{\"track\":1,\"clip\":0,\"lock\":\"bars\"}")) && ms.tracks[1]->midiClips[0].beatLocked,
+                     "set_clip with a lock of bars on a MIDI clip is refused and changes nothing");
+    }
+
+    // A frozen track plays its baked audio: a tempo edit that would move one of its beat-locked clips is refused (why and fix, nothing
+    // changed, no undo step); unfrozen it applies; a frozen track with only sample-locked clips is not refused.
+    {
+        Session fs;
+        Editor ef (fs);
+        fs.addTrack (wav, "F", err);
+        test::check (ef.moveClip (0, 0, 192000, err) && ef.setClipLock (0, 0, true, err) && fs.tracks[0]->clips[0].beatLocked,
+                     "a clip locked at beat 8 on the track to freeze");
+        const auto frozenWav = tempFolder().getChildFile ("beat/frozen.wav");
+        test::check (ef.freezeTrack (0, frozenWav, err) && fs.tracks[0]->frozen, "the track is frozen");
+        const auto frozenXml = fs.toXml (tempFolder().getChildFile ("beat/frozen.olympus"))->toString();
+
+        test::check (! ef.setTempo (0.0, 60.0, err) && err.contains ("Track 'F' is frozen") && err.contains ("unfreeze")
+                         && fs.tempo.points[0].bpm == 120.0 && fs.tracks[0]->clips[0].start == 192000,
+                     "a frozen track's beat-locked clip refuses set_tempo's change, naming the track, the map and the clip unchanged");
+        test::check (fs.toXml (tempFolder().getChildFile ("beat/frozen.olympus"))->toString() == frozenXml,
+                     "the refused tempo change leaves the project XML byte-identical");
+
+        McpServer fServer (fs);
+        const auto callF = [&fServer] (const char* tool, const juce::String& args) { return toolCall (fServer, tool, args); };
+        const auto failedF = [] (const juce::var& r) { return (bool) r["isError"]; };
+        const juce::String tempoMapArgs = "\"points\":[{\"beat\":0,\"bpm\":60}]";
+        const auto dryF = callF ("set_tempo_map", "{\"dry_run\":true," + tempoMapArgs + "}");
+        test::check (failedF (dryF) && toolText (dryF).contains ("frozen") && toolText (dryF).contains ("unfreeze"),
+                     "set_tempo_map's dry_run is refused with the frozen track's why and fix");
+        const auto applyF = callF ("set_tempo_map", "{" + tempoMapArgs + "}");
+        test::check (failedF (applyF) && fs.tempo.points[0].bpm == 120.0 && fs.toXml (tempFolder().getChildFile ("beat/frozen.olympus"))->toString() == frozenXml,
+                     "set_tempo_map refuses the apply too, and the project XML is unchanged");
+
+        test::check (ef.unfreezeTrack (0, err) && ef.setTempo (0.0, 60.0, err) && fs.tracks[0]->clips[0].start == 384000,
+                     "after unfreeze the same tempo change applies and the beat-locked clip moves to 384000");
+
+        // Only sample-locked clips on a frozen track: nothing is moved, so nothing is refused.
+        Session fq;
+        Editor eq (fq);
+        fq.addTrack (wav, "Q", err);
+        test::check (eq.moveClip (0, 0, 192000, err) && ! fq.tracks[0]->clips[0].beatLocked, "a sample-locked clip on the track to freeze");
+        test::check (eq.freezeTrack (0, tempFolder().getChildFile ("beat/frozen-q.wav"), err) && fq.tracks[0]->frozen,
+                     "the sample-locked track is frozen");
+        test::check (eq.setTempo (0.0, 60.0, err) && fq.tempo.points[0].bpm == 60.0 && fq.tracks[0]->clips[0].start == 192000,
+                     "a frozen track with only sample-locked clips is not refused: the tempo changes and the clip stays at 192000");
+    }
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
     catalogChecks();
     catalogCacheChecks();
     tempoChecks();
+    tempoProjectChecks();
     suiteNamesMatchPlugins();
     trackChecks();
     renderChecks();
@@ -8368,6 +8827,8 @@ int main()
     midiInputChecks();
     loopRecordingChecks();
     pumpedCreateChecks();
+    tempoMapToolChecks();
+    beatLockChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }

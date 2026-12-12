@@ -7,6 +7,7 @@
 #include "Tempo.h"
 
 #include <cmath>
+#include <cstdint>
 #include <string>
 
 inline bool tempoNear (double a, double b, double tolerance = 1e-6)
@@ -69,25 +70,25 @@ inline void tempoChecks()
     {
         TempoMap m;
         m.setSignature (3, 4);
-        test::check (m.beatsPerBar() == 3.0, "3/4: three quarter-note beats per bar");
-        test::check (m.gridBeats (Grid::Bar) == 3.0, "3/4: the bar grid is three beats");
+        test::check (m.beatsPerBarAt (0.0) == 3.0, "3/4: three quarter-note beats per bar");
+        test::check (m.gridBeats (Grid::Bar, 0.0) == 3.0, "3/4: the bar grid is three beats");
         test::check (m.sampleAtBar (2) == 72000.0, "3/4: bar 2 starts at sample 72000");
 
         m.setSignature (6, 8);
-        test::check (m.beatsPerBar() == 3.0, "6/8: beatsPerBar is 3");
+        test::check (m.beatsPerBarAt (0.0) == 3.0, "6/8: beatsPerBar is 3");
         test::check (m.sampleAtBar (2) == 72000.0, "6/8: bar 2 starts at sample 72000");
 
         m.setSignature (4, 3); // invalid denominator: ignored
-        test::check (m.numerator == 6 && m.denominator == 8, "invalid denominator 3 is ignored");
+        test::check (m.meters.front().numerator == 6 && m.meters.front().denominator == 8, "invalid denominator 3 is ignored");
 
         m.setSignature (0, 4); // numerator clamped up to 1
-        test::check (m.numerator == 1 && m.denominator == 4, "numerator 0 is clamped to 1");
+        test::check (m.meters.front().numerator == 1 && m.meters.front().denominator == 4, "numerator 0 is clamped to 1");
 
         m.setSignature (40, 4); // numerator clamped down to 32
-        test::check (m.numerator == 32, "numerator 40 is clamped to 32");
+        test::check (m.meters.front().numerator == 32, "numerator 40 is clamped to 32");
 
         m.setSignature (4, 4);
-        test::check (m.beatsPerBar() == 4.0, "4/4 is restored");
+        test::check (m.beatsPerBarAt (0.0) == 4.0, "4/4 is restored");
     }
 
     // Snapping: nearest grid line, halfway going up, never before the start.
@@ -201,5 +202,151 @@ inline void tempoChecks()
                          && std::string (olympus::gridName (Grid::Eighth)) == "1/8"
                          && std::string (olympus::gridName (Grid::ThirtySecond)) == "1/32",
                      "gridName gives 1 bar, 1/8 and 1/32");
+    }
+
+    // Whole bars and beat ticks: 120 bpm 4/4 bar 5 is 8 s (384000 samples at 48 kHz).
+    {
+        TempoMap m;
+        test::check (m.sampleAtBar (5) == 384000.0, "120 bpm 4/4: bar 5 starts at 384000 samples (8 s)");
+        test::check (olympus::beatsToTicks (1.0) == 1920 && olympus::beatsToTicks (0.5) == 960 && olympus::ticksToBeats (960) == 0.5,
+                     "beat-time ticks: 1920 to the beat, and back");
+        test::check (m.barsEndAfter (0.0, 5.0) == 8.0 && m.barsEndAfter (0.0, 0.0) == 4.0 && m.barsEndAfter (0.0, 4.0) == 4.0,
+                     "whole bars: 5 beats of 4/4 end at beat 8, 0 beats and 4 beats end at beat 4");
+    }
+
+    // A ramp: 60 bpm glides to 120 over 8 beats. Beat 8 is 384000 * ln 2 = 266168.517335 samples at 48 kHz.
+    {
+        TempoMap m;
+        m.setTempo (0.0, 60.0);
+        m.setTempo (8.0, 120.0);
+        test::check (m.setRamp (0, true), "a tempo point can ramp to the next one");
+        test::check (tempoNear (m.beatsToSamples (8.0), 266168.517335019, 1e-6), "ramp 60 to 120 over 8 beats: beat 8 is the closed form, 266168.517335 samples");
+        test::check (tempoNear (m.bpmAtBeat (4.0), 90.0) && tempoNear (m.bpmAtBeat (0.0), 60.0) && tempoNear (m.bpmAtBeat (8.0), 120.0),
+                     "ramp: bpm is 60 at the start, 90 at the middle and 120 at the end");
+        test::check (tempoNear (m.samplesToBeats (266168.517335019), 8.0, 1e-9), "ramp: the inverse of the closed form is beat 8");
+        bool rampRound = true;
+        for (double b : { 0.5, 1.0, 3.25, 7.9, 8.0 })
+            rampRound = rampRound && tempoNear (m.samplesToBeats (m.beatsToSamples (b)), b);
+        test::check (rampRound, "ramp: beats -> samples -> beats round trip inside the ramp");
+        test::check (! m.setRamp (1, true), "a ramp on the last tempo is refused: it has nothing to glide to");
+
+        TempoMap single;
+        single.setTempo (0.0, 120.0);
+        single.setRamp (0, true);
+        test::check (single.beatsToSamples (4.0) == 96000.0 && single.bpmAtBeat (2.0) == 120.0, "a ramp on the last point is ignored: 120 bpm stays");
+    }
+
+    // Three hours at 48 kHz with several ramps and meters: 200000 spread samples and the last one come back exactly.
+    {
+        TempoMap m;
+        m.setTempo (0.0, 100.0);
+        m.setRamp (0, true);
+        m.setTempo (16.0, 140.0);
+        m.setRamp (1, true);
+        m.setTempo (40.0, 60.0);
+        m.setRamp (2, true);
+        m.setTempo (200.0, 180.0);
+        m.setMeter (9, 7, 8);
+        m.setMeter (20, 3, 4);
+        m.setMeter (40, 6, 8);
+        const std::int64_t total = 3LL * 3600 * 48000;
+        int bad = 0, checked = 0;
+        const auto roundTrips = [&] (std::int64_t s)
+        {
+            ++checked;
+            if (static_cast<std::int64_t> (std::llround (m.beatsToSamples (m.samplesToBeats (static_cast<double> (s))))) != s)
+                ++bad;
+        };
+        for (std::int64_t i = 0; i < 200000; ++i)
+            roundTrips (i * 2592 + (i % 37));
+        roundTrips (total - 1);
+        test::check (bad == 0 && checked == 200001, "3 h at 48 kHz, ramps and meters: 200001 samples (200000 spread, the last) round trip exactly, " + std::to_string (bad) + " wrong");
+    }
+
+    // Meter changes: 4/4, then 7/8 from bar 3 (beat 8), then 3/4 from bar 5 (beat 15).
+    {
+        TempoMap m;
+        test::check (m.setMeter (3, 7, 8) && m.setMeter (5, 3, 4), "two meters after the first one");
+        test::check (m.beatOfBar (3) == 8.0 && m.beatOfBar (4) == 11.5 && m.beatOfBar (5) == 15.0 && m.beatOfBar (6) == 18.0,
+                     "bar lines: bar 3 at beat 8, bar 4 at 11.5 (7/8), bar 5 at 15, bar 6 at 18 (3/4)");
+        test::check (m.sampleAtBar (4) == 276000.0 && m.sampleAtBar (5) == 360000.0, "sampleAtBar: bar 4 at 276000 samples, bar 5 at 360000");
+
+        const auto halfway = m.barBeatAt (288000.0);   // beat 12: bar 4, beat 1, halfway through it
+        test::check (halfway.bar == 4 && halfway.beat == 1 && tempoNear (halfway.fraction, 0.5), "barBeatAt: beat 12 is bar 4 beat 1 halfway (7/8)");
+        const auto third = m.barBeatAt (336000.0);     // beat 14: bar 4, beat 3, halfway
+        test::check (third.bar == 4 && third.beat == 3 && tempoNear (third.fraction, 0.5), "barBeatAt: beat 14 is bar 4 beat 3 halfway");
+        const auto bar5 = m.barBeatAt (360000.0);      // beat 15: bar 5 begins the 3/4 meter
+        test::check (bar5.bar == 5 && bar5.beat == 1 && bar5.fraction == 0.0, "barBeatAt: beat 15 is bar 5 beat 1 of 3/4");
+        test::check (m.meterAtBeat (7.9).numerator == 4 && m.meterAtBeat (8.0).numerator == 7 && m.meterAtBeat (14.9).numerator == 7
+                         && m.meterAtBeat (15.0).numerator == 3 && m.beatsPerBarAt (15.0) == 3.0,
+                     "meterAtBeat: 4/4 before beat 8, 7/8 from beat 8, 3/4 from beat 15, each on its own bar line");
+
+        test::check (m.snapSample (324000.0, Grid::Bar) == 360000.0, "snap bar in 7/8: beat 13.5 is past halfway and goes up to bar 5");
+        test::check (m.snapSample (228000.0, Grid::Bar) == 192000.0, "snap bar in 7/8: beat 9.5 is before halfway and goes down to bar 3");
+        test::check (m.snapSample (240000.0, Grid::Bar) == 276000.0, "snap bar in 7/8: beat 10 is past halfway and goes up to bar 4");
+        test::check (m.floorSample (336000.0, Grid::Bar) == 276000.0, "floor bar: beat 14 is in bar 4, which starts at 11.5");
+        test::check (m.snapSample (396000.0, Grid::Bar) == 432000.0, "snap bar in 3/4: beat 16.5 is halfway and goes up to bar 6");
+        test::check (m.describe() == "120 bpm 4/4, 7/8, 3/4", test::fmt ("describe with three meters: \"%s\"", m.describe().c_str()).c_str());
+        test::check (! m.setMeter (7, 4, 3) && ! m.setMeter (0, 4, 4) && ! m.removeMeter (0) && m.removeMeter (1) && m.meters.size() == 2
+                         && m.meters[1].bar == 5,
+                     "a meter: a denominator of 3, bar 0 and the first meter are refused; a later meter can go");
+    }
+
+    // The grid lines across meter changes: 4/4 from beat 0, 7/8 from bar 3 (beat 8), 3/4 from bar 5 (beat 15).
+    // Bars: 1 at 0, 2 at 4, 3 at 8, 4 at 11.5, 5 at 15, 6 at 18, 7 at 21.
+    {
+        TempoMap m;
+        test::check (m.setMeter (3, 7, 8) && m.setMeter (5, 3, 4), "grid: the 4/4, 7/8, 3/4 map is set up");
+
+        // a sub-bar step of one beat restarts at every bar line: 4 + 4 + 4 + 4 + 3 + 3 lines from beat 0 to beat 20
+        const auto sub = m.gridLines (0.0, 20.0, 1.0);
+        const double subBeats[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 11.5, 12.5, 13.5, 14.5, 15, 16, 17, 18, 19, 20 };
+        bool subOk = sub.size() == 22;
+        for (std::size_t i = 0; subOk && i < sub.size(); ++i)
+            subOk = tempoNear (sub[i].beat, subBeats[i]);
+        test::check (subOk, test::fmt ("sub-bar step 1 beat, 4/4 then 7/8 then 3/4: %d lines, the beats of the bars and the beats between", (int) sub.size()).c_str());
+        test::check (sub[12].isBar && sub[12].bar == 4 && sub[12].beatInBar == 1 && ! sub[13].isBar && sub[13].bar == 4 && sub[13].beatInBar == 2,
+                     "sub-bar step: beat 11.5 is bar 4 beat 1 (7/8) and 12.5 is its beat 2, so the lines restart at the bar");
+        test::check (sub[16].isBar && sub[16].bar == 5 && sub[19].isBar && sub[19].bar == 6 && sub[19].beatInBar == 1,
+                     "sub-bar step: bars 5 (beat 15) and 6 (beat 18, 3/4) are the bar lines of the 3/4 meter");
+
+        // a sub-bar step of half a beat from beat 14 to 16 crosses bar 5 at beat 15, which restarts the lines
+        const auto half = m.gridLines (14.0, 16.0, 0.5);
+        test::check (half.size() == 5 && tempoNear (half[0].beat, 14.0) && tempoNear (half[1].beat, 14.5) && tempoNear (half[2].beat, 15.0)
+                         && half[2].isBar && half[2].bar == 5 && tempoNear (half[3].beat, 15.5) && tempoNear (half[4].beat, 16.0),
+                     "sub-bar step 0.5 from beat 14 to 16: 14, 14.5, the bar line 15 (bar 5), 15.5, 16");
+
+        // one bar (4 beats, the first meter's bar): every bar line, through the 7/8 and 3/4 bars
+        const auto bar = m.gridLines (0.0, 22.0, 4.0);
+        const double barBeats[] = { 0, 4, 8, 11.5, 15, 18, 21 };
+        bool barOk = bar.size() == 7;
+        for (std::size_t i = 0; barOk && i < bar.size(); ++i)
+            barOk = bar[i].isBar && tempoNear (bar[i].beat, barBeats[i]) && bar[i].bar == (int) i + 1;
+        test::check (barOk, test::fmt ("one-bar step across 4/4, 7/8, 3/4: %d bar lines at 0, 4, 8, 11.5, 15, 18, 21 and bars 1 to 7", (int) bar.size()).c_str());
+
+        // four bars (16 beats): every 4th bar line counted from bar 1, so bars 1, 5 and 9
+        const auto four = m.gridLines (0.0, 30.0, 16.0);
+        test::check (four.size() == 3 && tempoNear (four[0].beat, 0.0) && tempoNear (four[1].beat, 15.0) && tempoNear (four[2].beat, 27.0)
+                         && four[0].bar == 1 && four[1].bar == 5 && four[2].bar == 9 && four[2].isBar,
+                     "four-bar step across the meters: lines at bars 1, 5 and 9 (beats 0, 15 and 27)");
+    }
+
+    // A single meter gives the same lines as the plain multiples of the step, for the steps the zoom picks.
+    {
+        TempoMap m;
+        bool same = true;
+        const double steps[] = { 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0 };
+        for (double step : steps)
+        {
+            const auto lines = m.gridLines (0.0, 64.0, step);
+            std::size_t n = 0;
+            for (double b = 0.0; b <= 64.0 + 1e-9; b += step, ++n)
+            {
+                if (n >= lines.size() || ! tempoNear (lines[n].beat, b, 1e-9) || lines[n].isBar != (std::abs (std::fmod (b, 4.0)) < 1e-9))
+                    same = false;
+            }
+            if (n != lines.size()) same = false;
+        }
+        test::check (same, "single meter: the lines for steps 0.125 to 16 are the multiples of the step, as before the meter change fix");
     }
 }
