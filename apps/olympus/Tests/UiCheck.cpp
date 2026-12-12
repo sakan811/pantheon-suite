@@ -5913,6 +5913,101 @@ int main()
         }
     }
 
+    // [67] A take's close on a slow disk (Recorder::stop's runner, runPumpedIfSlow): a quick close dispatches no message; a close over 100 ms
+    // shows "Writing the take" and pumps the loop, the window refuses its actions, keys and REC while it runs; a device start that arrives
+    // during it waits for the close, and the take is placed with all its frames
+    std::printf ("[67] Slow take close (runPumpedIfSlow, Recorder::stop's runner): a quick close dispatches no message; a close over 100 ms shows Writing the take, pumps the loop and refuses the actions, the keys and REC; a device start during it waits; the take is placed in full\n");
+    {
+        juce::String error;
+        const auto armedWindow = [&error]
+        {
+            auto w = makeWindow();
+            w->addTracks ({ makeWav ("close.wav", 24000).getFullPathName() });
+            w->setDeviceForTest (fakeDevice (48000.0, 0, 0));
+            test::check (w->session.setTrackArm (0, true, error) && w->session.setTrackInput (0, 0, -1, error), "track 0 is armed for the close checks");
+            gErrors.clear();
+            return w;
+        };
+        {
+            // a quick close: a message posted just before the stop has not run when it returns; no overlay; the take is placed
+            auto w = armedWindow();
+            test::check (w->startRecording() && w->isRecording(), "REC starts a take for the quick close");
+            juce::int64 fed = 0;
+            feedDevice (*w, fed, 48000.0, 4800);
+            const int before = (int) w->session.tracks[0]->clips.size();
+            bool ran = false;
+            juce::MessageManager::callAsync ([&ran] { ran = true; });
+            w->stopRecording();
+            test::check (! ran, "a quick close dispatches no message: a message posted just before the stop has not run when it returns");
+            test::check (! w->isRecording() && ! w->closingTakeForChecks() && ! w->writingOverlayVisibleForChecks(),
+                         "a quick close shows no overlay and leaves no close running");
+            const auto& quick = w->session.tracks[0]->clips.back();
+            test::check ((int) w->session.tracks[0]->clips.size() == before + 1 && quick.offset + quick.length == 4800,
+                         "the quick close places the take as a clip that plays to the end of its 4800 frames (the head before 0 is skipped)");
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            test::check (ran, "the posted message runs once the window's loop runs again");
+        }
+        {
+            // a slow close (600 ms on the worker): the message posted before the stop runs during it and sees the overlay up; the actions,
+            // Space, R and REC are refused; after the close the overlay is hidden and the take is placed with all its frames
+            auto w = armedWindow();
+            test::check (w->startRecording() && w->isRecording(), "REC starts a take for the slow close");
+            juce::int64 fed = 0;
+            feedDevice (*w, fed, 48000.0, 4800);
+            const int before = (int) w->session.tracks[0]->clips.size();
+            w->closeDelayForTest (600);
+            bool ran = false, overlay = false, refused = false, keysIgnored = false, recordRefused = false, editsRefused = false;
+            juce::MessageManager::callAsync ([&]
+            {
+                ran = true;
+                overlay = w->writingOverlayVisibleForChecks() && w->closingTakeForChecks();
+                refused = w->refuseWhileBusy();
+                const bool playing = w->isPlaying();
+                w->keyPressed (juce::KeyPress (juce::KeyPress::spaceKey));
+                w->keyPressed (juce::KeyPress ('r'));
+                keysIgnored = w->isPlaying() == playing && ! playing && ! w->isRecording()
+                              && (int) w->session.tracks[0]->clips.size() == before;
+                recordRefused = ! w->startRecording() && ! w->isRecording();
+                const auto tracks = w->session.tracks.size();
+                w->undoEdit();
+                w->removeTrack (0);
+                editsRefused = w->session.tracks.size() == tracks && (int) w->session.tracks[0]->clips.size() == before;
+            });
+            w->stopRecording();
+            test::check (ran && overlay, "a close over 100 ms pumps the loop: a message posted before the stop runs during it, and the overlay reads Writing the take");
+            test::check (refused, "during the slow close refuseWhileBusy is true, so NEW, OPEN, Quit and the chooser actions wait");
+            test::check (keysIgnored, "during the slow close Space and R change nothing (the transport stays stopped, no take starts)");
+            test::check (recordRefused, "during the slow close REC is refused");
+            test::check (editsRefused, "during the slow close Undo and Remove Track change nothing: the take is placed by track index");
+            test::check (! w->writingOverlayVisibleForChecks() && ! w->closingTakeForChecks(), "after the close the overlay is hidden and the closing flag is off");
+            const auto& take = w->session.tracks[0]->clips.back();
+            test::check (! w->isRecording() && (int) w->session.tracks[0]->clips.size() == before + 1 && take.offset + take.length == 4800
+                             && take.audio != nullptr && take.audio->getNumSamples() == 4800,
+                         "the take is placed to the end of its file, which holds all 4800 frames: none were lost in the close");
+        }
+        {
+            // a device start that arrives during a slow close is held like one during a render: the rate is not adopted until the close is over,
+            // then the timer applies it
+            auto w = armedWindow();
+            test::check (w->startRecording() && w->isRecording(), "REC starts a take for the device start");
+            juce::int64 fed = 0;
+            feedDevice (*w, fed, 48000.0, 4800);
+            w->closeDelayForTest (600);
+            DummyAudioDevice dev (44100.0, 512);
+            bool heldDuringClose = false;
+            juce::MessageManager::callAsync ([&]
+            {
+                w->io.audioDeviceAboutToStart (&dev);
+                heldDuringClose = w->deviceRate == 48000.0 && w->session.sampleRate == 48000.0;
+            });
+            w->stopRecording();
+            test::check (heldDuringClose, "a device start during the slow close is deferred: the rate is not adopted while the take is closing");
+            test::check (w->deviceRate == 48000.0 && w->session.sampleRate == 48000.0, "after the close the start is still waiting for the timer");
+            w->runTimerForChecks();
+            test::check (w->deviceRate == 44100.0 && w->session.sampleRate == 44100.0, "the timer applies the deferred start once the close is over: 44.1 kHz is adopted");
+        }
+    }
+
     tempFolder().deleteRecursively();
     return test::finish ("OlympusUiCheck");
 }

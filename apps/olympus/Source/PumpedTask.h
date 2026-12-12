@@ -25,6 +25,40 @@ inline void awaitPumped (const std::function<void (std::function<void()>)>& star
         juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
 }
 
+// Runs `job` on a worker thread and waits up to `graceMs` for it without dispatching any message, so a job that is quick dispatches none. Only
+// if it is still running then, `onSlow` is called (once, on this thread: the caller shows what it waits for) and the message loop is pumped
+// until the job is done. Joins it and rethrows what it threw, like runPumped.
+inline void runPumpedIfSlow (const std::function<void()>& job, int graceMs, const std::function<void()>& onSlow)
+{
+    jassert (juce::MessageManager::getInstance()->isThisTheMessageThread());
+    auto failure = std::make_shared<std::exception_ptr>();
+    auto finished = std::make_shared<std::atomic<bool>> (false);
+    std::thread worker ([&job, failure, finished]
+    {
+        try { job(); }
+        catch (...) { *failure = std::current_exception(); }
+        finished->store (true);
+    });
+    // joins on every way out, so the worker never outlives the job it runs
+    struct Joiner
+    {
+        std::thread& t;
+        ~Joiner() { if (t.joinable()) t.join(); }
+    } joiner { worker };
+    const double until = juce::Time::getMillisecondCounterHiRes() + graceMs;
+    while (! finished->load() && juce::Time::getMillisecondCounterHiRes() < until)
+        juce::Thread::sleep (1);
+    if (! finished->load())
+    {
+        if (onSlow) onSlow();
+        while (! finished->load())
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+    }
+    worker.join();
+    if (*failure)
+        std::rethrow_exception (*failure);
+}
+
 // Runs `job` on a worker thread while the message loop is pumped, joins it, and rethrows what it threw.
 inline void runPumped (const std::function<void()>& job)
 {

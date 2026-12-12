@@ -7,6 +7,7 @@
 
 #include <array>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -128,6 +129,7 @@ public:
     bool start (const std::vector<Take>& takes, const juce::File& folder, double rate, juce::String& error,
                 std::atomic<bool>* opening = nullptr)
     {
+        if (closing.load()) { error = "Still writing the last take: wait for it to be placed."; return false; }
         if (recording.load()) { error = "Already recording."; return false; }
         if (! prepared.load()) { error = "The recorder is not prepared: the audio device is not running."; return false; }
         if (! (rate > 0.0)) { error = "The recording rate must be above zero."; return false; }
@@ -287,26 +289,45 @@ public:
         }
     }
 
-    // Message thread. Ends the takes: waits for a push in flight, flushes every file, and returns them. Nothing when no take runs.
-    std::vector<Finished> stop()
+    // Message thread. Ends the takes: waits for a push in flight, then closes the files and returns them. Nothing when no take runs. Closing
+    // flushes what the writers still hold into their files, which on a slow disk is seconds of audio, so it is the slow part: `run`, when given,
+    // runs it (it may pump the message loop while it waits: runPumpedIfSlow), and without it the close is synchronous. The writers leave the
+    // object before the job runs, so the job shares no member with prepare(), start() or push(); start() is refused until the close is over.
+    std::vector<Finished> stop (const std::function<void (const std::function<void()>&)>& run = {})
     {
-        std::vector<Finished> done;
         recording.store (false);
         while (busy.load())
             juce::Thread::sleep (1);
-        std::vector<std::shared_ptr<std::atomic<bool>>> flags;
-        for (auto& lane : lanes)
+        auto out = std::make_shared<std::vector<Lane>> (std::move (lanes));
+        lanes.clear();
+        auto done = std::make_shared<std::vector<Finished>>();
+        for (const auto& lane : *out)
+            done->push_back ({ lane.take.track, lane.file, lane.accepted, lane.lost, false });
+        const int delayMs = closeDelayMs;   // the check hook (closeDelayForTest), read here so the job reads no member but the thread's
+        closing.store (true);
+        const auto job = [this, out, done, delayMs]
         {
-            done.push_back ({ lane.take.track, lane.file, lane.accepted, lane.lost, false });
-            flags.push_back (lane.failed);
-        }
-        lanes.clear(); // each writer writes what is left into its file when it goes: a write that fails there sets its flag
-        for (size_t i = 0; i < done.size(); ++i)
-            done[i].failed = flags[i]->load();
-        if (thread.isThreadRunning())
-            thread.stopThread (5000);
-        return done;
+            struct ClearClosing { std::atomic<bool>& flag; ~ClearClosing() { flag.store (false); } } clearClosing { closing };
+            std::vector<std::shared_ptr<std::atomic<bool>>> flags;
+            for (const auto& lane : *out)
+                flags.push_back (lane.failed);
+            if (delayMs > 0)
+                juce::Thread::sleep (delayMs);
+            out->clear(); // each writer writes what is left into its file when it goes: a write that fails there sets its flag
+            for (size_t i = 0; i < done->size(); ++i)
+                (*done)[i].failed = flags[i]->load();
+            if (thread.isThreadRunning())
+                thread.stopThread (5000);
+        };
+        if (run)
+            run (job);
+        else
+            job();
+        return *done;
     }
+
+    // Checks only: the close sleeps `ms` inside its job, so a check can make a close slow (the window's pump runs while it waits).
+    void closeDelayForTest (int ms) { closeDelayMs = ms; }
 
     // Checks only (the message thread, no take running): counts `frames` lost on lane `lane` as push() would when the FIFO was full, or marks
     // its file as failed as a write that failed would. Lets the checks test the window's report without a slow disk.
@@ -396,7 +417,8 @@ private:
     std::vector<float> silence;          // zeros, blockMax long
     int blockMax = 512;
     int bufferSamples = 65536;
-    std::atomic<bool> prepared { false }, recording { false }, busy { false };
+    std::atomic<bool> prepared { false }, recording { false }, busy { false }, closing { false };
+    int closeDelayMs = 0;                // checks only (closeDelayForTest)
     std::atomic<juce::int64> framesPushed { 0 }, dropped { 0 };
     std::atomic<juce::int64> takeStart { -1 }, headSkipped { 0 }; // where the take's first block began; frames it never got
     std::array<std::atomic<float>, kMaxInputs> meters;

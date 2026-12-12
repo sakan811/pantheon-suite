@@ -421,6 +421,7 @@ public:
     };
     LoadingOverlay loadingOverlay;
     bool loadingProject = false;   // openProject is running: its pump keeps the window answering, and every other action waits
+    bool closingTake = false;      // stopRecording's close is running slow: its pump does the same as loadingProject (the take is placed after it)
 
     bool keyPressed (const juce::KeyPress& key) override;
     void paint (juce::Graphics&) override;
@@ -459,6 +460,10 @@ public:
     // Checks only: the scan's state, so the empty-scan note can be checked while a scan is queued or running.
     void setScanStateForChecks (bool queued, bool running) { scanQueued = queued; scanning = running; }
     void runTimerForChecks() { timerCallback(); }
+    // Checks only: make the take's close slow (Recorder::closeDelayForTest), and read whether a slow close is running and its overlay is up.
+    void closeDelayForTest (int ms) { recorder.closeDelayForTest (ms); }
+    bool closingTakeForChecks() const { return closingTake; }
+    bool writingOverlayVisibleForChecks() const { return loadingOverlay.isVisible(); }
     void expireAutosaveForChecks() { lastAutosaveMs = -1.0e9; }
     juce::Rectangle<int> positionBox;                // the position read-out (bars.beats.ticks and mm:ss.ss)
     // the MONITOR strip: one button per plugin of the monitor chain, '+', the CORRECTION switch and the chain's latency
