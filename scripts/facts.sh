@@ -61,6 +61,8 @@ cmd_repo()
 
     bad=$(git ls-files -- '*.md' | grep -v '^third_party/' | xargs grep -nE 'JUCE[ -]v?[0-9]+(\.[0-9]+)*' 2>/dev/null | head -5)
     if [ -z "$bad" ]; then say ok juce-version "no document names a JUCE version"; else say FAIL juce-version "$(echo "$bad" | tr '\n' ' ')"; fi
+    bad=$(git ls-files third_party)
+    if [ -z "$bad" ] && git check-ignore -q third_party/x; then say ok third-party-untracked "third_party/ is ignored and nothing in it is tracked"; else say FAIL third-party-untracked "$(echo "$bad" | head -5 | tr '\n' ' ')"; fi
 
     # relative links and images of every tracked markdown file
     bad=$(git ls-files -- '*.md' | python3 -I -c '
