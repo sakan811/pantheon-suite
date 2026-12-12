@@ -726,6 +726,355 @@ public:
         return true;
     }
 
+    // The stretch a request asks for. At most one length form is set (the tool checks that): `ratio` relative to the source, `lengthSeconds`
+    // the wanted length of the clip as it plays, or `fromBpm` and `toBpm` (the ratio is from / to). With none, the ratio stays and so does the
+    // warp; the warp is dropped by any length form, since its anchors were for the old length. Pitch and quality keep the clip's when unset.
+    struct StretchRequest
+    {
+        std::optional<double> ratio, lengthSeconds, fromBpm, toBpm, pitch;
+        std::optional<bool> fast;
+    };
+
+    struct StretchOutcome
+    {
+        StretchResult result;
+        double pitch = 0.0;
+        bool fast = false;
+    };
+
+    bool stretchClipBy (int track, int clip, const StretchRequest& req, bool dryRun, StretchOutcome& out, juce::String& error)
+    {
+        StretchParams p;
+        {
+            const juce::ScopedLock sl (session.lock);
+            Clip* c = clipAt (track, clip, error);
+            if (c == nullptr) return false;
+            const bool lengthForm = req.ratio.has_value() || req.lengthSeconds.has_value() || (req.fromBpm.has_value() && req.toBpm.has_value());
+            p.ratio = c->stretch;
+            if (req.ratio)
+                p.ratio = *req.ratio;
+            else if (req.lengthSeconds)
+                p.ratio = c->stretch * (*req.lengthSeconds * session.sampleRate) / (double) juce::jmax ((juce::int64) 1, c->length);
+            else if (req.fromBpm && req.toBpm)
+                p.ratio = *req.fromBpm / *req.toBpm;
+            p.pitch = req.pitch ? *req.pitch : c->pitch;
+            p.fast = req.fast ? *req.fast : c->stretchFast;
+            if (! lengthForm)
+                p.warp = c->warp;
+        }
+        out.pitch = p.pitch;
+        out.fast = p.fast;
+        return stretchClip (track, clip, p, dryRun, out.result, error);
+    }
+
+    // The transients of a clip's played part (the audio from `from`, `count` samples), as indices from `from`. The audio of a clip is
+    // immutable once it is shared, so the analysis needs no lock.
+    static std::vector<juce::int64> playedTransients (const juce::AudioBuffer<float>& audio, juce::int64 from, juce::int64 count, double rate, double sensitivity)
+    {
+        std::vector<const float*> channels;
+        for (int ch = 0; ch < audio.getNumChannels(); ++ch)
+            channels.push_back (audio.getReadPointer (ch) + from);
+        if (channels.empty() || count < 1)
+            return {};
+        return pdsp::detectTransients (channels, count, rate, sensitivity);
+    }
+
+    // The transients of a clip's played part, as timeline samples (the clip plays audio sample `offset` at `start`). Read only.
+    bool transientsOf (int track, int clip, double sensitivity, std::vector<juce::int64>& timeline, juce::String& error)
+    {
+        std::shared_ptr<const juce::AudioBuffer<float>> audio;
+        juce::int64 start = 0, offset = 0, length = 0;
+        double rate = 0.0;
+        {
+            const juce::ScopedLock sl (session.lock);
+            if (isTrack (track) && session.tracks[(size_t) track]->isMidi) { error = "Track '" + session.tracks[(size_t) track]->name + "' is a MIDI track: it has no audio clips."; return false; }
+            Clip* c = clipAt (track, clip, error);
+            if (c == nullptr) return false;
+            if (c->audio == nullptr) { error = "Clip '" + c->name + "' has no audio: its file is missing. Put the file back where the project expects it, then try again."; return false; }
+            audio = c->audio;
+            start = c->start;
+            offset = c->offset;
+            length = c->length;
+            rate = session.sampleRate;
+        }
+        if (offset < 0 || length < 1 || offset + length > audio->getNumSamples()) { error = "The clip plays past the end of its audio; nothing was read."; return false; }
+        timeline.clear();
+        for (const auto i : playedTransients (*audio, offset, length, rate, sensitivity))
+            timeline.push_back (start + i);
+        return true;
+    }
+
+    // Strip silence: the sounding regions of a clip's played part (pdsp::soundingRegions) replace the clip, one clip per region, each at its
+    // own place on the timeline. Each cut edge gets a fade of fadeMs; an outer edge keeps the clip's own fade. dryRun reports and changes nothing.
+    struct SilenceParams
+    {
+        double thresholdDb = -50.0, minSilenceMs = 200.0, padMs = 10.0, fadeMs = 5.0;
+    };
+
+    struct SilenceResult
+    {
+        juce::int64 start = 0;              // the clip's start; a region's timeline start is start + region.start
+        std::vector<pdsp::Region> regions;  // in samples of the played part
+        bool nothingToCut = false;          // one region that covers the whole played part: the clip is left as it is
+    };
+
+    bool stripSilence (int track, int clip, const SilenceParams& p, bool dryRun, SilenceResult& out, juce::String& error)
+    {
+        if (! std::isfinite (p.thresholdDb) || p.thresholdDb > 0.0 || p.thresholdDb < -120.0) { error = "'threshold_db' must be from -120 to 0 dB."; return false; }
+        if (! std::isfinite (p.minSilenceMs) || p.minSilenceMs < 0.0 || p.minSilenceMs > 60000.0) { error = "'min_silence_ms' must be from 0 to 60000."; return false; }
+        if (! std::isfinite (p.padMs) || p.padMs < 0.0 || p.padMs > 1000.0) { error = "'pad_ms' must be from 0 to 1000."; return false; }
+        if (! std::isfinite (p.fadeMs) || p.fadeMs < 0.0 || p.fadeMs > 1000.0) { error = "'fade_ms' must be from 0 to 1000."; return false; }
+
+        std::shared_ptr<const juce::AudioBuffer<float>> audio;
+        juce::String name;
+        juce::int64 start = 0, offset = 0, length = 0, fadeIn = 0, fadeOut = 0;
+        double rate = 0.0;
+        {
+            const juce::ScopedLock sl (session.lock);
+            if (isTrack (track) && session.tracks[(size_t) track]->isMidi) { error = "Track '" + session.tracks[(size_t) track]->name + "' is a MIDI track: it has no audio clips to strip."; return false; }
+            Clip* c = clipAt (track, clip, error);
+            if (c == nullptr) return false;
+            if (c->audio == nullptr) { error = "Clip '" + c->name + "' has no audio: its file is missing. Put the file back where the project expects it, then try again."; return false; }
+            audio = c->audio;
+            name = c->name;
+            start = c->start;
+            offset = c->offset;
+            length = c->length;
+            fadeIn = c->fadeIn;
+            fadeOut = c->fadeOut;
+            rate = session.sampleRate;
+        }
+        if (offset < 0 || length < 1 || offset + length > audio->getNumSamples()) { error = "The clip plays past the end of its audio; nothing was changed."; return false; }
+
+        std::vector<const float*> channels;
+        for (int ch = 0; ch < audio->getNumChannels(); ++ch)
+            channels.push_back (audio->getReadPointer (ch) + offset);
+        const auto regions = pdsp::soundingRegions (channels, length, rate, p.thresholdDb, p.minSilenceMs, p.padMs, p.padMs);
+        if (regions.empty())
+        {
+            error = "Clip '" + name + "' is below " + juce::String (p.thresholdDb, 1) + " dB throughout, so stripping it would leave nothing. Use delete_clip to remove it, or a lower threshold_db.";
+            return false;
+        }
+        out.start = start;
+        out.regions = regions;
+        out.nothingToCut = regions.size() == 1 && regions[0].start <= 0 && regions[0].end >= length;
+        if (dryRun || out.nothingToCut)
+            return true;
+
+        const juce::ScopedLock sl (session.lock);
+        Clip* c = clipAt (track, clip, error);
+        if (c == nullptr) return false;
+        if (c->audio != audio || c->start != start || c->offset != offset || c->length != length || c->fadeIn != fadeIn || c->fadeOut != fadeOut)
+        {
+            error = "Clip '" + c->name + "' changed while its silence was read; nothing was changed. Try again.";
+            return false;
+        }
+        const juce::int64 fadeSamples = (juce::int64) std::llround (p.fadeMs * 0.001 * rate);
+        std::vector<Clip> pieces;
+        for (const auto& r : regions)
+        {
+            Clip piece = *c; // as split does: the layer, the gain line, the mute, the stretch and the take all stay
+            piece.offset = offset + r.start;
+            piece.length = r.end - r.start;
+            session.placeStart (piece.start, piece.beatTicks, piece.beatLocked, start + r.start);
+            piece.fadeIn = juce::jlimit ((juce::int64) 0, piece.length, r.start == 0 ? fadeIn : fadeSamples);
+            piece.fadeOut = juce::jlimit ((juce::int64) 0, piece.length - piece.fadeIn, r.end == length ? fadeOut : fadeSamples);
+            pieces.push_back (std::move (piece));
+        }
+        auto before = captureIfNeeded();
+        auto& clips = session.tracks[(size_t) track]->clips;
+        clips.erase (clips.begin() + clip);
+        clips.insert (clips.begin() + clip, std::make_move_iterator (pieces.begin()), std::make_move_iterator (pieces.end()));
+        record (before, "Strip silence");
+        return true;
+    }
+
+    // Conform to tempo: every unmuted audio clip of a track is warped so that its transients land on the nearest line of `grid`. Each clip's
+    // warp anchors are in source samples; a transient within 10 ms of the clip's start moves the clip instead, so it sits on its line.
+    struct ConformMove
+    {
+        juce::int64 from = 0, to = 0; // timeline samples
+    };
+
+    struct ConformSkip
+    {
+        juce::int64 at = 0;           // timeline sample of the transient
+        juce::String why;
+    };
+
+    struct ConformClip
+    {
+        int clip = 0;
+        bool clipMoved = false;
+        juce::int64 clipFrom = 0, clipTo = 0;
+        std::vector<ConformMove> moves;
+        std::vector<ConformSkip> skipped;
+        StretchParams params;
+    };
+
+    // Plans first and changes nothing when a plan is refused; then (not on dryRun) moves and stretches the clips in one undo step.
+    bool conformToTempo (int track, Grid grid, double sensitivity, bool dryRun, std::vector<ConformClip>& out, juce::String& error)
+    {
+        struct Snap
+        {
+            int clip = 0;
+            juce::String name;
+            std::shared_ptr<const juce::AudioBuffer<float>> audio, source;
+            juce::int64 start = 0, offset = 0, length = 0, srcLen = 0;
+            double stretch = 1.0, pitch = 0.0;
+            bool fast = false;
+            std::vector<StretchWarp> warp;
+            std::vector<juce::int64> transients; // indices from the played part's start
+        };
+        std::vector<Snap> snaps;
+        double rate = 0.0;
+        {
+            const juce::ScopedLock sl (session.lock);
+            if (! isTrack (track)) { error = "No track " + juce::String (track); return false; }
+            const auto& trk = *session.tracks[(size_t) track];
+            if (trk.isMidi) { error = "Track '" + trk.name + "' is a MIDI track: it has no audio clips to conform."; return false; }
+            rate = session.sampleRate;
+            for (int i = 0; i < (int) trk.clips.size(); ++i)
+            {
+                const Clip& c = trk.clips[(size_t) i];
+                if (c.mute) continue;
+                if (c.audio == nullptr) { error = "Clip '" + c.name + "' has no audio: its file is missing. Put the file back where the project expects it, then conform."; return false; }
+                Snap s;
+                s.clip = i;
+                s.name = c.name;
+                s.audio = c.audio;
+                s.source = c.source != nullptr ? c.source : c.audio;
+                s.start = c.start;
+                s.offset = c.offset;
+                s.length = c.length;
+                s.srcLen = s.source->getNumSamples();
+                s.stretch = c.stretch;
+                s.pitch = c.pitch;
+                s.fast = c.stretchFast;
+                s.warp = c.warp;
+                snaps.push_back (std::move (s));
+            }
+        }
+        if (snaps.empty()) { error = "Track " + juce::String (track) + " has no unmuted audio clip to conform."; return false; }
+
+        for (auto& s : snaps)
+        {
+            if (s.offset < 0 || s.length < 1 || s.offset + s.length > s.audio->getNumSamples()) { error = "Clip '" + s.name + "' plays past the end of its audio; nothing was changed."; return false; }
+            s.transients = playedTransients (*s.audio, s.offset, s.length, rate, sensitivity);
+        }
+
+        std::vector<ConformClip> plans;
+        {
+            const juce::ScopedLock sl (session.lock);
+            for (const auto& s : snaps)
+            {
+                Clip* c = clipAt (track, s.clip, error);
+                if (c == nullptr) return false;
+                if (c->audio != s.audio || c->start != s.start || c->offset != s.offset || c->length != s.length || c->stretch != s.stretch)
+                {
+                    error = "Clip '" + c->name + "' changed while its transients were read; nothing was changed. Try again.";
+                    return false;
+                }
+            }
+
+            for (const auto& s : snaps)
+            {
+                ConformClip plan;
+                plan.clip = s.clip;
+                plan.clipFrom = s.start;
+                plan.clipTo = s.start;
+                const auto targetOf = [&] (juce::int64 at) { return (juce::int64) std::llround (session.tempo.snapSample ((double) at, grid)); };
+                const auto curMap = stretchMap (s.srcLen, s.stretch, s.warp);
+                const juce::int64 sEnd = (juce::int64) std::llround (pdsp::unmapPosition (curMap, (double) (s.offset + s.length)));
+                juce::int64 start = s.start;
+                std::size_t first = 0;
+
+                if (! s.transients.empty() && s.transients[0] < (juce::int64) std::llround (0.010 * rate))
+                {
+                    const juce::int64 at0 = s.start + s.transients[0];
+                    const juce::int64 to0 = targetOf (at0);
+                    const juce::int64 newStart = s.start + (to0 - at0);
+                    first = 1;
+                    if (newStart < 0)
+                        plan.skipped.push_back ({ at0, "moving the clip to put it on the grid would start it before 0" });
+                    else
+                    {
+                        start = newStart;
+                        plan.clipMoved = newStart != s.start;
+                        plan.clipTo = newStart;
+                        plan.moves.push_back ({ at0, to0 });
+                    }
+                }
+
+                std::vector<StretchWarp> anchors;
+                const juce::int64 sOff = (juce::int64) std::llround (pdsp::unmapPosition (curMap, (double) s.offset));
+                juce::int64 prevS = 0, prevOut = 0;
+                if (sOff > 0)
+                {
+                    anchors.push_back (StretchWarp { sOff, s.offset });
+                    prevS = sOff;
+                    prevOut = s.offset;
+                }
+                for (std::size_t i = first; i < s.transients.size(); ++i)
+                {
+                    const juce::int64 at = start + s.transients[i];
+                    const juce::int64 to = targetOf (at);
+                    const juce::int64 sI = (juce::int64) std::llround (pdsp::unmapPosition (curMap, (double) (s.offset + s.transients[i])));
+                    const juce::int64 outI = s.offset + (to - start);
+                    if (sI >= sEnd) { plan.skipped.push_back ({ at, "it is past the end of the played part" }); continue; }
+                    if (sI <= prevS) { plan.skipped.push_back ({ at, "it is on the same source sample as the one before" }); continue; }
+                    if (outI <= prevOut) { plan.skipped.push_back ({ at, "its grid line does not come after the previous transient's" }); continue; }
+                    const double segment = (double) (outI - prevOut) / (double) (sI - prevS);
+                    if (segment < 0.25 || segment > 4.0)
+                    {
+                        plan.skipped.push_back ({ at, "the stretch of the part before it would be " + juce::String (segment, 3) + " (0.25 to 4 allowed)" });
+                        continue;
+                    }
+                    anchors.push_back (StretchWarp { sI, outI });
+                    prevS = sI;
+                    prevOut = outI;
+                    plan.moves.push_back ({ at, to });
+                }
+
+                if (sEnd <= prevS) { error = "Clip '" + s.name + "' is too short to conform; nothing was changed."; return false; }
+                const double outEnd = (double) prevOut + (double) (sEnd - prevS) * s.stretch;
+                if (sEnd < s.srcLen)
+                    anchors.push_back (StretchWarp { sEnd, (juce::int64) std::llround (outEnd) });
+                plan.params.ratio = (outEnd + (double) (s.srcLen - sEnd) * s.stretch) / (double) s.srcLen;
+                plan.params.pitch = s.pitch;
+                plan.params.fast = s.fast;
+                plan.params.warp = anchors;
+
+                const juce::String why = stretchProblem (s.srcLen, rate, plan.params.ratio, plan.params.pitch, plan.params.warp);
+                if (why.isNotEmpty()) { error = "Cannot conform clip '" + s.name + "': " + why + ". Nothing was changed."; return false; }
+                plans.push_back (std::move (plan));
+            }
+        }
+
+        if (! dryRun)
+        {
+            // every plan was checked above, so a failure from here on is not expected; if one happens, the earlier clips are put back
+            Gesture gesture (*this, "Conform to tempo");
+            const auto was = session.captureEdit();
+            const auto putBack = [&]
+            {
+                const juce::ScopedLock sl (session.lock);
+                session.restoreEdit (was);
+                return false;
+            };
+            for (const auto& plan : plans)
+            {
+                if (plan.clipMoved && ! moveClip (track, plan.clip, plan.clipTo, error))
+                    return putBack();
+                StretchResult r;
+                if (! stretchClip (track, plan.clip, plan.params, false, r, error))
+                    return putBack();
+            }
+        }
+        out = std::move (plans);
+        return true;
+    }
+
     // The clip's gain, clamped to -100..+24 dB.
     bool setClipGain (int track, int clip, float db, juce::String& error)
     {
