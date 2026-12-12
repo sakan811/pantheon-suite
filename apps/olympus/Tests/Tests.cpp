@@ -7035,10 +7035,10 @@ void layeredClipChecks()
             const auto summed = layerMix (o.tracks[0]->clips, 9600, o.layered, o.crossfadeSamples);
             const auto plain = layerMix (o.tracks[0]->clips, 9600, false, 0);
             test::check (layerDiff (summed, plain, 0, 9600) == 0.0f, "v3: the clips are summed, as they were");
-            xml->setAttribute ("version", 6); // 5 is the ramp and meter format, so the first version this reader refuses is 6
+            xml->setAttribute ("version", 7); // 6 is the stretch format, so the first version this reader refuses is 7
             xml->writeTo (v3);
             Session f;
-            test::check (! f.load (v3, err) && err.contains ("newer"), "version 6 is refused: " + err);
+            test::check (! f.load (v3, err) && err.contains ("newer"), "version 7 is refused: " + err);
         }
     }
 
@@ -9654,6 +9654,8 @@ void parallelTrackChecks()
     }
 }
 
+#include "ClipStretchTests.h"
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -9750,6 +9752,7 @@ int main()
     engineResetChecks();
     parallelTrackChecks();
     stretchChecks();
+    clipStretchChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }

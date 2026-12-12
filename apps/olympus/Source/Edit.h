@@ -624,6 +624,108 @@ public:
         return true;
     }
 
+    // Stretches a clip to `params` (absolute values: the ratio is of the SOURCE's length, not the current stretch). A ratio of 1, pitch 0 and no
+    // anchors put the source back. The positions go through both time maps (the same sample of the file stays under the same sample of the
+    // clip), so the clip keeps its place in the file. The render is made without the lock; dryRun gives the result and changes nothing.
+    bool stretchClip (int track, int clip, const StretchParams& params, bool dryRun, StretchResult& result, juce::String& error)
+    {
+        std::shared_ptr<const juce::AudioBuffer<float>> source, audioBefore, rendered;
+        double rate = 0.0;
+        juce::int64 oldOffset = 0, oldLength = 0, oldFadeIn = 0, oldFadeOut = 0;
+        std::size_t oldEnvCount = 0;
+        juce::int64 newFadeIn = 0, newFadeOut = 0;
+        std::vector<ClipGainPoint> newEnv;
+        std::vector<pdsp::WarpAnchor> newMap;
+        bool identity = false;
+        StretchResult r;
+        {
+            const juce::ScopedLock sl (session.lock);
+            if (isTrack (track) && session.tracks[(size_t) track]->isMidi) { error = "Track '" + session.tracks[(size_t) track]->name + "' is a MIDI track: it has no audio clips to stretch."; return false; }
+            Clip* c = clipAt (track, clip, error);
+            if (c == nullptr) return false;
+            if (c->audio == nullptr) { error = "Clip '" + c->name + "' has no audio: its file is missing. Put the file back where the project expects it, then stretch it."; return false; }
+            rate = session.sampleRate;
+            source = c->source != nullptr ? c->source : c->audio; // the file's audio, unstretched
+            const juce::int64 srcLen = source->getNumSamples();
+            const juce::String why = stretchProblem (srcLen, rate, params.ratio, params.pitch, params.warp);
+            if (why.isNotEmpty()) { error = "Cannot stretch clip '" + c->name + "': " + why + "."; return false; }
+
+            // positions: the old audio sample -> the file's sample -> the new audio sample
+            const auto oldMap = stretchMap (srcLen, c->stretch, c->warp);
+            newMap = stretchMap (srcLen, params.ratio, params.warp);
+            const juce::int64 newLen = (juce::int64) newMap.back().out;
+            const auto toNew = [&] (double audioPos) { return pdsp::mapPosition (newMap, pdsp::unmapPosition (oldMap, audioPos)); };
+            const juce::int64 newOffset = juce::jlimit ((juce::int64) 0, newLen - 1, (juce::int64) std::llround (toNew ((double) c->offset)));
+            const juce::int64 newEnd = (juce::int64) std::llround (toNew ((double) (c->offset + c->length)));
+            const juce::int64 newLength = juce::jmin (juce::jmax ((juce::int64) 1, newEnd - newOffset), newLen - newOffset);
+            const double scale = (double) newLength / (double) juce::jmax ((juce::int64) 1, c->length);
+            newFadeIn = juce::jlimit ((juce::int64) 0, newLength, (juce::int64) std::llround ((double) c->fadeIn * scale));
+            newFadeOut = juce::jmin (juce::jlimit ((juce::int64) 0, newLength, (juce::int64) std::llround ((double) c->fadeOut * scale)), newLength - newFadeIn);
+            for (const auto& p : c->gainEnv)
+                newEnv.push_back (ClipGainPoint { juce::jlimit ((juce::int64) 0, newLen, (juce::int64) std::llround (toNew ((double) p.at))), p.db });
+
+            r = { c->length, newLength, c->offset, newOffset, params.ratio };
+            if (dryRun) { result = r; return true; }
+
+            identity = params.ratio == 1.0 && params.pitch == 0.0 && params.warp.empty();
+            oldOffset = c->offset;
+            oldLength = c->length;
+            oldFadeIn = c->fadeIn;
+            oldFadeOut = c->fadeOut;
+            oldEnvCount = c->gainEnv.size();
+            audioBefore = c->audio;
+            if (! identity)
+                rendered = session.findStretched (source, rate, params.ratio, params.pitch, params.fast, params.warp);
+        }
+        if (! identity && rendered == nullptr)
+        {
+            // the render runs without the lock; the cache entry is taken under it
+            rendered = renderStretched (*source, newMap, params.pitch, params.fast, rate);
+            const juce::ScopedLock sl (session.lock);
+            session.rememberStretched (source, rate, params.ratio, params.pitch, params.fast, params.warp, rendered);
+        }
+
+        const juce::ScopedLock sl (session.lock);
+        Clip* c = clipAt (track, clip, error);
+        if (c == nullptr) return false;
+        // the clip may have changed while the render ran: a changed clip is refused, not guessed at
+        if (session.sampleRate != rate || c->audio != audioBefore || (c->source != nullptr ? c->source : c->audio) != source
+            || c->offset != oldOffset || c->length != oldLength || c->fadeIn != oldFadeIn || c->fadeOut != oldFadeOut
+            || c->gainEnv.size() != oldEnvCount)
+        {
+            error = "Clip '" + c->name + "' changed while its stretch was rendered; nothing was changed. Try again.";
+            return false;
+        }
+        result = r;
+        auto before = captureIfNeeded();
+        c->offset = r.offsetAfter;
+        c->length = r.lengthAfter;
+        c->fadeIn = newFadeIn;
+        c->fadeOut = newFadeOut;
+        for (std::size_t i = 0; i < newEnv.size(); ++i)
+            c->gainEnv[i].at = newEnv[i].at; // the same points in the same order: the map is monotone
+        if (identity)
+        {
+            c->audio = source; // back to the file's own buffer, which the pool shares
+            c->source = nullptr;
+            c->stretch = 1.0;
+            c->pitch = 0.0;
+            c->stretchFast = false;
+            c->warp.clear();
+        }
+        else
+        {
+            c->source = source;
+            c->audio = rendered;
+            c->stretch = params.ratio;
+            c->pitch = params.pitch;
+            c->stretchFast = params.fast;
+            c->warp = params.warp;
+        }
+        record (before, "Stretch clip");
+        return true;
+    }
+
     // The clip's gain, clamped to -100..+24 dB.
     bool setClipGain (int track, int clip, float db, juce::String& error)
     {

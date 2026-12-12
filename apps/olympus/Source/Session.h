@@ -9,6 +9,9 @@
 #include "Synth.h"
 #include "Tempo.h"
 
+#include <pantheon/dsp/Stretch.h>
+#include <pantheon/dsp/Transients.h>
+
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #if defined(__APPLE__)
@@ -44,8 +47,9 @@
 // back to the lock-free playback snapshot when `lock` is held. Offline rendering holds it throughout. The audio pool is touched on the message thread only.
 namespace olympus
 {
-inline constexpr int kProjectVersion = 5; // 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
+inline constexpr int kProjectVersion = 6; // 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
 // A project with no ramp, one meter and no beat-locked item is written as version 4 exactly as before, so an older Olympus still opens it.
+inline constexpr int kProjectVersionBeats = 5;
 inline constexpr int kProjectVersionPlain = 4;
 inline constexpr int kMonitorVersion = 1; // monitor.xml, separate from the project's version
 inline constexpr int kBlockSize = 512;
@@ -154,6 +158,30 @@ struct ClipGainPoint
     float db = 0.0f;
 };
 
+// A time-stretch anchor of a clip: the source sample and the sample of the stretched audio it lands on. Interior anchors only; the map adds
+// the two ends (Clip.h's stretchMap).
+struct StretchWarp
+{
+    juce::int64 source = 0;
+    juce::int64 out = 0;
+};
+
+// The stretch a clip is asked for (Editor::stretchClip): absolute values, the ratio relative to the source's length.
+struct StretchParams
+{
+    double ratio = 1.0;     // new length / source length, 0.25..4
+    double pitch = 0.0;     // semitones, -24..24
+    bool fast = false;      // the fast setting (a 1024 transform, hop 256) instead of the high one (2048, hop 512)
+    std::vector<StretchWarp> warp;
+};
+
+struct StretchResult
+{
+    juce::int64 lengthBefore = 0, lengthAfter = 0;
+    juce::int64 offsetBefore = 0, offsetAfter = 0;
+    double ratio = 1.0;
+};
+
 // A piece of an audio file on a track. Clips cut from one file share one buffer (the audio pool), and undo copies share it too.
 struct Clip
 {
@@ -177,8 +205,100 @@ struct Clip
     // (Session::placeStart and Session::relockBeats). Sample-locked, the default, it stays where it is in samples.
     bool beatLocked = false;
     juce::int64 beatTicks = 0;
+    // Time stretch (Editor::stretchClip). `audio` is what plays: when stretched it is the rendered buffer, and offset, length, fades and gain
+    // points are samples of it. `source` is the file's audio the render came from (null when not stretched); `stretch` is the new length
+    // over the source's length, `pitch` in semitones, `warp` the interior anchors (empty = uniform).
+    std::shared_ptr<const juce::AudioBuffer<float>> source;
+    double stretch = 1.0;
+    double pitch = 0.0;
+    bool stretchFast = false;
+    std::vector<StretchWarp> warp;
 
     juce::int64 end() const { return start + length; }
+    bool isStretched() const { return stretch != 1.0 || pitch != 0.0 || ! warp.empty(); }
+};
+
+// The time map of a clip from its source to its audio: 0 -> 0, the interior anchors, and the source's end at its stretched length. With
+// ratio 1 and no anchors it is the identity.
+inline std::vector<pdsp::WarpAnchor> stretchMap (juce::int64 sourceLength, double ratio, const std::vector<StretchWarp>& warp)
+{
+    std::vector<pdsp::WarpAnchor> map { pdsp::WarpAnchor { 0.0, 0.0 } };
+    for (const auto& w : warp)
+        map.push_back (pdsp::WarpAnchor { (double) w.source, (double) w.out });
+    map.push_back (pdsp::WarpAnchor { (double) sourceLength, (double) std::llround ((double) sourceLength * ratio) });
+    return map;
+}
+
+// The rendered audio of a source under a map, pitch and setting. Pure: it touches no session state, so the caller may run it without the lock.
+inline std::shared_ptr<const juce::AudioBuffer<float>> renderStretched (const juce::AudioBuffer<float>& source,
+                                                                         const std::vector<pdsp::WarpAnchor>& map, double pitch, bool fast, double rate)
+{
+    std::vector<const float*> channels;
+    for (int ch = 0; ch < source.getNumChannels(); ++ch)
+        channels.push_back (source.getReadPointer (ch));
+    const juce::int64 length = source.getNumSamples();
+    pdsp::StretchSettings settings;
+    if (fast)
+    {
+        settings.fftSize = 1024;
+        settings.hop = 256;
+    }
+    const auto transients = pdsp::detectTransients (channels, length, rate);
+    const auto out = pdsp::stretchAndShift (channels, length, map, transients, pitch, settings);
+    const int outLength = out.empty() ? 0 : (int) out[0].size();
+    auto buffer = std::make_shared<juce::AudioBuffer<float>> ((int) out.size(), outLength);
+    for (std::size_t ch = 0; ch < out.size(); ++ch)
+        buffer->copyFrom ((int) ch, 0, out[ch].data(), outLength);
+    return buffer;
+}
+
+// Why a stretch cannot be made of a source of `sourceLength` samples at `rate`, or "" when it can. The editor refuses with it and the project
+// load keeps the clip unstretched with it as a warning. The limits are the ones the editor's dialogue shows: a ratio of 0.25 to 4, pitch
+// of -24 to +24 semitones, a result of at most two hours, and anchors that keep their order with every segment's ratio in the same range.
+inline juce::String stretchProblem (juce::int64 sourceLength, double rate, double ratio, double pitch, const std::vector<StretchWarp>& warp)
+{
+    if (! std::isfinite (ratio) || ! std::isfinite (pitch) || ! std::isfinite (rate) || rate <= 0.0)
+        return "its numbers must be finite";
+    if (ratio < 0.25 || ratio > 4.0)
+        return "the ratio must be from 0.25 to 4 (a clip twice as long is 2, one half as long is 0.5)";
+    if (pitch < -24.0 || pitch > 24.0)
+        return "the pitch must be from -24 to +24 semitones";
+    if (sourceLength < 1)
+        return "the clip has no audio";
+    const juce::int64 outLength = (juce::int64) std::llround ((double) sourceLength * ratio);
+    if (outLength < 1)
+        return "the stretched clip would have no samples; use a ratio that keeps at least one";
+    if ((double) outLength > rate * 3600.0 * 2.0)
+        return "the stretched clip would be longer than two hours; use a smaller ratio";
+    juce::int64 prevSource = 0, prevOut = 0;
+    for (const auto& w : warp)
+    {
+        if (w.source <= prevSource || w.source >= sourceLength)
+            return "the warp anchors must be inside the clip, in increasing source order";
+        if (w.out <= prevOut || w.out >= outLength)
+            return "the warp anchors must be in increasing order, inside the stretched length";
+        const double segment = (double) (w.out - prevOut) / (double) (w.source - prevSource);
+        if (segment < 0.25 || segment > 4.0)
+            return "each warp segment must stretch by 0.25 to 4 (its output length over its source length)";
+        prevSource = w.source;
+        prevOut = w.out;
+    }
+    const double last = (double) (outLength - prevOut) / (double) (sourceLength - prevSource);
+    if (last < 0.25 || last > 4.0)
+        return "the last warp segment must stretch by 0.25 to 4 (its output length over its source length)";
+    return {};
+}
+
+// The render cache: a stretch of one source with the same parameters is rendered once and shared by the clips that have it (a split or a
+// duplicate copies the Clip, buffer included). Entries are kept while a clip plays their audio. Message thread, under Session::lock where
+// a clip changes.
+struct StretchCacheEntry
+{
+    std::weak_ptr<const juce::AudioBuffer<float>> source; // weak: a playback snapshot can keep the audio after the source is gone
+    double rate = 0.0, ratio = 1.0, pitch = 0.0;
+    bool fast = false;
+    std::vector<StretchWarp> warp;
+    std::weak_ptr<const juce::AudioBuffer<float>> audio;
 };
 
 struct MidiNote
@@ -1651,6 +1771,15 @@ public:
     }
 
     // Whether any clip, MIDI clip or marker is beat-locked: such a project is written as version 5 (a version 4 reader would place it in samples).
+    // Whether some clip is time-stretched: such a project is written as version 6 (an older reader would play the unstretched file).
+    bool anyStretched() const
+    {
+        for (const auto& t : tracks)
+            for (const auto& c : t->clips)
+                if (c.isStretched()) return true;
+        return false;
+    }
+
     bool anyBeatLocked() const
     {
         for (const auto& t : tracks)
@@ -2724,9 +2853,10 @@ public:
             {
                 for (auto& c : t->clips)
                 {
-                    if (c.audio == nullptr)
+                    const auto& resampledBuffer = c.source != nullptr ? c.source : c.audio; // a stretched clip's source is what is resampled
+                    if (resampledBuffer == nullptr)
                         continue;
-                    const double wanted = std::ceil ((double) c.audio->getNumSamples() / (old / rate)); // the length resampled() would want
+                    const double wanted = std::ceil ((double) resampledBuffer->getNumSamples() / (old / rate)); // the length resampled() would want
                     if (! std::isfinite (wanted) || wanted > (double) (std::numeric_limits<int>::max() - 16))
                     {
                         error = "Clip '" + c.name + "' on track '" + t->name + "' cannot be resampled to " + juce::String (rate)
@@ -2753,6 +2883,42 @@ public:
         {
             for (auto& c : t->clips)
             {
+                if (c.source != nullptr && old > 0.0)
+                {
+                    // a stretched clip: the source is resampled (shared like the pool's buffers), its anchors scale with the rate, and the
+                    // audio is rendered again from it; the position scaling below then applies to that audio as to any other
+                    keepAlive.push_back (c.source);
+                    auto found = converted.find (c.source.get());
+                    if (found == converted.end())
+                        found = converted.emplace (c.source.get(), std::make_shared<const juce::AudioBuffer<float>> (resampled (*c.source, old, rate))).first;
+                    c.source = found->second;
+                    for (auto& w : c.warp)
+                    {
+                        w.source = (juce::int64) std::llround ((double) w.source * k);
+                        w.out = (juce::int64) std::llround ((double) w.out * k);
+                    }
+                    if (stretchProblem (c.source->getNumSamples(), rate, c.stretch, c.pitch, c.warp).isNotEmpty())
+                    {
+                        // the anchors collided at the new rate: the clip keeps its resampled file, unstretched
+                        c.audio = c.source;
+                        c.source = nullptr;
+                        c.stretch = 1.0;
+                        c.pitch = 0.0;
+                        c.stretchFast = false;
+                        c.warp.clear();
+                    }
+                    else
+                    {
+                        c.audio = stretchedAudioLocked (c, rate);
+                    }
+                    continue;
+                }
+                if (c.audio == nullptr && old > 0.0)
+                    for (auto& w : c.warp) // a missing file's anchors move with the clip's positions, ready for when it is back
+                    {
+                        w.source = (juce::int64) std::llround ((double) w.source * k);
+                        w.out = (juce::int64) std::llround ((double) w.out * k);
+                    }
                 if (c.audio == nullptr || old <= 0.0)
                     continue;
                 keepAlive.push_back (c.audio);
@@ -3688,7 +3854,7 @@ public:
     std::unique_ptr<juce::XmlElement> toXml (const juce::File& relativeTo) const
     {
         auto xml = std::make_unique<juce::XmlElement> ("OlympusProject");
-        xml->setAttribute ("version", (tempo.needsVersion5() || anyBeatLocked()) ? kProjectVersion : kProjectVersionPlain);
+        xml->setAttribute ("version", anyStretched() ? kProjectVersion : (tempo.needsVersion5() || anyBeatLocked()) ? kProjectVersionBeats : kProjectVersionPlain);
         xml->setAttribute ("name", name);
         xml->setAttribute ("sampleRate", sampleRate);
         xml->setAttribute ("masterDb", (double) masterDb);
@@ -3807,6 +3973,18 @@ public:
                     auto* pe = k->createNewChildElement ("GainPoint");
                     pe->setAttribute ("at", juce::String (p.at));
                     pe->setAttribute ("db", (double) p.db);
+                }
+                if (c.isStretched()) // written only when stretched, so an unstretched project keeps its bytes
+                {
+                    k->setAttribute ("stretch", juce::String (c.stretch, 17)); // 17 decimals: the ratio reads back to the same bits
+                    k->setAttribute ("pitch", juce::String (c.pitch, 17));
+                    k->setAttribute ("stretchFast", c.stretchFast);
+                    for (const auto& w : c.warp)
+                    {
+                        auto* we = k->createNewChildElement ("Warp");
+                        we->setAttribute ("source", juce::String (w.source));
+                        we->setAttribute ("out", juce::String (w.out));
+                    }
                 }
             }
             for (auto& mc : t->midiClips)
@@ -4312,6 +4490,13 @@ public:
                 co->setProperty ("take_group", c.takeGroup);
                 co->setProperty ("take_index", c.takeIndex);
                 co->setProperty ("comp", c.comp);
+                if (c.isStretched())
+                {
+                    co->setProperty ("stretch", c.stretch);
+                    co->setProperty ("pitch_semitones", c.pitch);
+                    co->setProperty ("warp_points", (juce::int64) c.warp.size());
+                    co->setProperty ("source_length_seconds", c.source != nullptr ? seconds (c.source->getNumSamples()) : 0.0);
+                }
                 juce::Array<juce::var> envList;
                 for (const auto& p : c.gainEnv)
                 {
@@ -4796,6 +4981,60 @@ private:
     using Pool = std::map<juce::String, std::weak_ptr<const juce::AudioBuffer<float>>>;
     Pool pool;
 
+public: // the stretch cache is read and written by the editor under the lock
+    // The stretched audio of a source with these parameters, if a live clip holds one (see StretchCacheEntry).
+    std::shared_ptr<const juce::AudioBuffer<float>> findStretched (const std::shared_ptr<const juce::AudioBuffer<float>>& source, double rate, double ratio, double pitch,
+                                                                   bool fast, const std::vector<StretchWarp>& warp)
+    {
+        for (auto it = stretchCache.begin(); it != stretchCache.end();)
+        {
+            auto alive = it->audio.lock();
+            if (alive == nullptr)
+            {
+                it = stretchCache.erase (it);
+                continue;
+            }
+            const bool sameWarp = it->warp.size() == warp.size()
+                                  && std::equal (warp.begin(), warp.end(), it->warp.begin(),
+                                                 [] (const StretchWarp& a, const StretchWarp& b) { return a.source == b.source && a.out == b.out; });
+            if (it->source.lock() == source && it->rate == rate && it->ratio == ratio && it->pitch == pitch && it->fast == fast && sameWarp)
+                return alive;
+            ++it;
+        }
+        return nullptr;
+    }
+
+    void rememberStretched (const std::shared_ptr<const juce::AudioBuffer<float>>& source, double rate, double ratio, double pitch, bool fast,
+                            const std::vector<StretchWarp>& warp, const std::shared_ptr<const juce::AudioBuffer<float>>& audio)
+    {
+        for (auto it = stretchCache.begin(); it != stretchCache.end();)
+            it = it->audio.expired() ? stretchCache.erase (it) : std::next (it);
+        StretchCacheEntry entry;
+        entry.source = source;
+        entry.rate = rate;
+        entry.ratio = ratio;
+        entry.pitch = pitch;
+        entry.fast = fast;
+        entry.warp = warp;
+        entry.audio = audio;
+        stretchCache.push_back (std::move (entry));
+    }
+
+    // The audio of a clip whose source and stretch are set: found in the cache or rendered now. Message thread, with `lock` held.
+    std::shared_ptr<const juce::AudioBuffer<float>> stretchedAudioLocked (const Clip& c, double rate)
+    {
+        if (c.source == nullptr)
+            return nullptr;
+        if (auto found = findStretched (c.source, rate, c.stretch, c.pitch, c.stretchFast, c.warp))
+            return found;
+        const auto audio = renderStretched (*c.source, stretchMap (c.source->getNumSamples(), c.stretch, c.warp), c.pitch, c.stretchFast, rate);
+        rememberStretched (c.source, rate, c.stretch, c.pitch, c.stretchFast, c.warp, audio);
+        return audio;
+    }
+
+    std::vector<StretchCacheEntry> stretchCache;
+private:
+
     // The buffer of a file from the pool, or read now at `rate` (0 = the file's own rate, which is then written to `rate`).
     std::shared_ptr<const juce::AudioBuffer<float>> pooledAudio (const juce::File& file, double& rate, juce::String& error)
     {
@@ -4966,9 +5205,33 @@ private:
             c.gainEnv.push_back (p);
         }
         std::stable_sort (c.gainEnv.begin(), c.gainEnv.end(), [] (const ClipGainPoint& a, const ClipGainPoint& b) { return a.at < b.at; });
+        // a stretch is read as saved (a missing file keeps it for the next save); it is checked and rendered once the file is read
+        c.stretch = e.getDoubleAttribute ("stretch", 1.0);
+        c.pitch = e.getDoubleAttribute ("pitch", 0.0);
+        c.stretchFast = e.getBoolAttribute ("stretchFast", false);
+        for (auto* we : e.getChildWithTagNameIterator ("Warp"))
+            c.warp.push_back (StretchWarp { we->getStringAttribute ("source", "0").getLargeIntValue(), we->getStringAttribute ("out", "0").getLargeIntValue() });
 
         juce::String problem;
         c.audio = pooledAudio (c.file, rate, problem);
+        if (c.audio != nullptr && c.isStretched())
+        {
+            // a stretch that does not check is dropped with a warning: the clip plays its file as it is, at the saved positions clamped below
+            const juce::String why = stretchProblem (c.audio->getNumSamples(), rate, c.stretch, c.pitch, c.warp);
+            if (why.isNotEmpty())
+            {
+                problems.add (c.name + ": the stretch is not used (" + why + ")");
+                c.stretch = 1.0;
+                c.pitch = 0.0;
+                c.stretchFast = false;
+                c.warp.clear();
+            }
+            else
+            {
+                c.source = c.audio;
+                c.audio = stretchedAudioLocked (c, rate);
+            }
+        }
         if (c.audio != nullptr)
         {
             const juce::int64 source = c.audio->getNumSamples();
