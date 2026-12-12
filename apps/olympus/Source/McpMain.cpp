@@ -44,6 +44,8 @@ int main (int argc, char** argv)
         }
     }
     olympus::McpServer server (session);
+    // the window's engine report (written by the window while it plays or records): the same folder as its diagnostics log
+    server.setWindowReport (juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Logs/Olympus/engine.json"));
     server.run (std::cin, std::cout);
     return 0;
 }

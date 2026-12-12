@@ -6008,6 +6008,45 @@ int main()
         }
     }
 
+    // [68] The window's engine report (engine.json): a run is written when its first tick sees it, once a second while it runs, and at its stop;
+    // a run that starts less than a second after the last report is written at once; nothing is written when the log has no folder.
+    std::printf ("[68] Engine report (engine.json): a run is written at its start, each second while it runs and at its stop; a short second run is written at once\n");
+    {
+        const auto dir = tempFolder().getChildFile ("engine-window");
+        dir.deleteRecursively();
+        dir.createDirectory();
+        auto w = makeWindow (true, dir.getChildFile ("settings.xml"));
+        w->setDiagnosticsFileForChecks (dir.getChildFile ("diagnostics.log"));
+        const auto file = dir.getChildFile ("engine.json");
+        // one tick at `ms` with the transport playing or stopped; true when that tick wrote the report
+        const auto tick = [&] (bool playing, double ms)
+        {
+            w->setPlayingForChecks (playing);
+            file.deleteFile();
+            w->updateEngineReportForChecks (ms);
+            return file.existsAsFile();
+        };
+        test::check (! tick (false, 1000.0), "stopped and never run: nothing is written");
+        test::check (tick (true, 10000.0), "a run's first tick writes its report at once");
+        test::check (! tick (true, 10500.0), "half a second into the run nothing is written");
+        test::check (tick (true, 11000.0), "a second after the last report the run writes again");
+        test::check (tick (false, 11200.0), "the run's stop writes its report");
+        test::check (! tick (false, 11300.0), "after the stop nothing more is written");
+        test::check (tick (true, 11400.0), "a second run 200 ms after the last report is written at once");
+        test::check (tick (false, 11500.0), "its stop is written too");
+        gui::EngineReport rep;
+        juce::String note;
+        test::check (gui::readEngineReport (file, rep, note) && rep.project.isEmpty() && rep.droppedSamples == 0 && rep.ringFillPercent == 0.0,
+                     "the stop report reads back: no project yet, nothing dropped, no fill");
+        test::check (rep.missedBlocks == 0 && rep.overruns == 0, "the counts of the run start at 0: the baselines are taken when it begins");
+        w->setDiagnosticsFileForChecks (juce::File());
+        w->setPlayingForChecks (true);
+        file.deleteFile();
+        w->updateEngineReportForChecks (20000.0);
+        test::check (! file.existsAsFile(), "with no log folder nothing is written, the run or not");
+        w->setPlayingForChecks (false);
+    }
+
     tempFolder().deleteRecursively();
     return test::finish ("OlympusUiCheck");
 }

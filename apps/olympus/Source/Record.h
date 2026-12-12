@@ -30,9 +30,11 @@ namespace olympus
 class CheckedWriter : public juce::AudioFormatWriter
 {
 public:
-    CheckedWriter (juce::AudioFormatWriter* inner, std::shared_ptr<std::atomic<bool>> failedFlag)
+    // `written` counts the frames the writer thread has taken off the FIFO (whether or not the file took them), so the window can read how
+    // full the FIFO is: accepted minus written.
+    CheckedWriter (juce::AudioFormatWriter* inner, std::shared_ptr<std::atomic<bool>> failedFlag, std::shared_ptr<std::atomic<juce::int64>> writtenFrames)
         : AudioFormatWriter (nullptr, "checked", inner->getSampleRate(), (unsigned int) inner->getNumChannels(), 32),
-          writer (inner), failed (std::move (failedFlag))
+          writer (inner), failed (std::move (failedFlag)), written (std::move (writtenFrames))
     {
         usesFloatingPointData = writer->isFloatingPoint(); // writeFromFloatArrays converts to ints unless this is set
     }
@@ -41,12 +43,14 @@ public:
     {
         const bool ok = writer->write (samples, numSamples);
         if (! ok) failed->store (true);
+        written->fetch_add (numSamples, std::memory_order_relaxed);
         return ok;
     }
 
 private:
     std::unique_ptr<juce::AudioFormatWriter> writer;
     std::shared_ptr<std::atomic<bool>> failed;
+    std::shared_ptr<std::atomic<juce::int64>> written;
 };
 
 class Recorder
@@ -197,7 +201,7 @@ public:
             Lane lane;
             lane.take = t;
             lane.file = file;
-            lane.writer = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (new CheckedWriter (writer.release(), lane.failed), thread, bufferSamples);
+            lane.writer = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (new CheckedWriter (writer.release(), lane.failed, lane.written), thread, bufferSamples);
             built.push_back (std::move (lane));
         }
 
@@ -253,7 +257,7 @@ public:
                     channels[0] = inputPointer (inputs, numInputs, lane.take.inLeft, offset);
                     channels[1] = lane.take.inRight < 0 ? channels[0] : inputPointer (inputs, numInputs, lane.take.inRight, offset);
                     if (lane.writer->write (channels, n))
-                        lane.accepted += n;
+                        lane.accepted->fetch_add (n, std::memory_order_relaxed);
                     else
                     {
                         lane.lost += n;        // the writer's FIFO was full: the disk did not keep up
@@ -302,7 +306,7 @@ public:
         lanes.clear();
         auto done = std::make_shared<std::vector<Finished>>();
         for (const auto& lane : *out)
-            done->push_back ({ lane.take.track, lane.file, lane.accepted, lane.lost, false });
+            done->push_back ({ lane.take.track, lane.file, lane.accepted->load(), lane.lost, false });
         const int delayMs = closeDelayMs;   // the check hook (closeDelayForTest), read here so the job reads no member but the thread's
         closing.store (true);
         const auto job = [this, out, done, delayMs]
@@ -347,6 +351,22 @@ public:
     juce::int64 framesRecorded() const { return framesPushed.load(); }
     // Frames a take could not take because its disk writer fell behind. Should stay 0.
     juce::int64 samplesDropped() const { return dropped.load(); }
+    // The fullest writer FIFO of the take, in percent of its capacity (the frames taken and not yet written, over bufferSamples); 0 when no
+    // take runs. The window reads it for its engine report; the writers are the message thread's to change, so this reads only.
+    double ringFillPercent() const
+    {
+        double worst = 0.0;
+        for (const auto& lane : lanes)
+            worst = juce::jmax (worst, fillPercent (lane.accepted->load(), lane.written->load(), bufferSamples));
+        return worst;
+    }
+    // The fill of one FIFO: frames taken minus frames written, as a percent of its capacity (never negative).
+    static double fillPercent (juce::int64 taken, juce::int64 written, int capacity)
+    {
+        if (capacity <= 0)
+            return 0.0;
+        return 100.0 * (double) juce::jmax ((juce::int64) 0, taken - written) / (double) capacity;
+    }
     // Where the take's first block began (the playhead the caller gave push()), -1 when no block ran; the first block latches it even if its
     // frames were refused. Decided inside push(), under the busy flag stop() waits for, so a stop at the first block cannot consume it
     // before it lands. start() clears it.
@@ -366,7 +386,9 @@ private:
         Take take;
         juce::File file;
         std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
-        juce::int64 accepted = 0; // frames the writer took (touched by the audio thread while recording only)
+        // frames the writer took (the audio thread adds, the window reads the fill) and frames the writer thread has taken off its FIFO
+        std::shared_ptr<std::atomic<juce::int64>> accepted = std::make_shared<std::atomic<juce::int64>> (0);
+        std::shared_ptr<std::atomic<juce::int64>> written = std::make_shared<std::atomic<juce::int64>> (0);
         juce::int64 lost = 0;     // frames the writer's FIFO refused (the audio thread only, while recording)
         std::shared_ptr<std::atomic<bool>> failed = std::make_shared<std::atomic<bool>> (false); // a write to the file failed (CheckedWriter)
     };
