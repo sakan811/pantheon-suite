@@ -3,15 +3,27 @@
 
 // OlympusMcp [--plugins <folder>] [--project <file.olympus>]
 //
-// The session without a window, speaking MCP (JSON-RPC, one message per line) on stdin and stdout. Anything else it says goes to stderr.
+// The session without a window, speaking MCP (JSON-RPC, one message per line) on stdin and stdout. Anything else it says goes to stderr,
+// and so does whatever a hosted plugin prints to stdout (ProtocolOut.h).
 // Plugins are looked for in the system's VST3 folders (and Audio Units on macOS), in `--plugins` (repeatable), in the folders of OLYMPUS_PLUGIN_PATH
 // and in the folders chosen in the window (PLUGINS). The last scan is loaded from the settings folder; the folders are read again for what is new.
 
 #include "Mcp.h"
+#include "ProtocolOut.h"
 #include "Settings.h"
+
+#include <iostream>
 
 int main (int argc, char** argv)
 {
+    const int protocol = olympus::claimStdout(); // first: before any plugin code can print
+    if (protocol < 0)
+    {
+        std::fprintf (stderr, "OlympusMcp: could not set up stdout for the protocol\n");
+        return 1;
+    }
+    olympus::FdBuffer protocolBuffer (protocol);
+    std::ostream protocolOut (&protocolBuffer);
     juce::ScopedJuceInitialiser_GUI gui;
     olympus::Session session;
     const auto settings = olympus::Settings::load();
@@ -47,6 +59,6 @@ int main (int argc, char** argv)
     olympus::McpServer server (session);
     // the window's engine report (written by the window while it plays or records): the same folder as its diagnostics log
     server.setWindowReport (juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Logs/Olympus/engine.json"));
-    server.run (std::cin, std::cout);
+    server.run (std::cin, protocolOut);
     return 0;
 }
