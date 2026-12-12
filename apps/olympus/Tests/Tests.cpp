@@ -13,6 +13,7 @@
 #include "Mcp.h"
 #include "Record.h"
 #include "Settings.h"
+#include "StretchTests.h"
 #include "TempoTests.h"
 #include "TestPlugin.h"
 #include "../Source/Transport.h"
@@ -9748,6 +9749,7 @@ int main()
     engineReportChecks();
     engineResetChecks();
     parallelTrackChecks();
+    stretchChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }
