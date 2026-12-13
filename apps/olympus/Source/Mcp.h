@@ -397,6 +397,10 @@ private:
                           { "pitch_semitones", prop ("number", "Pitch shift in semitones, -24 to +24") },
                           { "quality", prop ("string", "\"high\" (the default setting) or \"fast\"") },
                           { "dry_run", prop ("boolean", "true: report the lengths, change nothing (no undo step)") } }, { "track", "clip" }));
+        list.add (tool ("set_clip_effects", "Renders a chain of plugins onto a clip: the clip's ORIGINAL file goes through the plugins in order (fresh instances, the plugins' latency taken off so the output lines up), and the clip plays the rendered WAV written beside the project. Each plugin is a name, or an object with 'plugin' and 'state' (the base64 that get_plugin_state gives). Applying again renders from the original, so the chain does not stack; plugins: [] restores the original file. A stretched clip keeps its stretch. Its position, length, fades and gain line do not move. One undo step; dry_run resolves the plugins and reports the output length and changes nothing. Not for a MIDI, bus or frozen track.",
+                        { { "track", trackRef }, { "clip", clipRef },
+                          { "plugins", prop ("array", "Plugins in order: each a name, or {\"plugin\": name, \"state\": base64} (at most 64; [] restores the original)") },
+                          { "dry_run", prop ("boolean", "Resolve the plugins and report the output; write nothing, no undo step (default false)") } }, { "track", "clip", "plugins" }));
         list.add (tool ("detect_transients", "Lists the transients (note or drum onsets) inside the part a clip plays, each as a timeline position in samples, seconds, and bar and beat. Read only.",
                         { { "track", trackRef }, { "clip", clipRef }, { "sensitivity", prop ("number", "0 to 1, higher finds more onsets (default 0.5)") } }, { "track", "clip" }));
         list.add (tool ("strip_silence", "Cuts the silent parts out of a clip: one clip per sounding region, each at its own place on the timeline, with short fades at the cut edges. Refused when the clip is silent throughout. A clip with nothing to cut is left as it is. One undo step; dry_run lists the regions and changes nothing.",
@@ -1352,7 +1356,8 @@ private:
                                  || name == "comp_take" || name == "promote_take"
                                  || name == "list_playlists" || name == "new_playlist" || name == "switch_playlist"
                                  || name == "rename_playlist" || name == "delete_playlist"
-                                 || name == "stretch_clip" || name == "detect_transients" || name == "strip_silence" || name == "conform_to_tempo";
+                                 || name == "stretch_clip" || name == "detect_transients" || name == "strip_silence" || name == "conform_to_tempo"
+                                 || name == "set_clip_effects";
         if (! isTrackTool)
         {
             error = "Unknown tool '" + name + "'.";
@@ -1705,6 +1710,57 @@ private:
             const int clip = indexArg (a, "clip", error);
             if (clip < 0) return {};
             if (! editor.promoteTake (track, clip, error)) return {};
+            return session.describe();
+        }
+        if (name == "set_clip_effects")
+        {
+            const int clip = indexArg (a, "clip", error);
+            if (clip < 0) return {};
+            const auto* arr = a["plugins"].getArray();
+            if (arr == nullptr) { error = "Give 'plugins': an array of plugin names or {plugin, state} objects ([] restores the original)."; return {}; }
+            if (arr->size() > kMaxEffectsPerClip)
+            { error = "A clip's chain takes at most " + juce::String (kMaxEffectsPerClip) + " plugins in one call ('plugins' has " + juce::String (arr->size()) + ")."; return {}; }
+            std::vector<Editor::ClipEffectSpec> specs;
+            for (const auto& p : *arr)
+            {
+                Editor::ClipEffectSpec spec;
+                if (p.isString())
+                    spec.plugin = p.toString().trim();
+                else if (p.isObject())
+                {
+                    if (! p["plugin"].isString()) { error = "Each object in 'plugins' needs a 'plugin' name (string)."; return {}; }
+                    spec.plugin = p["plugin"].toString().trim();
+                    if (p.hasProperty ("state"))
+                    {
+                        if (! p["state"].isString() || ! spec.state.fromBase64Encoding (p["state"].toString().trim()) || spec.state.getSize() == 0)
+                        { error = "The 'state' of '" + spec.plugin + "' must be the base64 text from get_plugin_state."; return {}; }
+                    }
+                }
+                else { error = "Each entry in 'plugins' must be a plugin name or an object with 'plugin' and 'state'."; return {}; }
+                if (spec.plugin.isEmpty()) { error = "A plugin in 'plugins' has no name."; return {}; }
+                specs.push_back (std::move (spec));
+            }
+            bool dryRun = false;
+            if (! dryRunArg (a, dryRun, error)) return {};
+            // the folder a freeze picks: beside the project file, or the Music folder while the project is unsaved (tests never use it)
+            juce::File folder;
+            {
+                const juce::ScopedLock sl (session.lock);
+                const auto projName = juce::File::createLegalFileName (session.name.isNotEmpty() ? session.name : "Untitled");
+                folder = session.projectFile != juce::File()
+                             ? session.projectFile.getParentDirectory().getChildFile (projName + " Effects")
+                             : juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Olympus Effects");
+            }
+            Editor::ClipEffectsResult res;
+            if (! editor.setClipEffects (track, clip, specs, folder, dryRun, res, error)) return {};
+            if (dryRun)
+            {
+                juce::Array<juce::var> names;
+                for (const auto& n : res.names) names.add (n);
+                const juce::ScopedLock sl (session.lock);
+                return object ({ { "track", track }, { "clip", clip }, { "dry_run", true }, { "plugins", juce::var (names) },
+                                 { "output_samples", (juce::int64) res.samples }, { "output_seconds", session.sampleRate > 0.0 ? (double) res.samples / session.sampleRate : 0.0 } });
+            }
             return session.describe();
         }
         if (name == "stretch_clip")

@@ -47,14 +47,17 @@
 // back to the lock-free playback snapshot when `lock` is held. Offline rendering holds it throughout. The audio pool is touched on the message thread only.
 namespace olympus
 {
-inline constexpr int kProjectVersion = 7; // 7: playlists (Playlist children of a Track, the alternatives of its clips); 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
+inline constexpr int kProjectVersion = 8; // 8: clip effects (a clip's fxOriginal and its Effect children; its file is the rendered WAV); 7: playlists (Playlist children of a Track, the alternatives of its clips); 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
 // A project with no ramp, one meter and no beat-locked item is written as version 4 exactly as before, so an older Olympus still opens it.
 // A project with no playlist is written as the version it always was (6 when a clip is stretched), so its bytes do not change.
+// A project with no clip effect is written as version 7 or lower, as before; only one with an effect is version 8.
+inline constexpr int kProjectVersionPlaylists = 7;
 inline constexpr int kProjectVersionStretched = 6;
 inline constexpr int kProjectVersionBeats = 5;
 inline constexpr int kProjectVersionPlain = 4;
 inline constexpr int kMonitorVersion = 1; // monitor.xml, separate from the project's version
 inline constexpr int kBlockSize = 512;
+inline constexpr int kMaxEffectsPerClip = 64; // the most plugins a clip's region effects take (the same limit as a track's chain)
 inline constexpr int kMaxMonitorChannels = 8; // the most channels the monitor chain is handed (a device's outputs past this are not run)
 inline constexpr juce::int64 kMaxSafeSample = std::numeric_limits<juce::int64>::max() / 4; // the largest timeline position: a rate change scales it without overflowing
 inline constexpr double kMinValidRate = 8000.0, kMaxValidRate = 768000.0; // a saved sample rate outside these is not a rate Olympus can use
@@ -184,6 +187,13 @@ struct StretchResult
     double ratio = 1.0;
 };
 
+// One plugin of a clip's region effects (Editor::setClipEffects): its name and its whole state, as get_plugin_state returns it.
+struct ClipEffect
+{
+    juce::String plugin;
+    juce::MemoryBlock state;
+};
+
 // A piece of an audio file on a track. Clips cut from one file share one buffer (the audio pool), and undo copies share it too.
 struct Clip
 {
@@ -215,6 +225,10 @@ struct Clip
     double pitch = 0.0;
     bool stretchFast = false;
     std::vector<StretchWarp> warp;
+    // Region effects (P4): the plugin chain rendered onto the clip. `file` is then the rendered WAV, `fxOriginal` the file the chain was
+    // rendered from and `fx` the chain, plugin by plugin, with each one's state. Empty fx = the clip plays its file as it is.
+    juce::File fxOriginal;
+    std::vector<ClipEffect> fx;
 
     juce::int64 end() const { return start + length; }
     bool isStretched() const { return stretch != 1.0 || pitch != 0.0 || ! warp.empty(); }
@@ -1871,6 +1885,17 @@ public:
     {
         for (const auto& t : tracks)
             if (! t->playlists.empty()) return true;
+        return false;
+    }
+
+    // Whether any clip, playing or not, has region effects: such a project is written as version 8 (a version 7 reader would play the
+    // rendered file and lose the chain that made it).
+    bool anyEffects() const
+    {
+        for (const auto& t : tracks)
+            for (const auto* clipList : t->clipLists())
+                for (const auto& c : *clipList)
+                    if (! c.fx.empty()) return true;
         return false;
     }
 
@@ -4002,6 +4027,19 @@ public:
                     we->setAttribute ("out", juce::String (w.out));
                 }
             }
+            if (! c.fx.empty()) // written only with effects, so an unused clip keeps its bytes; the original is written as the clip's file is
+            {
+                k->setAttribute ("originalFile", c.fxOriginal != juce::File() && relativeTo != juce::File()
+                                                     ? c.fxOriginal.getRelativePathFrom (relativeTo.getParentDirectory())
+                                                     : c.fxOriginal.getFullPathName());
+                k->setAttribute ("originalPath", c.fxOriginal.getFullPathName());
+                for (const auto& fx : c.fx)
+                {
+                    auto* fe = k->createNewChildElement ("Effect");
+                    fe->setAttribute ("plugin", fx.plugin);
+                    fe->setAttribute ("state", fx.state.toBase64Encoding());
+                }
+            }
         }
         for (auto& mc : midiClips)
         {
@@ -4026,7 +4064,7 @@ public:
     std::unique_ptr<juce::XmlElement> toXml (const juce::File& relativeTo) const
     {
         auto xml = std::make_unique<juce::XmlElement> ("OlympusProject");
-        xml->setAttribute ("version", anyPlaylists() ? kProjectVersion : anyStretched() ? kProjectVersionStretched
+        xml->setAttribute ("version", anyEffects() ? kProjectVersion : anyPlaylists() ? kProjectVersionPlaylists : anyStretched() ? kProjectVersionStretched
                                       : (tempo.needsVersion5() || anyBeatLocked()) ? kProjectVersionBeats : kProjectVersionPlain);
         xml->setAttribute ("name", name);
         xml->setAttribute ("sampleRate", sampleRate);
@@ -4632,6 +4670,14 @@ public:
                     co->setProperty ("warp_points", (juce::int64) c.warp.size());
                     co->setProperty ("source_length_seconds", c.source != nullptr ? seconds (c.source->getNumSamples()) : 0.0);
                 }
+                if (! c.fx.empty())
+                {
+                    juce::Array<juce::var> names;
+                    for (const auto& fx : c.fx)
+                        names.add (fx.plugin);
+                    co->setProperty ("effects", names);
+                    co->setProperty ("original_file", c.fxOriginal.getFullPathName());
+                }
                 juce::Array<juce::var> envList;
                 for (const auto& p : c.gainEnv)
                 {
@@ -4959,6 +5005,12 @@ public:
 
     static void relinkClipLocked (Clip& clip, const juce::File& newFile, std::shared_ptr<const juce::AudioBuffer<float>> buf)
     {
+        // a chain belongs to its render: the same file found elsewhere keeps it, any other file is played as it is, with no effects claimed
+        if (! clip.fx.empty() && newFile.getFileName() != clip.file.getFileName())
+        {
+            clip.fx.clear();
+            clip.fxOriginal = juce::File();
+        }
         if (buf == nullptr)
             return;
         const juce::int64 source = (juce::int64) buf->getNumSamples();
@@ -5349,6 +5401,32 @@ private:
         c.stretchFast = e.getBoolAttribute ("stretchFast", false);
         for (auto* we : e.getChildWithTagNameIterator ("Warp"))
             c.warp.push_back (StretchWarp { we->getStringAttribute ("source", "0").getLargeIntValue(), we->getStringAttribute ("out", "0").getLargeIntValue() });
+        // region effects: the file is the rendered WAV and the chain is kept as saved (nothing is instantiated here, the WAV just plays);
+        // a chain with no original, a nameless plugin or more than a chain takes is cut down with a warning, and nothing else is lost
+        c.fxOriginal = resolveSavedFile (e.getStringAttribute ("originalFile").trim(), e.getStringAttribute ("originalPath").trim(), base);
+        for (auto* fe : e.getChildWithTagNameIterator ("Effect"))
+        {
+            ClipEffect fx;
+            fx.plugin = fe->getStringAttribute ("plugin").trim();
+            if (fx.plugin.isEmpty()) { problems.add (c.name + ": an effect with no plugin name is dropped"); continue; }
+            if ((int) c.fx.size() >= kMaxEffectsPerClip) { problems.add (c.name + ": more than " + juce::String (kMaxEffectsPerClip) + " effects; the rest are dropped"); break; }
+            const auto stateText = fe->getStringAttribute ("state");
+            if (stateText.isNotEmpty() && ! fx.state.fromBase64Encoding (stateText))
+            {
+                fx.state.reset();
+                problems.add (c.name + ": the saved settings of " + fx.plugin + " cannot be read; applying the effects again uses its defaults");
+            }
+            c.fx.push_back (std::move (fx));
+        }
+        if (c.fx.empty())
+            c.fxOriginal = juce::File();
+        else if (c.fxOriginal == juce::File())
+        {
+            problems.add (c.name + ": its effects have no original file, so they are not used; the clip plays its file as it is");
+            c.fx.clear();
+        }
+        else if (! c.fxOriginal.existsAsFile())
+            problems.add (c.name + ": its original file " + c.fxOriginal.getFileName() + " is missing; its effects cannot be changed or removed until it is back");
 
         juce::String problem;
         c.audio = pooledAudio (c.file, rate, problem);

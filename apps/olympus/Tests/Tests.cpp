@@ -435,7 +435,7 @@ void mcpChecks()
     juce::var list;
     juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", list);
     const auto tools = server.handle (list)["result"]["tools"];
-    test::check (tools.size() == 61 && tools[0]["inputSchema"]["type"].toString() == "object", test::fmt ("tools/list: %d tools, each with a schema", (int) tools.size()));
+    test::check (tools.size() == 62 && tools[0]["inputSchema"]["type"].toString() == "object", test::fmt ("tools/list: %d tools, each with a schema", (int) tools.size()));
 
     juce::var note;
     juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", note);
@@ -581,7 +581,7 @@ void mcpTimelineChecks()
                            "add_marker", "remove_marker", "set_loop", "set_master" })
         for (auto& t : *tools.getArray())
             if (t["name"].toString() == n) ++known;
-    test::check (tools.size() == 61 && known == 12, test::fmt ("tools/list: %d tools, %d of the 12 timeline tools among them", (int) tools.size(), known));
+    test::check (tools.size() == 62 && known == 12, test::fmt ("tools/list: %d tools, %d of the 12 timeline tools among them", (int) tools.size(), known));
 
     // clips
     test::check (! failed (call ("add_clip", "{\"track\":0,\"file\":\"" + path + "\",\"start_seconds\":1}")) && s.tracks[0]->clips.size() == 2 && s.tracks[0]->clips[1].start == 48000,
@@ -5849,7 +5849,7 @@ void busSendSidechainChecks()
         juce::var listReq;
         juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", listReq);
         const auto tools = server.handle (listReq)["result"]["tools"];
-        test::check (tools.size() == 61, test::fmt ("MCP tool count is 61 (got %d)", (int) tools.size()));
+        test::check (tools.size() == 62, test::fmt ("MCP tool count is 62 (got %d)", (int) tools.size()));
 
         test::check (! failed (call ("add_track", "{\"file\":\"" + wavPathA + "\",\"name\":\"Pad\"}")), "MCP add_track audio");
         test::check (! failed (call ("add_track", "{\"file\":\"" + wavPathB + "\",\"name\":\"Kick\"}")), "MCP add_track kick");
@@ -7036,10 +7036,10 @@ void layeredClipChecks()
             const auto summed = layerMix (o.tracks[0]->clips, 9600, o.layered, o.crossfadeSamples);
             const auto plain = layerMix (o.tracks[0]->clips, 9600, false, 0);
             test::check (layerDiff (summed, plain, 0, 9600) == 0.0f, "v3: the clips are summed, as they were");
-            xml->setAttribute ("version", 8); // 7 is the playlist format, so the first version this reader refuses is 8
+            xml->setAttribute ("version", 9); // 8 is the clip-effects format, so the first version this reader refuses is 9
             xml->writeTo (v3);
             Session f;
-            test::check (! f.load (v3, err) && err.contains ("newer"), "version 8 is refused: " + err);
+            test::check (! f.load (v3, err) && err.contains ("newer"), "version 9 is refused: " + err);
         }
     }
 
@@ -9659,6 +9659,7 @@ void parallelTrackChecks()
 #include "StretchToolTests.h"
 #include "PlaylistTests.h"
 #include "RippleTests.h"
+#include "ClipEffectsTests.h"
 
 int main()
 {
@@ -9761,6 +9762,7 @@ int main()
     stretchToolChecks();
     playlistChecks();
     rippleChecks();
+    clipEffectsChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }

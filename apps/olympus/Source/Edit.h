@@ -855,6 +855,271 @@ public:
         return true;
     }
 
+    // ---- region effects (P4) -------------------------------------------------------------------------------------------------
+    // One plugin of a clip's chain as asked for: its name, and its state (the bytes get_plugin_state gives) or none for its defaults.
+    struct ClipEffectSpec
+    {
+        juce::String plugin;
+        juce::MemoryBlock state;
+    };
+
+    struct ClipEffectsResult
+    {
+        juce::StringArray names;          // the plugins of the chain, in order (empty when the original is restored)
+        juce::int64 samples = 0;          // the length of the output, which is the original's: the tails are cut
+        juce::File file;                  // the rendered WAV written by this call (empty for a dry run and for a restore)
+        juce::File original;              // the file the chain is rendered from
+    };
+
+    // Renders a chain onto a clip. The clip's ORIGINAL file (never its last render) goes through fresh private instances in order, in
+    // blocks of kBlockSize, with the chain's latency taken off the front, so the output is exactly as long as the original; the render
+    // runs outside the lock, and a clip that changed meanwhile is refused. The result is a new WAV beside the project (`folder`, which the
+    // caller picks), which the clip then plays; an empty `specs` restores the original. A dry run resolves and checks the plugins and
+    // changes nothing. A clip that is stretched keeps its stretch, rendered again from the new audio.
+    bool setClipEffects (int track, int clip, const std::vector<ClipEffectSpec>& specs, const juce::File& folder, bool dryRun,
+                         ClipEffectsResult& result, juce::String& error)
+    {
+        // what the render needs, read under the lock
+        juce::File original, fileBefore, folderUse = folder;
+        std::shared_ptr<const juce::AudioBuffer<float>> audioBefore, sourceBefore;
+        juce::String clipName, trackName;
+        juce::int64 oldOffset = 0, oldLength = 0, oldFadeIn = 0, oldFadeOut = 0;
+        std::size_t oldEnvCount = 0, oldFxCount = 0;
+        juce::File oldFxOriginal;
+        double rate = 0.0;
+        int trackNumber = track;
+        StretchParams stretchParams;
+        bool stretched = false, hadEffects = false;
+        {
+            const juce::ScopedLock sl (session.lock);
+            if (session.renderBusy.load()) { error = "A render is running: wait for it or cancel it first."; return false; }
+            if (session.recording.load()) { error = "A take is recording: stop recording, then set the clip's effects."; return false; }
+            if (! isTrack (track)) { error = "No track " + juce::String (track); return false; }
+            auto& t = *session.tracks[(size_t) track];
+            trackName = t.name;
+            if (t.isBus()) { error = "Track '" + t.name + "' is a bus: it has no clips, so it has no clip effects."; return false; }
+            if (t.isMidi) { error = "Track '" + t.name + "' is a MIDI track: it has no audio clips to process."; return false; }
+            if (t.frozen) { error = "Track '" + t.name + "' is frozen: unfreeze it first, its audio is baked in and cannot take effects."; return false; }
+            Clip* c = clipAt (track, clip, error);
+            if (c == nullptr) return false;
+            clipName = c->name;
+            // a clip with effects renders from its original, so a lost render can be made again or the original restored
+            if (c->audio == nullptr && c->fx.empty()) { error = "Clip '" + c->name + "' has no audio: its file is missing. Put the file back where the project expects it, then set its effects."; return false; }
+            for (const auto& s : specs)
+                if (! session.catalog.has (s.plugin))
+                { error = "No plugin named '" + s.plugin + "' is installed: it cannot go in a clip's chain (list_plugins names the installed ones)."; return false; }
+            hadEffects = ! c->fx.empty();
+            if (specs.empty() && ! hadEffects)
+                return true; // nothing to restore: no change and no undo step
+            rate = session.sampleRate;
+            original = hadEffects ? c->fxOriginal : c->file;
+            fileBefore = c->file;
+            audioBefore = c->audio;
+            sourceBefore = c->source;
+            oldOffset = c->offset;
+            oldLength = c->length;
+            oldFadeIn = c->fadeIn;
+            oldFadeOut = c->fadeOut;
+            oldEnvCount = c->gainEnv.size();
+            oldFxCount = c->fx.size();
+            oldFxOriginal = c->fxOriginal;
+            stretched = c->isStretched();
+            stretchParams.ratio = c->stretch;
+            stretchParams.pitch = c->pitch;
+            stretchParams.fast = c->stretchFast;
+            stretchParams.warp = c->warp;
+        }
+        result = {};
+        result.original = original;
+
+        // the original, as the project's pool reads it at the session's rate
+        juce::String loadErr;
+        const auto originalAudio = session.loadPooled (original, loadErr);
+        if (originalAudio == nullptr)
+        { error = "Clip '" + clipName + "': its original audio cannot be read (" + loadErr + "); nothing was changed."; return false; }
+        const juce::int64 length = originalAudio->getNumSamples();
+        result.samples = length;
+
+        // the private instances, in order, made the way a track's are (a plugin that cannot run stereo is refused with its reason)
+        std::vector<std::unique_ptr<Slot>> slots;
+        std::vector<ClipEffect> newFx;
+        const auto releaseAll = [&slots]
+        {
+            for (auto& s : slots)
+                if (s->instance != nullptr) s->instance->releaseResources();
+            slots.clear();
+        };
+        for (const auto& spec : specs)
+        {
+            juce::String problem;
+            auto slot = session.makeSlot (spec.plugin, spec.state.getSize() > 0 ? &spec.state : nullptr, problem, rate, false);
+            if (slot == nullptr)
+            {
+                releaseAll();
+                error = "Clip '" + clipName + "': " + problem + "; nothing was changed.";
+                return false;
+            }
+            slot->instance->setPlayHead (nullptr); // the render reads no transport: the same bytes whatever the playhead is
+            slot->instance->releaseResources();    // an offline render: prepared again in non-realtime mode, as a mix render is
+            slot->instance->setNonRealtime (true);
+            slot->instance->prepareToPlay (rate, kBlockSize);
+            ClipEffect fx;
+            fx.plugin = spec.plugin;
+            slot->instance->getStateInformation (fx.state); // the whole state, so a re-apply or a save gives the same plugin back
+            newFx.push_back (std::move (fx));
+            result.names.add (spec.plugin);
+            slots.push_back (std::move (slot));
+        }
+
+        if (dryRun)
+        {
+            releaseAll();
+            return true;
+        }
+
+        // the render: the original plus the chain's latency of silence, through the chain block by block; the first `latency` samples of
+        // the chain's output are the latency and are not kept, and the output stops where the original does
+        std::shared_ptr<const juce::AudioBuffer<float>> effectsAudio;
+        if (! slots.empty())
+        {
+            juce::int64 latency = 0;
+            for (const auto& s : slots)
+                latency += s->latency();
+            auto out = std::make_shared<juce::AudioBuffer<float>> (2, (int) length);
+            out->clear();
+            juce::AudioBuffer<float> work (2, kBlockSize);
+            juce::MidiBuffer midi;
+            const juce::int64 total = length + latency;
+            for (juce::int64 pos = 0; pos < total; pos += kBlockSize)
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    float* d = work.getWritePointer (ch);
+                    const float* src = originalAudio->getReadPointer (juce::jmin (ch, originalAudio->getNumChannels() - 1));
+                    for (int i = 0; i < kBlockSize; ++i)
+                    {
+                        const juce::int64 t = pos + i;
+                        const float x = t < length ? src[t] : 0.0f;
+                        d[i] = std::isfinite (x) ? x : 0.0f;
+                    }
+                }
+                for (auto& s : slots)
+                {
+                    s->instance->processBlock (work, midi);
+                    midi.clear();
+                    for (int ch = 0; ch < 2; ++ch)
+                    {
+                        float* d = work.getWritePointer (ch);
+                        for (int i = 0; i < kBlockSize; ++i)
+                            if (! std::isfinite (d[i])) d[i] = 0.0f;
+                    }
+                }
+                for (int i = 0; i < kBlockSize; ++i)
+                {
+                    const juce::int64 o = pos + i - latency;
+                    if (o >= 0 && o < length)
+                        for (int ch = 0; ch < 2; ++ch)
+                            out->setSample (ch, (int) o, work.getSample (ch, i));
+                }
+            }
+            releaseAll();
+            effectsAudio = out;
+        }
+
+        // the rendered audio goes to a new file (never an old one: undo needs the files it refers to) and is read back as a project
+        // would read it, so the clip plays what the project will load
+        std::shared_ptr<const juce::AudioBuffer<float>> playAudio;
+        juce::File wavFile;
+        if (effectsAudio != nullptr)
+        {
+            folderUse.createDirectory();
+            const auto base = juce::String (trackNumber + 1).paddedLeft ('0', 2) + "-" + juce::File::createLegalFileName (trackName.isNotEmpty() ? trackName : "Track")
+                              + "-" + juce::File::createLegalFileName (clipName.isNotEmpty() ? clipName : "Clip") + "-fx";
+            wavFile = folderUse.getNonexistentChildFile (base, ".wav", false);
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::OutputStream> stream (wavFile.createOutputStream());
+            if (stream == nullptr) { error = "Cannot write " + wavFile.getFullPathName() + "; nothing was changed."; return false; }
+            auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions {}
+                                                           .withSampleRate (rate)
+                                                           .withNumChannels (2)
+                                                           .withBitsPerSample (32)
+                                                           .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+            if (writer == nullptr)
+            {
+                stream.reset();
+                wavFile.deleteFile();
+                error = "Cannot create a WAV writer for " + wavFile.getFileName() + "; nothing was changed.";
+                return false;
+            }
+            const bool written = writer->writeFromAudioSampleBuffer (*effectsAudio, 0, (int) length);
+            writer.reset(); // the file is closed before it is read back
+            if (! written)
+            {
+                wavFile.deleteFile();
+                error = "Writing " + wavFile.getFileName() + " failed; nothing was changed.";
+                return false;
+            }
+            playAudio = session.loadPooled (wavFile, loadErr);
+            if (playAudio == nullptr)
+            {
+                wavFile.deleteFile();
+                error = "The rendered file " + wavFile.getFileName() + " cannot be read back (" + loadErr + "); nothing was changed.";
+                return false;
+            }
+            result.file = wavFile;
+        }
+        else
+        {
+            playAudio = originalAudio; // a restore: the original, as the pool holds it
+        }
+
+        // a stretched clip is stretched again from the audio it plays now (outside the lock, as stretchClip does)
+        std::shared_ptr<const juce::AudioBuffer<float>> stretchedAudio;
+        if (stretched)
+        {
+            const std::vector<pdsp::WarpAnchor> map = stretchMap (length, stretchParams.ratio, stretchParams.warp);
+            {
+                const juce::ScopedLock sl (session.lock);
+                stretchedAudio = session.findStretched (playAudio, rate, stretchParams.ratio, stretchParams.pitch, stretchParams.fast, stretchParams.warp);
+            }
+            if (stretchedAudio == nullptr)
+            {
+                stretchedAudio = renderStretched (*playAudio, map, stretchParams.pitch, stretchParams.fast, rate);
+                const juce::ScopedLock sl (session.lock);
+                session.rememberStretched (playAudio, rate, stretchParams.ratio, stretchParams.pitch, stretchParams.fast, stretchParams.warp, stretchedAudio);
+            }
+        }
+
+        const juce::ScopedLock sl (session.lock);
+        Clip* c = clipAt (track, clip, error);
+        const bool changed = c == nullptr || session.sampleRate != rate || c->audio != audioBefore || c->file != fileBefore
+                             || c->source != sourceBefore || c->offset != oldOffset || c->length != oldLength || c->fadeIn != oldFadeIn
+                             || c->fadeOut != oldFadeOut || c->gainEnv.size() != oldEnvCount || c->fx.size() != oldFxCount || c->fxOriginal != oldFxOriginal;
+        if (changed)
+        {
+            if (c != nullptr) error = "Clip '" + c->name + "' changed while its effects were rendered; nothing was changed. Try again.";
+            if (wavFile != juce::File()) wavFile.deleteFile(); // the render is not used
+            result.file = juce::File();
+            return false;
+        }
+        auto before = captureIfNeeded();
+        c->fxOriginal = specs.empty() ? juce::File() : original;
+        c->fx = specs.empty() ? std::vector<ClipEffect>() : newFx;
+        c->file = specs.empty() ? original : wavFile;
+        if (stretched)
+        {
+            c->source = playAudio;
+            c->audio = stretchedAudio;
+        }
+        else
+        {
+            c->source = nullptr;
+            c->audio = playAudio;
+        }
+        record (before, specs.empty() ? "Restore clip" : "Clip effects");
+        return true;
+    }
+
     // The stretch a request asks for. At most one length form is set (the tool checks that): `ratio` relative to the source, `lengthSeconds`
     // the wanted length of the clip as it plays, or `fromBpm` and `toBpm` (the ratio is from / to). With none, the ratio stays and so does the
     // warp; the warp is dropped by any length form, since its anchors were for the old length. Pitch and quality keep the clip's when unset.
