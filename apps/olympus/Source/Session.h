@@ -47,8 +47,10 @@
 // back to the lock-free playback snapshot when `lock` is held. Offline rendering holds it throughout. The audio pool is touched on the message thread only.
 namespace olympus
 {
-inline constexpr int kProjectVersion = 6; // 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
+inline constexpr int kProjectVersion = 7; // 7: playlists (Playlist children of a Track, the alternatives of its clips); 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
 // A project with no ramp, one meter and no beat-locked item is written as version 4 exactly as before, so an older Olympus still opens it.
+// A project with no playlist is written as the version it always was (6 when a clip is stretched), so its bytes do not change.
+inline constexpr int kProjectVersionStretched = 6;
 inline constexpr int kProjectVersionBeats = 5;
 inline constexpr int kProjectVersionPlain = 4;
 inline constexpr int kMonitorVersion = 1; // monitor.xml, separate from the project's version
@@ -323,6 +325,15 @@ struct MidiClip
     juce::int64 end() const { return start + length; }
 };
 
+// One alternative of a track's clips (P4 playlists). The playing playlist's clips are the track's own `clips` and `midiClips`, so its entry
+// holds only its name; each other entry holds its clips. The name is the playlist's id: trimmed, non-empty and unique on its track.
+struct Playlist
+{
+    juce::String name;
+    std::vector<Clip> clips;
+    std::vector<MidiClip> midiClips;
+};
+
 enum class AutoCurveType { Linear = 0, Step = 1, Smooth = 2 };
 
 struct AutoPoint
@@ -569,8 +580,13 @@ struct Track
     bool isBus() const { return kind == TrackKind::Bus; }
     int outputTrack = -1;                                // -1 = Master, >= 0 = target Bus track index
     std::vector<AuxSend> sends;
-    std::vector<Clip> clips;                             // may be empty: an empty track is valid
+    std::vector<Clip> clips;                             // may be empty: an empty track is valid; the playing playlist's clips
     std::vector<MidiClip> midiClips;
+    // The track's alternatives of its clips (P4 playlists). Empty: one implicit playlist, "Playlist 1", is playing. Otherwise the entry at
+    // activePlaylist holds only the name (the playing clips are above) and every other entry holds its own clips, so a walk over every
+    // entry visits the clips that do not play. The order is stable: a switch moves the vectors, it does not reorder the entries.
+    std::vector<Playlist> playlists;
+    int activePlaylist = 0;
     bool isMidi = false;
     std::unique_ptr<BasicSynth> synth;
     std::unique_ptr<Slot> instrument;
@@ -601,7 +617,57 @@ struct Track
         for (auto& s : chain) sum += s->latency();
         return juce::jmax (0, sum);
     }
-    // The end of the last clip (0 with none).
+    // The name of the playlist that plays ("Playlist 1" for a track with none of its own).
+    juce::String playingPlaylistName() const
+    {
+        if (playlists.empty()) return "Playlist 1";
+        return juce::isPositiveAndBelow (activePlaylist, (int) playlists.size()) ? playlists[(size_t) activePlaylist].name : juce::String();
+    }
+    // Every playlist's name in order, the implicit one included.
+    juce::StringArray playlistNames() const
+    {
+        juce::StringArray names;
+        if (playlists.empty()) names.add ("Playlist 1");
+        for (const auto& p : playlists) names.add (p.name);
+        return names;
+    }
+    // Every clip vector of the track: the playing clips, then each other playlist's. A walk that reads or changes every clip uses these.
+    std::vector<std::vector<Clip>*> clipLists()
+    {
+        std::vector<std::vector<Clip>*> out { &clips };
+        for (auto& p : playlists) out.push_back (&p.clips);
+        return out;
+    }
+    std::vector<const std::vector<Clip>*> clipLists() const
+    {
+        std::vector<const std::vector<Clip>*> out { &clips };
+        for (const auto& p : playlists) out.push_back (&p.clips);
+        return out;
+    }
+    std::vector<std::vector<MidiClip>*> midiClipLists()
+    {
+        std::vector<std::vector<MidiClip>*> out { &midiClips };
+        for (auto& p : playlists) out.push_back (&p.midiClips);
+        return out;
+    }
+    std::vector<const std::vector<MidiClip>*> midiClipLists() const
+    {
+        std::vector<const std::vector<MidiClip>*> out { &midiClips };
+        for (const auto& p : playlists) out.push_back (&p.midiClips);
+        return out;
+    }
+    // The smallest "Playlist N" that no playlist of the track has (case-insensitively), for a new playlist or one left unnamed.
+    juce::String freePlaylistName() const
+    {
+        const auto names = playlistNames();
+        for (int n = 1; ; ++n)
+        {
+            const auto candidate = "Playlist " + juce::String (n);
+            if (! names.contains (candidate, true)) return candidate;
+        }
+    }
+    // The end of the last clip that plays (0 with none). The playing playlist decides the track's length: a clip on another playlist does
+    // not play, so it does not lengthen the render.
     juce::int64 length() const
     {
         juce::int64 n = 0;
@@ -651,6 +717,8 @@ struct EditState
 {
     std::vector<std::vector<Clip>> clips; // per track
     std::vector<std::vector<MidiClip>> midiClips; // per track
+    std::vector<std::vector<Playlist>> playlists; // per track: the entries as they are (the playing one holds only its name)
+    std::vector<int> activePlaylist;              // per track
     std::vector<std::vector<AutomationLane>> automation; // per track
     struct Mix
     {
@@ -864,13 +932,18 @@ public:
     {
         crossfadeSamples = sampleRate > 0.0 ? (int) std::llround ((double) crossfadeMs * sampleRate / 1000.0) : 0;
     }
-    // 1 + the highest takeGroup over every clip of every track, or 0 when there is none: the group a new recording takes. Under the lock.
+    // 1 + the highest takeGroup over every clip of every track and playlist, or 0 when there is none: the group a new recording takes. Under the lock.
     int nextTakeGroupLocked() const
     {
         int highest = -1;
         for (const auto& t : tracks)
+        {
             for (const auto& c : t->clips)
                 highest = juce::jmax (highest, c.takeGroup);
+            for (const auto& p : t->playlists)
+                for (const auto& c : p.clips)
+                    highest = juce::jmax (highest, c.takeGroup);
+        }
         return highest + 1;
     }
     // 1 + the highest layer on the track, or 0 for an empty track (or one that is not there): a new clip goes on top. Under the lock.
@@ -1727,6 +1800,7 @@ public:
         int track = -1;
         int index = 0;
         juce::int64 from = 0, to = 0;
+        juce::String playlist;   // the playlist the object is on, empty for the playing one (a frozen track refuses only those)
     };
 
     // Moves every beat-locked start to where `map` puts its beat (every tempo edit calls this inside its undo step). With `apply` false
@@ -1737,23 +1811,30 @@ public:
         for (size_t t = 0; t < tracks.size(); ++t)
         {
             auto& tr = *tracks[t];
-            for (size_t i = 0; i < tr.clips.size(); ++i)
+            // the playing clips, then each other playlist's (an entry of the playing one is empty, so it adds nothing)
+            for (size_t pl = 0; pl <= tr.playlists.size(); ++pl)
             {
-                auto& c = tr.clips[i];
-                if (! c.beatLocked) continue;
-                const juce::int64 to = lockedSampleUnder (map, c.beatTicks);
-                if (to == c.start) continue;
-                moves.push_back ({ "clip", (int) t, (int) i, c.start, to });
-                if (apply) c.start = to;
-            }
-            for (size_t i = 0; i < tr.midiClips.size(); ++i)
-            {
-                auto& mc = tr.midiClips[i];
-                if (! mc.beatLocked) continue;
-                const juce::int64 to = lockedSampleUnder (map, mc.beatTicks);
-                if (to == mc.start) continue;
-                moves.push_back ({ "midi_clip", (int) t, (int) i, mc.start, to });
-                if (apply) mc.start = to;
+                const juce::String playlist = pl == 0 ? juce::String() : tr.playlists[pl - 1].name;
+                auto& clips = pl == 0 ? tr.clips : tr.playlists[pl - 1].clips;
+                auto& midiClips = pl == 0 ? tr.midiClips : tr.playlists[pl - 1].midiClips;
+                for (size_t i = 0; i < clips.size(); ++i)
+                {
+                    auto& c = clips[i];
+                    if (! c.beatLocked) continue;
+                    const juce::int64 to = lockedSampleUnder (map, c.beatTicks);
+                    if (to == c.start) continue;
+                    moves.push_back ({ "clip", (int) t, (int) i, c.start, to, playlist });
+                    if (apply) c.start = to;
+                }
+                for (size_t i = 0; i < midiClips.size(); ++i)
+                {
+                    auto& mc = midiClips[i];
+                    if (! mc.beatLocked) continue;
+                    const juce::int64 to = lockedSampleUnder (map, mc.beatTicks);
+                    if (to == mc.start) continue;
+                    moves.push_back ({ "midi_clip", (int) t, (int) i, mc.start, to, playlist });
+                    if (apply) mc.start = to;
+                }
             }
         }
         for (size_t i = 0; i < markers.size(); ++i)
@@ -1771,11 +1852,25 @@ public:
     }
 
     // Whether some clip is time-stretched: such a project is written as version 6 (an older reader would play the unstretched file).
+    // Every playlist's clips count too: a stretched clip on a playlist that does not play is still in the project.
     bool anyStretched() const
     {
         for (const auto& t : tracks)
+        {
             for (const auto& c : t->clips)
                 if (c.isStretched()) return true;
+            for (const auto& p : t->playlists)
+                for (const auto& c : p.clips)
+                    if (c.isStretched()) return true;
+        }
+        return false;
+    }
+
+    // Whether any track has a playlist of its own: such a project is written as version 7 (a version 6 reader would not see the playlists).
+    bool anyPlaylists() const
+    {
+        for (const auto& t : tracks)
+            if (! t->playlists.empty()) return true;
         return false;
     }
 
@@ -1788,6 +1883,13 @@ public:
                 if (c.beatLocked) return true;
             for (const auto& mc : t->midiClips)
                 if (mc.beatLocked) return true;
+            for (const auto& p : t->playlists)
+            {
+                for (const auto& c : p.clips)
+                    if (c.beatLocked) return true;
+                for (const auto& mc : p.midiClips)
+                    if (mc.beatLocked) return true;
+            }
         }
         for (const auto& m : markers)
             if (m.beatLocked) return true;
@@ -2851,7 +2953,8 @@ public:
         if (old > 0.0)
             for (auto& t : tracks)
             {
-                for (auto& c : t->clips)
+                for (auto* clipList : t->clipLists())
+                for (auto& c : *clipList)
                 {
                     const auto& resampledBuffer = c.source != nullptr ? c.source : c.audio; // a stretched clip's source is what is resampled
                     if (resampledBuffer == nullptr)
@@ -2881,7 +2984,8 @@ public:
         std::vector<std::shared_ptr<const juce::AudioBuffer<float>>> keepAlive;
         for (auto& t : tracks)
         {
-            for (auto& c : t->clips)
+            for (auto* clipList : t->clipLists())
+            for (auto& c : *clipList)
             {
                 if (c.source != nullptr && old > 0.0)
                 {
@@ -2954,7 +3058,8 @@ public:
         };
         for (auto& t : tracks)
         {
-            for (auto& c : t->clips)
+            for (auto* clipList : t->clipLists())
+            for (auto& c : *clipList)
             {
                 c.start = scale (c.start);
                 c.offset = scale (c.offset);
@@ -2970,7 +3075,8 @@ public:
                 c.fadeOut = juce::jmin (scale (c.fadeOut), c.length - c.fadeIn); // the two fades never overlap (Edit.h keeps the same rule)
             }
             if (old > 0.0)
-                for (auto& mc : t->midiClips)
+                for (auto* midiList : t->midiClipLists())
+                for (auto& mc : *midiList)
                 {
                     mc.start = scale (mc.start);
                     mc.length = juce::jmax ((juce::int64) 1, scale (mc.length));
@@ -3851,10 +3957,77 @@ public:
 
     // ---- the project file -----------------------------------------------------------------------------------------------
     // Every slot's state is read from its plugin at this moment. A clip keeps its file even when the audio is missing.
+    // The clips and MIDI clips of a track or of one playlist, as <Clip> and <MidiClip> children of `e`. One writer for both, so a playlist
+    // reads back as the track's own clips do (readClipsXml).
+    static void writeClipsXml (juce::XmlElement* e, const std::vector<Clip>& clips, const std::vector<MidiClip>& midiClips, const juce::File& relativeTo)
+    {
+        for (auto& c : clips)
+        {
+            auto* k = e->createNewChildElement ("Clip");
+            k->setAttribute ("name", c.name);
+            k->setAttribute ("file", c.file != juce::File() && relativeTo != juce::File()
+                                          ? c.file.getRelativePathFrom (relativeTo.getParentDirectory())
+                                          : c.file.getFullPathName());
+            k->setAttribute ("path", c.file.getFullPathName());
+            k->setAttribute ("start", juce::String (c.start));
+            k->setAttribute ("offset", juce::String (c.offset));
+            k->setAttribute ("length", juce::String (c.length));
+            k->setAttribute ("gainDb", (double) c.gainDb);
+            k->setAttribute ("fadeIn", juce::String (c.fadeIn));
+            k->setAttribute ("fadeOut", juce::String (c.fadeOut));
+            k->setAttribute ("mute", c.mute);
+            k->setAttribute ("layer", c.layer);
+            if (c.beatLocked) k->setAttribute ("beatTicks", juce::String (c.beatTicks));
+            if (c.takeGroup >= 0)
+            {
+                k->setAttribute ("takeGroup", c.takeGroup);
+                k->setAttribute ("takeIndex", c.takeIndex);
+                k->setAttribute ("comp", c.comp);
+            }
+            for (const auto& p : c.gainEnv)
+            {
+                auto* pe = k->createNewChildElement ("GainPoint");
+                pe->setAttribute ("at", juce::String (p.at));
+                pe->setAttribute ("db", (double) p.db);
+            }
+            if (c.isStretched()) // written only when stretched, so an unstretched project keeps its bytes
+            {
+                k->setAttribute ("stretch", juce::String (c.stretch, 17)); // 17 decimals: the ratio reads back to the same bits
+                k->setAttribute ("pitch", juce::String (c.pitch, 17));
+                k->setAttribute ("stretchFast", c.stretchFast);
+                for (const auto& w : c.warp)
+                {
+                    auto* we = k->createNewChildElement ("Warp");
+                    we->setAttribute ("source", juce::String (w.source));
+                    we->setAttribute ("out", juce::String (w.out));
+                }
+            }
+        }
+        for (auto& mc : midiClips)
+        {
+            auto* k = e->createNewChildElement ("MidiClip");
+            k->setAttribute ("name", mc.name);
+            k->setAttribute ("start", juce::String (mc.start));
+            k->setAttribute ("length", juce::String (mc.length));
+            k->setAttribute ("mute", mc.mute);
+            if (mc.beatLocked) k->setAttribute ("beatTicks", juce::String (mc.beatTicks));
+            for (auto& note : mc.notes)
+            {
+                auto* ne = k->createNewChildElement ("Note");
+                ne->setAttribute ("startBeat", note.startBeat);
+                ne->setAttribute ("durationBeats", note.durationBeats);
+                ne->setAttribute ("pitch", note.pitch);
+                ne->setAttribute ("velocity", note.velocity);
+                ne->setAttribute ("channel", note.channel);
+            }
+        }
+    }
+
     std::unique_ptr<juce::XmlElement> toXml (const juce::File& relativeTo) const
     {
         auto xml = std::make_unique<juce::XmlElement> ("OlympusProject");
-        xml->setAttribute ("version", anyStretched() ? kProjectVersion : (tempo.needsVersion5() || anyBeatLocked()) ? kProjectVersionBeats : kProjectVersionPlain);
+        xml->setAttribute ("version", anyPlaylists() ? kProjectVersion : anyStretched() ? kProjectVersionStretched
+                                      : (tempo.needsVersion5() || anyBeatLocked()) ? kProjectVersionBeats : kProjectVersionPlain);
         xml->setAttribute ("name", name);
         xml->setAttribute ("sampleRate", sampleRate);
         xml->setAttribute ("masterDb", (double) masterDb);
@@ -3945,66 +4118,17 @@ public:
                 se->setAttribute ("preFader", snd.preFader);
                 se->setAttribute ("mute", snd.mute);
             }
-            for (auto& c : t->clips)
-            {
-                auto* k = e->createNewChildElement ("Clip");
-                k->setAttribute ("name", c.name);
-                k->setAttribute ("file", c.file != juce::File() && relativeTo != juce::File()
-                                              ? c.file.getRelativePathFrom (relativeTo.getParentDirectory())
-                                              : c.file.getFullPathName());
-                k->setAttribute ("path", c.file.getFullPathName());
-                k->setAttribute ("start", juce::String (c.start));
-                k->setAttribute ("offset", juce::String (c.offset));
-                k->setAttribute ("length", juce::String (c.length));
-                k->setAttribute ("gainDb", (double) c.gainDb);
-                k->setAttribute ("fadeIn", juce::String (c.fadeIn));
-                k->setAttribute ("fadeOut", juce::String (c.fadeOut));
-                k->setAttribute ("mute", c.mute);
-                k->setAttribute ("layer", c.layer);
-                if (c.beatLocked) k->setAttribute ("beatTicks", juce::String (c.beatTicks));
-                if (c.takeGroup >= 0)
+            writeClipsXml (e, t->clips, t->midiClips, relativeTo);
+            // The other playlists: a <Playlist> with its clips, the playing one with none (its clips are the Clip children above).
+            if (! t->playlists.empty())
+                for (std::size_t pi = 0; pi < t->playlists.size(); ++pi)
                 {
-                    k->setAttribute ("takeGroup", c.takeGroup);
-                    k->setAttribute ("takeIndex", c.takeIndex);
-                    k->setAttribute ("comp", c.comp);
+                    const auto& p = t->playlists[pi];
+                    auto* pe = e->createNewChildElement ("Playlist");
+                    pe->setAttribute ("name", p.name);
+                    pe->setAttribute ("active", juce::String ((int) pi == t->activePlaylist ? "true" : "false"));
+                    writeClipsXml (pe, p.clips, p.midiClips, relativeTo);
                 }
-                for (const auto& p : c.gainEnv)
-                {
-                    auto* pe = k->createNewChildElement ("GainPoint");
-                    pe->setAttribute ("at", juce::String (p.at));
-                    pe->setAttribute ("db", (double) p.db);
-                }
-                if (c.isStretched()) // written only when stretched, so an unstretched project keeps its bytes
-                {
-                    k->setAttribute ("stretch", juce::String (c.stretch, 17)); // 17 decimals: the ratio reads back to the same bits
-                    k->setAttribute ("pitch", juce::String (c.pitch, 17));
-                    k->setAttribute ("stretchFast", c.stretchFast);
-                    for (const auto& w : c.warp)
-                    {
-                        auto* we = k->createNewChildElement ("Warp");
-                        we->setAttribute ("source", juce::String (w.source));
-                        we->setAttribute ("out", juce::String (w.out));
-                    }
-                }
-            }
-            for (auto& mc : t->midiClips)
-            {
-                auto* k = e->createNewChildElement ("MidiClip");
-                k->setAttribute ("name", mc.name);
-                k->setAttribute ("start", juce::String (mc.start));
-                k->setAttribute ("length", juce::String (mc.length));
-                k->setAttribute ("mute", mc.mute);
-                if (mc.beatLocked) k->setAttribute ("beatTicks", juce::String (mc.beatTicks));
-                for (auto& note : mc.notes)
-                {
-                    auto* ne = k->createNewChildElement ("Note");
-                    ne->setAttribute ("startBeat", note.startBeat);
-                    ne->setAttribute ("durationBeats", note.durationBeats);
-                    ne->setAttribute ("pitch", note.pitch);
-                    ne->setAttribute ("velocity", note.velocity);
-                    ne->setAttribute ("channel", note.channel);
-                }
-            }
             if (t->instrument != nullptr)
                 writeSlotXml (*e, "Instrument", *t->instrument);
             for (auto& s : t->chain)
@@ -4225,6 +4349,8 @@ public:
         {
             e.clips.push_back (t->clips);
             e.midiClips.push_back (t->midiClips);
+            e.playlists.push_back (t->playlists);
+            e.activePlaylist.push_back (t->activePlaylist);
             e.automation.push_back (t->automation);
             EditState::Mix mix;
             mix.name = t->name;
@@ -4254,13 +4380,16 @@ public:
     void restoreEdit (const EditState& e)
     {
         const juce::ScopedLock sl (lock);
-        if (e.clips.size() != tracks.size() || e.midiClips.size() != tracks.size() || e.mix.size() != tracks.size())
+        if (e.clips.size() != tracks.size() || e.midiClips.size() != tracks.size() || e.mix.size() != tracks.size()
+            || e.playlists.size() != tracks.size() || e.activePlaylist.size() != tracks.size())
             return;
         for (size_t i = 0; i < tracks.size(); ++i)
         {
             auto& t = *tracks[i];
             t.clips = e.clips[i];
             t.midiClips = e.midiClips[i];
+            t.playlists = e.playlists[i];
+            t.activePlaylist = e.activePlaylist[i];
             if (e.automation.size() == tracks.size())
             {
                 // `overriding` is not part of an edit: a lane an automation pass is writing keeps the flag it has now
@@ -4441,6 +4570,12 @@ public:
             o->setProperty ("outputTrack", t->outputTrack);
             o->setProperty ("is_midi", t->isMidi);
             o->setProperty ("audio_found", ! t->clips.empty() && std::all_of (t->clips.begin(), t->clips.end(), [] (const Clip& c) { return c.audio != nullptr; }));
+            o->setProperty ("playlist", t->playingPlaylistName());
+            {
+                juce::Array<juce::var> names;
+                for (const auto& n : t->playlistNames()) names.add (juce::var (n));
+                o->setProperty ("playlists", names);
+            }
             o->setProperty ("seconds", seconds (t->length()));
             o->setProperty ("pan", (double) t->pan);
             o->setProperty ("gain_db", (double) t->gainDb);
@@ -4775,9 +4910,10 @@ public:
     {
         const juce::ScopedLock sl (lock);
         for (const auto& t : tracks)
-            for (const auto& c : t->clips)
-                if (c.audio == nullptr)
-                    return true;
+            for (const auto* clipList : t->clipLists())
+                for (const auto& c : *clipList)
+                    if (c.audio == nullptr)
+                        return true;
         return false;
     }
 
@@ -4845,7 +4981,8 @@ public:
         std::map<juce::String, juce::File> foundByName;
         for (auto& t : tracks)
         {
-            for (auto& c : t->clips)
+            for (auto* clipList : t->clipLists())
+            for (auto& c : *clipList)
             {
                 if (c.audio != nullptr)
                     continue;
@@ -4891,9 +5028,10 @@ public:
     {
         juce::StringArray stillMissingNames;
         for (const auto& t : tracks)
-            for (const auto& c : t->clips)
-                if (c.audio == nullptr && c.file.getFileName().isNotEmpty())
-                    stillMissingNames.addIfNotAlreadyThere (c.file.getFileName());
+            for (const auto* clipList : t->clipLists())
+                for (const auto& c : *clipList)
+                    if (c.audio == nullptr && c.file.getFileName().isNotEmpty())
+                        stillMissingNames.addIfNotAlreadyThere (c.file.getFileName());
 
         static const char* const kAudioErrorSuffixes[] = {
             " contains no audio.",
@@ -5443,6 +5581,120 @@ private:
         juce::StringArray problems;
     };
 
+    // The clips and MIDI clips of a track element or of one playlist element: the same reader for both (writeClipsXml writes both). A
+    // version 1 track (no Clip child, its own file attribute) is one clip at 0.
+    void readClipsXml (const juce::XmlElement& e, const juce::File& baseDir, double& rate, const juce::String& trackName,
+                       std::vector<Clip>& clips, std::vector<MidiClip>& midiClips, juce::StringArray& problems)
+    {
+        const bool legacy = e.getChildByName ("Clip") == nullptr && (e.hasAttribute ("file") || e.hasAttribute ("path"));
+        if (legacy)
+            clips.push_back (readClip (e, baseDir, rate, true, trackName, problems, 0));
+        else
+            for (auto* c : e.getChildWithTagNameIterator ("Clip"))
+                clips.push_back (readClip (*c, baseDir, rate, false, trackName, problems, (int) clips.size()));
+
+        for (auto* mc : e.getChildWithTagNameIterator ("MidiClip"))
+        {
+            MidiClip m;
+            m.name = mc->getStringAttribute ("name");
+            m.start = juce::jlimit ((juce::int64) 0, kMaxSafeSample, mc->getStringAttribute ("start", "0").getLargeIntValue());
+            m.length = juce::jlimit ((juce::int64) 0, kMaxSafeSample, mc->getStringAttribute ("length", "0").getLargeIntValue());
+            m.mute = mc->getBoolAttribute ("mute");
+            if (juce::String why; readBeatTicks (*mc, m.beatTicks, why)) m.beatLocked = true;
+            else if (why.isNotEmpty()) problems.add (m.name + ": " + why);
+            for (auto* ne : mc->getChildWithTagNameIterator ("Note"))
+            {
+                MidiNote note;
+                const double sb = ne->getDoubleAttribute ("startBeat", 0.0);
+                const double db = ne->getDoubleAttribute ("durationBeats", 1.0);
+                note.startBeat = std::isfinite (sb) ? juce::jlimit (0.0, 1e7, sb) : 0.0;
+                note.durationBeats = (std::isfinite (db) && db > 0.0) ? juce::jlimit (1.0 / 64.0, 1e6, db) : 1.0;
+                note.pitch = juce::jlimit (0, 127, ne->getIntAttribute ("pitch", 60));
+                note.velocity = juce::jlimit (1, 127, ne->getIntAttribute ("velocity", 100));
+                note.channel = juce::jlimit (1, 16, ne->getIntAttribute ("channel", 1));
+                m.notes.push_back (note);
+            }
+            midiClips.push_back (std::move (m));
+        }
+    }
+
+    // The playlists of one track element (P4). The playing one's clips are the track's direct children, so an active entry's own clips
+    // are added to the track's clips rather than dropped. A file that names no active playlist keeps its clips as the playing one, a
+    // second active one is made inactive, a blank name gets the smallest free "Playlist N" and a repeated name gets a number after it;
+    // each is a warning, and nothing is lost.
+    void readPlaylistsXml (const juce::XmlElement& e, Track& t, const juce::File& baseDir, double& rate, juce::StringArray& problems)
+    {
+        std::vector<Playlist> list;
+        std::vector<bool> wantsActive;
+        for (auto* pe : e.getChildWithTagNameIterator ("Playlist"))
+        {
+            Playlist p;
+            p.name = pe->getStringAttribute ("name").trim();
+            readClipsXml (*pe, baseDir, rate, t.name, p.clips, p.midiClips, problems);
+            list.push_back (std::move (p));
+            wantsActive.push_back (pe->getBoolAttribute ("active", false));
+        }
+        if (list.empty())
+            return;
+
+        const auto namesOf = [&list] (size_t skip)
+        {
+            juce::StringArray names;
+            for (size_t j = 0; j < list.size(); ++j)
+                if (j != skip) names.add (list[j].name);
+            return names;
+        };
+        for (size_t i = 0; i < list.size(); ++i)
+        {
+            auto names = namesOf (i);
+            // only the entries before this one can make it a repeat: the first of two equal names keeps its name
+            juce::StringArray earlier;
+            for (size_t j = 0; j < i; ++j) earlier.add (list[j].name);
+            if (list[i].name.isEmpty())
+            {
+                const auto named = [&names] { for (int n = 1; ; ++n) if (! names.contains ("Playlist " + juce::String (n), true)) return "Playlist " + juce::String (n); }();
+                problems.add ("Track '" + t.name + "': a playlist has no name and is called '" + named + "'.");
+                list[i].name = named;
+            }
+            else if (earlier.contains (list[i].name, true))
+            {
+                juce::String unique;
+                for (int k = 2; unique.isEmpty(); ++k)
+                    if (! names.contains (list[i].name + " " + juce::String (k), true)) unique = list[i].name + " " + juce::String (k);
+                problems.add ("Track '" + t.name + "': two playlists are called '" + list[i].name + "'; the second is called '" + unique + "'.");
+                list[i].name = unique;
+            }
+        }
+
+        int active = -1, actives = 0;
+        for (size_t i = 0; i < list.size(); ++i)
+            if (wantsActive[i] && actives++ == 0) active = (int) i;
+        if (actives > 1)
+            problems.add ("Track '" + t.name + "': more than one playlist is marked active; the first one plays.");
+        if (active < 0)
+        {
+            const auto names = namesOf (list.size());
+            const auto named = [&names] { for (int n = 1; ; ++n) if (! names.contains ("Playlist " + juce::String (n), true)) return "Playlist " + juce::String (n); }();
+            Playlist playing;
+            playing.name = named;
+            list.insert (list.begin(), std::move (playing));
+            active = 0;
+            problems.add ("Track '" + t.name + "': no playlist is marked active; the track's clips play as '" + named + "'.");
+        }
+
+        // the playing playlist's own clips (a file that wrote them there) join the track's clips; its entry keeps only the name
+        auto& playing = list[(size_t) active];
+        if (! playing.clips.empty() || ! playing.midiClips.empty())
+            problems.add ("Track '" + t.name + "': the clips of its active playlist '" + playing.name + "' are kept on the track.");
+        for (auto& c : playing.clips) t.clips.push_back (std::move (c));
+        for (auto& m : playing.midiClips) t.midiClips.push_back (std::move (m));
+        playing.clips.clear();
+        playing.midiClips.clear();
+
+        t.playlists = std::move (list);
+        t.activePlaylist = active;
+    }
+
     ParsedXml parseXml (const juce::XmlElement& xml, const juce::File& baseDir,
                         double initialRate, const juce::String& initialProblem = {})
     {
@@ -5529,36 +5781,8 @@ private:
             }
             if (t->isMidi)
                 t->synth = std::make_unique<BasicSynth>();
-            const bool legacy = e->getChildByName ("Clip") == nullptr && (e->hasAttribute ("file") || e->hasAttribute ("path"));
-            if (legacy)
-                t->clips.push_back (readClip (*e, baseDir, out.rate, true, t->name, out.problems, 0));
-            else
-                for (auto* c : e->getChildWithTagNameIterator ("Clip"))
-                    t->clips.push_back (readClip (*c, baseDir, out.rate, false, t->name, out.problems, (int) t->clips.size()));
-
-            for (auto* mc : e->getChildWithTagNameIterator ("MidiClip"))
-            {
-                MidiClip m;
-                m.name = mc->getStringAttribute ("name");
-                m.start = juce::jlimit ((juce::int64) 0, kMaxSafeSample, mc->getStringAttribute ("start", "0").getLargeIntValue());
-                m.length = juce::jlimit ((juce::int64) 0, kMaxSafeSample, mc->getStringAttribute ("length", "0").getLargeIntValue());
-                m.mute = mc->getBoolAttribute ("mute");
-                if (juce::String why; readBeatTicks (*mc, m.beatTicks, why)) m.beatLocked = true;
-                else if (why.isNotEmpty()) out.problems.add (m.name + ": " + why);
-                for (auto* ne : mc->getChildWithTagNameIterator ("Note"))
-                {
-                    MidiNote note;
-                    const double sb = ne->getDoubleAttribute ("startBeat", 0.0);
-                    const double db = ne->getDoubleAttribute ("durationBeats", 1.0);
-                    note.startBeat = std::isfinite (sb) ? juce::jlimit (0.0, 1e7, sb) : 0.0;
-                    note.durationBeats = (std::isfinite (db) && db > 0.0) ? juce::jlimit (1.0 / 64.0, 1e6, db) : 1.0;
-                    note.pitch = juce::jlimit (0, 127, ne->getIntAttribute ("pitch", 60));
-                    note.velocity = juce::jlimit (1, 127, ne->getIntAttribute ("velocity", 100));
-                    note.channel = juce::jlimit (1, 16, ne->getIntAttribute ("channel", 1));
-                    m.notes.push_back (note);
-                }
-                t->midiClips.push_back (std::move (m));
-            }
+            readClipsXml (*e, baseDir, out.rate, t->name, t->clips, t->midiClips, out.problems);
+            readPlaylistsXml (*e, *t, baseDir, out.rate, out.problems);
 
             if (auto* instEl = e->getChildByName ("Instrument"))
                 if (! t->isBus())
@@ -5695,13 +5919,14 @@ private:
         const double capRate = (std::isfinite (out.rate) && out.rate > 0.0) ? out.rate : 48000.0;
         const juce::int64 maxMissingSamples = (juce::int64) std::min (capRate * 3600.0 * 2.0, (double) std::numeric_limits<juce::int64>::max() / 2.0);
         for (auto& t : out.tracks)
-            for (auto& c : t->clips)
-                if (c.audio == nullptr)
-                {
-                    c.length = juce::jlimit ((juce::int64) 0, maxMissingSamples, c.length);
-                    c.fadeIn = juce::jlimit ((juce::int64) 0, c.length, c.fadeIn);
-                    c.fadeOut = juce::jmin (juce::jlimit ((juce::int64) 0, c.length, c.fadeOut), c.length - c.fadeIn);
-                }
+            for (auto* clipList : t->clipLists())
+                for (auto& c : *clipList)
+                    if (c.audio == nullptr)
+                    {
+                        c.length = juce::jlimit ((juce::int64) 0, maxMissingSamples, c.length);
+                        c.fadeIn = juce::jlimit ((juce::int64) 0, c.length, c.fadeIn);
+                        c.fadeOut = juce::jmin (juce::jlimit ((juce::int64) 0, c.length, c.fadeOut), c.length - c.fadeIn);
+                    }
 
         std::vector<TempoPoint> points;
         for (auto* p : xml.getChildWithTagNameIterator ("Tempo"))

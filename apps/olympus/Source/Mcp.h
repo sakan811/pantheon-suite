@@ -406,7 +406,8 @@ private:
                         { { "track", trackRef }, { "grid", prop ("string", "Grid: \"1 bar\", \"1/2\", \"1/4\", \"1/8\", \"1/16\" or \"1/32\" (default the snap grid)") },
                           { "sensitivity", prop ("number", "0 to 1, higher finds more transients (default 0.5)") },
                           { "dry_run", prop ("boolean", "true: list the plan, change nothing (no undo step)") } }, { "track" }));
-        list.add (tool ("delete_clip", "Removes a clip from its track.", { { "track", trackRef }, { "clip", clipRef } }, { "track", "clip" }));
+        list.add (tool ("delete_clip", "Removes a clip from its track.",
+                        { { "track", trackRef }, { "clip", clipRef } }, { "track", "clip" }));
         list.add (tool ("set_clip", "Gain, fades, mute or name of a clip (give any of them). On a MIDI track the clip is a MIDI clip and 'lock' is the only setting it takes.",
                         { { "track", trackRef }, { "clip", clipRef }, { "gain_db", prop ("number", "Clip gain in dB, -100 to +24") },
                           { "fade_in_seconds", pos ("Fade in from silence, in seconds") }, { "fade_out_seconds", pos ("Fade out to silence, in seconds") },
@@ -425,6 +426,18 @@ private:
                           { "end_seconds", pos ("Where the range ends, in seconds") }, { "end_beats", pos ("Where the range ends, in quarter notes") } }, { "track", "clip" }));
         list.add (tool ("promote_take", "Puts a take on top of its track, so it plays where it lies (a comp cannot be promoted: promote the take it came from). One undo step.",
                         { { "track", trackRef }, { "clip", clipRef } }, { "track", "clip" }));
+        list.add (tool ("list_playlists", "The playlists of a track: each one's name, whether it plays, its clip and MIDI clip counts and where its clips end (seconds). A track with none has one, 'Playlist 1', and it plays.",
+                        { { "track", trackRef } }, { "track" }));
+        list.add (tool ("new_playlist", "Makes a playlist of a track and plays it: a copy of the playing clips ('current', the default) or none ('empty'). The name is unique on the track; left out, it is the smallest free 'Playlist N'. One undo step.",
+                        { { "track", trackRef }, { "name", prop ("string", "Name for the new playlist, unique on the track (left out: the next free 'Playlist N')") },
+                          { "from", prop ("string", "'current' (a copy of the playing clips, the default) or 'empty'") } }, { "track" }));
+        list.add (tool ("switch_playlist", "Plays another playlist of a track; the clips of the one that plays are kept in it. One undo step.",
+                        { { "track", trackRef }, { "name", prop ("string", "The playlist's name") } }, { "track", "name" }));
+        list.add (tool ("rename_playlist", "Renames a playlist, the one that plays too. One undo step.",
+                        { { "track", trackRef }, { "name", prop ("string", "The playlist's current name") }, { "new_name", prop ("string", "The new name, unique on the track") } },
+                        { "track", "name", "new_name" }));
+        list.add (tool ("delete_playlist", "Deletes a playlist that does not play, with its clips (undo gets them back). The one that plays cannot be deleted. One undo step.",
+                        { { "track", trackRef }, { "name", prop ("string", "The playlist's name") } }, { "track", "name" }));
         list.add (tool ("set_layering", "Layered clips: on, an upper clip covers the clips under it with equal-power crossfades at its edges; off, the clips are summed as in version 3 and older projects. Also the crossfade length.",
                         { { "layered", prop ("boolean", "true: layers and crossfades; false: the clips are summed") },
                           { "crossfade_ms", prop ("integer", "Crossfade length at an upper clip's edges, 0 to 2000 ms (default 10)") } }, {}));
@@ -705,6 +718,7 @@ private:
                 o->setProperty (mv.kind == "marker" ? "marker" : "clip", mv.index);
                 o->setProperty ("from_samples", juce::String (mv.from));
                 o->setProperty ("to_samples", juce::String (mv.to));
+                if (mv.playlist.isNotEmpty()) o->setProperty ("playlist", mv.playlist); // a clip on a playlist that does not play
                 moveList.add (juce::var (o));
             }
             juce::var after;
@@ -1330,6 +1344,8 @@ private:
                                  || name == "add_clip" || name == "move_clip" || name == "split_clip"
                                  || name == "trim_clip" || name == "delete_clip" || name == "set_clip"
                                  || name == "comp_take" || name == "promote_take"
+                                 || name == "list_playlists" || name == "new_playlist" || name == "switch_playlist"
+                                 || name == "rename_playlist" || name == "delete_playlist"
                                  || name == "stretch_clip" || name == "detect_transients" || name == "strip_silence" || name == "conform_to_tempo";
         if (! isTrackTool)
         {
@@ -1622,6 +1638,50 @@ private:
             if (! end) return {};
             if (*end <= *start) { error = "The comp's end must be after its start."; return {}; }
             if (! editor.compTake (track, clip, *start, *end, error).valid()) return {};
+            return session.describe();
+        }
+        if (name == "list_playlists")
+        {
+            const juce::ScopedLock sl (session.lock);
+            const auto& t = *session.tracks[(size_t) track];
+            const auto names = t.playlistNames();
+            const int playing = t.playlists.empty() ? 0 : t.activePlaylist;
+            juce::Array<juce::var> list;
+            for (int i = 0; i < names.size(); ++i)
+            {
+                const bool isPlaying = i == playing;
+                const auto& clips = (t.playlists.empty() || isPlaying) ? t.clips : t.playlists[(size_t) i].clips;
+                const auto& midi = (t.playlists.empty() || isPlaying) ? t.midiClips : t.playlists[(size_t) i].midiClips;
+                juce::int64 end = 0;
+                for (const auto& c : clips) end = juce::jmax (end, c.end());
+                for (const auto& mc : midi) end = juce::jmax (end, mc.end());
+                list.add (object ({ { "name", names[i] }, { "playing", isPlaying }, { "clip_count", (int) clips.size() },
+                                    { "midi_clip_count", (int) midi.size() },
+                                    { "end_seconds", session.sampleRate > 0.0 ? (double) end / session.sampleRate : 0.0 } }));
+            }
+            return object ({ { "track", track }, { "playlists", juce::var (list) } });
+        }
+        if (name == "new_playlist")
+        {
+            const auto fromArg = a["from"].toString().trim().toLowerCase();
+            const bool fromCurrent = fromArg.isEmpty() || fromArg == "current";
+            if (! fromCurrent && fromArg != "empty") { error = "'from' must be \"current\" (a copy of the playing clips, the default) or \"empty\"."; return {}; }
+            if (! editor.newPlaylist (track, a["name"].toString(), fromCurrent, error)) return {};
+            return session.describe();
+        }
+        if (name == "switch_playlist")
+        {
+            if (! editor.switchPlaylist (track, a["name"].toString(), error)) return {};
+            return session.describe();
+        }
+        if (name == "rename_playlist")
+        {
+            if (! editor.renamePlaylist (track, a["name"].toString(), a["new_name"].toString(), error)) return {};
+            return session.describe();
+        }
+        if (name == "delete_playlist")
+        {
+            if (! editor.deletePlaylist (track, a["name"].toString(), error)) return {};
             return session.describe();
         }
         if (name == "promote_take")
