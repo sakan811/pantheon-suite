@@ -91,6 +91,8 @@ Each phase lists **adopts**, **builds on top (agent side)**, **tests that must e
 ### P4. Regions, sources and playlists
 
 - **Adopts:** the source/region/playlist separation (a source is a file; a region is a window on it with its own gain, fades and envelope; a playlist is an ordered list of regions that a track plays), several playlists per track, region-level effects.
+- **Playlists, as built (slice 1):** a track keeps named alternatives of its audio and MIDI clips and one plays (`Track::playlists`); `list_playlists`, `new_playlist`, `switch_playlist`, `rename_playlist`, `delete_playlist`, one undo step each; project version 7 [96]. The window has no control for them.
+- **Open:** region effects (a chain on a clip), which needs a design first: a clip would play a rendered buffer, as a stretched one does.
 - **Builds on top:** `list_playlists`, `new_playlist`, `switch_playlist` (so an agent can try three edits and compare their renders), `ripple` mode for `move_clip` and `delete_clip`, a region effect chain tool that reuses `set_chain` semantics.
 - **Tests:** take groups and comps map onto playlists without changing what plays; switching playlists is one undo step and restores byte-identical renders; a ripple delete moves exactly the later clips of the tracks it names.
 - **Risk:** the take-lane and comp code in `Edit.h` already encodes part of this; unify, do not duplicate.

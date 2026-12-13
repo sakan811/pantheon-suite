@@ -2441,6 +2441,142 @@ public:
         return true;
     }
 
+    // ---- playlists (P4): alternatives of a track's clips, one of which plays --------------------------------------------------
+    // A track with no playlist of its own has one implicit playlist, "Playlist 1", which plays. The playing clips stay in the track's clips;
+    // the other playlists hold theirs (Session.h, Track::playlists). Each operation is one undo step (a non-structural one: the EditState
+    // carries the playlists). A refusal names the reason and changes nothing.
+    bool playlistTrackOk (int track, bool refuseFrozen, juce::String& error) const
+    {
+        if (! isTrack (track)) { error = "No track " + juce::String (track); return false; }
+        const auto& t = *session.tracks[(size_t) track];
+        if (t.isBus()) { error = "Track '" + t.name + "' is a bus: it has no clips, so it has no playlists."; return false; }
+        if (refuseFrozen && t.frozen) { error = "Track '" + t.name + "' is frozen: unfreeze it to switch or make a playlist."; return false; }
+        return true;
+    }
+
+    // The entry that plays (0 for a track with none of its own).
+    static int playingPlaylistIndex (const Track& t) { return t.playlists.empty() ? 0 : t.activePlaylist; }
+
+    // The playing clips go into the playing entry and the target's clips come out into the track. The entries keep their order.
+    static void swapPlaylistLocked (Track& t, int target)
+    {
+        auto& from = t.playlists[(size_t) t.activePlaylist];
+        from.clips = std::move (t.clips);
+        from.midiClips = std::move (t.midiClips);
+        t.clips.clear();
+        t.midiClips.clear();
+        auto& to = t.playlists[(size_t) target];
+        t.clips = std::move (to.clips);
+        t.midiClips = std::move (to.midiClips);
+        to.clips.clear();
+        to.midiClips.clear();
+        t.activePlaylist = target;
+    }
+
+    // A new playlist, which then plays: a copy of the playing clips, or none. An empty name is the smallest free "Playlist N".
+    bool newPlaylist (int track, const juce::String& name, bool copyCurrent, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        if (! playlistTrackOk (track, true, error)) return false;
+        auto& t = *session.tracks[(size_t) track];
+        const auto text = name.trim();
+        const juce::String chosen = text.isEmpty() ? t.freePlaylistName() : text;
+        if (t.playlistNames().contains (chosen, true))
+        {
+            error = "Track '" + t.name + "' already has a playlist called '" + chosen + "'. Give another name.";
+            return false;
+        }
+        auto before = captureIfNeeded();
+        if (t.playlists.empty())
+        {
+            Playlist first;
+            first.name = "Playlist 1";
+            t.playlists.push_back (std::move (first));
+            t.activePlaylist = 0;
+        }
+        Playlist fresh;
+        fresh.name = chosen;
+        if (copyCurrent)
+        {
+            fresh.clips = t.clips;
+            fresh.midiClips = t.midiClips;
+        }
+        t.playlists.push_back (std::move (fresh));
+        swapPlaylistLocked (t, (int) t.playlists.size() - 1);
+        record (before, "New playlist");
+        return true;
+    }
+
+    // Plays the named playlist (case-insensitively). The one that plays already changes nothing.
+    bool switchPlaylist (int track, const juce::String& name, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        if (! playlistTrackOk (track, true, error)) return false;
+        auto& t = *session.tracks[(size_t) track];
+        const auto wanted = name.trim();
+        const auto names = t.playlistNames();
+        if (wanted.isEmpty()) { error = "Give the name of the playlist to switch to. Its playlists: " + names.joinIntoString (", ") + "."; return false; }
+        const int index = names.indexOf (wanted, true);
+        if (index < 0) { error = "Track '" + t.name + "' has no playlist called '" + wanted + "'. Its playlists: " + names.joinIntoString (", ") + "."; return false; }
+        if (index == playingPlaylistIndex (t)) return true;
+        auto before = captureIfNeeded();
+        swapPlaylistLocked (t, index);
+        record (before, "Switch playlist");
+        return true;
+    }
+
+    // Renames a playlist, the playing one too. The new name is trimmed, non-empty and unique on the track (case-insensitively).
+    bool renamePlaylist (int track, const juce::String& name, const juce::String& newName, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        if (! playlistTrackOk (track, false, error)) return false;
+        auto& t = *session.tracks[(size_t) track];
+        const auto names = t.playlistNames();
+        const int index = names.indexOf (name.trim(), true);
+        if (index < 0) { error = "Track '" + t.name + "' has no playlist called '" + name.trim() + "'. Its playlists: " + names.joinIntoString (", ") + "."; return false; }
+        const auto text = newName.trim();
+        if (text.isEmpty()) { error = "The new name is empty. Give the playlist a name."; return false; }
+        if (names[index] == text) return true;
+        for (int j = 0; j < names.size(); ++j)
+            if (j != index && names[j].equalsIgnoreCase (text))
+            {
+                error = "Track '" + t.name + "' already has a playlist called '" + names[j] + "'. Give another name.";
+                return false;
+            }
+        auto before = captureIfNeeded();
+        if (t.playlists.empty())
+        {
+            Playlist first;
+            first.name = "Playlist 1";
+            t.playlists.push_back (std::move (first));
+            t.activePlaylist = 0;
+        }
+        t.playlists[(size_t) index].name = text;
+        record (before, "Rename playlist");
+        return true;
+    }
+
+    // Deletes a playlist that does not play: its clips go with it (one undo step gets them back). The playing one cannot be deleted.
+    bool deletePlaylist (int track, const juce::String& name, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        if (! playlistTrackOk (track, false, error)) return false;
+        auto& t = *session.tracks[(size_t) track];
+        const auto names = t.playlistNames();
+        const int index = names.indexOf (name.trim(), true);
+        if (index < 0) { error = "Track '" + t.name + "' has no playlist called '" + name.trim() + "'. Its playlists: " + names.joinIntoString (", ") + "."; return false; }
+        if (index == playingPlaylistIndex (t))
+        {
+            error = "Playlist '" + names[index] + "' is the one that plays: switch to another playlist, then delete it.";
+            return false;
+        }
+        auto before = captureIfNeeded();
+        t.playlists.erase (t.playlists.begin() + index);
+        if (index < t.activePlaylist) --t.activePlaylist;
+        record (before, "Delete playlist");
+        return true;
+    }
+
     // The master gain, clamped to -100..+12 dB.
     void setMasterDb (float db)
     {
@@ -2461,6 +2597,7 @@ public:
         for (const auto& mv : moves)
         {
             if (mv.track < 0 || mv.kind == "marker") continue;
+            if (mv.playlist.isNotEmpty()) continue; // a playlist that does not play is silent: its clip is not what the frozen audio holds
             const auto& tr = *session.tracks[(size_t) mv.track];
             if (! tr.frozen) continue;
             refusal.why = "Track '" + tr.name.toStdString() + "' is frozen and has a beat-locked clip that this tempo change would move:";
@@ -3105,19 +3242,11 @@ private:
             bool hasMatch = false;
             if (oldFile != juce::File())
             {
-                for (const auto& t : session.tracks)
-                {
-                    for (const auto& c : t->clips)
-                    {
-                        if (c.audio == nullptr && c.file == oldFile)
-                        {
-                            hasMatch = true;
-                            break;
-                        }
-                    }
-                    if (hasMatch)
-                        break;
-                }
+                for (const auto& t : session.tracks) // every playlist: a missing file on one that does not play is relinked too
+                    for (const auto* clipList : t->clipLists())
+                        for (const auto& c : *clipList)
+                            if (c.audio == nullptr && c.file == oldFile)
+                                hasMatch = true;
             }
             if (! hasMatch)
             {
@@ -3137,9 +3266,10 @@ private:
         if (oldFile != juce::File())
         {
             for (auto& t : session.tracks)
-                for (auto& c : t->clips)
-                    if (c.audio == nullptr && c.file == oldFile)
-                        applyRelink (c);
+                for (auto* clipList : t->clipLists())
+                    for (auto& c : *clipList)
+                        if (c.audio == nullptr && c.file == oldFile)
+                            applyRelink (c);
         }
         if (relinkedCount == 0 && target != nullptr)
             applyRelink (*target);
