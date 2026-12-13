@@ -342,10 +342,10 @@ inline void sceneChecks()
         test::check (said.contains ("masterDb") && said.contains ("gainDb") && said.contains ("pan is not a number") && said.contains ("no usable bus")
                          && said.contains ("another scene has this name") && said.contains ("has no name"),
                      "and each is a warning: " + said);
-        xml->setAttribute ("version", 13);
+        xml->setAttribute ("version", 14);
         xml->writeTo (bad);
         Session newer;
-        test::check (! newer.load (bad, err) && err.contains ("newer"), "version 13 is refused: " + err);
+        test::check (! newer.load (bad, err) && err.contains ("newer"), "version 14 is refused: " + err);
     }
 
     // 6. refusals change nothing

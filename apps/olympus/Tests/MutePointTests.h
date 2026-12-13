@@ -241,11 +241,11 @@ inline void mutePointChecks()
         insertcheck::prepare (t);
         test::check (t.load (file, err) && t.warnings.isEmpty() && ! t.tracks[0]->mutePreSends && t.tracks[1]->mutePreSends, "it loads as saved: " + err);
         auto xml = s.toXml (juce::File());
-        xml->setAttribute ("version", 13);
+        xml->setAttribute ("version", 14);
         const auto newer = tempFolder().getChildFile ("insert/mute-newer.olympus");
         xml->writeTo (newer);
         err = {};
-        test::check (! t.load (newer, err) && err.contains ("newer"), "version 13 is refused: " + err);
+        test::check (! t.load (newer, err) && err.contains ("newer"), "version 14 is refused: " + err);
     }
 
     // 10. MCP
