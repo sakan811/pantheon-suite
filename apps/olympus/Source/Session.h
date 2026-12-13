@@ -48,13 +48,15 @@
 // back to the lock-free playback snapshot when `lock` is held. Offline rendering holds it throughout. The audio pool is touched on the message thread only.
 namespace olympus
 {
-inline constexpr int kProjectVersion = 11; // 11: post-fader plugins (a slot's postFader attribute); 10: solo-isolate or solo-safe (a track's soloIsolate and soloSafe attributes); 9: mixer scenes (a Scenes child of the project); 8: clip effects (a clip's fxOriginal and its Effect children; its file is the rendered WAV); 7: playlists (Playlist children of a Track, the alternatives of its clips); 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
+inline constexpr int kProjectVersion = 12; // 12: a muted track that keeps its pre-fader sends (a track's mutePreSends attribute); 11: post-fader plugins (a slot's postFader attribute); 10: solo-isolate or solo-safe (a track's soloIsolate and soloSafe attributes); 9: mixer scenes (a Scenes child of the project); 8: clip effects (a clip's fxOriginal and its Effect children; its file is the rendered WAV); 7: playlists (Playlist children of a Track, the alternatives of its clips); 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
 // A project with no ramp, one meter and no beat-locked item is written as version 4 exactly as before, so an older Olympus still opens it.
 // A project with no playlist is written as the version it always was (6 when a clip is stretched), so its bytes do not change.
 // A project with no clip effect is written as version 7 or lower, as before; only one with an effect is version 8.
 // A project with no mixer scene is written as version 8 or lower, as before; only one with a scene is version 9.
 // A project with no track isolated or solo-safe is written as version 9 or lower, as before; only one with either is version 10.
 // A project with no post-fader plugin is written as version 10 or lower, as before; only one with a post-fader slot is version 11.
+// A project where every mute silences the pre-fader sends is written as version 11 or lower, as before; only one with a track that keeps them is 12.
+inline constexpr int kProjectVersionPost = 11;
 inline constexpr int kProjectVersionSolo = 10;
 inline constexpr int kProjectVersionScenes = 9;
 inline constexpr int kProjectVersionEffects = 8;
@@ -648,6 +650,7 @@ struct Track
     bool mute = false, solo = false;
     bool soloIsolate = false;                            // other tracks' solo does not silence it (its own mute does)
     bool soloSafe = false;                               // its solo cannot be changed: by a direct set, a group link or a scene recall
+    bool mutePreSends = true;                            // false: its own mute leaves the pre-fader sends sounding
     // Recording (Record.h): armed tracks take the device inputs inputLeft and inputRight (-1 = mono, the left input on both sides). Session
     // state, saved in the project as attributes; not undone.
     bool armed = false;
@@ -798,6 +801,7 @@ struct EditState
         float gainDb = 0.0f, pan = 0.0f;
         bool mute = false, solo = false;
         bool soloIsolate = false, soloSafe = false;
+        bool mutePreSends = true;
         MonitorMode monitor = MonitorMode::Off;
     };
     std::vector<Mix> mix; // per track
@@ -832,6 +836,7 @@ struct PlaybackSnapshot
         bool mute = false;
         bool solo = false;
         bool soloIsolate = false;
+        bool mutePreSends = true;
         bool armed = false;
         bool frozen = false;
         std::shared_ptr<const juce::AudioBuffer<float>> frozenAudio;
@@ -840,7 +845,7 @@ struct PlaybackSnapshot
     std::vector<int> topoOrder;
     std::vector<juce::AudioBuffer<float>> busInputs;
     std::vector<juce::AudioBuffer<float>> postScratches;
-    std::vector<bool> audibleScratch;
+    std::vector<bool> audibleScratch, preOnlyScratch;
     float masterDb = 0.0f;
     double sampleRate = 0.0;
     TempoMap tempo;
@@ -959,6 +964,7 @@ public:
             t.mute = src.mute;
             t.solo = src.solo;
             t.soloIsolate = src.soloIsolate;
+            t.mutePreSends = src.mutePreSends;
             t.armed = src.armed;
             t.frozen = src.frozen;
             t.frozenAudio = src.frozenAudio;
@@ -973,6 +979,7 @@ public:
             dst.postScratches[i].setSize (2, kBlockSize, false, true, false);
         }
         dst.audibleScratch.assign (tracks.size(), false);
+        dst.preOnlyScratch.assign (tracks.size(), false);
         dst.masterDb = masterDb;
         dst.layered = layered;
         dst.crossfadeSamples = crossfadeSamples;
@@ -2027,6 +2034,14 @@ public:
     {
         for (const auto& t : tracks)
             if (t->soloIsolate || t->soloSafe) return true;
+        return false;
+    }
+
+    // Whether any track's mute leaves its pre-fader sends: such a project is written as version 12 (a version 11 reader would silence them).
+    bool anyMuteKeepsPreSends() const
+    {
+        for (const auto& t : tracks)
+            if (! t->mutePreSends) return true;
         return false;
     }
 
@@ -3412,7 +3427,7 @@ public:
                     t->pendingNoteFlush = true;
             }
         }
-        computeTrackAudibilityLocked (cachedAudibleScratch);
+        computeTrackAudibilityLocked (cachedAudibleScratch, cachedPreOnlyScratch);
         const int channels = juce::jmin (2, out.getNumChannels());
         bool hasMasterPlugin = false;
         for (const auto& s : masterChain)
@@ -3678,13 +3693,14 @@ public:
         auto& t = *tracks[(size_t) ti];
         EngineScope nodeTime (t.engine.seconds);   // this node's share of the block: its chain, instrument and fader (part two adds its sends)
         const bool isAudible = (size_t) ti < cachedAudibleScratch.size() && cachedAudibleScratch[(size_t) ti];
+        const bool preOnly = (size_t) ti < cachedPreOnlyScratch.size() && cachedPreOnlyScratch[(size_t) ti];
         const bool rolling = c.rolling;
         // a track plays its clips, or its input while it monitors (monitoringInput); the stopped pass plays nothing else
         const bool monitors = monitoringInput (t, rolling);
         // an armed MIDI track is a source in the stopped pass too: its live input plays (its clips do not, see runChain)
         const bool hasSource = t.isBus() || monitors || (t.isMidi && t.armed)
                                || (rolling && ((t.frozen && t.frozenAudio != nullptr) || ! t.clips.empty() || ! t.midiClips.empty() || t.isMidi));
-        if (! isAudible || ! hasSource)
+        if (! (isAudible || preOnly) || ! hasSource)
         {
             if (t.synth != nullptr)
                 t.synth->reset();
@@ -3734,6 +3750,12 @@ public:
             pL = t.postScratch.getMagnitude (0, 0, c.count);
             pR = t.postScratch.getMagnitude (1, 0, c.count);
         }
+        if (preOnly)
+        {
+            // muted: the output, the meter and a sidechain that reads this track hear silence (the post slots still ran, so their state goes on)
+            t.postScratch.clear (0, c.count);
+            return true;
+        }
         if (std::isfinite (pL)) t.peakL = juce::jmax (t.peakL.load(), pL);
         if (std::isfinite (pR)) t.peakR = juce::jmax (t.peakR.load(), pR);
         return true;
@@ -3748,6 +3770,15 @@ public:
         for (size_t si = 0; si < t.sends.size(); ++si)
             if (t.sends[si].preFader)
                 sendBlock (t, si, t.scratch, c.count);
+        if ((size_t) ti < cachedPreOnlyScratch.size() && cachedPreOnlyScratch[(size_t) ti])
+        {
+            // as for a skipped track: what the post-fader routes held is not heard, now or when the mute is lifted
+            t.mainDelay.clear();
+            for (size_t si = 0; si < t.sends.size() && si < t.sendDelays.size(); ++si)
+                if (! t.sends[si].preFader)
+                    t.sendDelays[si].clear();
+            return;
+        }
         for (size_t si = 0; si < t.sends.size(); ++si)
             if (! t.sends[si].preFader)
                 sendBlock (t, si, t.postScratch, c.count);
@@ -3846,8 +3877,8 @@ public:
             mixWriter.reset();
             if (options.writeMix) mixFile.deleteFile();
         };
-        std::vector<bool> trackAudible;
-        computeTrackAudibilityLocked (trackAudible);
+        std::vector<bool> trackAudible, trackPreOnly;
+        computeTrackAudibilityLocked (trackAudible, trackPreOnly);
         std::vector<int> topoOrder, inLat, outLat;
         computeRoutingLocked (topoOrder, inLat, outLat);
         std::vector<int> trackToOut (tracks.size(), -1);
@@ -3894,7 +3925,8 @@ public:
         std::vector<std::vector<EdgeDelay>> edgeDelays (tracks.size());
         for (int ti = 0; ti < (int) tracks.size(); ++ti)
         {
-            if (! trackAudible[(size_t) ti]) continue;
+            const bool preOnly = trackPreOnly[(size_t) ti];
+            if (! trackAudible[(size_t) ti] && ! preOnly) continue;
             const auto& t = *tracks[(size_t) ti];
             auto addEdge = [&] (int targetBus, bool preFader, float gain)
             {
@@ -3908,9 +3940,9 @@ public:
                 edgeDelays[(size_t) ti].push_back (std::move (ed));
             };
             for (const auto& snd : t.sends)
-                if (! snd.mute)
+                if (! snd.mute && (snd.preFader || ! preOnly))
                     addEdge (snd.targetTrack, snd.preFader, juce::Decibels::decibelsToGain (snd.levelDb, -100.0f));
-            if (t.outputTrack >= 0)
+            if (t.outputTrack >= 0 && ! preOnly)
                 addEdge (t.outputTrack, false, 1.0f);
         }
 
@@ -3960,7 +3992,7 @@ public:
             for (int ti : topoOrder)
             {
                 auto& t = *tracks[(size_t) ti];
-                if (! trackAudible[(size_t) ti])
+                if (! trackAudible[(size_t) ti] && ! trackPreOnly[(size_t) ti])
                 {
                     t.scratch.clear (0, n);
                     t.postScratch.clear (0, n);
@@ -4015,6 +4047,8 @@ public:
                         if (! std::isfinite (dst[i]))
                             dst[i] = 0.0f;
                 }
+                if (trackPreOnly[(size_t) ti])
+                    t.postScratch.clear (0, n);   // as renderNodeFirst: only the pre-fader sends hear a muted track
                 for (auto& ed : edgeDelays[(size_t) ti])
                     ed.line.pushAndAdd (ed.preFader ? t.scratch : t.postScratch, n, tracks[(size_t) ed.dstBus]->busInput, 0, 2, ed.gain);
 
@@ -4244,7 +4278,7 @@ public:
     std::unique_ptr<juce::XmlElement> toXml (const juce::File& relativeTo) const
     {
         auto xml = std::make_unique<juce::XmlElement> ("OlympusProject");
-        xml->setAttribute ("version", anyPostFader() ? kProjectVersion : anySoloFlags() ? kProjectVersionSolo : ! scenes.empty() ? kProjectVersionScenes : anyEffects() ? kProjectVersionEffects
+        xml->setAttribute ("version", anyMuteKeepsPreSends() ? kProjectVersion : anyPostFader() ? kProjectVersionPost : anySoloFlags() ? kProjectVersionSolo : ! scenes.empty() ? kProjectVersionScenes : anyEffects() ? kProjectVersionEffects
                                       : anyPlaylists() ? kProjectVersionPlaylists : anyStretched() ? kProjectVersionStretched
                                       : (tempo.needsVersion5() || anyBeatLocked()) ? kProjectVersionBeats : kProjectVersionPlain);
         xml->setAttribute ("name", name);
@@ -4318,6 +4352,8 @@ public:
                 e->setAttribute ("soloIsolate", true);
             if (t->soloSafe)
                 e->setAttribute ("soloSafe", true);
+            if (! t->mutePreSends)
+                e->setAttribute ("mutePreSends", false);
             e->setAttribute ("armed", t->armed);
             e->setAttribute ("inputLeft", t->inputLeft);
             e->setAttribute ("inputRight", t->inputRight);
@@ -4586,6 +4622,7 @@ public:
             mix.solo = t->solo;
             mix.soloIsolate = t->soloIsolate;
             mix.soloSafe = t->soloSafe;
+            mix.mutePreSends = t->mutePreSends;
             mix.monitor = t->monitor;
             e.mix.push_back (mix);
         }
@@ -4636,6 +4673,7 @@ public:
             t.solo = e.mix[i].solo;
             t.soloIsolate = e.mix[i].soloIsolate;
             t.soloSafe = e.mix[i].soloSafe;
+            t.mutePreSends = e.mix[i].mutePreSends;
             t.monitor = e.mix[i].monitor;
         }
         if (e.groupVcaDb.size() == groups.size())
@@ -4816,6 +4854,7 @@ public:
             o->setProperty ("solo", t->solo);
             o->setProperty ("solo_isolate", t->soloIsolate);
             o->setProperty ("solo_safe", t->soloSafe);
+            o->setProperty ("mute_pre_sends", t->mutePreSends);
             o->setProperty ("latency_samples", t->latency());
             o->setProperty ("frozen", t->frozen);
             o->setProperty ("armed", t->armed);
@@ -5351,7 +5390,7 @@ private:
     std::vector<int> cachedInLat;
     std::vector<int> cachedOutLat;
     int cachedMaxLatency = 0;                 // the longest route (maxLatency), kept for the audio thread
-    std::vector<bool> cachedAudibleScratch;
+    std::vector<bool> cachedAudibleScratch, cachedPreOnlyScratch;   // preOnly: muted, but its pre-fader sends still sound
     // The scheduler (computeScheduleLocked): the levels in topological order, the tracks that run on the audio thread whatever the workers do,
     // and a flag that the levels are usable (false: a cycle, or levels out of topological order, and the serial loop runs).
     std::vector<std::vector<int>> cachedLevels;
@@ -6124,6 +6163,7 @@ private:
             t->solo = e->getBoolAttribute ("solo");
             t->soloIsolate = e->getBoolAttribute ("soloIsolate");
             t->soloSafe = e->getBoolAttribute ("soloSafe");
+            t->mutePreSends = e->getBoolAttribute ("mutePreSends", true);
             t->armed = e->getBoolAttribute ("armed");
             t->inputLeft = juce::jmax (0, e->getIntAttribute ("inputLeft", 0));
             t->inputRight = juce::jmax (-1, e->getIntAttribute ("inputRight", 1));
@@ -6538,9 +6578,15 @@ private:
     }
 
     template <typename TrackVec, typename OrderVec>
-    static void computeAudibility (const TrackVec& trackList, const OrderVec& topoOrder, std::vector<bool>& outAudible)
+    // outPreOnly: the muted tracks that still run for their pre-fader sends (mutePreSends off); never true together with outAudible.
+    static void computeAudibility (const TrackVec& trackList, const OrderVec& topoOrder, std::vector<bool>& outAudible,
+                                   std::vector<bool>& outPreOnly)
     {
         const int n = (int) trackList.size();
+        if ((int) outPreOnly.size() != n)
+            outPreOnly.assign ((size_t) n, false);
+        else
+            std::fill (outPreOnly.begin(), outPreOnly.end(), false);
         if ((int) outAudible.size() != n)
             outAudible.assign ((size_t) n, false);
         else
@@ -6556,6 +6602,26 @@ private:
                 return trackList[(size_t) idx];
         };
 
+        // muted, keeps its pre-fader sends and has one that sounds: it can be a source for those buses
+        auto keepsPre = [n] (const auto& t)
+        {
+            if (! t.mute || t.mutePreSends)
+                return false;
+            for (const auto& snd : t.sends)
+                if (snd.preFader && ! snd.mute && juce::isPositiveAndBelow (snd.targetTrack, n))
+                    return true;
+            return false;
+        };
+        // a signal arrives at `target`: an unmuted bus is heard, a muted one may still pass it to its pre-fader sends
+        auto open = [&] (int target)
+        {
+            if (! getTrack (target).mute)
+                outAudible[(size_t) target] = true;
+            else if (keepsPre (getTrack (target)))
+                outPreOnly[(size_t) target] = true;
+        };
+        auto active = [&] (int i) { return outAudible[(size_t) i] || outPreOnly[(size_t) i]; };
+
         bool anySolo = false;
         for (int i = 0; i < n; ++i)
             if (getTrack (i).solo) { anySolo = true; break; }
@@ -6563,7 +6629,10 @@ private:
         if (! anySolo)
         {
             for (int i = 0; i < n; ++i)
+            {
                 outAudible[(size_t) i] = ! getTrack (i).mute;
+                outPreOnly[(size_t) i] = keepsPre (getTrack (i));
+            }
             return;
         }
 
@@ -6571,6 +6640,7 @@ private:
         {
             const auto& t = getTrack (i);
             outAudible[(size_t) i] = ! t.mute && t.solo;
+            outPreOnly[(size_t) i] = t.solo && keepsPre (t);
         }
         // Upstream propagation: if a soloed bus is active, unmuted tracks feeding it become audible
         for (int idx = (int) topoOrder.size() - 1; idx >= 0; --idx)
@@ -6578,47 +6648,54 @@ private:
             const int u = topoOrder[(size_t) idx];
             if (! juce::isPositiveAndBelow (u, n)) continue;
             const auto& t = getTrack (u);
-            if (t.mute || outAudible[(size_t) u]) continue;
+            const bool preOnly = keepsPre (t);
+            if ((t.mute && ! preOnly) || active (u)) continue;
             bool feedsActiveBus = false;
-            if (juce::isPositiveAndBelow (t.outputTrack, n) && outAudible[(size_t) t.outputTrack])
+            if (! preOnly && juce::isPositiveAndBelow (t.outputTrack, n) && active (t.outputTrack))
                 feedsActiveBus = true;
             if (! feedsActiveBus)
             {
                 for (const auto& snd : t.sends)
-                    if (! snd.mute && juce::isPositiveAndBelow (snd.targetTrack, n) && outAudible[(size_t) snd.targetTrack])
+                    if (! snd.mute && (snd.preFader || ! preOnly) && juce::isPositiveAndBelow (snd.targetTrack, n) && active (snd.targetTrack))
                         { feedsActiveBus = true; break; }
             }
             if (feedsActiveBus)
-                outAudible[(size_t) u] = true;
+            {
+                if (preOnly)
+                    outPreOnly[(size_t) u] = true;
+                else
+                    outAudible[(size_t) u] = true;
+            }
         }
         // Isolated tracks join after the walk upstream, so an isolated bus does not open the tracks that feed it; the walk below still opens
         // the buses they feed.
         for (int i = 0; i < n; ++i)
-            if (getTrack (i).soloIsolate && ! getTrack (i).mute)
-                outAudible[(size_t) i] = true;
+            if (getTrack (i).soloIsolate)
+                open (i);
         // Downstream propagation: if an active track routes/sends to an unmuted bus, that bus becomes audible
         for (int u : topoOrder)
         {
-            if (! juce::isPositiveAndBelow (u, n) || ! outAudible[(size_t) u]) continue;
+            if (! juce::isPositiveAndBelow (u, n) || ! active (u)) continue;
             const auto& t = getTrack (u);
-            if (juce::isPositiveAndBelow (t.outputTrack, n) && ! getTrack (t.outputTrack).mute)
-                outAudible[(size_t) t.outputTrack] = true;
+            const bool preOnly = outPreOnly[(size_t) u];
+            if (! preOnly && juce::isPositiveAndBelow (t.outputTrack, n))
+                open (t.outputTrack);
             for (const auto& snd : t.sends)
-                if (! snd.mute && juce::isPositiveAndBelow (snd.targetTrack, n) && ! getTrack (snd.targetTrack).mute)
-                    outAudible[(size_t) snd.targetTrack] = true;
+                if (! snd.mute && (snd.preFader || ! preOnly) && juce::isPositiveAndBelow (snd.targetTrack, n))
+                    open (snd.targetTrack);
         }
     }
 
-    void computeTrackAudibilityLocked (std::vector<bool>& outAudible) const
+    void computeTrackAudibilityLocked (std::vector<bool>& outAudible, std::vector<bool>& outPreOnly) const
     {
         if (cachedTopoOrder.size() == tracks.size())
         {
-            computeAudibility (tracks, cachedTopoOrder, outAudible);
+            computeAudibility (tracks, cachedTopoOrder, outAudible, outPreOnly);
             return;
         }
         std::vector<int> order, inLat, outLat;
         computeRoutingLocked (order, inLat, outLat);
-        computeAudibility (tracks, order, outAudible);
+        computeAudibility (tracks, order, outAudible, outPreOnly);
     }
 
     void prepareLocked (bool nonRealtime)
@@ -6682,6 +6759,7 @@ private:
     {
         computeRoutingLocked (cachedTopoOrder, cachedInLat, cachedOutLat);
         cachedAudibleScratch.assign (tracks.size(), false);
+        cachedPreOnlyScratch.assign (tracks.size(), false);
         int most = 0;
         for (int lat : cachedOutLat) most = juce::jmax (most, lat);
         cachedMaxLatency = most;
@@ -7091,7 +7169,7 @@ private:
             for (auto& fs : fallbackSynths)
                 fs.reset();
 
-        computeAudibility (snap.tracks, snap.topoOrder, snap.audibleScratch);
+        computeAudibility (snap.tracks, snap.topoOrder, snap.audibleScratch, snap.preOnlyScratch);
 
         const int n = out.getNumSamples();
         const int channels = juce::jmin (2, out.getNumChannels());
@@ -7111,7 +7189,8 @@ private:
                 const auto& st = snap.tracks[ti];
                 const bool isBus = (st.kind == TrackKind::Bus);
                 const bool isAudible = ti < snap.audibleScratch.size() && snap.audibleScratch[ti];
-                if (! isAudible || (! isBus && ! (st.frozen && st.frozenAudio != nullptr) && st.clips.empty() && st.midiClips.empty() && ! st.isMidi))
+                const bool preOnly = ti < snap.preOnlyScratch.size() && snap.preOnlyScratch[ti];
+                if (! (isAudible || preOnly) || (! isBus && ! (st.frozen && st.frozenAudio != nullptr) && st.clips.empty() && st.midiClips.empty() && ! st.isMidi))
                 {
                     if (ti < fallbackSynths.size())
                         fallbackSynths[ti].reset();
@@ -7168,6 +7247,8 @@ private:
                             snap.busInputs[(size_t) snd.targetTrack].addFrom (ch, 0, snapshotScratch, ch, 0, count, sg);
                     }
                 }
+                if (preOnly)
+                    continue;   // muted: nothing after the fader
                 if (ti < snap.postScratches.size())
                 {
                     snap.postScratches[ti].clear (0, count);

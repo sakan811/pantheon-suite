@@ -339,9 +339,10 @@ private:
                           { "name", prop ("string", "Track name (default: the file's name or track kind)") },
                           { "kind", prop ("string", "Track kind: 'audio' (default), 'midi', or 'bus'") } }));
         list.add (tool ("remove_track", "Removes a track.", { { "track", trackRef } }, { "track" }));
-        list.add (tool ("set_track", "Fader (dB), pan, mute, solo, solo-isolate, solo-safe, name, frozen state, output bus routing, aux sends, colour, polarity (Ø), group or input monitoring of a track.",
+        list.add (tool ("set_track", "Fader (dB), pan, mute, mute point (mute_pre_sends), solo, solo-isolate, solo-safe, name, frozen state, output bus routing, aux sends, colour, polarity (Ø), group or input monitoring of a track.",
                         { { "track", trackRef }, { "gain_db", prop ("number", "Fader in dB") }, { "pan", prop ("number", "-1 (left) .. 1 (right)") },
                           { "mute", prop ("boolean", "") }, { "solo", prop ("boolean", "") }, { "name", prop ("string", "") },
+                          { "mute_pre_sends", prop ("boolean", "true (default): the track's mute silences its pre-fader sends too. false: they keep sounding while it is muted") },
                           { "solo_isolate", prop ("boolean", "Other tracks' solo does not silence this track (its own mute still does)") },
                           { "solo_safe", prop ("boolean", "This track's solo cannot be changed, by a call, a group link or a scene recall") },
                           { "monitor", prop ("string", "Input monitoring of an audio track: \"off\" (default), \"auto\" (its input while the transport is stopped or a take records, else its clips) or \"in\" (always its input)") },
@@ -1518,6 +1519,8 @@ private:
             { error = "'mute' must be true or false."; return {}; }
             if (a.hasProperty ("solo") && ! a["solo"].isBool())
             { error = "'solo' must be true or false."; return {}; }
+            if (a.hasProperty ("mute_pre_sends") && ! a["mute_pre_sends"].isBool())
+            { error = "'mute_pre_sends' must be true or false."; return {}; }
             if (a.hasProperty ("solo_isolate") && ! a["solo_isolate"].isBool())
             { error = "'solo_isolate' must be true or false."; return {}; }
             if (a.hasProperty ("solo_safe") && ! a["solo_safe"].isBool())
@@ -1676,7 +1679,7 @@ private:
             if (group != -2 && ! editor.setTrackGroup (track, group, error)) return {};
             if (monitorGiven && ! editor.setTrackMonitor (track, monitor, error)) return {};
             if (a.hasProperty ("gain_db") || a.hasProperty ("pan") || a.hasProperty ("mute") || a.hasProperty ("solo")
-                || a.hasProperty ("solo_isolate") || a.hasProperty ("solo_safe") || renaming)
+                || a.hasProperty ("mute_pre_sends") || a.hasProperty ("solo_isolate") || a.hasProperty ("solo_safe") || renaming)
             {
                 // one gesture: the settings given are one undo step
                 Gesture g (editor, "Track settings");
@@ -1685,6 +1688,7 @@ private:
                 // the safe flag is cleared before the solo and set after it, so one call can do both
                 if (clearingSafe && ! editor.setTrackSoloSafe (track, false, error)) return {};
                 if (a.hasProperty ("solo_isolate") && ! editor.setTrackSoloIsolate (track, (bool) a["solo_isolate"], error)) return {};
+                if (a.hasProperty ("mute_pre_sends") && ! editor.setTrackMutePreSends (track, (bool) a["mute_pre_sends"], error)) return {};
                 if (a.hasProperty ("mute") && ! editor.setTrackMute (track, (bool) a["mute"], error)) return {};
                 if (a.hasProperty ("solo") && ! editor.setTrackSolo (track, (bool) a["solo"], error)) return {};
                 if (a.hasProperty ("solo_safe") && ! clearingSafe && ! editor.setTrackSoloSafe (track, true, error)) return {};

@@ -2711,6 +2711,19 @@ public:
         return true;
     }
 
+    // Off, the track's own mute leaves its pre-fader sends sounding. Of the one track: no group link and no scene carries it.
+    bool setTrackMutePreSends (int track, bool on, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        if (! isTrack (track)) { error = "No track " + juce::String (track); return false; }
+        auto& t = *session.tracks[(size_t) track];
+        if (t.mutePreSends == on) return true;
+        auto before = captureIfNeeded();
+        t.mutePreSends = on;
+        record (before, "Mute pre sends");
+        return true;
+    }
+
     bool setTrackSoloSafe (int track, bool on, juce::String& error)
     {
         const juce::ScopedLock sl (session.lock);
