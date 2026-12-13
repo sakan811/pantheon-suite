@@ -121,11 +121,15 @@ public:
     bool setSlotSidechain (int track, int slot, int sourceTrack, juce::String& error)
     {
         {
+            // a route already set is a no-op only when the slot may still hold it: a refused one goes on to Session and its reason
             const juce::ScopedLock sl (session.lock);
-            if (auto* s = session.slotAt (track, slot, error))
+            if (session.checkSidechainRoute (track, slot, sourceTrack, error))
             {
-                if (s->sidechainTrack == sourceTrack && ! session.tracks[(size_t) track]->frozen)
-                    return true;
+                if (auto* s = session.slotAt (track, slot, error))
+                {
+                    if (s->sidechainTrack == sourceTrack)
+                        return true;
+                }
             }
         }
         auto before = captureStructuralXml();
@@ -177,10 +181,10 @@ public:
         return true;
     }
 
-    bool addPlugin (int track, const juce::String& query, int position, juce::String& error, bool postFader = false)
+    bool addPlugin (int track, const juce::String& query, int position, juce::String& error, bool postFader = false, int sidechainTrack = -1)
     {
         auto before = captureStructuralXml();
-        if (! session.addPlugin (track, query, position, error, postFader))
+        if (! session.addPlugin (track, query, position, error, postFader, sidechainTrack))
             return false;
         recordStructural (std::move (before), "Add plugin");
         return true;

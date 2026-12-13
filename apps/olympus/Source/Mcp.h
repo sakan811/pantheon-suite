@@ -372,6 +372,11 @@ private:
                           { "wet", prop ("number", "0.0 (dry) .. 1.0 (wet)") },
                           { "sidechainTrack", prop ("integer", "Optional sidechain source track index (-1 = none)") } },
                         { "track", "slot" }));
+        list.add (tool ("route_sidechain", "Keys a plugin of a track's chain from another track's signal (its sidechain input), or clears it with \"none\" or -1. "
+                        "Refused, and nothing changes, when the plugin has no sidechain input or is not installed, the source is the track itself, a cycle, or the track is frozen. One undo step.",
+                        { { "track", chainTargetRef }, { "slot", slotRef },
+                          { "source", trackRef } },
+                        { "track", "slot", "source" }));
         list.add (tool ("set_chain", "Replaces a track's or master bus's chain with these plugins (at their defaults), in order.",
                         { { "track", chainTargetRef }, { "plugins", object ({ { "type", "array" }, { "items", object ({ { "type", "string" } }) } }) } }, { "track", "plugins" }));
         list.add (tool ("copy_chain", "Gives other tracks the same chain, with the same settings, as one track.",
@@ -1442,7 +1447,7 @@ private:
         // everything below names a track: verify tool name before resolving track
         const bool isCopyChain = (name == "copy_chain");
         const bool isChainTool = name == "add_plugin" || name == "set_chain" || name == "move_plugin"
-                                 || name == "remove_plugin" || name == "bypass_plugin" || name == "set_plugin_wet" || name == "set_plugin_point"
+                                 || name == "remove_plugin" || name == "bypass_plugin" || name == "set_plugin_wet" || name == "set_plugin_point" || name == "route_sidechain"
                                  || name == "list_parameters" || name == "set_parameter"
                                  || name == "get_plugin_state" || name == "set_plugin_state"
                                  || name == "list_presets" || name == "load_preset";
@@ -2208,24 +2213,10 @@ private:
                 if (! isMaster && ! session.canSidechainTrack (track, *scTrack, error))
                     return {};
             }
-            int insertedSlot = -1;
-            if (! isMaster)
-            {
-                const juce::ScopedLock sl (session.lock);
-                if (juce::isPositiveAndBelow (track, (int) session.tracks.size()))
-                {
-                    const int chainSize = (int) session.tracks[(size_t) track]->chain.size();
-                    insertedSlot = (pos < 0 || pos > chainSize) ? chainSize : pos;
-                }
-            }
+            // the sidechain is set by the same insert, so a plugin without a sidechain input is refused with nothing added
             const bool ok = isMaster ? editor.addMasterPlugin (a["plugin"].toString(), pos, error)
-                                     : editor.addPlugin (track, a["plugin"].toString(), pos, error, post);
+                                     : editor.addPlugin (track, a["plugin"].toString(), pos, error, post, scTrack ? *scTrack : -1);
             if (! ok) return {};
-            if (scTrack && ! isMaster && insertedSlot >= 0)
-            {
-                if (! editor.setSlotSidechain (track, insertedSlot, *scTrack, error))
-                    return {};
-            }
             return session.describe();
         }
         if (name == "set_chain")
@@ -2350,10 +2341,36 @@ private:
                 if (! isMaster && ! session.canSidechainTrack (track, *scTrack, error))
                     return {};
             }
+            // a refused sidechain is checked before the wet is set, so the call changes nothing
+            if (scTrack && ! isMaster && ! session.checkSidechainRoute (track, slot, *scTrack, error))
+                return {};
             if (hasWet && ! session.setPluginWet (isMaster ? -2 : track, slot, (float) wet, error))
                 return {};
             if (scTrack && ! isMaster && ! editor.setSlotSidechain (track, slot, *scTrack, error))
                 return {};
+            return session.describe();
+        }
+        if (name == "route_sidechain")
+        {
+            if (isMaster) { error = "Master bus plugins cannot have a sidechain track."; return {}; }
+            if (isInstrumentSlot) { error = "Track instrument does not support wet/dry or sidechain."; return {}; }
+            if (! a.hasProperty ("source")) { error = "Give 'source' (a track number or name, or \"none\")."; return {}; }
+            int sc = -1;
+            if (wholeNumber (a["source"], sc))
+            {
+                if (sc < -1) { error = "'source' must be -1 (none) or a valid track index."; return {}; }
+            }
+            else if (a["source"].isString() && (a["source"].toString().trim() == "-1" || a["source"].toString().trim().equalsIgnoreCase ("none")))
+            {
+                sc = -1;
+            }
+            else
+            {
+                sc = session.findTrack (a["source"], error);
+                if (sc < 0) return {};
+            }
+            if (! session.canSidechainTrack (track, sc, error)) return {};
+            if (! editor.setSlotSidechain (track, slot, sc, error)) return {};
             return session.describe();
         }
 

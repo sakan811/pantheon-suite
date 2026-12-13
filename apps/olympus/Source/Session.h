@@ -1396,7 +1396,27 @@ public:
         return true;
     }
 
-    bool setSlotSidechain (int track, int slot, int sourceTrack, juce::String& error)
+    // A source needs an installed plugin with a second stereo input: feedSidechain would silently drop the route otherwise, so the
+    // refusal names the plugin. Clearing (-1) is always allowed; a missing plugin is refused too (it has no input to read).
+    static bool sidechainInputOk (const Slot& s, int sourceTrack, juce::String& error)
+    {
+        if (sourceTrack < 0) return true;
+        if (s.instance == nullptr)
+        {
+            error = "'" + s.plugin + "' is not installed on this machine, so it cannot be keyed from another track.";
+            return false;
+        }
+        if (s.instance->getTotalNumInputChannels() < 4)
+        {
+            error = "'" + s.plugin + "' has no sidechain input, so it cannot be keyed from another track.";
+            return false;
+        }
+        return true;
+    }
+
+    // Whether a slot may take this sidechain source, with nothing changed: setSlotSidechain's checks, so a caller that sets two things
+    // at once (set_plugin_wet) can refuse before it changes either.
+    bool checkSidechainRoute (int track, int slot, int sourceTrack, juce::String& error) const
     {
         const juce::ScopedLock sl (lock);
         auto* s = slotAt (track, slot, error);
@@ -1409,6 +1429,15 @@ public:
             error = "Sidechaining '" + tracks[(size_t) track]->name + "' from '" + tracks[(size_t) sourceTrack]->name + "' would create a feedback cycle.";
             return false;
         }
+        return sidechainInputOk (*s, sourceTrack, error);
+    }
+
+    bool setSlotSidechain (int track, int slot, int sourceTrack, juce::String& error)
+    {
+        const juce::ScopedLock sl (lock);
+        if (! checkSidechainRoute (track, slot, sourceTrack, error))
+            return false;
+        auto* s = slotAt (track, slot, error);
         if (s->sidechainTrack == sourceTrack)
             return true;
         s->sidechainTrack = sourceTrack;
@@ -2152,7 +2181,8 @@ public:
 
     // ---- chains ---------------------------------------------------------------------------------------------------------
     // Puts a new plugin (its own defaults) in the chain at `position` (-1 = the end), before the fader or after it.
-    bool addPlugin (int track, const juce::String& query, int position, juce::String& error, bool postFader = false)
+    // `sidechainTrack` (-1 = none) is checked before the slot is inserted, so a refused one leaves the chain, undo and the dirty flag as they were.
+    bool addPlugin (int track, const juce::String& query, int position, juce::String& error, bool postFader = false, int sidechainTrack = -1)
     {
         double snapRate = 0.0;
         {
@@ -2178,9 +2208,19 @@ public:
             error = frozenTrackError (*tracks[(size_t) track]);
             return false;
         }
+        if (sidechainTrack >= 0)
+        {
+            const bool routable = canSidechainTrack (track, sidechainTrack, error) && sidechainInputOk (*slot, sidechainTrack, error);
+            if (! routable)
+            {
+                if (slot->instance != nullptr) { slot->instance->releaseResources(); slot->instance->setPlayHead (nullptr); }
+                return false;
+            }
+        }
         auto& chain = tracks[(size_t) track]->chain;
         position = position < 0 || position > (int) chain.size() ? (int) chain.size() : position;
         slot->postFader = postFader;
+        slot->sidechainTrack = sidechainTrack;
         chain.insert (chain.begin() + position, std::move (slot));
         updateLatenciesLocked();
         dirty = true;
@@ -5015,6 +5055,7 @@ public:
                 c->setProperty ("bypass", s->bypass);
                 c->setProperty ("wet", (double) s->wet);
                 c->setProperty ("sidechainTrack", s->sidechainTrack);
+                c->setProperty ("sidechain_input", s->instance != nullptr && s->instance->getTotalNumInputChannels() >= 4);
                 c->setProperty ("point", s->postFader ? "post" : "pre");
                 chain.add (juce::var (c));
             }

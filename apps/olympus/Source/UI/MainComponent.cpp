@@ -3061,7 +3061,7 @@ void MainComponent::addSidechainMenu (juce::PopupMenu& menu, int track, int slot
     {
         if (src == track) continue;
         juce::String scErr;
-        const bool allowed = session.canSidechainTrack (track, src, scErr);
+        const bool allowed = session.checkSidechainRoute (track, slotIndex, src, scErr);   // greyed out for a plugin with no sidechain input
         const auto label = "Track " + juce::String (src + 1) + ": " + session.tracks[(size_t) src]->name
                            + (session.tracks[(size_t) src]->isBus() ? " (Bus)" : "");
         scMenu.addItem (label, allowed, currentSource == src, [safe, track, slotIndex, src]
