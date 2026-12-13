@@ -48,12 +48,14 @@
 // back to the lock-free playback snapshot when `lock` is held. Offline rendering holds it throughout. The audio pool is touched on the message thread only.
 namespace olympus
 {
-inline constexpr int kProjectVersion = 10; // 10: solo-isolate or solo-safe (a track's soloIsolate and soloSafe attributes); 9: mixer scenes (a Scenes child of the project); 8: clip effects (a clip's fxOriginal and its Effect children; its file is the rendered WAV); 7: playlists (Playlist children of a Track, the alternatives of its clips); 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
+inline constexpr int kProjectVersion = 11; // 11: post-fader plugins (a slot's postFader attribute); 10: solo-isolate or solo-safe (a track's soloIsolate and soloSafe attributes); 9: mixer scenes (a Scenes child of the project); 8: clip effects (a clip's fxOriginal and its Effect children; its file is the rendered WAV); 7: playlists (Playlist children of a Track, the alternatives of its clips); 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
 // A project with no ramp, one meter and no beat-locked item is written as version 4 exactly as before, so an older Olympus still opens it.
 // A project with no playlist is written as the version it always was (6 when a clip is stretched), so its bytes do not change.
 // A project with no clip effect is written as version 7 or lower, as before; only one with an effect is version 8.
 // A project with no mixer scene is written as version 8 or lower, as before; only one with a scene is version 9.
 // A project with no track isolated or solo-safe is written as version 9 or lower, as before; only one with either is version 10.
+// A project with no post-fader plugin is written as version 10 or lower, as before; only one with a post-fader slot is version 11.
+inline constexpr int kProjectVersionSolo = 10;
 inline constexpr int kProjectVersionScenes = 9;
 inline constexpr int kProjectVersionEffects = 8;
 inline constexpr int kMaxScenes = 100; // the most mixer scenes a project holds
@@ -101,6 +103,7 @@ struct Slot
 {
     juce::String plugin;                                 // the plugin's name, as the catalog knows it
     bool bypass = false;
+    bool postFader = false;                              // a track or bus slot that runs after the fader and pan (the chain keeps its order)
     float wet = 1.0f;                                    // 0.0 (dry) .. 1.0 (wet)
     int sidechainTrack = -1;                             // -1 = none, >= 0 = source track index for sidechain input (ch 2-3)
     juce::AudioBuffer<float> dryScratch;                 // sized to >= 2 x kBlockSize off the audio thread for wet/dry blending
@@ -669,6 +672,22 @@ struct Track
         for (auto& s : chain) sum += s->latency();
         return juce::jmax (0, sum);
     }
+    bool hasPostFader() const
+    {
+        for (const auto& s : chain)
+            if (s->postFader) return true;
+        return false;
+    }
+    // The part of latency() that comes after the fader: the fader's signal is that much less late than the track's output.
+    int postLatency() const
+    {
+        if (frozen)
+            return 0;
+        int sum = 0;
+        for (const auto& s : chain)
+            if (s->postFader) sum += s->latency();
+        return juce::jmax (0, sum);
+    }
     // The name of the playlist that plays ("Playlist 1" for a track with none of its own).
     juce::String playingPlaylistName() const
     {
@@ -733,7 +752,8 @@ struct Track
     // for the audio thread, set under the session's lock
     juce::AudioBuffer<float> scratch;
     juce::AudioBuffer<float> busInput;                   // 2 x kBlockSize, accumulated audio for Bus tracks
-    juce::AudioBuffer<float> postScratch;                // 2 x kBlockSize, post-fader/pan stereo output for sends/buses/sidechains
+    // kBlockSize, the post-fader output (its first two channels) for sends, buses and sidechains; as wide as scratch with a post-fader slot
+    juce::AudioBuffer<float> postScratch;
     juce::MidiBuffer midi;                               // this node's own MIDI scratch (runChain), sized by updateLatenciesLocked: nodes run side by side
     DelayLine mainDelay;                                 // the main output's compensation: to the bus it feeds, or to Master (see updateLatenciesLocked)
     std::vector<DelayLine> sendDelays;                   // parallel to sends: each send's own compensation, to its bus
@@ -1560,7 +1580,8 @@ public:
         int track = -1;                    // the track's index; -1 for the master
         juce::String name;
         bool frozen = false;
-        bool freezable = false;            // set_track frozen would take it: a track (not a bus), not frozen, with a plugin or a synth, and clips
+        bool freezable = false;            // set_track frozen would take it: a track (not a bus), not frozen, no post-fader plugin, with a plugin or a synth, and clips
+        bool postFader = false;            // it has a post-fader plugin, so it cannot be frozen
         juce::StringArray plugins;         // the instrument's and the chain's plugin names, in order
         juce::int64 blocks = 0;            // the timed blocks it was in
         double loadAverage = 0.0, loadPeak = 0.0;   // fractions of a block's time
@@ -1593,7 +1614,8 @@ public:
             if (t.instrument != nullptr)
                 r.plugins.add (t.instrument->plugin);
             addNames (t.chain, r.plugins);
-            r.freezable = ! t.isBus() && ! t.frozen && t.length() > 0 && (! r.plugins.isEmpty() || t.synth != nullptr);
+            r.postFader = t.hasPostFader();
+            r.freezable = ! t.isBus() && ! t.frozen && ! r.postFader && t.length() > 0 && (! r.plugins.isEmpty() || t.synth != nullptr);
             fill (t.engine, r);
             out.push_back (std::move (r));
         }
@@ -1645,6 +1667,11 @@ public:
             if (t.frozen)
             {
                 error = "Track '" + t.name + "' is already frozen.";
+                return false;
+            }
+            if (t.hasPostFader())
+            {
+                error = "Track '" + t.name + "' has a post-fader plugin: freeze bakes the chain before the fader. Set it to pre-fader (set_plugin_point) or remove it first.";
                 return false;
             }
             if (sampleRate <= 0.0)
@@ -2003,6 +2030,14 @@ public:
         return false;
     }
 
+    // Whether any slot is post-fader: such a project is written as version 11 (a version 10 reader would run it before the fader).
+    bool anyPostFader() const
+    {
+        for (const auto& t : tracks)
+            if (t->hasPostFader()) return true;
+        return false;
+    }
+
     // Whether any clip, playing or not, has region effects: such a project is written as version 8 (a version 7 reader would play the
     // rendered file and lose the chain that made it).
     bool anyEffects() const
@@ -2081,8 +2116,8 @@ public:
     }
 
     // ---- chains ---------------------------------------------------------------------------------------------------------
-    // Puts a new plugin (its own defaults) in the chain at `position` (-1 = the end).
-    bool addPlugin (int track, const juce::String& query, int position, juce::String& error)
+    // Puts a new plugin (its own defaults) in the chain at `position` (-1 = the end), before the fader or after it.
+    bool addPlugin (int track, const juce::String& query, int position, juce::String& error, bool postFader = false)
     {
         double snapRate = 0.0;
         {
@@ -2110,6 +2145,7 @@ public:
         }
         auto& chain = tracks[(size_t) track]->chain;
         position = position < 0 || position > (int) chain.size() ? (int) chain.size() : position;
+        slot->postFader = postFader;
         chain.insert (chain.begin() + position, std::move (slot));
         updateLatenciesLocked();
         dirty = true;
@@ -2159,6 +2195,23 @@ public:
             if (tracks[(size_t) track]->frozen) { error = frozenTrackError (*tracks[(size_t) track]); return false; }
             s->bypass = bypass;
             updateLatenciesLocked();
+            dirty = true;
+            return true;
+        }
+        return false;
+    }
+
+    // Which side of the fader a track's or bus's slot runs on. The chain keeps its order and slot numbers; the total latency is unchanged.
+    bool setPluginPoint (int track, int slot, bool postFader, juce::String& error)
+    {
+        const juce::ScopedLock sl (lock);
+        if (auto* s = slotAt (track, slot, error))
+        {
+            if (s->postFader == postFader)
+                return true;
+            if (tracks[(size_t) track]->frozen) { error = frozenTrackError (*tracks[(size_t) track]); return false; }
+            s->postFader = postFader;
+            updateLatenciesLocked();   // sizes the post-fader buffer for the slot's channels
             dirty = true;
             return true;
         }
@@ -2260,7 +2313,7 @@ public:
     // Gives each of `to` the same chain as `from`, with the same settings (a copy of every plugin's state).
     bool copyChain (int from, const std::vector<int>& to, juce::String& error)
     {
-        struct Snap { juce::String plugin; bool bypass = false; float wet = 1.0f; juce::MemoryBlock state; };
+        struct Snap { juce::String plugin; bool bypass = false; bool postFader = false; float wet = 1.0f; juce::MemoryBlock state; };
         std::vector<Snap> chainSnap;
         std::vector<int> targets;
         double snapRate = 0.0;
@@ -2277,7 +2330,7 @@ public:
             snapRate = sampleRate;
             chainSnap.reserve (tracks[(size_t) from]->chain.size());
             for (auto& s : tracks[(size_t) from]->chain)
-                chainSnap.push_back ({ s->plugin, s->bypass, s->wet, stateOf (*s) });
+                chainSnap.push_back ({ s->plugin, s->bypass, s->postFader, s->wet, stateOf (*s) });
         }
 
         // Every new chain is built outside `lock` so plugin creation does not silence the audio callback:
@@ -2303,6 +2356,7 @@ public:
                     return false;
                 }
                 slot->bypass = item.bypass;
+                slot->postFader = item.postFader;
                 slot->wet = item.wet;
                 fresh.push_back (std::move (slot));
             }
@@ -3666,11 +3720,20 @@ public:
 
         t.postScratch.clear (0, c.count);
         float pL = 0.0f, pR = 0.0f;
-        // the fader's signal is the track's output, which is its own latency late (the compensation comes after the fader)
-        const juce::int64 autoOffset = ((size_t) ti < cachedOutLat.size()) ? (juce::int64) cachedOutLat[(size_t) ti] : (juce::int64) cachedMaxLatency;
+        // the fader's signal is the track's output, which is its own latency late (the compensation comes after the fader), less what the
+        // post-fader slots still add to it
+        const juce::int64 autoOffset = (((size_t) ti < cachedOutLat.size()) ? (juce::int64) cachedOutLat[(size_t) ti] : (juce::int64) cachedMaxLatency)
+                                       - (juce::int64) t.postLatency();
         mixTrackBlock (t.scratch, t.postScratch, 0, c.count, c.blockStart - autoOffset, t.gainDb, t.pan,
                        findActiveLane (t.automation, "volume"), findActiveLane (t.automation, "pan"),
                        vcaDbOfLocked (ti), &pL, &pR);
+        if (t.hasPostFader())
+        {
+            runPostFader (t, c.count);
+            // the meter shows what leaves the track
+            pL = t.postScratch.getMagnitude (0, 0, c.count);
+            pR = t.postScratch.getMagnitude (1, 0, c.count);
+        }
         if (std::isfinite (pL)) t.peakL = juce::jmax (t.peakL.load(), pL);
         if (std::isfinite (pR)) t.peakR = juce::jmax (t.peakR.load(), pR);
         return true;
@@ -3841,7 +3904,7 @@ public:
                 ed.dstBus = targetBus;
                 ed.preFader = preFader;
                 ed.gain = gain;
-                ed.line.setDelay (inLat[(size_t) targetBus] - outLat[(size_t) ti]);
+                ed.line.setDelay (inLat[(size_t) targetBus] - outLat[(size_t) ti] + (preFader ? t.postLatency() : 0));   // as updateLatenciesLocked
                 edgeDelays[(size_t) ti].push_back (std::move (ed));
             };
             for (const auto& snd : t.sends)
@@ -3913,7 +3976,7 @@ public:
                 }
                 const auto* volLane = findActiveLane (t.automation, "volume");
                 const auto* panLane = findActiveLane (t.automation, "pan");
-                const int trackLat = outLat[(size_t) ti];
+                const int trackLat = outLat[(size_t) ti] - t.postLatency();   // the fader's signal: before the post-fader slots
                 const float vcaDb = vcaDbOfLocked (ti);
                 if (volLane == nullptr && panLane == nullptr)
                 {
@@ -3943,6 +4006,8 @@ public:
                         dst1[i] = src1[i] * (g * pR);
                     }
                 }
+                if (t.hasPostFader())
+                    runPostFader (t, n);
                 for (int ch = 0; ch < 2; ++ch)
                 {
                     auto* dst = t.postScratch.getWritePointer (ch);
@@ -4179,7 +4244,7 @@ public:
     std::unique_ptr<juce::XmlElement> toXml (const juce::File& relativeTo) const
     {
         auto xml = std::make_unique<juce::XmlElement> ("OlympusProject");
-        xml->setAttribute ("version", anySoloFlags() ? kProjectVersion : ! scenes.empty() ? kProjectVersionScenes : anyEffects() ? kProjectVersionEffects
+        xml->setAttribute ("version", anyPostFader() ? kProjectVersion : anySoloFlags() ? kProjectVersionSolo : ! scenes.empty() ? kProjectVersionScenes : anyEffects() ? kProjectVersionEffects
                                       : anyPlaylists() ? kProjectVersionPlaylists : anyStretched() ? kProjectVersionStretched
                                       : (tempo.needsVersion5() || anyBeatLocked()) ? kProjectVersionBeats : kProjectVersionPlain);
         xml->setAttribute ("name", name);
@@ -4865,6 +4930,7 @@ public:
                 c->setProperty ("bypass", s->bypass);
                 c->setProperty ("wet", (double) s->wet);
                 c->setProperty ("sidechainTrack", s->sidechainTrack);
+                c->setProperty ("point", s->postFader ? "post" : "pre");
                 chain.add (juce::var (c));
             }
             o->setProperty ("chain", chain);
@@ -5698,6 +5764,8 @@ private:
         auto* c = parent.createNewChildElement (tagName);
         c->setAttribute ("plugin", s.plugin);
         c->setAttribute ("bypass", s.bypass);
+        if (s.postFader)
+            c->setAttribute ("postFader", true);
         if (s.wet < 0.9999f)
             c->setAttribute ("wet", (double) s.wet);
         if (s.sidechainTrack >= 0)
@@ -6122,7 +6190,10 @@ private:
                 if (! t->isBus())
                     t->instrument = readSlotXml (*instEl, out.rate, "Track '" + t->name + "'", out.problems, out.slotPreparedRates);
             for (auto* c : e->getChildWithTagNameIterator ("Slot"))
+            {
                 t->chain.push_back (readSlotXml (*c, out.rate, "Track '" + t->name + "'", out.problems, out.slotPreparedRates));
+                t->chain.back()->postFader = c->getBoolAttribute ("postFader");   // only a track's chain has an insert point
+            }
             for (auto* ae : e->getChildWithTagNameIterator ("AutomationLane"))
             {
                 AutomationLane lane;
@@ -6620,7 +6691,6 @@ private:
         {
             auto& t = tracks[i];
             t->busInput.setSize (2, kBlockSize, false, true, false);
-            t->postScratch.setSize (2, kBlockSize, false, true, false);
             // a node's own MIDI scratch, sized here so the audio thread never grows it (the same size as the serial one it replaces)
             t->midi.ensureSize (32768);
             // the buffer the chain runs in has the channels of its widest plugin (two at least), so no plugin is handed more than it owns
@@ -6639,6 +6709,7 @@ private:
             }
             if (channels != t->scratch.getNumChannels())
                 t->scratch.setSize (channels, kBlockSize, false, true, false);
+            t->postScratch.setSize (t->hasPostFader() ? channels : 2, kBlockSize, false, true, false);   // no change, no reallocation
             // Each route is compensated on its own: the main output to the bus it feeds (that bus's input latency) or to Master (the longest
             // route), each send to its bus. A route's line keeps its samples while its delay does not change (DelayLine::setDelay).
             const bool toBus = t->outputTrack >= 0 && t->outputTrack < (int) tracks.size() && tracks[(size_t) t->outputTrack]->isBus();
@@ -6672,7 +6743,8 @@ private:
             {
                 const int target = t->sends[si].targetTrack;
                 const bool busTarget = target >= 0 && target < (int) tracks.size() && tracks[(size_t) target]->isBus();
-                t->sendDelays[si].setDelay (busTarget ? cachedInLat[(size_t) target] - cachedOutLat[i] : 0);
+                // a pre-fader send taps before the post-fader slots, so it is that much less late than the output and waits that much longer
+                t->sendDelays[si].setDelay (busTarget ? cachedInLat[(size_t) target] - cachedOutLat[i] + (t->sends[si].preFader ? t->postLatency() : 0) : 0);
             }
         }
         int masterChannels = 2;
@@ -7203,7 +7275,7 @@ private:
             dest.copyFrom (1, dstOffset, dest, 0, dstOffset, count);
     }
 
-    // The block [start, start + n) of the track through its clips and its chain, left in track.scratch. Silent outside the audio.
+    // The block [start, start + n) of the track through its clips and its pre-fader slots, left in track.scratch. Silent outside the audio.
     // Whether `t` plays its device input now instead of its clips (F6). In Auto that is while a take records and while the transport is stopped
     // (`rolling` false, the stopped pass). Never in a render, never for a frozen track, a bus, a MIDI track or a track with no input.
     bool monitoringInput (const Track& t, bool rolling) const
@@ -7332,27 +7404,52 @@ private:
                     juce::FloatVectorOperations::negate (t.scratch.getWritePointer (ch, 0), t.scratch.getReadPointer (ch, 0), n);
             for (auto& s : t.chain)
             {
-                if (t.scratch.getNumChannels() >= 4)
-                {
-                    const int sc = s->sidechainTrack;
-                    if (s->instance != nullptr && s->instance->getTotalNumInputChannels() >= 4
-                        && juce::isPositiveAndBelow (sc, (int) tracks.size()))
-                    {
-                        const auto& scBuf = tracks[(size_t) sc]->postScratch;
-                        const int scCh = juce::jmin (2, scBuf.getNumChannels());
-                        for (int ch = 0; ch < scCh; ++ch)
-                            t.scratch.copyFrom (2 + ch, 0, scBuf, ch, 0, n);
-                        for (int ch = scCh; ch < 2; ++ch)
-                            t.scratch.clear (2 + ch, 0, n);
-                    }
-                    else
-                    {
-                        t.scratch.clear (2, 0, n);
-                        t.scratch.clear (3, 0, n);
-                    }
-                }
+                if (s->postFader)
+                    continue;   // runPostFader, after the fader
+                feedSidechain (*s, t.scratch, n);
                 processSlot (*s, view, t.midi);
             }
+        }
+    }
+
+    // Fills channels 2 and 3 of a track's chain buffer (scratch, or postScratch after the fader) for the slot's sidechain input: the source
+    // track's output, or silence. Audio thread.
+    void feedSidechain (const Slot& s, juce::AudioBuffer<float>& buf, int n) const
+    {
+        if (buf.getNumChannels() < 4)
+            return;
+        const int sc = s.sidechainTrack;
+        if (s.instance != nullptr && s.instance->getTotalNumInputChannels() >= 4 && juce::isPositiveAndBelow (sc, (int) tracks.size()))
+        {
+            const auto& scBuf = tracks[(size_t) sc]->postScratch;
+            const int scCh = juce::jmin (2, scBuf.getNumChannels());
+            for (int ch = 0; ch < scCh; ++ch)
+                buf.copyFrom (2 + ch, 0, scBuf, ch, 0, n);
+            for (int ch = scCh; ch < 2; ++ch)
+                buf.clear (2 + ch, 0, n);
+        }
+        else
+        {
+            buf.clear (2, 0, n);
+            buf.clear (3, 0, n);
+        }
+    }
+
+    // The post-fader slots of a track, in chain order, on the fader's output in postScratch, after runChain (which has set their automation
+    // and left the block's MIDI in t.midi). A frozen track's audio is all it plays: freeze refuses a post-fader slot. Audio thread, no allocation.
+    void runPostFader (Track& t, int n)
+    {
+        if (n <= 0 || (t.frozen && t.frozenAudio != nullptr))
+            return;
+        for (int ch = 2; ch < t.postScratch.getNumChannels(); ++ch)
+            t.postScratch.clear (ch, 0, n);
+        juce::AudioBuffer<float> view (t.postScratch.getArrayOfWritePointers(), t.postScratch.getNumChannels(), n);
+        for (auto& s : t.chain)
+        {
+            if (! s->postFader)
+                continue;
+            feedSidechain (*s, t.postScratch, n);
+            processSlot (*s, view, t.midi);
         }
     }
 

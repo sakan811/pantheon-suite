@@ -254,6 +254,9 @@ private:
                      " file, so its plugins stop running.");
         else if (slow.kind == "track" && slow.frozen)
             out.add ("It is already frozen, so its plugins are not what costs the time now: look at its clips and sends, or at the other tracks.");
+        else if (slow.kind == "track" && slow.postFader)
+            out.add ("It has a post-fader plugin, so it cannot be frozen: set_plugin_point {\"track\": " + juce::String (slow.track)
+                     + ", \"slot\": N, \"point\": \"pre\"} first, or bypass_plugin.");
         else if (slow.kind == "track")
             out.add ("It has no plugin or synth that set_track frozen could bake, so there is nothing to freeze: its time is in its clips, fader and sends.");
         else if (slow.plugins.isEmpty())
@@ -353,10 +356,15 @@ private:
         list.add (tool ("add_plugin", "Puts a plugin (at its defaults) in a track's or master bus's chain.",
                         { { "track", chainTargetRef }, { "plugin", prop ("string", "Plugin name or the start of it") },
                           { "position", prop ("integer", "Place in the chain (default: the end)") },
+                          { "point", prop ("string", "\"pre\" (default) or \"post\": before or after the track's fader and pan; the master chain has no insert point") },
                           { "sidechainTrack", prop ("integer", "Optional sidechain source track index (-1 = none)") } }, { "track", "plugin" }));
         list.add (tool ("remove_plugin", "Takes a plugin out of a chain.", { { "track", chainTargetRef }, { "slot", slotRef } }, { "track", "slot" }));
         list.add (tool ("move_plugin", "Moves a plugin to another place in the same chain.", { { "track", chainTargetRef }, { "from", prop ("integer", "") }, { "to", prop ("integer", "") } }, { "track", "from", "to" }));
         list.add (tool ("bypass_plugin", "Switches a plugin of a chain off or on.", { { "track", chainTargetRef }, { "slot", slotRef }, { "bypass", prop ("boolean", "") } }, { "track", "slot", "bypass" }));
+        list.add (tool ("set_plugin_point", "Puts a plugin of a track's or bus's chain before the fader (\"pre\", the default) or after the fader and pan (\"post\"). "
+                        "The chain keeps its order and slot numbers: the pre slots run in order, then the fader, then the post slots in order. Pre-fader sends tap "
+                        "before the fader; post-fader sends, the output, the meter and sidechains follow the post slots. Not on the master chain, an instrument or a frozen track.",
+                        { { "track", chainTargetRef }, { "slot", slotRef }, { "point", prop ("string", "\"pre\" or \"post\"") } }, { "track", "slot", "point" }));
         list.add (tool ("set_plugin_wet", "Sets the wet/dry mix (0.0 = dry, 1.0 = wet) and/or sidechain source of a plugin in a chain.",
                         { { "track", chainTargetRef }, { "slot", slotRef },
                           { "wet", prop ("number", "0.0 (dry) .. 1.0 (wet)") },
@@ -1432,7 +1440,7 @@ private:
         // everything below names a track: verify tool name before resolving track
         const bool isCopyChain = (name == "copy_chain");
         const bool isChainTool = name == "add_plugin" || name == "set_chain" || name == "move_plugin"
-                                 || name == "remove_plugin" || name == "bypass_plugin" || name == "set_plugin_wet"
+                                 || name == "remove_plugin" || name == "bypass_plugin" || name == "set_plugin_wet" || name == "set_plugin_point"
                                  || name == "list_parameters" || name == "set_parameter"
                                  || name == "get_plugin_state" || name == "set_plugin_state"
                                  || name == "list_presets" || name == "load_preset";
@@ -1523,6 +1531,13 @@ private:
             }
             if (a.hasProperty ("frozen") && ! a["frozen"].isBool())
             { error = "'frozen' must be true or false."; return {}; }
+            if (a.hasProperty ("frozen") && (bool) a["frozen"])
+            {
+                const juce::ScopedLock sl (session.lock);
+                const auto& t = *session.tracks[(size_t) track];
+                if (! t.frozen && t.hasPostFader())
+                { error = "Track '" + t.name + "' has a post-fader plugin: freeze bakes the chain before the fader. Set it to pre-fader (set_plugin_point) or remove it first."; return {}; }
+            }
             const bool renaming = a.hasProperty ("name") && a["name"].toString().isNotEmpty();
             if (renaming && a["name"].toString().trim().isEmpty()) { error = "The name is empty."; return {}; }
             juce::uint32 colour = 0;
@@ -2157,6 +2172,9 @@ private:
                 pos = indexArg (a, "position", error);
                 if (pos < 0) return {};
             }
+            bool post = false;
+            if (a.hasProperty ("point") && ! parsePoint (a["point"], post, error)) return {};
+            if (post && isMaster) { error = masterPointError(); return {}; }
             std::optional<int> scTrack;
             if (a.hasProperty ("sidechainTrack") && ! a["sidechainTrack"].isVoid())
             {
@@ -2192,7 +2210,7 @@ private:
                 }
             }
             const bool ok = isMaster ? editor.addMasterPlugin (a["plugin"].toString(), pos, error)
-                                     : editor.addPlugin (track, a["plugin"].toString(), pos, error);
+                                     : editor.addPlugin (track, a["plugin"].toString(), pos, error, post);
             if (! ok) return {};
             if (scTrack && ! isMaster && insertedSlot >= 0)
             {
@@ -2242,6 +2260,11 @@ private:
             return false;
         };
         const bool isInstrumentSlot = isInstrumentSlotArg (a["slot"]);
+        if (name == "set_plugin_point" && isMaster)
+        {
+            error = masterPointError();
+            return {};
+        }
         if (isInstrumentSlot && isMaster)
         {
             error = "Master bus has no track instrument.";
@@ -2266,6 +2289,13 @@ private:
                           : isMaster         ? editor.bypassMasterPlugin (slot, (bool) a["bypass"], error)
                                              : editor.bypassPlugin (track, slot, (bool) a["bypass"], error);
             return ok ? session.describe() : juce::var();
+        }
+        if (name == "set_plugin_point")
+        {
+            if (isInstrumentSlot) { error = "A track instrument always runs before the fader."; return {}; }
+            bool post = false;
+            if (! parsePoint (a["point"], post, error)) return {};
+            return editor.setPluginPoint (track, slot, post, error) ? session.describe() : juce::var();
         }
         if (name == "set_plugin_wet")
         {
@@ -2393,6 +2423,22 @@ private:
         }
         error = "Unknown tool '" + name + "'.";
         return {};
+    }
+
+    static bool parsePoint (const juce::var& v, bool& post, juce::String& error)
+    {
+        if (v.isString() && (v.toString() == "pre" || v.toString() == "post"))
+        {
+            post = v.toString() == "post";
+            return true;
+        }
+        error = "'point' must be \"pre\" or \"post\".";
+        return false;
+    }
+
+    static juce::String masterPointError()
+    {
+        return "The master chain has no insert point: it runs on the sum of the tracks, always before the master fader.";
     }
 
     static bool finiteNumber (const juce::var& v, double& out) noexcept
