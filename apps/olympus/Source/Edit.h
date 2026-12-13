@@ -177,10 +177,10 @@ public:
         return true;
     }
 
-    bool addPlugin (int track, const juce::String& query, int position, juce::String& error)
+    bool addPlugin (int track, const juce::String& query, int position, juce::String& error, bool postFader = false)
     {
         auto before = captureStructuralXml();
-        if (! session.addPlugin (track, query, position, error))
+        if (! session.addPlugin (track, query, position, error, postFader))
             return false;
         recordStructural (std::move (before), "Add plugin");
         return true;
@@ -228,6 +228,21 @@ public:
         if (! session.setBypass (track, slot, bypass, error))
             return false;
         recordStructural (std::move (before), bypass ? "Bypass plugin" : "Enable plugin");
+        return true;
+    }
+
+    bool setPluginPoint (int track, int slot, bool postFader, juce::String& error)
+    {
+        {
+            const juce::ScopedLock sl (session.lock);
+            auto* s = session.slotAt (track, slot, error);
+            if (s == nullptr) return false;
+            if (s->postFader == postFader) return true;
+        }
+        auto before = captureStructuralXml();
+        if (! session.setPluginPoint (track, slot, postFader, error))
+            return false;
+        recordStructural (std::move (before), postFader ? "Plugin post-fader" : "Plugin pre-fader");
         return true;
     }
 

@@ -342,10 +342,10 @@ inline void sceneChecks()
         test::check (said.contains ("masterDb") && said.contains ("gainDb") && said.contains ("pan is not a number") && said.contains ("no usable bus")
                          && said.contains ("another scene has this name") && said.contains ("has no name"),
                      "and each is a warning: " + said);
-        xml->setAttribute ("version", 11);
+        xml->setAttribute ("version", 12);
         xml->writeTo (bad);
         Session newer;
-        test::check (! newer.load (bad, err) && err.contains ("newer"), "version 11 is refused: " + err);
+        test::check (! newer.load (bad, err) && err.contains ("newer"), "version 12 is refused: " + err);
     }
 
     // 6. refusals change nothing
@@ -488,6 +488,6 @@ inline void sceneChecks()
         juce::var req;
         juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"tools/list\"}", req);
         const auto tools = server.handle (req)["result"]["tools"];
-        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 67, "the server lists 67 tools");
+        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 68, "the server lists 68 tools");
     }
 }
