@@ -4144,6 +4144,18 @@ int main()
         press (*arm1);
         test::check (w->session.tracks[1]->armed, "MixerView R button arms track");
 
+        // A solo-safe track: neither solo button appears to change, and the session does not
+        test::check (w->editor.setTrackSoloSafe (1, true, err), "Vocals is set solo_safe");
+        w->refreshNow();
+        press (*solo1);
+        test::check (! w->session.tracks[1]->solo && ! solo1->getToggleState(), "MixerView S on a solo_safe track stays unlit and solos nothing");
+        auto* headerSolo = w->arrange.soloButton (1);
+        test::check (headerSolo != nullptr, "the track header has its S button");
+        press (*headerSolo);
+        test::check (! w->session.tracks[1]->solo && ! w->arrange.soloButton (1)->getToggleState(), "the header's S on a solo_safe track stays unlit too");
+        test::check (w->editor.setTrackSoloSafe (1, false, err), "solo_safe is cleared again");
+        w->refreshNow();
+
         // Master fader edit via Gesture (undoable)
         masterFader->onDragStart();
         masterFader->setValue (-4.0, juce::sendNotificationSync);

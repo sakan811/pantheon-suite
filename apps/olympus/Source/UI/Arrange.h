@@ -146,6 +146,7 @@ public:
 
     // The header's ARM, IN, INST, AUTO, and target buttons and fader (the checks press and read them; nullptr when there is no such track).
     juce::Button* armButton (int track);
+    juce::Button* soloButton (int track);
     juce::Button* inputButton (int track);
     juce::Button* monitorButton (int track);   // MON: input monitoring (F6)
     juce::Button* instrumentButton (int track);

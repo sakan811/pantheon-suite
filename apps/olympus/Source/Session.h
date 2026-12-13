@@ -48,11 +48,13 @@
 // back to the lock-free playback snapshot when `lock` is held. Offline rendering holds it throughout. The audio pool is touched on the message thread only.
 namespace olympus
 {
-inline constexpr int kProjectVersion = 9; // 9: mixer scenes (a Scenes child of the project); 8: clip effects (a clip's fxOriginal and its Effect children; its file is the rendered WAV); 7: playlists (Playlist children of a Track, the alternatives of its clips); 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
+inline constexpr int kProjectVersion = 10; // 10: solo-isolate or solo-safe (a track's soloIsolate and soloSafe attributes); 9: mixer scenes (a Scenes child of the project); 8: clip effects (a clip's fxOriginal and its Effect children; its file is the rendered WAV); 7: playlists (Playlist children of a Track, the alternatives of its clips); 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
 // A project with no ramp, one meter and no beat-locked item is written as version 4 exactly as before, so an older Olympus still opens it.
 // A project with no playlist is written as the version it always was (6 when a clip is stretched), so its bytes do not change.
 // A project with no clip effect is written as version 7 or lower, as before; only one with an effect is version 8.
 // A project with no mixer scene is written as version 8 or lower, as before; only one with a scene is version 9.
+// A project with no track isolated or solo-safe is written as version 9 or lower, as before; only one with either is version 10.
+inline constexpr int kProjectVersionScenes = 9;
 inline constexpr int kProjectVersionEffects = 8;
 inline constexpr int kMaxScenes = 100; // the most mixer scenes a project holds
 inline constexpr int kProjectVersionPlaylists = 7;
@@ -641,6 +643,8 @@ struct Track
     float gainDb = 0.0f;                                 // the fader
     float pan = 0.0f;                                    // -1 (left) .. 1 (right), a balance: see Session::panGains
     bool mute = false, solo = false;
+    bool soloIsolate = false;                            // other tracks' solo does not silence it (its own mute does)
+    bool soloSafe = false;                               // its solo cannot be changed: by a direct set, a group link or a scene recall
     // Recording (Record.h): armed tracks take the device inputs inputLeft and inputRight (-1 = mono, the left input on both sides). Session
     // state, saved in the project as attributes; not undone.
     bool armed = false;
@@ -773,6 +777,7 @@ struct EditState
         juce::String name;
         float gainDb = 0.0f, pan = 0.0f;
         bool mute = false, solo = false;
+        bool soloIsolate = false, soloSafe = false;
         MonitorMode monitor = MonitorMode::Off;
     };
     std::vector<Mix> mix; // per track
@@ -806,6 +811,7 @@ struct PlaybackSnapshot
         bool polarity = false;
         bool mute = false;
         bool solo = false;
+        bool soloIsolate = false;
         bool armed = false;
         bool frozen = false;
         std::shared_ptr<const juce::AudioBuffer<float>> frozenAudio;
@@ -932,6 +938,7 @@ public:
             t.polarity = src.polarity;
             t.mute = src.mute;
             t.solo = src.solo;
+            t.soloIsolate = src.soloIsolate;
             t.armed = src.armed;
             t.frozen = src.frozen;
             t.frozenAudio = src.frozenAudio;
@@ -1988,6 +1995,14 @@ public:
         return false;
     }
 
+    // Whether any track is solo-isolated or solo-safe: such a project is written as version 10 (a version 9 reader would silence the isolated).
+    bool anySoloFlags() const
+    {
+        for (const auto& t : tracks)
+            if (t->soloIsolate || t->soloSafe) return true;
+        return false;
+    }
+
     // Whether any clip, playing or not, has region effects: such a project is written as version 8 (a version 7 reader would play the
     // rendered file and lose the chain that made it).
     bool anyEffects() const
@@ -2730,10 +2745,10 @@ public:
         return m;
     }
 
-    // Whether the track is heard: not muted, and (when anything is soloed) soloed.
+    // Whether the track is heard: not muted, and (when anything is soloed) soloed or solo-isolated.
     static bool audible (const Track& t, bool anySolo)
     {
-        return ! t.mute && (! anySolo || t.solo);
+        return ! t.mute && (! anySolo || t.solo || t.soloIsolate);
     }
     bool audible (const Track& t) const
     {
@@ -3791,7 +3806,7 @@ public:
             trackToOut[(size_t) ti] = (int) outs.size();
             outs.push_back (std::move (o));
         }
-        if (outs.empty()) { error = "No track is audible (all muted, or others soloed)."; return false; }
+        if (outs.empty()) { error = "No track is audible (all muted, or others soloed and none solo-isolated)."; return false; }
 
         if (options.writeMix)
         {
@@ -4164,7 +4179,7 @@ public:
     std::unique_ptr<juce::XmlElement> toXml (const juce::File& relativeTo) const
     {
         auto xml = std::make_unique<juce::XmlElement> ("OlympusProject");
-        xml->setAttribute ("version", ! scenes.empty() ? kProjectVersion : anyEffects() ? kProjectVersionEffects
+        xml->setAttribute ("version", anySoloFlags() ? kProjectVersion : ! scenes.empty() ? kProjectVersionScenes : anyEffects() ? kProjectVersionEffects
                                       : anyPlaylists() ? kProjectVersionPlaylists : anyStretched() ? kProjectVersionStretched
                                       : (tempo.needsVersion5() || anyBeatLocked()) ? kProjectVersionBeats : kProjectVersionPlain);
         xml->setAttribute ("name", name);
@@ -4234,6 +4249,10 @@ public:
             e->setAttribute ("gainDb", (double) t->gainDb);
             e->setAttribute ("mute", t->mute);
             e->setAttribute ("solo", t->solo);
+            if (t->soloIsolate)
+                e->setAttribute ("soloIsolate", true);
+            if (t->soloSafe)
+                e->setAttribute ("soloSafe", true);
             e->setAttribute ("armed", t->armed);
             e->setAttribute ("inputLeft", t->inputLeft);
             e->setAttribute ("inputRight", t->inputRight);
@@ -4500,6 +4519,8 @@ public:
             mix.pan = t->pan;
             mix.mute = t->mute;
             mix.solo = t->solo;
+            mix.soloIsolate = t->soloIsolate;
+            mix.soloSafe = t->soloSafe;
             mix.monitor = t->monitor;
             e.mix.push_back (mix);
         }
@@ -4548,6 +4569,8 @@ public:
             t.pan = e.mix[i].pan;
             t.mute = e.mix[i].mute;
             t.solo = e.mix[i].solo;
+            t.soloIsolate = e.mix[i].soloIsolate;
+            t.soloSafe = e.mix[i].soloSafe;
             t.monitor = e.mix[i].monitor;
         }
         if (e.groupVcaDb.size() == groups.size())
@@ -4726,6 +4749,8 @@ public:
             o->setProperty ("gain_db", (double) t->gainDb);
             o->setProperty ("mute", t->mute);
             o->setProperty ("solo", t->solo);
+            o->setProperty ("solo_isolate", t->soloIsolate);
+            o->setProperty ("solo_safe", t->soloSafe);
             o->setProperty ("latency_samples", t->latency());
             o->setProperty ("frozen", t->frozen);
             o->setProperty ("armed", t->armed);
@@ -6029,6 +6054,8 @@ private:
             t->pan = std::isfinite (trackPan) ? (float) juce::jlimit (-1.0, 1.0, trackPan) : 0.0f;
             t->mute = e->getBoolAttribute ("mute");
             t->solo = e->getBoolAttribute ("solo");
+            t->soloIsolate = e->getBoolAttribute ("soloIsolate");
+            t->soloSafe = e->getBoolAttribute ("soloSafe");
             t->armed = e->getBoolAttribute ("armed");
             t->inputLeft = juce::jmax (0, e->getIntAttribute ("inputLeft", 0));
             t->inputRight = juce::jmax (-1, e->getIntAttribute ("inputRight", 1));
@@ -6493,6 +6520,11 @@ private:
             if (feedsActiveBus)
                 outAudible[(size_t) u] = true;
         }
+        // Isolated tracks join after the walk upstream, so an isolated bus does not open the tracks that feed it; the walk below still opens
+        // the buses they feed.
+        for (int i = 0; i < n; ++i)
+            if (getTrack (i).soloIsolate && ! getTrack (i).mute)
+                outAudible[(size_t) i] = true;
         // Downstream propagation: if an active track routes/sends to an unmuted bus, that bus becomes audible
         for (int u : topoOrder)
         {

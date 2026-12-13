@@ -2662,16 +2662,49 @@ public:
         return true;
     }
 
+    // A solo-safe track refuses a change of its own solo; a group link passes over it and the other members follow.
+    static juce::String soloSafeError (int track)
+    {
+        return "Track " + juce::String (track) + " is solo_safe, so its solo cannot be changed: set solo_safe to false first.";
+    }
+
     bool setTrackSolo (int track, bool on, juce::String& error, bool alone = false)
     {
         const juce::ScopedLock sl (session.lock);
         if (! isTrack (track)) { error = "No track " + juce::String (track); return false; }
-        const auto members = session.linkedTracksLocked (track, alone, &TrackGroup::solo);
+        if (session.tracks[(size_t) track]->soloSafe && session.tracks[(size_t) track]->solo != on) { error = soloSafeError (track); return false; }
+        auto members = session.linkedTracksLocked (track, alone, &TrackGroup::solo);
+        members.erase (std::remove_if (members.begin(), members.end(), [this] (int m) { return session.tracks[(size_t) m]->soloSafe; }), members.end());
         if (std::none_of (members.begin(), members.end(), [this, on] (int m) { return session.tracks[(size_t) m]->solo != on; })) return true;
         auto before = captureIfNeeded();
         for (int m : members)
             session.tracks[(size_t) m]->solo = on;
         record (before, on ? "Solo track" : "Unsolo track");
+        return true;
+    }
+
+    // Solo-isolate and solo-safe belong to the one track: no group link carries them.
+    bool setTrackSoloIsolate (int track, bool on, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        if (! isTrack (track)) { error = "No track " + juce::String (track); return false; }
+        auto& t = *session.tracks[(size_t) track];
+        if (t.soloIsolate == on) return true;
+        auto before = captureIfNeeded();
+        t.soloIsolate = on;
+        record (before, "Solo isolate");
+        return true;
+    }
+
+    bool setTrackSoloSafe (int track, bool on, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        if (! isTrack (track)) { error = "No track " + juce::String (track); return false; }
+        auto& t = *session.tracks[(size_t) track];
+        if (t.soloSafe == on) return true;
+        auto before = captureIfNeeded();
+        t.soloSafe = on;
+        record (before, "Solo safe");
         return true;
     }
 
@@ -3015,7 +3048,10 @@ private:
             strip.gainDb = wanted.gainDb;
             strip.pan = wanted.pan;
             strip.mute = wanted.mute;
-            strip.solo = wanted.solo;
+            if (! t.soloSafe)
+                strip.solo = wanted.solo;
+            else if (wanted.solo != strip.solo)
+                out.skipped.push_back ({ i, t.name, "the solo", "the track is solo_safe" });
             if (! t.frozen)
                 planInserts (wanted.inserts, strip.inserts, i, t.name, out);
             else if (! wanted.inserts.empty())

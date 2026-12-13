@@ -7036,10 +7036,10 @@ void layeredClipChecks()
             const auto summed = layerMix (o.tracks[0]->clips, 9600, o.layered, o.crossfadeSamples);
             const auto plain = layerMix (o.tracks[0]->clips, 9600, false, 0);
             test::check (layerDiff (summed, plain, 0, 9600) == 0.0f, "v3: the clips are summed, as they were");
-            xml->setAttribute ("version", 10); // 9 is the mixer-scenes format, so the first version this reader refuses is 10
+            xml->setAttribute ("version", 11); // 10 is the solo-isolate and solo-safe format, so the first version this reader refuses is 11
             xml->writeTo (v3);
             Session f;
-            test::check (! f.load (v3, err) && err.contains ("newer"), "version 10 is refused: " + err);
+            test::check (! f.load (v3, err) && err.contains ("newer"), "version 11 is refused: " + err);
         }
     }
 
@@ -9661,6 +9661,7 @@ void parallelTrackChecks()
 #include "RippleTests.h"
 #include "ClipEffectsTests.h"
 #include "SceneTests.h"
+#include "SoloTests.h"
 
 int main()
 {
@@ -9765,6 +9766,7 @@ int main()
     rippleChecks();
     clipEffectsChecks();
     sceneChecks();
+    soloChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }
