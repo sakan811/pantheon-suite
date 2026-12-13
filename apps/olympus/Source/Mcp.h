@@ -377,9 +377,12 @@ private:
                           { "start_seconds", pos ("Where the clip begins, in seconds from the start") }, { "start_beats", pos ("Where the clip begins, in quarter notes from the start") },
                           { "offset_seconds", pos ("Where in the file it begins, in seconds (default 0)") },
                           { "length_seconds", pos ("How long it plays, in seconds (default: to the end of the file)") } }, { "track", "file" }));
-        list.add (tool ("move_clip", "Moves a clip along its track, or to another track (appended there) with to_track.",
+        list.add (tool ("move_clip", "Moves a clip along its track, or to another track (appended there) with to_track. With ripple: the clip stays on its track, and the audio and MIDI clips of ripple_tracks (or of its track) that start at or after its old end move by the same amount. Markers, the loop, the punch and automation do not move.",
                         { { "track", trackRef }, { "clip", clipRef }, { "to_track", trackRef },
-                          { "start_seconds", pos ("The new start, in seconds") }, { "start_beats", pos ("The new start, in quarter notes") } }, { "track", "clip" }));
+                          { "start_seconds", pos ("The new start, in seconds") }, { "start_beats", pos ("The new start, in quarter notes") },
+                          { "ripple", prop ("boolean", "true: shift the later clips of ripple_tracks along with it (default false)") },
+                          { "ripple_tracks", object ({ { "type", "array" }, { "items", object ({ { "type", "string" } }) } }) },
+                          { "dry_run", prop ("boolean", "With ripple: true lists the moves and changes nothing (no undo step)") } }, { "track", "clip" }));
         list.add (tool ("split_clip", "Cuts a clip in two at a position inside it. The left piece keeps its number; the right piece is the next one.",
                         { { "track", trackRef }, { "clip", clipRef }, { "at_seconds", pos ("Where to cut, in seconds") }, { "at_beats", pos ("Where to cut, in quarter notes") } },
                         { "track", "clip" }));
@@ -406,8 +409,11 @@ private:
                         { { "track", trackRef }, { "grid", prop ("string", "Grid: \"1 bar\", \"1/2\", \"1/4\", \"1/8\", \"1/16\" or \"1/32\" (default the snap grid)") },
                           { "sensitivity", prop ("number", "0 to 1, higher finds more transients (default 0.5)") },
                           { "dry_run", prop ("boolean", "true: list the plan, change nothing (no undo step)") } }, { "track" }));
-        list.add (tool ("delete_clip", "Removes a clip from its track.",
-                        { { "track", trackRef }, { "clip", clipRef } }, { "track", "clip" }));
+        list.add (tool ("delete_clip", "Removes a clip from its track. With ripple: the audio and MIDI clips of ripple_tracks (or of its track) that start at or after its end move earlier by its length; a clip that starts before the end stays. Markers, the loop, the punch and automation do not move.",
+                        { { "track", trackRef }, { "clip", clipRef },
+                          { "ripple", prop ("boolean", "true: shift the later clips of ripple_tracks back by its length (default false)") },
+                          { "ripple_tracks", object ({ { "type", "array" }, { "items", object ({ { "type", "string" } }) } }) },
+                          { "dry_run", prop ("boolean", "With ripple: true lists the moves and changes nothing (no undo step)") } }, { "track", "clip" }));
         list.add (tool ("set_clip", "Gain, fades, mute or name of a clip (give any of them). On a MIDI track the clip is a MIDI clip and 'lock' is the only setting it takes.",
                         { { "track", trackRef }, { "clip", clipRef }, { "gain_db", prop ("number", "Clip gain in dB, -100 to +24") },
                           { "fade_in_seconds", pos ("Fade in from silence, in seconds") }, { "fade_out_seconds", pos ("Fade out to silence, in seconds") },
@@ -1624,6 +1630,16 @@ private:
                 to = session.findTrack (a["to_track"], error);
                 if (to < 0) return {};
             }
+            bool ripple = false, dryRun = false;
+            std::vector<int> rippleTracks;
+            if (! rippleArgs (a, ripple, rippleTracks, dryRun, error)) return {};
+            if (ripple)
+            {
+                if (to != track) { error = "A ripple move stays on the clip's track (" + juce::String (track) + "): leave to_track out, or move the clip without ripple to put it on track " + juce::String (to) + "."; return {}; }
+                std::vector<Editor::RippleMove> moves;
+                if (! editor.rippleMoveClip (track, clip, *start, rippleTracks, dryRun, moves, error)) return {};
+                return rippleResult (moves, dryRun);
+            }
             if (! editor.moveClipToTrack (track, clip, to, *start, error).valid()) return {};
             return session.describe();
         }
@@ -1850,6 +1866,15 @@ private:
         {
             const int clip = indexArg (a, "clip", error);
             if (clip < 0) return {};
+            bool ripple = false, dryRun = false;
+            std::vector<int> rippleTracks;
+            if (! rippleArgs (a, ripple, rippleTracks, dryRun, error)) return {};
+            if (ripple)
+            {
+                std::vector<Editor::RippleMove> moves;
+                if (! editor.rippleDeleteClip (track, clip, rippleTracks, dryRun, moves, error)) return {};
+                return rippleResult (moves, dryRun);
+            }
             return editor.deleteClip (track, clip, error) ? session.describe() : juce::var();
         }
         if (name == "set_clip")
@@ -2291,6 +2316,46 @@ private:
     }
 
     // A number from 0 given as `key`, or -1 with the reason (missing, not a number, or negative).
+    // The ripple arguments of move_clip and delete_clip. `ripple_tracks` and `dry_run` are refused without `ripple`, so a call that asks for
+    // them without it changes nothing and says why.
+    bool rippleArgs (const juce::var& a, bool& ripple, std::vector<int>& tracks, bool& dryRun, juce::String& error) const
+    {
+        ripple = false;
+        if (a.hasProperty ("ripple"))
+        {
+            if (! a["ripple"].isBool()) { error = "'ripple' must be true or false."; return false; }
+            ripple = (bool) a["ripple"];
+        }
+        if (! dryRunArg (a, dryRun, error)) return false;
+        if (! ripple && a.hasProperty ("ripple_tracks")) { error = "'ripple_tracks' needs 'ripple': true."; return false; }
+        if (! ripple && a.hasProperty ("dry_run")) { error = "'dry_run' needs 'ripple': true (without ripple this tool has no dry run)."; return false; }
+        if (! a.hasProperty ("ripple_tracks")) return true;
+        const auto* arr = a["ripple_tracks"].getArray();
+        if (arr == nullptr) { error = "Give 'ripple_tracks' as an array of track numbers or names (an empty array means the clip's own track)."; return false; }
+        for (const auto& t : *arr)
+        {
+            const int i = session.findTrack (t, error);
+            if (i < 0) return false;
+            tracks.push_back (i);
+        }
+        return true;
+    }
+
+    // The result of a ripple edit: the moves (track, kind, index, from and to in samples). A dry run gives only the moves and "dry_run": true;
+    // otherwise the session's description with the moves added.
+    juce::var rippleResult (const std::vector<Editor::RippleMove>& moves, bool dryRun) const
+    {
+        juce::Array<juce::var> list;
+        for (const auto& mv : moves)
+            list.add (object ({ { "track", mv.track }, { "kind", mv.kind }, { "index", mv.index },
+                                { "from_samples", juce::String (mv.from) }, { "to_samples", juce::String (mv.to) } }));
+        if (dryRun)
+            return object ({ { "moves", juce::var (list) }, { "dry_run", true } });
+        auto out = session.describe();
+        if (auto* o = out.getDynamicObject()) o->setProperty ("moves", juce::var (list));
+        return out;
+    }
+
     static int indexArg (const juce::var& a, const char* key, juce::String& error)
     {
         if (! a.hasProperty (key)) { error = juce::String ("Give '") + key + "' (a number, from 0)."; return -1; }

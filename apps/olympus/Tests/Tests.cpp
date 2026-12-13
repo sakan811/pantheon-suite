@@ -9658,6 +9658,7 @@ void parallelTrackChecks()
 #include "ClipStretchTests.h"
 #include "StretchToolTests.h"
 #include "PlaylistTests.h"
+#include "RippleTests.h"
 
 int main()
 {
@@ -9759,6 +9760,7 @@ int main()
     clipStretchChecks();
     stretchToolChecks();
     playlistChecks();
+    rippleChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }
