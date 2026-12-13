@@ -624,6 +624,135 @@ public:
         return true;
     }
 
+    // A clip that a ripple edit shifts: its track, its kind ("clip" or "midi_clip"), its index before the edit and its start in samples.
+    struct RippleMove
+    {
+        int track = -1;
+        juce::String kind;
+        int index = -1;
+        juce::int64 from = 0;
+        juce::int64 to = 0;
+    };
+
+    // Ripple delete (P4): removes a clip, and the audio and MIDI clips of the named tracks that start at or after its end move earlier by
+    // its length. The clip's own track takes part only when it is named or the list is empty. Clips that start before the end stay where they
+    // are. `dryRun` fills `moves` and changes nothing: no undo step, not dirty.
+    bool rippleDeleteClip (int track, int clip, const std::vector<int>& rippleTracks, bool dryRun, std::vector<RippleMove>& moves, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        moves.clear();
+        const Clip* c = clipAt (track, clip, error);
+        if (c == nullptr) return false;
+        std::vector<int> affected;
+        if (! rippleTracksArg (track, rippleTracks, affected, error)) return false;
+        const juce::int64 delta = -c->length;
+        collectRipple (affected, c->end(), delta, track, clip, moves);
+        if (dryRun) return true;
+        auto before = captureIfNeeded();
+        applyRipple (moves, delta);
+        auto& clips = session.tracks[(size_t) track]->clips;
+        clips.erase (clips.begin() + clip);
+        record (before, "Ripple delete clip");
+        return true;
+    }
+
+    // Ripple move (P4): moves a clip along its own track (not to another track). The clips of the named tracks that start at or after the
+    // clip's OLD end move by the same amount (the start is clamped to 0 first). Markers, the loop, the punch and automation do not move.
+    bool rippleMoveClip (int track, int clip, juce::int64 newStart, const std::vector<int>& rippleTracks, bool dryRun, std::vector<RippleMove>& moves, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        moves.clear();
+        const Clip* c = clipAt (track, clip, error);
+        if (c == nullptr) return false;
+        std::vector<int> affected;
+        if (! rippleTracksArg (track, rippleTracks, affected, error)) return false;
+        const juce::int64 start = juce::jmax ((juce::int64) 0, newStart);
+        const juce::int64 delta = start - c->start;
+        if (delta == 0) return true;
+        collectRipple (affected, c->end(), delta, track, clip, moves);
+        if (dryRun) return true;
+        auto before = captureIfNeeded();
+        auto& own = session.tracks[(size_t) track]->clips[(size_t) clip];
+        session.placeStart (own.start, own.beatTicks, own.beatLocked, start);
+        applyRipple (moves, delta);
+        record (before, "Ripple move clip");
+        return true;
+    }
+
+    // The tracks a ripple edit reaches: the named ones, or the clip's own track when none is named. A duplicate or unknown track is refused,
+    // and so is a bus or a frozen track among them (a bus has no clips; a frozen track's audio is baked in). The clip's own track is edited
+    // whether or not it is named, so it is refused too when it is frozen.
+    bool rippleTracksArg (int track, const std::vector<int>& named, std::vector<int>& affected, juce::String& error) const
+    {
+        affected.clear();
+        if (session.tracks[(size_t) track]->frozen)
+        {
+            error = "Track '" + session.tracks[(size_t) track]->name + "' is frozen: unfreeze it first, its audio is baked in and cannot move.";
+            return false;
+        }
+        if (named.empty())
+            affected.push_back (track);
+        for (const int t : named)
+        {
+            if (! isTrack (t)) { error = "No track " + juce::String (t); return false; }
+            for (const int seen : affected)
+                if (seen == t) { error = "Track " + juce::String (t) + " is listed twice in the ripple tracks."; return false; }
+            affected.push_back (t);
+        }
+        for (const int t : affected)
+        {
+            const auto& tr = *session.tracks[(size_t) t];
+            if (tr.isBus()) { error = "Track '" + tr.name + "' is a bus: it has no clips, so it cannot take part in a ripple edit."; return false; }
+            if (tr.frozen) { error = "Track '" + tr.name + "' is frozen: unfreeze it first, its audio is baked in and cannot move."; return false; }
+        }
+        return true;
+    }
+
+    // The clips of the affected tracks (the ones that play) that start at or after `from`, each with where it goes by `delta`. The clip the
+    // edit itself moves or removes (`skipTrack`, `skipClip`) is left out. The target is worked out with a copy, so a dry run gives the same.
+    void collectRipple (const std::vector<int>& affected, juce::int64 from, juce::int64 delta, int skipTrack, int skipClip, std::vector<RippleMove>& out) const
+    {
+        for (const int t : affected)
+        {
+            const auto& tr = *session.tracks[(size_t) t];
+            for (int i = 0; i < (int) tr.clips.size(); ++i)
+            {
+                const auto& c = tr.clips[(size_t) i];
+                if ((t == skipTrack && i == skipClip) || c.start < from) continue;
+                juce::int64 start = c.start, ticks = c.beatTicks;
+                session.placeStart (start, ticks, c.beatLocked, c.start + delta);
+                out.push_back ({ t, "clip", i, c.start, start });
+            }
+            for (int i = 0; i < (int) tr.midiClips.size(); ++i)
+            {
+                const auto& mc = tr.midiClips[(size_t) i];
+                if (mc.start < from) continue;
+                juce::int64 start = mc.start, ticks = mc.beatTicks;
+                session.placeStart (start, ticks, mc.beatLocked, mc.start + delta);
+                out.push_back ({ t, "midi_clip", i, mc.start, start });
+            }
+        }
+    }
+
+    // Moves the clips of a plan by `delta` through Session::placeStart, so a beat-locked one keeps its beat (the same target as collectRipple).
+    void applyRipple (const std::vector<RippleMove>& moves, juce::int64 delta)
+    {
+        for (const auto& mv : moves)
+        {
+            auto& tr = *session.tracks[(size_t) mv.track];
+            if (mv.kind == "midi_clip")
+            {
+                auto& mc = tr.midiClips[(size_t) mv.index];
+                session.placeStart (mc.start, mc.beatTicks, mc.beatLocked, mv.from + delta);
+            }
+            else
+            {
+                auto& c = tr.clips[(size_t) mv.index];
+                session.placeStart (c.start, c.beatTicks, c.beatLocked, mv.from + delta);
+            }
+        }
+    }
+
     // Stretches a clip to `params` (absolute values: the ratio is of the SOURCE's length, not the current stretch). A ratio of 1, pitch 0 and no
     // anchors put the source back. The positions go through both time maps (the same sample of the file stays under the same sample of the
     // clip), so the clip keeps its place in the file. The render is made without the lock; dryRun gives the result and changes nothing.
