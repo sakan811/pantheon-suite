@@ -343,7 +343,10 @@ public:
         {
             juce::String error;
             if (! view.editor.setTrackSolo (trackIndex, soloButton.getToggleState(), error, altHeld()))
+            {
+                soloButton.setToggleState (! soloButton.getToggleState(), juce::dontSendNotification); // a refused solo must not look set
                 view.report (error);
+            }
             view.edited();
         };
 

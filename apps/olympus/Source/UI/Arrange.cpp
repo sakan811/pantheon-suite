@@ -369,7 +369,11 @@ public:
         soloButton.onClick = [this]
         {
             juce::String error;
-            if (! view.editor.setTrackSolo (index, soloButton.getToggleState(), error, altHeld())) view.report (error);
+            if (! view.editor.setTrackSolo (index, soloButton.getToggleState(), error, altHeld()))
+            {
+                soloButton.setToggleState (! soloButton.getToggleState(), juce::dontSendNotification); // a refused solo must not look set
+                view.report (error);
+            }
             view.edited();
         };
         fxButton.lamp = colours::amber;
@@ -654,6 +658,7 @@ public:
     LampButton autoModeButton { "READ" };
     ArrangeLamp takesButton { "TAKES" };   // shown only for a track with a take group of two or more takes (F8)
     juce::Slider& fader() { return faderSlider; }
+    juce::Button& solo() { return soloButton; }
     // The TAKES switch and the take sub-lanes under the main lane: `laneHeight` is their height in pixels, which moves the automation controls.
     void setTakes (bool available, bool on, int laneHeight)
     {
@@ -712,6 +717,11 @@ juce::String ArrangeView::inputText (int left, int right)
 juce::Button* ArrangeView::armButton (int track)
 {
     return juce::isPositiveAndBelow (track, (int) headers.size()) ? &headers[(size_t) track]->armButton : nullptr;
+}
+
+juce::Button* ArrangeView::soloButton (int track)
+{
+    return juce::isPositiveAndBelow (track, (int) headers.size()) ? &headers[(size_t) track]->solo() : nullptr;
 }
 
 juce::Button* ArrangeView::inputButton (int track)
