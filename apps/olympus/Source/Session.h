@@ -30,6 +30,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <thread>
 
 // One session: a timeline of tracks, each with clips of audio, a chain of plugins and a fader, pan, mute and solo; the markers, the
@@ -47,10 +48,13 @@
 // back to the lock-free playback snapshot when `lock` is held. Offline rendering holds it throughout. The audio pool is touched on the message thread only.
 namespace olympus
 {
-inline constexpr int kProjectVersion = 8; // 8: clip effects (a clip's fxOriginal and its Effect children; its file is the rendered WAV); 7: playlists (Playlist children of a Track, the alternatives of its clips); 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
+inline constexpr int kProjectVersion = 9; // 9: mixer scenes (a Scenes child of the project); 8: clip effects (a clip's fxOriginal and its Effect children; its file is the rendered WAV); 7: playlists (Playlist children of a Track, the alternatives of its clips); 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
 // A project with no ramp, one meter and no beat-locked item is written as version 4 exactly as before, so an older Olympus still opens it.
 // A project with no playlist is written as the version it always was (6 when a clip is stretched), so its bytes do not change.
 // A project with no clip effect is written as version 7 or lower, as before; only one with an effect is version 8.
+// A project with no mixer scene is written as version 8 or lower, as before; only one with a scene is version 9.
+inline constexpr int kProjectVersionEffects = 8;
+inline constexpr int kMaxScenes = 100; // the most mixer scenes a project holds
 inline constexpr int kProjectVersionPlaylists = 7;
 inline constexpr int kProjectVersionStretched = 6;
 inline constexpr int kProjectVersionBeats = 5;
@@ -556,6 +560,36 @@ struct TrackGroup
     float vcaDb = 0.0f;                // -100..+12
 };
 
+// A mixer scene: a named snapshot of the mix (no plugin settings, no clips). Its strips are by track index: removing a track removes its
+// strip and renumbers the send targets (Session::removeTrack), and a track added after the save has no strip, so a recall leaves it alone.
+// A slot is named with its plugin so a recall never switches the bypass of a different one.
+struct SceneInsert
+{
+    juce::String plugin;
+    bool bypass = false;
+};
+struct SceneStrip
+{
+    float gainDb = 0.0f, pan = 0.0f;
+    bool mute = false, solo = false;
+    std::vector<AuxSend> sends;
+    std::vector<SceneInsert> inserts;   // the chain's slots, in order
+    std::optional<SceneInsert> instrument;  // the MIDI track's instrument, when it has one (its bypass only)
+};
+struct SceneVca
+{
+    juce::String group;                 // by name: group indices move when a group is removed
+    float vcaDb = 0.0f;
+};
+struct Scene
+{
+    juce::String name;
+    float masterDb = 0.0f;
+    std::vector<SceneInsert> masterInserts;
+    std::vector<SceneStrip> strips;
+    std::vector<SceneVca> vcas;
+};
+
 // The engine stats of one node (a track, a bus, the master): its share of each timed block as a fraction of the block's time (1 = the whole
 // block). `seconds` is this block's time, summed over the block's chunks, and is cleared when the block is recorded; the rest is over the
 // timed blocks. Written on the audio thread under Session::lock, read there or under the same lock.
@@ -744,6 +778,7 @@ struct EditState
     std::vector<Mix> mix; // per track
     std::vector<float> groupVcaDb; // per group (the VCA offset is undone with the fader)
     float masterDb = 0.0f;
+    std::vector<std::shared_ptr<const Scene>> scenes;
     TempoMap tempo;
     std::vector<Marker> markers;
     juce::int64 loopStart = 0, loopEnd = 0;
@@ -929,6 +964,50 @@ public:
     std::vector<std::unique_ptr<Slot>> masterChain; // master bus FX chain (after tracks sum, before masterDb and metronome)
     std::atomic<float> masterPeakL { 0.0f }, masterPeakR { 0.0f }; // max since the display last read them
     std::vector<Marker> markers;    // sorted by start
+    // The mixer scenes, in the order they were saved. A scene is never changed in place, so an undo step shares it instead of copying it.
+    std::vector<std::shared_ptr<const Scene>> scenes;
+    // The index of the scene of this name (trimmed, any case), -1 when there is none. Under the lock.
+    int findSceneLocked (const juce::String& sceneName) const
+    {
+        const auto wanted = sceneName.trim();
+        for (size_t i = 0; i < scenes.size(); ++i)
+            if (scenes[i]->name.equalsIgnoreCase (wanted))
+                return (int) i;
+        return -1;
+    }
+    // For a scene's recall (Editor), which writes sends and bypasses directly: whether a send would close a loop, and the follow-up after.
+    bool sendWouldCycleLocked (int from, int to) const { return wouldCreateCycleLocked (from, to); }
+    void routingChangedLocked()
+    {
+        updateLatenciesLocked();
+        refreshMonitoringLocked();
+    }
+    // The mix as it is now, as a scene of this name. Under the lock.
+    Scene captureSceneLocked (const juce::String& sceneName) const
+    {
+        Scene scene;
+        scene.name = sceneName;
+        scene.masterDb = masterDb;
+        for (const auto& s : masterChain)
+            scene.masterInserts.push_back ({ s->plugin, s->bypass });
+        for (const auto& t : tracks)
+        {
+            SceneStrip strip;
+            strip.gainDb = t->gainDb;
+            strip.pan = t->pan;
+            strip.mute = t->mute;
+            strip.solo = t->solo;
+            strip.sends = t->sends;
+            for (const auto& s : t->chain)
+                strip.inserts.push_back ({ s->plugin, s->bypass });
+            if (t->instrument != nullptr)
+                strip.instrument = SceneInsert { t->instrument->plugin, t->instrument->bypass };
+            scene.strips.push_back (std::move (strip));
+        }
+        for (const auto& g : groups)
+            scene.vcas.push_back ({ g.name, g.vcaDb });
+        return scene;
+    }
     juce::int64 loopStart = 0, loopEnd = 0;
     bool loopOn = false;
     // Punch (F5): a take recorded from the punch-in to the punch-out is trimmed to that range at the stop (Record.h). Only with layers.
@@ -1368,6 +1447,7 @@ public:
         for (auto& s : tracks[(size_t) index]->chain)
             if (s->instance != nullptr) s->instance->setPlayHead (nullptr);
         tracks.erase (tracks.begin() + index);
+        removeTrackFromScenesLocked (index);
         refreshMonitoringLocked();
         for (auto& t : tracks)
         {
@@ -1388,6 +1468,26 @@ public:
         publishPlaybackSnapshotLocked();
         dirty = true;
         return true;
+    }
+
+    // The scenes follow a removed track as the live mix does: its strip goes, and every send target above it moves down one.
+    void removeTrackFromScenesLocked (int index)
+    {
+        for (auto& shared : scenes)
+        {
+            auto scene = std::make_shared<Scene> (*shared);
+            if (index < (int) scene->strips.size())
+                scene->strips.erase (scene->strips.begin() + index);
+            for (auto& strip : scene->strips)
+            {
+                strip.sends.erase (std::remove_if (strip.sends.begin(), strip.sends.end(),
+                                                   [index] (const AuxSend& snd) { return snd.targetTrack == index; }),
+                                   strip.sends.end());
+                for (auto& snd : strip.sends)
+                    if (snd.targetTrack > index) --snd.targetTrack;
+            }
+            shared = std::move (scene);
+        }
     }
 
     // Clears the engine stats of every node and of the session (the message thread; the audio thread writes them under the same lock).
@@ -4064,7 +4164,8 @@ public:
     std::unique_ptr<juce::XmlElement> toXml (const juce::File& relativeTo) const
     {
         auto xml = std::make_unique<juce::XmlElement> ("OlympusProject");
-        xml->setAttribute ("version", anyEffects() ? kProjectVersion : anyPlaylists() ? kProjectVersionPlaylists : anyStretched() ? kProjectVersionStretched
+        xml->setAttribute ("version", ! scenes.empty() ? kProjectVersion : anyEffects() ? kProjectVersionEffects
+                                      : anyPlaylists() ? kProjectVersionPlaylists : anyStretched() ? kProjectVersionStretched
                                       : (tempo.needsVersion5() || anyBeatLocked()) ? kProjectVersionBeats : kProjectVersionPlain);
         xml->setAttribute ("name", name);
         xml->setAttribute ("sampleRate", sampleRate);
@@ -4191,6 +4292,7 @@ public:
         auto* mc = xml->createNewChildElement ("MasterChain");
         for (auto& s : masterChain)
             writeSlotXml (*mc, "Plugin", *s);
+        writeScenesXml (*xml);
         return xml;
     }
 
@@ -4277,6 +4379,7 @@ public:
         if (sampleRate > 0.0) tempo.sampleRate = sampleRate;
         markers = std::move (parsed.markers);
         masterDb = parsed.masterDb;
+        scenes = std::move (parsed.scenes);
         loopStart = parsed.loopStart;
         loopEnd = parsed.loopEnd;
         loopOn = parsed.loopOn;
@@ -4342,6 +4445,7 @@ public:
         masterChain = std::move (parsed.masterChain);
         attachProjectPlayheadsLocked();
         masterDb = parsed.masterDb;
+        scenes = std::move (parsed.scenes);
         tempo = parsed.tempo;
         if (sampleRate > 0.0)
             tempo.sampleRate = sampleRate;
@@ -4402,6 +4506,7 @@ public:
         for (const auto& g : groups)
             e.groupVcaDb.push_back (g.vcaDb);
         e.masterDb = masterDb;
+        e.scenes = scenes;
         e.tempo = tempo;
         e.markers = markers;
         e.loopStart = loopStart;
@@ -4449,6 +4554,7 @@ public:
             for (size_t g = 0; g < groups.size(); ++g)
                 groups[g].vcaDb = e.groupVcaDb[g];
         masterDb = e.masterDb;
+        scenes = e.scenes;
         refreshMonitoringLocked();
         const double rate = tempo.sampleRate;
         tempo = e.tempo;
@@ -4489,6 +4595,7 @@ public:
         setSampleRateLocked (0.0);
         tempo = TempoMap();
         masterDb = 0.0f;
+        scenes.clear();
         markers.clear();
         loopStart = loopEnd = 0;
         loopOn = false;
@@ -5573,6 +5680,71 @@ private:
         c->setAttribute ("state", stateOf (s).toBase64Encoding());
     }
 
+    // Nothing is written without a scene, so a project that has none keeps the bytes it had before scenes existed. The element names differ
+    // from the mix's own (Strip, Insert), so no reader of tracks or slots ever takes a scene's for one.
+    void writeScenesXml (juce::XmlElement& project) const
+    {
+        if (scenes.empty())
+            return;
+        auto* list = project.createNewChildElement ("Scenes");
+        const auto insertXml = [] (juce::XmlElement& parent, const char* tag, const SceneInsert& insert)
+        {
+            auto* e = parent.createNewChildElement (tag);
+            e->setAttribute ("plugin", insert.plugin);
+            e->setAttribute ("bypass", insert.bypass);
+        };
+        for (const auto& scene : scenes)
+        {
+            auto* se = list->createNewChildElement ("Scene");
+            se->setAttribute ("name", scene->name);
+            se->setAttribute ("masterDb", (double) scene->masterDb);
+            for (const auto& insert : scene->masterInserts)
+                insertXml (*se, "MasterInsert", insert);
+            for (const auto& strip : scene->strips)
+            {
+                auto* te = se->createNewChildElement ("Strip");
+                te->setAttribute ("gainDb", (double) strip.gainDb);
+                te->setAttribute ("pan", (double) strip.pan);
+                te->setAttribute ("mute", strip.mute);
+                te->setAttribute ("solo", strip.solo);
+                for (const auto& snd : strip.sends)
+                {
+                    auto* e = te->createNewChildElement ("Send");
+                    e->setAttribute ("targetTrack", snd.targetTrack);
+                    e->setAttribute ("levelDb", (double) snd.levelDb);
+                    e->setAttribute ("preFader", snd.preFader);
+                    e->setAttribute ("mute", snd.mute);
+                }
+                for (const auto& insert : strip.inserts)
+                    insertXml (*te, "Insert", insert);
+                if (strip.instrument)
+                    insertXml (*te, "Instrument", *strip.instrument);
+            }
+            for (const auto& vca : scene->vcas)
+            {
+                auto* e = se->createNewChildElement ("Vca");
+                e->setAttribute ("group", vca.group);
+                e->setAttribute ("vcaDb", (double) vca.vcaDb);
+            }
+        }
+    }
+
+    // A scene's number: absent is `fallback`; one that is not finite is dropped for `fallback`, one outside the range is clamped to it, and
+    // both are said.
+    static float readSceneValue (const juce::XmlElement& e, const char* attribute, double low, double high, const juce::String& who,
+                                 juce::StringArray& problems)
+    {
+        const double raw = e.getDoubleAttribute (attribute, 0.0);
+        if (! std::isfinite (raw))
+        {
+            problems.add (who + ": " + attribute + " is not a number and is read as 0.");
+            return 0.0f;
+        }
+        if (raw < low || raw > high)
+            problems.add (who + ": " + attribute + " was outside " + juce::String (low) + " to " + juce::String (high) + " and is limited to it.");
+        return (float) juce::jlimit (low, high, raw);
+    }
+
     // How many plugins a project file names (instruments, chain slots and the master chain), for the load's progress line.
     static int countSavedPlugins (const juce::XmlElement& xml)
     {
@@ -5645,6 +5817,7 @@ private:
         TempoMap tempo;
         std::vector<Marker> markers;
         float masterDb = 0.0f;
+        std::vector<std::shared_ptr<const Scene>> scenes;
         juce::int64 loopStart = 0;
         juce::int64 loopEnd = 0;
         bool loopOn = false;
@@ -5658,6 +5831,62 @@ private:
         int crossfadeMs = 10;
         juce::StringArray problems;
     };
+
+    // The scenes of a project, read after its tracks: a send of a scene must go to a bus of this project, as a live send must.
+    static void readScenesXml (const juce::XmlElement& list, ParsedXml& out)
+    {
+        const int numTracks = (int) out.tracks.size();
+        const auto readInsert = [] (const juce::XmlElement& e) { return SceneInsert { e.getStringAttribute ("plugin"), e.getBoolAttribute ("bypass") }; };
+        for (auto* se : list.getChildWithTagNameIterator ("Scene"))
+        {
+            auto scene = std::make_shared<Scene>();
+            scene->name = se->getStringAttribute ("name").trim();
+            const auto who = "Scene '" + scene->name + "'";
+            if (scene->name.isEmpty()) { out.problems.add ("A scene has no name and is dropped."); continue; }
+            if (std::any_of (out.scenes.begin(), out.scenes.end(), [&scene] (const auto& s) { return s->name.equalsIgnoreCase (scene->name); }))
+            { out.problems.add (who + ": another scene has this name, so this one is dropped."); continue; }
+            if ((int) out.scenes.size() >= kMaxScenes)
+            { out.problems.add (who + ": a project holds " + juce::String (kMaxScenes) + " scenes at most, so this one is dropped."); continue; }
+            scene->masterDb = readSceneValue (*se, "masterDb", -100.0, 12.0, who, out.problems);
+            for (auto* e : se->getChildWithTagNameIterator ("MasterInsert"))
+                scene->masterInserts.push_back (readInsert (*e));
+            for (auto* te : se->getChildWithTagNameIterator ("Strip"))
+            {
+                const int index = (int) scene->strips.size();
+                if (index >= numTracks) { out.problems.add (who + ": it has more tracks than the project, and the extra ones are dropped."); break; }
+                SceneStrip strip;
+                strip.gainDb = readSceneValue (*te, "gainDb", -100.0, 12.0, who, out.problems);
+                strip.pan = readSceneValue (*te, "pan", -1.0, 1.0, who, out.problems);
+                strip.mute = te->getBoolAttribute ("mute");
+                strip.solo = te->getBoolAttribute ("solo");
+                for (auto* e : te->getChildWithTagNameIterator ("Send"))
+                {
+                    AuxSend snd;
+                    snd.targetTrack = e->getIntAttribute ("targetTrack", -1);
+                    const bool repeated = std::any_of (strip.sends.begin(), strip.sends.end(),
+                                                       [&snd] (const AuxSend& other) { return other.targetTrack == snd.targetTrack; });
+                    if (repeated || snd.targetTrack == index || ! juce::isPositiveAndBelow (snd.targetTrack, numTracks)
+                        || ! out.tracks[(size_t) snd.targetTrack]->isBus())
+                    {
+                        out.problems.add (who + ": a send to no usable bus is dropped.");
+                        continue;
+                    }
+                    snd.levelDb = readSceneValue (*e, "levelDb", -100.0, 12.0, who, out.problems);
+                    snd.preFader = e->getBoolAttribute ("preFader");
+                    snd.mute = e->getBoolAttribute ("mute");
+                    strip.sends.push_back (snd);
+                }
+                for (auto* e : te->getChildWithTagNameIterator ("Insert"))
+                    strip.inserts.push_back (readInsert (*e));
+                if (auto* ie = te->getChildByName ("Instrument"))
+                    strip.instrument = readInsert (*ie);
+                scene->strips.push_back (std::move (strip));
+            }
+            for (auto* e : se->getChildWithTagNameIterator ("Vca"))
+                scene->vcas.push_back ({ e->getStringAttribute ("group"), readSceneValue (*e, "vcaDb", -100.0, 12.0, who, out.problems) });
+            out.scenes.push_back (std::move (scene));
+        }
+    }
 
     // The clips and MIDI clips of a track element or of one playlist element: the same reader for both (writeClipsXml writes both). A
     // version 1 track (no Clip child, its own file attribute) is one clip at 0.
@@ -5993,6 +6222,9 @@ private:
                 }
             }
         }
+
+        if (const auto* list = xml.getChildByName ("Scenes"))
+            readScenesXml (*list, out);
 
         const double capRate = (std::isfinite (out.rate) && out.rate > 0.0) ? out.rate : 48000.0;
         const juce::int64 maxMissingSamples = (juce::int64) std::min (capRate * 3600.0 * 2.0, (double) std::numeric_limits<juce::int64>::max() / 2.0);

@@ -137,7 +137,7 @@ private:
                "in the Olympus window to edit further), render_stems to write one WAV per stem. The timeline: add_clip places a file on a track at a "
                "position (seconds or beats), split_clip / move_clip / trim_clip / delete_clip / set_clip edit clips (its gain line, its layer), set_layering "
                "turns layered clips and crossfades on or off, set_tempo, set_time_signature, "
-               "add_marker / remove_marker, set_loop and set_master set the rest. Tracks, clips, markers and plugin slots are numbered from 0; a track may also "
+               "add_marker / remove_marker, set_loop and set_master set the rest. save_scene, recall_scene and diff_scenes keep and compare mixes. Tracks, clips, markers and plugin slots are numbered from 0; a track may also "
                "be named, a plugin may be given by the start of its name ('hermes'). Call list_plugins first: only plugins that are installed can be used. "
                "Parameter values are 0..1, or text as the plugin shows it ('-3.0 dB'). Nothing is played: this server only edits and renders. "
                "Use analyze_audio for DSP mixing and mastering analysis of the session mix/stems, a single track, or an audio file "
@@ -304,6 +304,22 @@ private:
         return true;
     }
 
+    // The differences of recall_scene and diff_scenes: `track`, `slot` and `target` are left out where they do not apply, and a side that
+    // does not have the thing is null.
+    static juce::var sceneChangesJson (const std::vector<Editor::SceneChange>& changes)
+    {
+        juce::Array<juce::var> list;
+        for (const auto& c : changes)
+        {
+            auto entry = object ({ { "where", c.where }, { "field", c.field }, { "from", c.from }, { "to", c.to }, { "text", c.text } });
+            if (c.track >= 0) entry.getDynamicObject()->setProperty ("track", c.track);
+            if (c.slot >= 0) entry.getDynamicObject()->setProperty ("slot", c.slot);
+            if (c.target >= 0) entry.getDynamicObject()->setProperty ("target", c.target);
+            list.add (entry);
+        }
+        return juce::var (list);
+    }
+
     static juce::var tools()
     {
         const auto trackRef = prop ("string", "Track number (from 0) or name");
@@ -448,6 +464,17 @@ private:
                         { "track", "name", "new_name" }));
         list.add (tool ("delete_playlist", "Deletes a playlist that does not play, with its clips (undo gets them back). The one that plays cannot be deleted. One undo step.",
                         { { "track", trackRef }, { "name", prop ("string", "The playlist's name") } }, { "track", "name" }));
+        list.add (tool ("list_scenes", "The mixer scenes of the project, in the order they were saved: each one's name, track count and master gain.", {}));
+        list.add (tool ("save_scene", "Saves the mix as it is now as a named scene in the project: the master gain and master plugin bypasses; each track's fader, pan, mute, solo, sends and plugin bypasses; each group's VCA offset. No plugin settings, clips or automation. Names are unique in any case; at most 100 scenes. One undo step.",
+                        { { "name", prop ("string", "The scene's name") },
+                          { "overwrite", prop ("boolean", "true: replace the scene of this name (default false)") } }, { "name" }));
+        list.add (tool ("recall_scene", "Puts a scene back on the mix, one undo step. 'changes' lists what differs (from the mix as it was to the scene), 'skipped' what was not restored and why (a slot or a MIDI track's instrument that now holds another plugin or none, a frozen track's chain or instrument, a send or a group that is gone); a recorded track's sends become the scene's, so a send that is skipped (a feedback cycle, a bus that is gone) is not on the track afterwards, while the fader and the rest stay as recalled. 'automation' the lanes that play over or beside recalled values. Tracks added after the save are not touched. dry_run reports the same and changes nothing.",
+                        { { "scene", prop ("string", "The scene's name") },
+                          { "dry_run", prop ("boolean", "true: report, change nothing (no undo step)") } }, { "scene" }));
+        list.add (tool ("diff_scenes", "What differs from scene 'a' to scene 'b', or, with 'b' left out, from 'a' to the mix as it is now: one entry per difference (track, where, field, from, to) with a sentence. Changes nothing.",
+                        { { "a", prop ("string", "A scene's name") }, { "b", prop ("string", "Another scene's name; left out, the current mix") } }, { "a" }));
+        list.add (tool ("delete_scene", "Removes a scene from the project. The mix does not change. One undo step.",
+                        { { "scene", prop ("string", "The scene's name") } }, { "scene" }));
         list.add (tool ("set_layering", "Layered clips: on, an upper clip covers the clips under it with equal-power crossfades at its edges; off, the clips are summed as in version 3 and older projects. Also the crossfade length.",
                         { { "layered", prop ("boolean", "true: layers and crossfades; false: the clips are summed") },
                           { "crossfade_ms", prop ("integer", "Crossfade length at an upper clip's edges, 0 to 2000 ms (default 10)") } }, {}));
@@ -1340,6 +1367,64 @@ private:
             if (a.hasProperty ("colour") && ! parseColour (a["colour"], value.colour, error)) return {};
             if (! editor.setGroup (group, value, error)) return {};
             return session.describe();
+        }
+
+        if (name == "list_scenes")
+        {
+            const juce::ScopedLock sl (session.lock);
+            juce::Array<juce::var> list;
+            for (const auto& scene : session.scenes)
+                list.add (object ({ { "name", scene->name }, { "track_count", (int) scene->strips.size() }, { "master_db", (double) scene->masterDb } }));
+            return object ({ { "scenes", juce::var (list) } });
+        }
+        if (name == "save_scene")
+        {
+            if (! a["name"].isString()) { error = "Give 'name': the scene's name (text)."; return {}; }
+            if (a.hasProperty ("overwrite") && ! a["overwrite"].isBool()) { error = "'overwrite' must be true or false."; return {}; }
+            const auto sceneName = a["name"].toString().trim();
+            bool replaced = false;
+            if (! editor.saveScene (sceneName, (bool) a["overwrite"], error, &replaced)) return {};
+            const juce::ScopedLock sl (session.lock);
+            return object ({ { "saved", sceneName }, { "overwritten", replaced }, { "scene_count", (int) session.scenes.size() } });
+        }
+        if (name == "recall_scene" || name == "delete_scene")
+        {
+            if (! a["scene"].isString()) { error = "Give 'scene': a scene's name (list_scenes names them)."; return {}; }
+            const auto sceneName = a["scene"].toString().trim();
+            if (name == "delete_scene")
+            {
+                if (! editor.deleteScene (sceneName, error)) return {};
+                const juce::ScopedLock sl (session.lock);
+                return object ({ { "deleted", sceneName }, { "scene_count", (int) session.scenes.size() } });
+            }
+            bool dryRun = false;
+            if (! dryRunArg (a, dryRun, error)) return {};
+            Editor::SceneRecall recall;
+            if (! editor.recallScene (sceneName, dryRun, recall, error)) return {};
+            juce::Array<juce::var> skipped, automation;
+            for (const auto& s : recall.skipped)
+            {
+                auto entry = object ({ { "where", s.where }, { "item", s.item }, { "reason", s.reason } });
+                if (s.track >= 0) entry.getDynamicObject()->setProperty ("track", s.track);
+                skipped.add (entry);
+            }
+            for (const auto& line : recall.automation) automation.add (line);
+            return object ({ { "scene", sceneName }, { "dry_run", dryRun }, { "applied", ! dryRun }, { "changes", sceneChangesJson (recall.changes) },
+                             { "skipped", juce::var (skipped) }, { "automation", juce::var (automation) } });
+        }
+        if (name == "diff_scenes")
+        {
+            if (! a["a"].isString()) { error = "Give 'a': a scene's name (list_scenes names them)."; return {}; }
+            std::optional<juce::String> other;
+            if (a.hasProperty ("b") && ! a["b"].isVoid())
+            {
+                if (! a["b"].isString()) { error = "'b' must be a scene's name; leave it out to compare with the current mix."; return {}; }
+                other = a["b"].toString().trim();
+            }
+            std::vector<Editor::SceneChange> changes;
+            if (! editor.diffScenes (a["a"].toString(), other, changes, error)) return {};
+            return object ({ { "a", a["a"].toString().trim() }, { "b", other ? *other : juce::String ("current mix") },
+                             { "differences", sceneChangesJson (changes) } });
         }
 
         // everything below names a track: verify tool name before resolving track

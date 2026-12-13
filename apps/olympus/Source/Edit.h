@@ -2835,6 +2835,393 @@ public:
         return true;
     }
 
+    // ---- mixer scenes (P5): named snapshots of the mix (Session.h, Scene) -----------------------------------------------------
+    // One thing that differs between two mixes. `track` is -1 for the master and a group; `where` is the track's name, "Master" or the
+    // group's name. `slot` is the chain place of a plugin or bypass entry and `target` the bus of a send, -1 otherwise. A void value is a
+    // thing that side does not have.
+    struct SceneChange
+    {
+        int track = -1;
+        juce::String where, field;
+        int slot = -1, target = -1;
+        juce::var from, to;
+        juce::String text;
+    };
+    // Something a recall left as it is, and why.
+    struct SceneSkip
+    {
+        int track = -1;
+        juce::String where, item, reason;
+    };
+    struct SceneRecall
+    {
+        std::vector<SceneChange> changes;   // from the mix as it was to the mix the recall makes
+        std::vector<SceneSkip> skipped;
+        juce::StringArray automation;       // the lanes that will play over, or beside, what was recalled
+    };
+
+    // Saves the mix as it is now under `name` (trimmed, unique in any case). One undo step.
+    bool saveScene (const juce::String& name, bool overwrite, juce::String& error, bool* replaced = nullptr)
+    {
+        if (sceneBusy (error)) return false;
+        const juce::ScopedLock sl (session.lock);
+        const auto text = name.trim();
+        if (text.isEmpty()) { error = "The scene needs a name."; return false; }
+        const int at = session.findSceneLocked (text);
+        if (at >= 0 && ! overwrite)
+        {
+            error = "A scene named '" + session.scenes[(size_t) at]->name + "' exists: give overwrite true to replace it, or another name.";
+            return false;
+        }
+        if (at < 0 && (int) session.scenes.size() >= kMaxScenes)
+        {
+            error = "A project holds " + juce::String (kMaxScenes) + " scenes at most: delete one first.";
+            return false;
+        }
+        auto before = captureIfNeeded();
+        auto scene = std::make_shared<const Scene> (session.captureSceneLocked (text));
+        if (replaced != nullptr) *replaced = at >= 0;
+        if (at >= 0) session.scenes[(size_t) at] = std::move (scene);
+        else         session.scenes.push_back (std::move (scene));
+        record (before, "Save scene");
+        return true;
+    }
+
+    bool deleteScene (const juce::String& name, juce::String& error)
+    {
+        if (sceneBusy (error)) return false;
+        const juce::ScopedLock sl (session.lock);
+        const int at = session.findSceneLocked (name);
+        if (at < 0) { error = noSceneError (name); return false; }
+        auto before = captureIfNeeded();
+        session.scenes.erase (session.scenes.begin() + at);
+        record (before, "Delete scene");
+        return true;
+    }
+
+    // Puts a scene's values on the mix, one undo step (none when nothing differs, or on a dry run). What no longer fits is left and listed.
+    bool recallScene (const juce::String& name, bool dryRun, SceneRecall& out, juce::String& error)
+    {
+        out = {};
+        if (sceneBusy (error)) return false;
+        const juce::ScopedLock sl (session.lock);
+        const int at = session.findSceneLocked (name);
+        if (at < 0) { error = noSceneError (name); return false; }
+        const auto scene = session.scenes[(size_t) at]; // held: an undo snapshot below must not be able to drop it
+        const Scene mix = planSceneLocked (*scene, out);
+        if (dryRun || out.changes.empty())
+            return true;
+        // the sends and bypasses are structure, so the step is an XML snapshot, as theirs are
+        auto before = captureStructuralXml();
+        applyMixLocked (mix);
+        publishDirect();
+        recordStructural (std::move (before), "Recall scene");
+        return true;
+    }
+
+    // What differs from scene `a` to scene `b`, or to the mix as it is now when there is no `b`. Reads only.
+    bool diffScenes (const juce::String& a, const std::optional<juce::String>& b, std::vector<SceneChange>& out, juce::String& error) const
+    {
+        out.clear();
+        const juce::ScopedLock sl (session.lock);
+        const int first = session.findSceneLocked (a);
+        if (first < 0) { error = noSceneError (a); return false; }
+        if (! b)
+        {
+            out = compareMixesLocked (*session.scenes[(size_t) first], session.captureSceneLocked ({}));
+            return true;
+        }
+        const int second = session.findSceneLocked (*b);
+        if (second < 0) { error = noSceneError (*b); return false; }
+        out = compareMixesLocked (*session.scenes[(size_t) first], *session.scenes[(size_t) second]);
+        return true;
+    }
+
+private:
+    bool sceneBusy (juce::String& error) const
+    {
+        // asked before the lock: a render holds it for its whole run
+        if (session.renderBusy.load()) { error = "A render is running: wait for it or cancel it first."; return true; }
+        if (session.recording.load()) { error = "A take is recording: stop recording, then use the scenes."; return true; }
+        return false;
+    }
+
+    static juce::String noSceneError (const juce::String& name)
+    {
+        return "No scene named '" + name.trim() + "' (list_scenes names the saved ones).";
+    }
+
+    juce::String sceneTrackName (int track) const
+    {
+        return isTrack (track) ? session.tracks[(size_t) track]->name : "Track " + juce::String (track);
+    }
+
+    static void planInserts (const std::vector<SceneInsert>& wanted, std::vector<SceneInsert>& mix, int track, const juce::String& where,
+                             SceneRecall& out)
+    {
+        for (size_t j = 0; j < wanted.size(); ++j)
+        {
+            const auto item = "bypass of '" + wanted[j].plugin + "' in slot " + juce::String ((int) j);
+            if (j >= mix.size())
+                out.skipped.push_back ({ track, where, item, "there is no slot " + juce::String ((int) j) + " now" });
+            else if (mix[j].plugin != wanted[j].plugin)
+                out.skipped.push_back ({ track, where, item, "slot " + juce::String ((int) j) + " now holds '" + mix[j].plugin + "'" });
+            else
+                mix[j].bypass = wanted[j].bypass;
+        }
+    }
+
+    // The mix a recall of `scene` would leave (the current one with what can be restored written over it), with what differs, what is left
+    // and what automation plays over it in `out`. Under the lock; the live sends are taken out for the cycle checks and put back.
+    Scene planSceneLocked (const Scene& scene, SceneRecall& out)
+    {
+        const Scene now = session.captureSceneLocked ({});
+        Scene mix = now;
+        const int recorded = (int) scene.strips.size();
+        const int n = juce::jmin (recorded, (int) session.tracks.size());
+
+        mix.masterDb = scene.masterDb;
+        planInserts (scene.masterInserts, mix.masterInserts, -1, "Master", out);
+        for (int i = n; i < recorded; ++i)
+            out.skipped.push_back ({ i, sceneTrackName (i), "the whole track", "there is no track " + juce::String (i) + " now" });
+
+        // the sends are added one by one onto the recorded tracks emptied of theirs, so a cycle is judged against the routing the recall leaves
+        std::vector<std::vector<AuxSend>> live;
+        for (int i = 0; i < n; ++i)
+            live.push_back (std::exchange (session.tracks[(size_t) i]->sends, {}));
+        for (int i = 0; i < n; ++i)
+            for (const auto& send : scene.strips[(size_t) i].sends)
+            {
+                juce::String reason;
+                if (! isTrack (send.targetTrack))
+                    reason = "there is no track " + juce::String (send.targetTrack) + " now";
+                else if (send.targetTrack == i || ! session.tracks[(size_t) send.targetTrack]->isBus())
+                    reason = "'" + sceneTrackName (send.targetTrack) + "' is not a bus this track can send to";
+                else if (session.sendWouldCycleLocked (i, send.targetTrack))
+                    reason = "it would create a feedback cycle with the routing as it is now";
+                if (reason.isNotEmpty())
+                    out.skipped.push_back ({ i, sceneTrackName (i), "send to track " + juce::String (send.targetTrack), reason });
+                else
+                    session.tracks[(size_t) i]->sends.push_back (send);
+            }
+        for (int i = 0; i < n; ++i)
+            mix.strips[(size_t) i].sends = std::exchange (session.tracks[(size_t) i]->sends, std::move (live[(size_t) i]));
+
+        for (int i = 0; i < n; ++i)
+        {
+            const auto& wanted = scene.strips[(size_t) i];
+            auto& strip = mix.strips[(size_t) i];
+            const auto& t = *session.tracks[(size_t) i];
+            strip.gainDb = wanted.gainDb;
+            strip.pan = wanted.pan;
+            strip.mute = wanted.mute;
+            strip.solo = wanted.solo;
+            if (! t.frozen)
+                planInserts (wanted.inserts, strip.inserts, i, t.name, out);
+            else if (! wanted.inserts.empty())
+                out.skipped.push_back ({ i, t.name, "the chain's bypasses", "the track is frozen" });
+
+            if (wanted.instrument)
+            {
+                const auto item = "bypass of the instrument '" + wanted.instrument->plugin + "'";
+                if (t.frozen)
+                    out.skipped.push_back ({ i, t.name, item, "the track is frozen" });
+                else if (t.instrument == nullptr)
+                    out.skipped.push_back ({ i, t.name, item, "the track has no instrument now" });
+                else if (t.instrument->plugin != wanted.instrument->plugin)
+                    out.skipped.push_back ({ i, t.name, item, "the instrument now holds '" + t.instrument->plugin + "'" });
+                else if (strip.instrument)
+                    strip.instrument->bypass = wanted.instrument->bypass;
+            }
+
+            for (const auto& lane : t.automation)
+            {
+                if (! lane.enabled || lane.points.empty())
+                    continue;
+                if (lane.targetId == "volume")
+                    out.automation.add ("Track '" + t.name + "': volume automation plays instead of the recalled fader.");
+                else if (lane.targetId == "pan")
+                    out.automation.add ("Track '" + t.name + "': pan automation plays instead of the recalled pan.");
+                else if (juce::isPositiveAndBelow (lane.slotIndex, (int) strip.inserts.size()))
+                    out.automation.add ("Track '" + t.name + "': automation keeps driving a parameter of '" + strip.inserts[(size_t) lane.slotIndex].plugin
+                                        + "' in slot " + juce::String (lane.slotIndex) + "; a scene does not record plugin settings.");
+            }
+        }
+
+        // groups by name; groups that share a name are matched in order
+        for (size_t k = 0; k < scene.vcas.size(); ++k)
+        {
+            const auto& wanted = scene.vcas[k];
+            int nth = 0;
+            for (size_t j = 0; j < k; ++j)
+                if (scene.vcas[j].group == wanted.group) ++nth;
+            SceneVca* found = nullptr;
+            for (auto& vca : mix.vcas)
+                if (vca.group == wanted.group && nth-- == 0) { found = &vca; break; }
+            if (found != nullptr) found->vcaDb = wanted.vcaDb;
+            else out.skipped.push_back ({ -1, wanted.group, "the group's VCA offset", "there is no group of this name now" });
+        }
+
+        out.changes = compareMixesLocked (now, mix);
+        return mix;
+    }
+
+    // Writes a planned mix (planSceneLocked: it has exactly the session's tracks, slots and groups) onto the session.
+    void applyMixLocked (const Scene& mix)
+    {
+        session.masterDb = mix.masterDb;
+        for (size_t j = 0; j < session.masterChain.size(); ++j)
+            session.masterChain[j]->bypass = mix.masterInserts[j].bypass;
+        for (size_t i = 0; i < session.tracks.size(); ++i)
+        {
+            auto& t = *session.tracks[i];
+            const auto& strip = mix.strips[i];
+            t.gainDb = strip.gainDb;
+            t.pan = strip.pan;
+            t.mute = strip.mute;
+            t.solo = strip.solo;
+            t.sends = strip.sends;
+            for (size_t j = 0; j < t.chain.size(); ++j)
+                t.chain[j]->bypass = strip.inserts[j].bypass;
+            if (t.instrument != nullptr && strip.instrument)
+                t.instrument->bypass = strip.instrument->bypass;
+        }
+        for (size_t g = 0; g < session.groups.size(); ++g)
+            session.groups[g].vcaDb = mix.vcas[g].vcaDb;
+        session.routingChangedLocked();
+    }
+
+    static juce::String sceneValueText (const juce::var& v, const char* unit)
+    {
+        if (v.isVoid()) return "none";
+        if (v.isBool()) return (bool) v ? "on" : "off";
+        if (v.isDouble()) return juce::String ((double) v, 2) + unit;
+        if (v.isObject())
+            return juce::String ((double) v["level_db"], 2) + " dB " + ((bool) v["pre_fader"] ? "pre-fader" : "post-fader")
+                   + ((bool) v["mute"] ? ", muted" : "");
+        return v.toString();
+    }
+
+    static void addSceneChange (std::vector<SceneChange>& out, int track, const juce::String& where, const juce::String& field,
+                                const juce::String& what, const juce::var& from, const juce::var& to, const char* unit = "",
+                                int slot = -1, int target = -1)
+    {
+        out.push_back ({ track, where, field, slot, target, from, to,
+                         where + ": " + what + " " + sceneValueText (from, unit) + " -> " + sceneValueText (to, unit) });
+    }
+
+    static void compareInserts (std::vector<SceneChange>& out, int track, const juce::String& where, const std::vector<SceneInsert>& a,
+                                const std::vector<SceneInsert>& b)
+    {
+        for (size_t j = 0; j < juce::jmax (a.size(), b.size()); ++j)
+        {
+            const bool inA = j < a.size(), inB = j < b.size();
+            if (! inA || ! inB || a[j].plugin != b[j].plugin)
+                addSceneChange (out, track, where, "plugin", "slot " + juce::String ((int) j) + " holds",
+                                inA ? juce::var (a[j].plugin) : juce::var(), inB ? juce::var (b[j].plugin) : juce::var(), "", (int) j);
+            else if (a[j].bypass != b[j].bypass)
+                addSceneChange (out, track, where, "bypass", "bypass of '" + a[j].plugin + "' (slot " + juce::String ((int) j) + ")",
+                                a[j].bypass, b[j].bypass, "", (int) j);
+        }
+    }
+
+    static void compareInstrument (std::vector<SceneChange>& out, int track, const juce::String& where,
+                                   const std::optional<SceneInsert>& a, const std::optional<SceneInsert>& b)
+    {
+        if (! a && ! b)
+            return;
+        if (! a || ! b || a->plugin != b->plugin)
+            addSceneChange (out, track, where, "instrument", "instrument holds", a ? juce::var (a->plugin) : juce::var(),
+                            b ? juce::var (b->plugin) : juce::var());
+        else if (a->bypass != b->bypass)
+            addSceneChange (out, track, where, "bypass", "bypass of the instrument '" + a->plugin + "'", a->bypass, b->bypass);
+    }
+
+    std::vector<SceneChange> compareMixesLocked (const Scene& a, const Scene& b) const
+    {
+        std::vector<SceneChange> out;
+        const auto number = [&out] (int track, const juce::String& where, const char* field, const char* what, float from, float to, const char* unit)
+        {
+            if (! juce::exactlyEqual (from, to))
+                addSceneChange (out, track, where, field, what, (double) from, (double) to, unit);
+        };
+        const auto sendValue = [] (const AuxSend& s)
+        {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("level_db", (double) s.levelDb);
+            o->setProperty ("pre_fader", s.preFader);
+            o->setProperty ("mute", s.mute);
+            return juce::var (o);
+        };
+        const auto sendTo = [] (const std::vector<AuxSend>& sends, int target) -> const AuxSend*
+        {
+            for (const auto& s : sends)
+                if (s.targetTrack == target) return &s;
+            return nullptr;
+        };
+
+        number (-1, "Master", "master_db", "fader", a.masterDb, b.masterDb, " dB");
+        compareInserts (out, -1, "Master", a.masterInserts, b.masterInserts);
+
+        for (size_t i = 0; i < juce::jmax (a.strips.size(), b.strips.size()); ++i)
+        {
+            const int track = (int) i;
+            const auto where = sceneTrackName (track);
+            if (i >= a.strips.size() || i >= b.strips.size())
+            {
+                addSceneChange (out, track, where, "strip", "the track is", i < a.strips.size() ? "recorded" : "not recorded",
+                                i < b.strips.size() ? "recorded" : "not recorded");
+                continue;
+            }
+            const auto& x = a.strips[i];
+            const auto& y = b.strips[i];
+            number (track, where, "gain_db", "fader", x.gainDb, y.gainDb, " dB");
+            number (track, where, "pan", "pan", x.pan, y.pan, "");
+            if (x.mute != y.mute) addSceneChange (out, track, where, "mute", "mute", x.mute, y.mute);
+            if (x.solo != y.solo) addSceneChange (out, track, where, "solo", "solo", x.solo, y.solo);
+            for (const auto& s : x.sends)
+            {
+                const auto* other = sendTo (y.sends, s.targetTrack);
+                if (other == nullptr || ! juce::exactlyEqual (s.levelDb, other->levelDb) || s.preFader != other->preFader || s.mute != other->mute)
+                    addSceneChange (out, track, where, "send", "send to '" + sceneTrackName (s.targetTrack) + "'", sendValue (s),
+                                    other != nullptr ? sendValue (*other) : juce::var(), "", -1, s.targetTrack);
+            }
+            for (const auto& s : y.sends)
+                if (sendTo (x.sends, s.targetTrack) == nullptr)
+                    addSceneChange (out, track, where, "send", "send to '" + sceneTrackName (s.targetTrack) + "'", juce::var(), sendValue (s),
+                                    "", -1, s.targetTrack);
+            compareInserts (out, track, where, x.inserts, y.inserts);
+            compareInstrument (out, track, where, x.instrument, y.instrument);
+        }
+
+        // groups by name and, among equal names, by order
+        const auto vcaOf = [] (const std::vector<SceneVca>& list, const juce::String& group, int nth) -> const SceneVca*
+        {
+            for (const auto& v : list)
+                if (v.group == group && nth-- == 0) return &v;
+            return nullptr;
+        };
+        const auto nthOf = [] (const std::vector<SceneVca>& list, size_t k)
+        {
+            int nth = 0;
+            for (size_t j = 0; j < k; ++j)
+                if (list[j].group == list[k].group) ++nth;
+            return nth;
+        };
+        for (size_t k = 0; k < a.vcas.size(); ++k)
+        {
+            const auto* other = vcaOf (b.vcas, a.vcas[k].group, nthOf (a.vcas, k));
+            if (other == nullptr || ! juce::exactlyEqual (a.vcas[k].vcaDb, other->vcaDb))
+                addSceneChange (out, -1, a.vcas[k].group, "vca_db", "VCA offset", (double) a.vcas[k].vcaDb,
+                                other != nullptr ? juce::var ((double) other->vcaDb) : juce::var(), " dB");
+        }
+        for (size_t k = 0; k < b.vcas.size(); ++k)
+            if (vcaOf (a.vcas, b.vcas[k].group, nthOf (b.vcas, k)) == nullptr)
+                addSceneChange (out, -1, b.vcas[k].group, "vca_db", "VCA offset", juce::var(), (double) b.vcas[k].vcaDb, " dB");
+        return out;
+    }
+
+public:
     // ---- playlists (P4): alternatives of a track's clips, one of which plays --------------------------------------------------
     // A track with no playlist of its own has one implicit playlist, "Playlist 1", which plays. The playing clips stay in the track's clips;
     // the other playlists hold theirs (Session.h, Track::playlists). Each operation is one undo step (a non-structural one: the EditState

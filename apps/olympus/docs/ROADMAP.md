@@ -102,6 +102,7 @@ Each phase lists **adopts**, **builds on top (agent side)**, **tests that must e
 
 - **Adopts:** insert points (pre-fader, post-fader), working sidechain routing, a stereo width/balance panner, solo-isolate and solo-safe, mute points, and the *mixer scene* (a snapshot of every fader, pan, mute, send level and plugin bypass that can be recalled).
 - **Builds on top:** `save_scene`, `recall_scene`, `diff_scenes` (returns what differs between two scenes in words and numbers: the agent's A/B tool); `route_sidechain` with the refusal text that tells which plugin has no sidechain input (replaces today's "sidechains disabled").
+- **Mixer scenes, as built (slice 1):** a named snapshot of the master gain and bypasses, each track's fader, pan, mute, solo, sends and chain and instrument bypasses (by plugin name) and each group's VCA offset, saved in the project (version 9 only when there is one); `save_scene`, `recall_scene` with `dry_run` and the list of what it skipped, `diff_scenes`, `list_scenes`, `delete_scene`; no plugin settings, no window control, no audio-thread change. Tests [99].
 - **Tests:** a scene round trip restores every value exactly; a post-fader send is level-proportional and a pre-fader one is not; a sidechain compressor ducks by the measured amount; solo-isolate leaves the isolated track audible when another is soloed.
 
 ### P6. Export you can name and measure
@@ -165,7 +166,8 @@ P0 ──► P1 time ──► P2 engine ──► P3 stretch ──► P4 regio
 | **Playlists** (P4) | several playlists per track, one plays | `list_playlists`, `new_playlist`, `switch_playlist`, `rename_playlist`, `delete_playlist` | a playlist holds audio and MIDI clips; the playing clips stay where they were, so tracks without playlists are unchanged |
 | **Ripple edits** (P4) | later clips follow a delete or a move | `ripple`, `ripple_tracks` and `dry_run` on `move_clip` and `delete_clip` | the tracks to shift are named by the caller; markers, loop, punch and automation stay |
 | **Region effects** (P4) | plugins on one region rather than on the whole track | `set_clip_effects` with `dry_run` | rendered offline from the original to a new WAV: nothing runs per clip during playback, and loading a project runs no plugin |
+| **Mixer scenes** (P5) | a recallable snapshot of the mixer | `save_scene`, `recall_scene`, `list_scenes`, `delete_scene` | `diff_scenes`, the dry run and the report of what a recall skipped |
 
 **Not from the reference at all:** the MCP server, which stands in for its scripting layer (§3); and everything Olympus had before this roadmap (tracks, clips, layers and crossfades, takes and comping, automation modes, punch, monitoring, groups and VCA faders, buses and sends, plugin hosting, the audio analysis).
 
-**Planned to adopt, not built:** the read-ahead disk ring (clips are held in memory) and deferred deletion of objects the audio thread has seen (P2); everything in P5 to P7 and P9. Of P8's agent layer, `dry_run` exists on some tools; `batch`, the journal, `get_capabilities` and structured refusals do not.
+**Planned to adopt, not built:** the read-ahead disk ring (clips are held in memory) and deferred deletion of objects the audio thread has seen (P2); everything in P5 (but mixer scenes) to P7 and P9. Of P8's agent layer, `dry_run` exists on some tools; `batch`, the journal, `get_capabilities` and structured refusals do not.
