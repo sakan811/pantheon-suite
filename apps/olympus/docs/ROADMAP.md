@@ -1,6 +1,6 @@
 # Olympus roadmap: adopting the foundations of a mature open-source studio engine
 
-What Olympus is today is in [../README.md](../README.md) and what it must keep true is in [../CLAUDE.md](../CLAUDE.md); this file owns only **what is next, in what order, and under which rules**. When a phase ships, its row moves into the README's `### Controls & capabilities` and leaves this file; nothing here is described as done until a test pins it.
+What Olympus is today is in [../README.md](../README.md) and what it must keep true is in [../CLAUDE.md](../CLAUDE.md); this file owns only **what is next, in what order, under which rules, and where each shipped design came from** (§8). When a phase ships, its row moves into the README's `### Controls & capabilities` and leaves this file; nothing here is described as done until a test pins it.
 
 ## 1. Purpose
 
@@ -38,7 +38,7 @@ A phase's "definition of done" always includes its tools meeting this table, wit
 
 ## 4. The foundations and where Olympus stands
 
-| Foundation (what the reference does) | Olympus today | Gap | Phase |
+| Foundation (what the reference does) | Olympus when this was written (what has shipped since: §8) | Gap | Phase |
 |---|---|---|---|
 | **Time**: one time type that is exact in both audio samples and musical beats, a tempo map with ramps, many tempo and meter points, conversion in both directions (`<ref>/libs/temporal`) | `Tempo.h`: tempo points, **one** time signature, beat and sample maths, no ramps | many meters, ramped tempo, a beat-locked and a sample-locked kind of position, exact conversion | **P1** |
 | **Graph**: processing nodes sorted by dependency and run in parallel on a thread pool; plugin delay compensation computed over the graph (`libs/ardour/graph*`, `delayline`, `latent`) | `processBlock` under one `Session::lock` (the callback only try-locks) with latency compensation per track and a lock-free `PlaybackSnapshot` fallback for a missed block; recent work reduced lock contention | no parallelism across tracks; compensation is per track, not per path (sends, buses, sidechains) | **P2** |
@@ -148,3 +148,24 @@ P0 ──► P1 time ──► P2 engine ──► P3 stretch ──► P4 regio
 4. Screenshots regenerated and looked at if the window changed; captions still say what they show.
 5. NOTICE.md and file headers are in order for every copied file (§2 rules 1 to 3); `repo-license` agent reports clean.
 6. `m-olympus check diff` has no finding left open; the commit says what was **not** tried on real hardware.
+
+## 8. What was adopted, and what is Olympus' own
+
+**Adopted** means the idea was taken from the reference and written fresh: no reference code is in the repository. **Built on top** is the agent's surface over that idea. **Olympus' own** is a design choice made here, not taken from the reference; it does not say the reference has nothing like it.
+
+| Area | Adopted (idea, re-implemented) | Built on top (agent side) | Olympus' own |
+|---|---|---|---|
+| **Time** (P1) | positions in audio time or beat time (ticks per beat), tempo ramps, several meters, conversion through the tempo map | `get_tempo_map`, `set_tempo_map` with `dry_run` and the list of items that moved, `convert_time` | clips, MIDI clips and markers are sample-locked unless locked to a beat; a project takes a newer version only when it uses the new data |
+| **Delay compensation** (P2) | each route delayed by its own latency (main output and every send) | | the offline render and live playback share the delay lines, so they match sample for sample |
+| **Transport** (P2) | one state machine for play, stop and locate, ramped | | a plain C++ table of state and event, tested pair by pair |
+| **Recorder shutdown** (P2) | a take's files closed off the UI thread | | the window waits 100 ms, then shows `Writing the take` and refuses what would break the close |
+| **Parallel tracks** (P2) | tracks run by dependency level on real-time workers | the `parallel` argument of `get_engine_stats` | only a track's own part runs beside others, shared destinations are written in serial order, so the bytes match; plugins that share state run on the caller; off by default |
+| **Engine stats** (P2) | | `get_engine_stats`: offline load per block, track and plugin, with advice; `engine.json` from the window | the whole feature |
+| **Stretch and pitch** (P3) | time stretch with transient protection, warp points, pitch shift, transient detection, strip silence | `stretch_clip`, `detect_transients`, `strip_silence`, `conform_to_tempo`, with `dry_run` | our own phase vocoder in `shared/dsp`; a stretch always renders from the file, never from the last render |
+| **Playlists** (P4) | several playlists per track, one plays | `list_playlists`, `new_playlist`, `switch_playlist`, `rename_playlist`, `delete_playlist` | a playlist holds audio and MIDI clips; the playing clips stay where they were, so tracks without playlists are unchanged |
+| **Ripple edits** (P4) | later clips follow a delete or a move | `ripple`, `ripple_tracks` and `dry_run` on `move_clip` and `delete_clip` | the tracks to shift are named by the caller; markers, loop, punch and automation stay |
+| **Region effects** (P4) | plugins on one region rather than on the whole track | `set_clip_effects` with `dry_run` | rendered offline from the original to a new WAV: nothing runs per clip during playback, and loading a project runs no plugin |
+
+**Not from the reference at all:** the MCP server, which stands in for its scripting layer (§3); and everything Olympus had before this roadmap (tracks, clips, layers and crossfades, takes and comping, automation modes, punch, monitoring, groups and VCA faders, buses and sends, plugin hosting, the audio analysis).
+
+**Planned to adopt, not built:** the read-ahead disk ring (clips are held in memory) and deferred deletion of objects the audio thread has seen (P2); everything in P5 to P7 and P9. Of P8's agent layer, `dry_run` exists on some tools; `batch`, the journal, `get_capabilities` and structured refusals do not.
