@@ -101,7 +101,7 @@ Each phase lists **adopts**, **builds on top (agent side)**, **tests that must e
 ### P5. Mixer foundations
 
 - **Adopts:** insert points (pre-fader, post-fader), working sidechain routing, a stereo width/balance panner, solo-isolate and solo-safe, mute points, and the *mixer scene* (a snapshot of every fader, pan, mute, send level and plugin bypass that can be recalled).
-- **Builds on top:** `save_scene`, `recall_scene`, `diff_scenes` (returns what differs between two scenes in words and numbers: the agent's A/B tool); `route_sidechain` with the refusal text that tells which plugin has no sidechain input (replaces today's "sidechains disabled").
+- **Builds on top:** `save_scene`, `recall_scene`, `diff_scenes` (returns what differs between two scenes in words and numbers: the agent's A/B tool); `route_sidechain` with the refusal text that tells which plugin has no sidechain input. Pre-fader sends and sidechain routing (`Slot::sidechainTrack`, test [65]) are already there.
 - **Mixer scenes, as built (slice 1):** a named snapshot of the master gain and bypasses, each track's fader, pan, mute, solo, sends and chain and instrument bypasses (by plugin name) and each group's VCA offset, saved in the project (version 9 only when there is one); `save_scene`, `recall_scene` with `dry_run` and the list of what it skipped, `diff_scenes`, `list_scenes`, `delete_scene`; no plugin settings, no window control, no audio-thread change. Tests [99].
 - **Tests:** a scene round trip restores every value exactly; a post-fader send is level-proportional and a pre-fader one is not; a sidechain compressor ducks by the measured amount; solo-isolate leaves the isolated track audible when another is soloed.
 
