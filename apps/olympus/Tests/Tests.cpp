@@ -7036,10 +7036,10 @@ void layeredClipChecks()
             const auto summed = layerMix (o.tracks[0]->clips, 9600, o.layered, o.crossfadeSamples);
             const auto plain = layerMix (o.tracks[0]->clips, 9600, false, 0);
             test::check (layerDiff (summed, plain, 0, 9600) == 0.0f, "v3: the clips are summed, as they were");
-            xml->setAttribute ("version", 12); // 11 is the post-fader plugin format, so the first version this reader refuses is 12
+            xml->setAttribute ("version", 13); // 12 is the mute-point format, so the first version this reader refuses is 13
             xml->writeTo (v3);
             Session f;
-            test::check (! f.load (v3, err) && err.contains ("newer"), "version 12 is refused: " + err);
+            test::check (! f.load (v3, err) && err.contains ("newer"), "version 13 is refused: " + err);
         }
     }
 
@@ -9663,6 +9663,7 @@ void parallelTrackChecks()
 #include "SceneTests.h"
 #include "SoloTests.h"
 #include "InsertPointTests.h"
+#include "MutePointTests.h"
 
 int main()
 {
@@ -9769,6 +9770,7 @@ int main()
     sceneChecks();
     soloChecks();
     insertPointChecks();
+    mutePointChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }
