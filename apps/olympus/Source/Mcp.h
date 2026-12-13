@@ -339,8 +339,9 @@ private:
                           { "name", prop ("string", "Track name (default: the file's name or track kind)") },
                           { "kind", prop ("string", "Track kind: 'audio' (default), 'midi', or 'bus'") } }));
         list.add (tool ("remove_track", "Removes a track.", { { "track", trackRef } }, { "track" }));
-        list.add (tool ("set_track", "Fader (dB), pan, mute, mute point (mute_pre_sends), solo, solo-isolate, solo-safe, name, frozen state, output bus routing, aux sends, colour, polarity (Ø), group or input monitoring of a track.",
+        list.add (tool ("set_track", "Fader (dB), pan, stereo width, mute, mute point (mute_pre_sends), solo, solo-isolate, solo-safe, name, frozen state, output bus routing, aux sends, colour, polarity (Ø), group or input monitoring of a track.",
                         { { "track", trackRef }, { "gain_db", prop ("number", "Fader in dB") }, { "pan", prop ("number", "-1 (left) .. 1 (right)") },
+                          { "width", prop ("number", "Stereo width -1 .. 1: 1 (default) as is, 0 mono, -1 channels swapped") },
                           { "mute", prop ("boolean", "") }, { "solo", prop ("boolean", "") }, { "name", prop ("string", "") },
                           { "mute_pre_sends", prop ("boolean", "true (default): the track's mute silences its pre-fader sends too. false: they keep sounding while it is muted") },
                           { "solo_isolate", prop ("boolean", "Other tracks' solo does not silence this track (its own mute still does)") },
@@ -476,7 +477,7 @@ private:
         list.add (tool ("delete_playlist", "Deletes a playlist that does not play, with its clips (undo gets them back). The one that plays cannot be deleted. One undo step.",
                         { { "track", trackRef }, { "name", prop ("string", "The playlist's name") } }, { "track", "name" }));
         list.add (tool ("list_scenes", "The mixer scenes of the project, in the order they were saved: each one's name, track count and master gain.", {}));
-        list.add (tool ("save_scene", "Saves the mix as it is now as a named scene in the project: the master gain and master plugin bypasses; each track's fader, pan, mute, solo, sends and plugin bypasses; each group's VCA offset. No plugin settings, clips or automation. Names are unique in any case; at most 100 scenes. One undo step.",
+        list.add (tool ("save_scene", "Saves the mix as it is now as a named scene in the project: the master gain and master plugin bypasses; each track's fader, pan, stereo width, mute, solo, sends and plugin bypasses; each group's VCA offset. No plugin settings, clips or automation. Names are unique in any case; at most 100 scenes. One undo step.",
                         { { "name", prop ("string", "The scene's name") },
                           { "overwrite", prop ("boolean", "true: replace the scene of this name (default false)") } }, { "name" }));
         list.add (tool ("recall_scene", "Puts a scene back on the mix, one undo step. 'changes' lists what differs (from the mix as it was to the scene), 'skipped' what was not restored and why (a slot or a MIDI track's instrument that now holds another plugin or none, a frozen track's chain or instrument, a send or a group that is gone); a recorded track's sends become the scene's, so a send that is skipped (a feedback cycle, a bus that is gone) is not on the track afterwards, while the fader and the rest stay as recalled. 'automation' the lanes that play over or beside recalled values. Tracks added after the save are not touched. dry_run reports the same and changes nothing.",
@@ -1515,6 +1516,9 @@ private:
             { error = "'gain_db' must be a finite number."; return {}; }
             if (a.hasProperty ("pan") && (! finiteNumber (a["pan"], pan) || ! std::isfinite ((float) pan)))
             { error = "'pan' must be a finite number (-1 to 1)."; return {}; }
+            double width = 1.0;
+            if (a.hasProperty ("width") && (! finiteNumber (a["width"], width) || ! std::isfinite ((float) width) || width < -1.0 || width > 1.0))
+            { error = "'width' must be a finite number from -1 to 1."; return {}; }
             if (a.hasProperty ("mute") && ! a["mute"].isBool())
             { error = "'mute' must be true or false."; return {}; }
             if (a.hasProperty ("solo") && ! a["solo"].isBool())
@@ -1678,13 +1682,14 @@ private:
             if (a.hasProperty ("polarity") && ! editor.setTrackPolarity (track, (bool) a["polarity"], error)) return {};
             if (group != -2 && ! editor.setTrackGroup (track, group, error)) return {};
             if (monitorGiven && ! editor.setTrackMonitor (track, monitor, error)) return {};
-            if (a.hasProperty ("gain_db") || a.hasProperty ("pan") || a.hasProperty ("mute") || a.hasProperty ("solo")
+            if (a.hasProperty ("gain_db") || a.hasProperty ("pan") || a.hasProperty ("width") || a.hasProperty ("mute") || a.hasProperty ("solo")
                 || a.hasProperty ("mute_pre_sends") || a.hasProperty ("solo_isolate") || a.hasProperty ("solo_safe") || renaming)
             {
                 // one gesture: the settings given are one undo step
                 Gesture g (editor, "Track settings");
                 if (a.hasProperty ("gain_db") && ! editor.setTrackGain (track, (float) gainDb, error)) return {};
                 if (a.hasProperty ("pan") && ! editor.setTrackPan (track, (float) pan, error)) return {};
+                if (a.hasProperty ("width") && ! editor.setTrackWidth (track, (float) width, error)) return {};
                 // the safe flag is cleared before the solo and set after it, so one call can do both
                 if (clearingSafe && ! editor.setTrackSoloSafe (track, false, error)) return {};
                 if (a.hasProperty ("solo_isolate") && ! editor.setTrackSoloIsolate (track, (bool) a["solo_isolate"], error)) return {};

@@ -38,7 +38,7 @@
 // MCP server and the tests all talk to this.
 //
 //   Clip     a piece of an audio file placed on a track: where it starts on the timeline, where in the file it begins, how long, gain, fades
-//   Track    clips summed, then the chain, then the fader and the balance pan; its meters
+//   Track    clips summed, then the chain, then the stereo width, the fader and the balance pan; its meters
 //   Slot     one plugin of a chain: a live instance, its settings are the instance's own state
 //   Marker   a named place on the timeline
 //
@@ -48,7 +48,7 @@
 // back to the lock-free playback snapshot when `lock` is held. Offline rendering holds it throughout. The audio pool is touched on the message thread only.
 namespace olympus
 {
-inline constexpr int kProjectVersion = 12; // 12: a muted track that keeps its pre-fader sends (a track's mutePreSends attribute); 11: post-fader plugins (a slot's postFader attribute); 10: solo-isolate or solo-safe (a track's soloIsolate and soloSafe attributes); 9: mixer scenes (a Scenes child of the project); 8: clip effects (a clip's fxOriginal and its Effect children; its file is the rendered WAV); 7: playlists (Playlist children of a Track, the alternatives of its clips); 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
+inline constexpr int kProjectVersion = 13; // 13: a track's stereo width (a width attribute on a Track or a scene's Strip); 12: a muted track that keeps its pre-fader sends (a track's mutePreSends attribute); 11: post-fader plugins (a slot's postFader attribute); 10: solo-isolate or solo-safe (a track's soloIsolate and soloSafe attributes); 9: mixer scenes (a Scenes child of the project); 8: clip effects (a clip's fxOriginal and its Effect children; its file is the rendered WAV); 7: playlists (Playlist children of a Track, the alternatives of its clips); 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
 // A project with no ramp, one meter and no beat-locked item is written as version 4 exactly as before, so an older Olympus still opens it.
 // A project with no playlist is written as the version it always was (6 when a clip is stretched), so its bytes do not change.
 // A project with no clip effect is written as version 7 or lower, as before; only one with an effect is version 8.
@@ -56,6 +56,8 @@ inline constexpr int kProjectVersion = 12; // 12: a muted track that keeps its p
 // A project with no track isolated or solo-safe is written as version 9 or lower, as before; only one with either is version 10.
 // A project with no post-fader plugin is written as version 10 or lower, as before; only one with a post-fader slot is version 11.
 // A project where every mute silences the pre-fader sends is written as version 11 or lower, as before; only one with a track that keeps them is 12.
+// A project whose tracks and scenes all have width 1 is written as version 12 or lower, as before; only one with another width is 13.
+inline constexpr int kProjectVersionMute = 12;
 inline constexpr int kProjectVersionPost = 11;
 inline constexpr int kProjectVersionSolo = 10;
 inline constexpr int kProjectVersionScenes = 9;
@@ -578,6 +580,7 @@ struct SceneInsert
 struct SceneStrip
 {
     float gainDb = 0.0f, pan = 0.0f;
+    float width = 1.0f;                 // the stereo width (Track::width)
     bool mute = false, solo = false;
     std::vector<AuxSend> sends;
     std::vector<SceneInsert> inserts;   // the chain's slots, in order
@@ -647,6 +650,7 @@ struct Track
     std::unique_ptr<Slot> instrument;
     float gainDb = 0.0f;                                 // the fader
     float pan = 0.0f;                                    // -1 (left) .. 1 (right), a balance: see Session::panGains
+    float width = 1.0f;                                  // -1 .. 1: 1 as is, 0 mono, -1 channels swapped (mid and side); see Session::widthGains
     bool mute = false, solo = false;
     bool soloIsolate = false;                            // other tracks' solo does not silence it (its own mute does)
     bool soloSafe = false;                               // its solo cannot be changed: by a direct set, a group link or a scene recall
@@ -799,6 +803,7 @@ struct EditState
     {
         juce::String name;
         float gainDb = 0.0f, pan = 0.0f;
+        float width = 1.0f;
         bool mute = false, solo = false;
         bool soloIsolate = false, soloSafe = false;
         bool mutePreSends = true;
@@ -831,6 +836,7 @@ struct PlaybackSnapshot
         bool hasMidiPlugin = false;
         float gainDb = 0.0f;
         float pan = 0.0f;
+        float width = 1.0f;
         float vcaDb = 0.0f;                  // the group's VCA offset, added to the fader and to a volume lane
         bool polarity = false;
         bool mute = false;
@@ -959,6 +965,7 @@ public:
             }
             t.gainDb = src.gainDb;
             t.pan = src.pan;
+            t.width = src.width;
             t.vcaDb = vcaDbOfLocked ((int) i);
             t.polarity = src.polarity;
             t.mute = src.mute;
@@ -1029,6 +1036,7 @@ public:
             SceneStrip strip;
             strip.gainDb = t->gainDb;
             strip.pan = t->pan;
+            strip.width = t->width;
             strip.mute = t->mute;
             strip.solo = t->solo;
             strip.sends = t->sends;
@@ -2037,6 +2045,18 @@ public:
         return false;
     }
 
+    // Whether a track or a mixer scene's strip has a width other than 1: such a project is written as version 13 (a version 12 reader
+    // would play it as it is, and so would drop the width).
+    bool anyWidth() const
+    {
+        for (const auto& t : tracks)
+            if (t->width != 1.0f) return true;
+        for (const auto& s : scenes)
+            for (const auto& strip : s->strips)
+                if (strip.width != 1.0f) return true;
+        return false;
+    }
+
     // Whether any track's mute leaves its pre-fader sends: such a project is written as version 12 (a version 11 reader would silence them).
     bool anyMuteKeepsPreSends() const
     {
@@ -2833,6 +2853,16 @@ public:
         pan = juce::jlimit (-1.0f, 1.0f, pan);
         left = pan > 0.0f ? 1.0f - pan : 1.0f;
         right = pan < 0.0f ? 1.0f + pan : 1.0f;
+    }
+
+    // The stereo width (mid and side: the mid is kept, the side is scaled by width) as the gains of the two inputs in each output:
+    // left' = same * left + cross * right, right' = cross * left + same * right. Width 1 is the identity (1, 0), 0 is mono (0.5, 0.5),
+    // -1 swaps the channels (0, 1). Applied before the fader, so the pre-fader sends, which read the chain's output, never hear it.
+    static void widthGains (float width, float& same, float& cross)
+    {
+        width = juce::jlimit (-1.0f, 1.0f, width);
+        same = 0.5f * (1.0f + width);
+        cross = 0.5f * (1.0f - width);
     }
 
     // ---- layers (F3) ----------------------------------------------------------------------------------------------------------
@@ -3742,7 +3772,7 @@ public:
                                        - (juce::int64) t.postLatency();
         mixTrackBlock (t.scratch, t.postScratch, 0, c.count, c.blockStart - autoOffset, t.gainDb, t.pan,
                        findActiveLane (t.automation, "volume"), findActiveLane (t.automation, "pan"),
-                       vcaDbOfLocked (ti), &pL, &pR);
+                       vcaDbOfLocked (ti), t.width, &pL, &pR);
         if (t.hasPostFader())
         {
             runPostFader (t, c.count);
@@ -4010,7 +4040,8 @@ public:
                 const auto* panLane = findActiveLane (t.automation, "pan");
                 const int trackLat = outLat[(size_t) ti] - t.postLatency();   // the fader's signal: before the post-fader slots
                 const float vcaDb = vcaDbOfLocked (ti);
-                if (volLane == nullptr && panLane == nullptr)
+                const bool widened = t.width != 1.0f;
+                if (volLane == nullptr && panLane == nullptr && ! widened)
                 {
                     float gL = 1.0f, gR = 1.0f;
                     trackGains (t, vcaDbOfLocked (ti), gL, gR);
@@ -4022,6 +4053,8 @@ public:
                 }
                 else
                 {
+                    float same = 1.0f, cross = 0.0f;
+                    widthGains (t.width, same, cross);
                     const float* src0 = t.scratch.getReadPointer (0);
                     const float* src1 = t.scratch.getReadPointer (1);
                     float* dst0 = t.postScratch.getWritePointer (0);
@@ -4034,8 +4067,16 @@ public:
                         const float g = faderGain (gainDb, vcaDb);
                         float pL = 1.0f, pR = 1.0f;
                         panGains (panVal, pL, pR);
-                        dst0[i] = src0[i] * (g * pL);
-                        dst1[i] = src1[i] * (g * pR);
+                        float a = src0[i], b = src1[i];
+                        if (widened)
+                        {
+                            const float l = same * a + cross * b;
+                            const float r = cross * a + same * b;
+                            a = l;
+                            b = r;
+                        }
+                        dst0[i] = a * (g * pL);
+                        dst1[i] = b * (g * pR);
                     }
                 }
                 if (t.hasPostFader())
@@ -4278,7 +4319,7 @@ public:
     std::unique_ptr<juce::XmlElement> toXml (const juce::File& relativeTo) const
     {
         auto xml = std::make_unique<juce::XmlElement> ("OlympusProject");
-        xml->setAttribute ("version", anyMuteKeepsPreSends() ? kProjectVersion : anyPostFader() ? kProjectVersionPost : anySoloFlags() ? kProjectVersionSolo : ! scenes.empty() ? kProjectVersionScenes : anyEffects() ? kProjectVersionEffects
+        xml->setAttribute ("version", anyWidth() ? kProjectVersion : anyMuteKeepsPreSends() ? kProjectVersionMute : anyPostFader() ? kProjectVersionPost : anySoloFlags() ? kProjectVersionSolo : ! scenes.empty() ? kProjectVersionScenes : anyEffects() ? kProjectVersionEffects
                                       : anyPlaylists() ? kProjectVersionPlaylists : anyStretched() ? kProjectVersionStretched
                                       : (tempo.needsVersion5() || anyBeatLocked()) ? kProjectVersionBeats : kProjectVersionPlain);
         xml->setAttribute ("name", name);
@@ -4345,6 +4386,8 @@ public:
             e->setAttribute ("kind", t->isBus() ? "bus" : (t->kind == TrackKind::Midi ? "midi" : "audio"));
             e->setAttribute ("outputTrack", t->outputTrack);
             e->setAttribute ("pan", (double) t->pan);
+            if (t->width != 1.0f)
+                e->setAttribute ("width", (double) t->width);
             e->setAttribute ("gainDb", (double) t->gainDb);
             e->setAttribute ("mute", t->mute);
             e->setAttribute ("solo", t->solo);
@@ -4618,6 +4661,7 @@ public:
             mix.name = t->name;
             mix.gainDb = t->gainDb;
             mix.pan = t->pan;
+            mix.width = t->width;
             mix.mute = t->mute;
             mix.solo = t->solo;
             mix.soloIsolate = t->soloIsolate;
@@ -4669,6 +4713,7 @@ public:
             t.name = e.mix[i].name;
             t.gainDb = e.mix[i].gainDb;
             t.pan = e.mix[i].pan;
+            t.width = e.mix[i].width;
             t.mute = e.mix[i].mute;
             t.solo = e.mix[i].solo;
             t.soloIsolate = e.mix[i].soloIsolate;
@@ -4849,6 +4894,7 @@ public:
             }
             o->setProperty ("seconds", seconds (t->length()));
             o->setProperty ("pan", (double) t->pan);
+            o->setProperty ("width", (double) t->width);
             o->setProperty ("gain_db", (double) t->gainDb);
             o->setProperty ("mute", t->mute);
             o->setProperty ("solo", t->solo);
@@ -5837,6 +5883,8 @@ private:
                 auto* te = se->createNewChildElement ("Strip");
                 te->setAttribute ("gainDb", (double) strip.gainDb);
                 te->setAttribute ("pan", (double) strip.pan);
+                if (strip.width != 1.0f)
+                    te->setAttribute ("width", (double) strip.width);
                 te->setAttribute ("mute", strip.mute);
                 te->setAttribute ("solo", strip.solo);
                 for (const auto& snd : strip.sends)
@@ -5875,6 +5923,21 @@ private:
         if (raw < low || raw > high)
             problems.add (who + ": " + attribute + " was outside " + juce::String (low) + " to " + juce::String (high) + " and is limited to it.");
         return (float) juce::jlimit (low, high, raw);
+    }
+
+    // A track's or a scene strip's width: absent is 1, one that is not a number is read as 1 (never as 0, which is mono), one outside
+    // -1..1 is limited to it. Both are said.
+    static float readWidth (const juce::XmlElement& e, const juce::String& who, juce::StringArray& problems)
+    {
+        const double raw = e.getDoubleAttribute ("width", 1.0);
+        if (! std::isfinite (raw))
+        {
+            problems.add (who + ": the width is not a number and is read as 1.");
+            return 1.0f;
+        }
+        if (raw < -1.0 || raw > 1.0)
+            problems.add (who + ": the width was outside -1 to 1 and is limited to it.");
+        return (float) juce::jlimit (-1.0, 1.0, raw);
     }
 
     // How many plugins a project file names (instruments, chain slots and the master chain), for the load's progress line.
@@ -5989,6 +6052,7 @@ private:
                 SceneStrip strip;
                 strip.gainDb = readSceneValue (*te, "gainDb", -100.0, 12.0, who, out.problems);
                 strip.pan = readSceneValue (*te, "pan", -1.0, 1.0, who, out.problems);
+                strip.width = readWidth (*te, who, out.problems);
                 strip.mute = te->getBoolAttribute ("mute");
                 strip.solo = te->getBoolAttribute ("solo");
                 for (auto* e : te->getChildWithTagNameIterator ("Send"))
@@ -6159,6 +6223,7 @@ private:
                 out.problems.add ("Track '" + t->name + "': the gain was above +12 dB and is set to +12 dB.");
             t->gainDb = std::isfinite (trackGain) ? (float) juce::jlimit (-100.0, 12.0, trackGain) : 0.0f;
             t->pan = std::isfinite (trackPan) ? (float) juce::jlimit (-1.0, 1.0, trackPan) : 0.0f;
+            t->width = readWidth (*e, "Track '" + t->name + "'", out.problems);
             t->mute = e->getBoolAttribute ("mute");
             t->solo = e->getBoolAttribute ("solo");
             t->soloIsolate = e->getBoolAttribute ("soloIsolate");
@@ -7046,10 +7111,14 @@ private:
                                int outOffset, int count, juce::int64 blockStart,
                                float baseGainDb, float basePan,
                                const AutomationLane* volLane, const AutomationLane* panLane,
-                               float vcaDb, float* outPeakL = nullptr, float* outPeakR = nullptr)
+                               float vcaDb, float width, float* outPeakL = nullptr, float* outPeakR = nullptr)
     {
         const int channels = juce::jmin (2, out.getNumChannels());
-        if (volLane == nullptr && panLane == nullptr)
+        // a width of 1 is left out of the loops below, so a track that does not change its width is the same bytes as before
+        const bool widened = width != 1.0f;
+        float same = 1.0f, cross = 0.0f;
+        widthGains (width, same, cross);
+        if (volLane == nullptr && panLane == nullptr && ! widened)
         {
             const float gain = faderGain (baseGainDb, vcaDb);
             float l = 1.0f, r = 1.0f;
@@ -7077,8 +7146,17 @@ private:
             const float gain = faderGain (gainDb, vcaDb);
             float panL = 1.0f, panR = 1.0f;
             panGains (panVal, panL, panR);
-            const float vL = (srcL != nullptr ? srcL[s] : 0.0f) * (gain * panL);
-            const float vR = (srcR != nullptr ? srcR[s] : 0.0f) * (gain * panR);
+            float inL = srcL != nullptr ? srcL[s] : 0.0f;
+            float inR = srcR != nullptr ? srcR[s] : 0.0f;
+            if (widened)
+            {
+                const float l = same * inL + cross * inR;
+                const float r = cross * inL + same * inR;
+                inL = l;
+                inR = r;
+            }
+            const float vL = inL * (gain * panL);
+            const float vR = inR * (gain * panR);
             if (dstL != nullptr) dstL[s] += vL;
             if (dstR != nullptr) dstR[s] += vR;
             if (std::isfinite (vL)) pL = juce::jmax (pL, std::abs (vL));
@@ -7253,7 +7331,7 @@ private:
                 {
                     snap.postScratches[ti].clear (0, count);
                     mixTrackBlock (snapshotScratch, snap.postScratches[ti], 0, count, blockStart, st.gainDb, st.pan,
-                                   findActiveLane (st.automation, "volume"), findActiveLane (st.automation, "pan"), st.vcaDb);
+                                   findActiveLane (st.automation, "volume"), findActiveLane (st.automation, "pan"), st.vcaDb, st.width);
                     for (const auto& snd : st.sends)
                     {
                         if (snd.preFader || snd.mute) continue;
@@ -7282,7 +7360,7 @@ private:
                 else
                 {
                     mixTrackBlock (snapshotScratch, out, done, count, blockStart, st.gainDb, st.pan,
-                                   findActiveLane (st.automation, "volume"), findActiveLane (st.automation, "pan"), st.vcaDb);
+                                   findActiveLane (st.automation, "volume"), findActiveLane (st.automation, "pan"), st.vcaDb, st.width);
                 }
             }
         }

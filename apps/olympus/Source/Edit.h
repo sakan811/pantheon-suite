@@ -2663,6 +2663,21 @@ public:
         return true;
     }
 
+    // The stereo width, -1..1 (1 as is, 0 mono, -1 channels swapped). Of the one track: no group link carries it, as with the pan.
+    bool setTrackWidth (int track, float width, juce::String& error)
+    {
+        if (! std::isfinite (width)) { error = "Track width must be a finite number."; return false; }
+        if (width < -1.0f || width > 1.0f) { error = "Track width must be from -1 to 1."; return false; }
+        const juce::ScopedLock sl (session.lock);
+        if (! isTrack (track)) { error = "No track " + juce::String (track); return false; }
+        auto& t = *session.tracks[(size_t) track];
+        if (juce::exactlyEqual (width, t.width)) return true;
+        auto before = captureIfNeeded();
+        t.width = width;
+        record (before, "Track width");
+        return true;
+    }
+
     // Mute, solo: in an active group whose link is on, every member gets the same state, unless `alone`.
     bool setTrackMute (int track, bool on, juce::String& error, bool alone = false)
     {
@@ -3075,6 +3090,7 @@ private:
             const auto& t = *session.tracks[(size_t) i];
             strip.gainDb = wanted.gainDb;
             strip.pan = wanted.pan;
+            strip.width = wanted.width;
             strip.mute = wanted.mute;
             if (! t.soloSafe)
                 strip.solo = wanted.solo;
@@ -3142,6 +3158,7 @@ private:
             const auto& strip = mix.strips[i];
             t.gainDb = strip.gainDb;
             t.pan = strip.pan;
+            t.width = strip.width;
             t.mute = strip.mute;
             t.solo = strip.solo;
             t.sends = strip.sends;
@@ -3241,6 +3258,7 @@ private:
             const auto& y = b.strips[i];
             number (track, where, "gain_db", "fader", x.gainDb, y.gainDb, " dB");
             number (track, where, "pan", "pan", x.pan, y.pan, "");
+            number (track, where, "width", "width", x.width, y.width, "");
             if (x.mute != y.mute) addSceneChange (out, track, where, "mute", "mute", x.mute, y.mute);
             if (x.solo != y.solo) addSceneChange (out, track, where, "solo", "solo", x.solo, y.solo);
             for (const auto& s : x.sends)
