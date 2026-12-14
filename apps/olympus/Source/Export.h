@@ -502,6 +502,17 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         for (int ch = 0; ch < 2; ++ch)
             cut.copyFrom (ch, 0, mix, ch, (int) it.startSample, n);
 
+        if (in.channels == 1)
+        {
+            // mono: average L+R into both channels before measuring so loudness matches readFloatWav's 2-ch read-back
+            for (int s = 0; s < n; ++s)
+            {
+                const float m = 0.5f * (cut.getSample (0, s) + cut.getSample (1, s));
+                cut.setSample (0, s, m);
+                cut.setSample (1, s, m);
+            }
+        }
+
         double gainDb = 0.0;
         if (p.normalise != Normalise::None)
         {
@@ -532,18 +543,11 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         }
         it.gainDb = gainDb;
 
+        if (in.channels == 1)
+            cut.setSize (1, n, true, false, true);
+
         if (p.dither)
             detail::quantiseWithDither (cut, p.bits, 0x9E3779B9u + (juce::uint32) i);
-
-        if (in.channels == 1)
-        {
-            // mono: the two channels averaged; the file is measured below as it is found, as played on two speakers
-            juce::AudioBuffer<float> mono (1, n);
-            mono.copyFrom (0, 0, cut, 0, 0, n);
-            mono.addFrom (0, 0, cut, 1, 0, n);
-            mono.applyGain (0.5f);
-            cut.makeCopyOf (mono);
-        }
         const auto tmp = in.folder.getChildFile ("." + it.name + ".part." + in.format);
         temps.push_back (tmp);
         if (! detail::writeAudio (tmp, cut, fileRate, p.bits, in.format, error))

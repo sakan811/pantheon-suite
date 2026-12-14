@@ -68,6 +68,26 @@ inline void exportFormatChecks()
         test::check (! (bool) r["isError"] && info (out.getChildFile ("mix.wav"), ch, len) && ch == 1 && len == wavLen, "mono: the file has one channel");
     }
 
+    {
+        Session asym;
+        insertcheck::prepare (asym);
+        build (asym, 0.2f, err);
+        olympus::McpServer asymServer (asym);
+        const auto panRes = toolCall (asymServer, "set_track", "{\"track\":0,\"pan\":-1}");
+        test::check (! (bool) panRes["isError"], "hard-left pan makes asymmetric L/R audio");
+        const auto out = root.getChildFile ("mono-norm");
+        const auto r = toolCall (asymServer, "export_mix", "{\"folder\":\"" + path (out) + "\",\"bits\":24,\"channels\":\"mono\",\"normalise_to\":{\"lufs\":-14}}");
+        juce::int64 len = 0;
+        const auto f = out.getChildFile ("mix.wav");
+        test::check (! (bool) r["isError"] && info (f, ch, len) && ch == 1, "mono -14 LUFS export on asymmetric L/R succeeds");
+        juce::AudioBuffer<float> back;
+        double backRate = 0.0;
+        juce::String readErr;
+        test::check (olympus::exportmix::detail::readFloatWav (f, back, backRate, readErr), "mono -14 LUFS file reads back");
+        const double lufs = olympus::analyze::detail::computeLoudnessAndPeaks (back, backRate, true).integratedLufs;
+        test::check (std::abs (lufs - (-14.0)) < 0.1, test::fmt ("mono -14 LUFS on asymmetric L/R measures -14 LUFS within 0.1 LU (%.2f LUFS)", lufs));
+    }
+
     const auto refuse = [&] (const char* name, const juce::String& args, const char* why)
     {
         const auto out = root.getChildFile (name);
