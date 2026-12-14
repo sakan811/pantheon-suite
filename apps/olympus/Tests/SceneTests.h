@@ -488,6 +488,6 @@ inline void sceneChecks()
         juce::var req;
         juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"tools/list\"}", req);
         const auto tools = server.handle (req)["result"]["tools"];
-        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 74, "the server lists 74 tools");
+        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 78, "the server lists 78 tools");
     }
 }
