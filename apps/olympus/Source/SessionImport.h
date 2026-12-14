@@ -5,7 +5,7 @@
 
 #include "Dawproject.h"
 #include "Edit.h"
-#include "Limits.h"
+#include "OlympusLimits.h"
 #include "ReaperProject.h"
 #include "Session.h"
 
@@ -55,15 +55,15 @@ inline Result run (Session& session, Editor& editor, const juce::File& file, con
         r.fix = fix;
         return r;
     };
-    // two formats: a DAWproject zip, and a REAPER project in text (.rpp), whose audio stays where it is (it is referenced, not copied)
+    // two formats: a DAWproject zip, and an .rpp text session (.rpp), whose audio stays where it is (it is referenced, not copied)
     const bool reaperProject = file.hasFileExtension (".rpp");
     if (! reaperProject && ! file.hasFileExtension (".dawproject"))
-        return refuse ("The file " + file.getFileName() + " is not a supported session. Supported: .dawproject (DAWproject) and .rpp (REAPER).",
-                       "Give a .dawproject file exported from the other program, or a REAPER project (.rpp).");
+        return refuse ("The file " + file.getFileName() + " is not a supported session. Supported: .dawproject (DAWproject) and .rpp (.rpp text session).",
+                       "Give a .dawproject file exported from the other program, or an .rpp text session (.rpp).");
     dawproject::Parsed parsed;
     juce::String parseError;
     const bool parsedOk = reaperProject ? reaper::parse (file, parsed, parseError) : dawproject::parse (file, parsed, parseError);
-    if (! parsedOk) return refuse (parseError, reaperProject ? "Give a REAPER project saved as text (.rpp)." : "Give a file exported as DAWproject.");
+    if (! parsedOk) return refuse (parseError, reaperProject ? "Give an .rpp text session saved as text (.rpp)." : "Give a file exported as DAWproject.");
     int clipCount = 0;
     for (const auto& t : parsed.tracks) clipCount += (int) (t.clips.size() + t.noteClips.size());
     if ((int) parsed.tracks.size() > limits::kBatchCalls * 4 || clipCount > 2000)
@@ -96,7 +96,7 @@ inline Result run (Session& session, Editor& editor, const juce::File& file, con
     }
 
     // the audio first (files, not the session), then every change as one batch
-    // what a refusal removes: the audio this import wrote (never a REAPER project's own files, which are only read)
+    // what a refusal removes: the audio this import wrote (never an .rpp session's own files, which are only read)
     std::vector<std::pair<juce::String, juce::File>> extracted;
     const auto discard = [&] { if (! reaperProject) for (auto& x : extracted) x.second.deleteFile(); };
     for (const auto& e : parsed.entries)
