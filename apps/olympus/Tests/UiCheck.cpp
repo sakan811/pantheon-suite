@@ -2666,9 +2666,18 @@ int main()
                          "Export with the streaming profile, FLAC and mono writes one one-channel mix.flac");
             test::check (! gNotes.empty() && gNotes.back().contains ("LUFS") && gNotes.back().contains ("mix.flac"),
                          "the note after a profiled export names the file and its measured loudness");
+            // a loudness target on a plain WAV mix: -16 LUFS measured on the written file
+            const auto lufsDir = expRoot.getChildFile ("export-lufs");
             w->settings.exportProfile = "plain";
             w->settings.exportFormat = "wav";
             w->settings.exportMono = false;
+            w->settings.exportLufs = -16.0;
+            w->chooseRenderFolder = [&] (const juce::String&, const juce::File&, std::function<void (const juce::File&)> done) { done (lufsDir); };
+            gNotes.clear();
+            press (w->exportButton);
+            test::check (lufsDir.getChildFile ("mix.wav").existsAsFile() && ! gNotes.empty() && gNotes.back().contains ("-16.0 LUFS"),
+                         "a -16 LUFS target on a plain WAV export lands on -16.0 LUFS in the note");
+            w->settings.exportLufs = 0.0;
         }
 
         // Export refuses while another render is running.

@@ -2974,6 +2974,8 @@ bool MainComponent::askExportDialog (RenderOptions& options, bool& exportMidi)
     box.getComboBoxComponent ("profile")->setSelectedItemIndex (settings.exportProfile == "streaming" ? 1 : settings.exportProfile == "cd_16" ? 2 : settings.exportProfile == "master_24" ? 3 : 0, juce::dontSendNotification);
     box.addComboBox ("format", { "WAV", "FLAC (16 or 24-bit)", "AIFF (16 or 24-bit)" }, "File format:");
     box.getComboBoxComponent ("format")->setSelectedItemIndex (settings.exportFormat == "flac" ? 1 : settings.exportFormat == "aiff" ? 2 : 0, juce::dontSendNotification);
+    box.addComboBox ("lufs", { "As it is", "-14 LUFS (streaming)", "-16 LUFS", "-23 LUFS (broadcast)" }, "Loudness target (stops at -1 dBTP):");
+    box.getComboBoxComponent ("lufs")->setSelectedItemIndex (settings.exportLufs == -14.0 ? 1 : settings.exportLufs == -16.0 ? 2 : settings.exportLufs == -23.0 ? 3 : 0, juce::dontSendNotification);
     box.addTextBlock ("Mono averages left and right into one channel.");
     box.addComboBox ("channels", { "Stereo", "Mono" }, "Channels:");
     box.getComboBoxComponent ("channels")->setSelectedItemIndex (settings.exportMono ? 1 : 0, juce::dontSendNotification);
@@ -2995,6 +2997,8 @@ bool MainComponent::askExportDialog (RenderOptions& options, bool& exportMidi)
     const int format = box.getComboBoxComponent ("format")->getSelectedItemIndex();
     settings.exportFormat = format == 1 ? "flac" : format == 2 ? "aiff" : "wav";
     settings.exportMono = box.getComboBoxComponent ("channels")->getSelectedItemIndex() == 1;
+    const int lufs = box.getComboBoxComponent ("lufs")->getSelectedItemIndex();
+    settings.exportLufs = lufs == 1 ? -14.0 : lufs == 2 ? -16.0 : lufs == 3 ? -23.0 : 0.0;
     options.writeStems = false;
     options.writeMix = true;
     return true;
@@ -3117,7 +3121,7 @@ void MainComponent::chooseAndExport()
     settings.save (opts.settingsFile);
     const auto start = session.projectFile != juce::File() ? session.projectFile.getParentDirectory() : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
     // a plain WAV mix keeps the old path (the render's own bytes); a profile, FLAC, AIFF or mono goes through exportmix::run
-    const bool plain = settings.exportProfile == "plain" && settings.exportFormat == "wav" && ! settings.exportMono;
+    const bool plain = settings.exportProfile == "plain" && settings.exportFormat == "wav" && ! settings.exportMono && settings.exportLufs == 0.0;
     if (plain)
     {
         launchRenderChooser ("Export final audio into this folder", "Exporting final audio", start, choice);
@@ -3148,6 +3152,11 @@ void MainComponent::runProfiledExport (const juce::File& folder, int bits)
         o.bits = (settings.exportFormat != "wav" && bits == 32) ? 24 : bits;
     o.format = settings.exportFormat;
     o.channels = settings.exportMono ? 1 : 2;
+    if (settings.exportLufs != 0.0)
+    {
+        o.normalise = (int) exportmix::Normalise::Loudness;
+        o.target = settings.exportLufs;
+    }
     exportmix::Result result;
     juce::String error;
     bool ok = false;
