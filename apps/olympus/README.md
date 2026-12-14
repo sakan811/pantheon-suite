@@ -120,7 +120,7 @@ Audio Inputs ──► [Recorder: 32-bit float WAV] ──(stop: -latency clip)�
 ### Limits
 
 - **Measured load is this process, offline, not the device.** `get_engine_stats` plays the session through `processBlock` in this process with no audio device; its load says nothing about the device's buffer, driver or other applications. The window's own figures (`engine.json`) cover its last run: from the first tick that sees a play or record to the stop, counted from the run's start (its counts are baselined, and a new project or an open resets the engine's stats).
-- **What comes next** (the plan, its order, its rules and the agent contract each new tool must meet) is in [docs/ROADMAP.md](docs/ROADMAP.md), which also says which shipped designs were adopted and re-implemented and which are Olympus' own.
+- **What comes next** (the plan, its order, its rules and the agent contract each new tool must meet) is in [docs/ROADMAP.md](docs/ROADMAP.md); which shipped designs were adopted, built on top or are Olympus' own is in [Credits and design lineage](#credits-and-design-lineage).
 
 - **Tempo map:** a point can ramp linearly (in beats) to the next point's bpm, and the map can hold several meters; both are saved (project version 5 or later) and set by `set_tempo_map`, which is pinned by tests `[78]` to `[80]`. A clip, a MIDI clip or a marker is sample-locked by default; `set_clip` (`lock`; on a MIDI track the same `lock` sets its MIDI clip) and `add_marker` (`lock`) lock it to its beat, and a tempo change moves a locked item to that beat in the same undo step (`set_tempo_map` lists the `moves`, dry run too). The audio does not follow a tempo change.
 - **Parallel tracks are off by default, and never run on a real device.** `parallelTracks` in settings.xml turns on helper threads that render the independent tracks (the output is the same bytes, tested in [91]); the window has no control for it. `get_engine_stats` takes `parallel` for one measure. The renders stay serial. No speed-up is claimed or measured on a device.
@@ -154,6 +154,38 @@ cmake --build build --target Olympus OlympusMcp -j 10
 ./build/OlympusMcp_artefacts/Release/OlympusMcp [--plugins <folder>] [--project <file.olympus>]
 claude mcp add olympus -- /path/to/pantheon-suite/apps/olympus/build/OlympusMcp_artefacts/Release/OlympusMcp
 ```
+
+## Credits and design lineage
+
+Olympus' foundations follow the ideas of [Ardour](https://ardour.org), the open-source studio (GPL-2.0-or-later), whose designs for time, the processing graph, transport, regions and playlists, the mixer, and export have been proven over twenty years. **No Ardour code is in this repository**: each design was taken as an idea and written fresh (the licence check per file is in [docs/ROADMAP.md](docs/ROADMAP.md) §2). Credit and thanks to the Ardour authors. What is still to do is in the roadmap.
+
+Three columns: **Adopted** is the idea taken from Ardour and re-implemented; **Built on top** is the agent's surface (MCP tools) over that idea; **Olympus' own** is a design choice made here.
+
+| Area | Adopted (idea, re-implemented) | Built on top (agent side) | Olympus' own |
+|---|---|---|---|
+| **Time** | positions in audio time or beat time (ticks per beat), tempo ramps, several meters, conversion through the tempo map | `get_tempo_map`, `set_tempo_map` with `dry_run` and the list of items that moved, `convert_time` | clips, MIDI clips and markers are sample-locked unless locked to a beat; a project takes a newer version only when it uses the new data |
+| **Delay compensation** | each route delayed by its own latency (main output and every send) | | the offline render and live playback share the delay lines, so they match sample for sample |
+| **Transport** | one state machine for play, stop and locate, ramped | | a plain C++ table of state and event, tested pair by pair |
+| **Recorder shutdown** | a take's files closed off the UI thread | | the window waits 100 ms, then shows `Writing the take` and refuses what would break the close |
+| **Parallel tracks** | tracks run by dependency level on real-time workers | the `parallel` argument of `get_engine_stats` | only a track's own part runs beside others, shared destinations are written in serial order, so the bytes match; plugins that share state run on the caller; off by default |
+| **Engine stats** | | `get_engine_stats`: offline load per block, track and plugin, with advice; `engine.json` from the window | the whole feature |
+| **Stretch and pitch** | time stretch with transient protection, warp points, pitch shift, transient detection, strip silence | `stretch_clip`, `detect_transients`, `strip_silence`, `conform_to_tempo`, with `dry_run` | our own phase vocoder in `shared/dsp`; a stretch always renders from the file, never from the last render |
+| **Playlists** | several playlists per track, one plays | `list_playlists`, `new_playlist`, `switch_playlist`, `rename_playlist`, `delete_playlist` | a playlist holds audio and MIDI clips; tracks without playlists are unchanged |
+| **Ripple edits** | later clips follow a delete or a move | `ripple`, `ripple_tracks` and `dry_run` on `move_clip` and `delete_clip` | the tracks to shift are named by the caller; markers, loop, punch and automation stay |
+| **Region effects** | plugins on one region rather than on the whole track | `set_clip_effects` with `dry_run` | rendered offline from the original to a new WAV: nothing runs per clip during playback, and loading a project runs no plugin |
+| **Mixer scenes** | a recallable snapshot of the mixer | `save_scene`, `recall_scene`, `list_scenes`, `delete_scene` | `diff_scenes`, the dry run and the report of what a recall skipped |
+| **Solo-isolate and solo-safe** | a track that another's solo does not silence, and a solo that cannot be changed | `solo_isolate` and `solo_safe` on `set_track` | a group link passes over a safe track, and a scene recall reports the solo it left |
+| **Insert points** | plugins before or after the fader | `set_plugin_point`, `point` on `add_plugin` | a flag on the slot: the chain keeps its order and slot numbers |
+| **Mute points** | a mute point for pre-fader sends | `mute_pre_sends` on `set_track` | one flag per track, and the solo rule: another's solo still silences it |
+| **Sidechain routing** | a plugin keyed from another track's signal | `route_sidechain`, `sidechainTrack` on `add_plugin` and `set_plugin_wet` | the refusal names the plugin that has no sidechain input and changes nothing; the check is in `Session::setSlotSidechain`, so every path gets it |
+| **Stereo width** | a width or balance panner, here a mid-and-side width before the balance | `width` on `set_track` | the width comes before the fader, so pre-fader sends keep the chain's output; a width of 1 changes no byte |
+| **Export** | named export profiles, ranges, a target level, dither, a measurement of what was written | `export_mix` with `profile`, `ranges`, `normalise_to`, `dry_run` and an `analysis` block | the render path is untouched: the float mix is cut and converted after it; a loudness target never passes the true-peak ceiling; files are moved in only when all are made |
+| **MIDI editing** | note operators (quantise with strength and swing, legato, transform) | `describe_midi`, `transform_notes` with a selection spec and `dry_run` | the operators were Olympus' own (the piano roll); the server's call is the same code, so the window and an agent get the same result |
+| **Capabilities** | | `get_capabilities`: the tools, limits, profiles, ops and what is not available | one number per limit, used by the tool that enforces it and reported from the same constant |
+| **Batch** | | `batch`: a list of tool calls, all or nothing, one undo step, `dry_run` | a failing call leaves the session byte for byte as it was |
+| **Snapshots** | named snapshots of a project, a recent list | `save_snapshot`, `list_snapshots`, `restore_snapshot`, `delete_snapshot` | a saved project after a restore is byte for byte the one saved before |
+
+**Not from Ardour at all:** the MCP server, which stands in for its scripting layer; the journal, resources and prompts; and everything Olympus had before adopting these foundations (tracks, clips, layers and crossfades, takes and comping, automation modes, punch, monitoring, groups and VCA faders, buses and sends, plugin hosting, the audio analysis).
 
 ## Licence
 
