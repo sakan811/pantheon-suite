@@ -848,6 +848,10 @@ private:
         list.add (tool ("add_notes", "Adds notes to a MIDI clip in one undo step (at most 500 a call): each is {start_beats, duration_beats, pitch, velocity?, channel?}, with times in beats from the clip's start, pitch a number 0-127 or a name (\"C4\" is 60, \"F#3\", \"Bb2\"), velocity 1-127 (default 100) and channel 1-16 (default 1). Nothing is added if one note is refused. The answer names the index of the first note added (describe_midi lists them).",
                         { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'") },
                           { "notes", object ({ { "type", "array" }, { "description", "[{start_beats, duration_beats, pitch, velocity?, channel?}]" }, { "items", object ({ { "type", "object" } }) } }) } }, { "track", "clip", "notes" }));
+        list.add (tool ("add_controllers", "Adds controller events to a MIDI clip in one undo step (at most 500 a call): each is {beats, cc, value, channel?} for a control change (cc 0-127, value 0-127; the sustain pedal is cc 64) or {beats, bend, channel?} for a pitch bend (-8192 to 8191, 0 is centre), with beats from the clip's start. 'clear' true removes the clip's own first. They play to the track's plugin or synth with the notes, are kept in the project (version 14) and in an exported MIDI file; describe_midi lists them.",
+                        { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'") },
+                          { "controllers", object ({ { "type", "array" }, { "description", "[{beats, cc, value, channel?} or {beats, bend, channel?}]" }, { "items", object ({ { "type", "object" } }) } }) },
+                          { "clear", prop ("boolean", "true: remove the clip's controllers first (default false)") } }, { "track", "clip", "controllers" }));
         list.add (tool ("step_sequence", "Writes a step pattern into a MIDI clip in one undo step: 'lanes' are [{pitch, pattern, velocity?}] where the pattern is a string of steps, 'x' a hit, 'X' an accent, '.' (or '-') a rest, e.g. {\"pitch\":\"C2\",\"pattern\":\"x...x...x...x...\"}. A step is 'step_beats' long (a grid \"1/16\" or a number of beats; default 1/16); the pattern runs 'repeat' times (default 1) from 'start_beats' (default 0). A hit lasts 'gate' of a step (default 0.5). At most 500 notes; nothing is added if one lane is refused.",
                         { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'") },
                           { "lanes", object ({ { "type", "array" }, { "description", "[{pitch, pattern, velocity?}]" }, { "items", object ({ { "type", "object" } }) } }) },
@@ -1062,6 +1066,56 @@ private:
             juce::Array<juce::var> tracks;
             for (int t : made) tracks.add (t);
             return object ({ { "tracks", tracks }, { "file", file.getFullPathName() } });
+        }
+        if (name == "add_controllers")
+        {
+            const auto fail = [&error] (const juce::String& why, const juce::String& fix)
+            {
+                error = why + " " + fix;
+                return object ({ { "why", why }, { "fix", fix } });
+            };
+            const int track = session.findTrack (a["track"], error);
+            if (track < 0) return {};
+            int clip = -1;
+            if (! wholeNumber (a["clip"], clip)) return fail ("Give 'clip': a MIDI clip number from 0 on the track.", "describe_midi lists the clips.");
+            const auto listVar = a["controllers"];
+            if (listVar.getArray() == nullptr || listVar.getArray()->isEmpty())
+                return fail ("'controllers' must be a list with at least one entry.", "Give e.g. {\"controllers\":[{\"beats\":0,\"cc\":64,\"value\":127}]}.");
+            const auto& list = *listVar.getArray();
+            if (list.size() > limits::kControllersPerCall)
+                return fail ("At most " + juce::String (limits::kControllersPerCall) + " controller events can be added in one call (got " + juce::String (list.size()) + ").", "Split them over several calls.");
+            bool clear = false;
+            if (a.hasProperty ("clear") && ! a["clear"].isVoid())
+            {
+                if (! a["clear"].isBool()) return fail ("'clear' must be true or false.", "Leave it out for false.");
+                clear = (bool) a["clear"];
+            }
+            std::vector<MidiController> events;
+            for (int i = 0; i < list.size(); ++i)
+            {
+                const auto& e = list.getReference (i);
+                const auto where = "Controller " + juce::String (i) + ": ";
+                if (e.getDynamicObject() == nullptr) return fail (where + "is not an object.", "Each is {beats, cc, value, channel?} or {beats, bend, channel?}.");
+                MidiController c;
+                if (! finiteNumber (e["beats"], c.beat) || c.beat < 0.0 || c.beat > 1e7) return fail (where + "'beats' must be a number from 0 to 1e7.", "Beats from the clip's start.");
+                const bool hasCc = e.hasProperty ("cc"), hasBend = e.hasProperty ("bend");
+                if (hasCc == hasBend) return fail (where + "give 'cc' with 'value', or 'bend', not both and not neither.", "{beats:0, cc:64, value:127} or {beats:0, bend:2048}.");
+                if (hasBend)
+                {
+                    c.kind = MidiController::Kind::Bend;
+                    if (! wholeNumber (e["bend"], c.value) || c.value < -8192 || c.value > 8191) return fail (where + "'bend' must be a whole number from -8192 to 8191.", "0 is centre.");
+                }
+                else
+                {
+                    if (! wholeNumber (e["cc"], c.number) || c.number < 0 || c.number > 127) return fail (where + "'cc' must be a whole number from 0 to 127.", "64 is the sustain pedal, 1 the modulation wheel.");
+                    if (! wholeNumber (e["value"], c.value) || c.value < 0 || c.value > 127) return fail (where + "'value' must be a whole number from 0 to 127.", "Give the value with 'cc'.");
+                }
+                if (e.hasProperty ("channel") && (! wholeNumber (e["channel"], c.channel) || c.channel < 1 || c.channel > 16)) return fail (where + "'channel' must be a whole number from 1 to 16.", "Leave it out for 1.");
+                events.push_back (c);
+            }
+            int added = 0;
+            if (! editor.addMidiControllers (track, clip, events, clear, added, error)) return {};
+            return object ({ { "added", added }, { "cleared", clear }, { "can_undo", editor.canUndo() } });
         }
         if (name == "add_notes" || name == "step_sequence")
         {
@@ -2329,7 +2383,7 @@ private:
             juce::Array<juce::var> missing;
             for (const char* m : { "live playback or recording over MCP (the window plays and records; the server edits and renders)",
                                    "an export sample rate other than the session's",
-                                   "controllers, pitch bend and channel pressure inside a MIDI clip (notes only)",
+                                   "channel pressure and other controller kinds inside a MIDI clip (control changes and pitch bends only)",
                                    "window controls for most of the newer tools (see the README)" })
                 missing.add (juce::String::fromUTF8 (m));
             int trackCount = 0;
@@ -2350,7 +2404,7 @@ private:
                                        { "render_hours", limits::kRenderHours }, { "export_hours", limits::kExportHours },
                                        { "audio_file_hours", limits::kAudioFileHours }, { "tail_seconds", limits::kTailSeconds },
                                        { "export_ranges", limits::kExportRanges }, { "describe_midi_notes_per_call", limits::kNotesPerCall },
-                                       { "transform_notes_changes_listed", limits::kChangesListed }, { "notes_added_per_call", limits::kNotesAddedPerCall },
+                                       { "transform_notes_changes_listed", limits::kChangesListed }, { "notes_added_per_call", limits::kNotesAddedPerCall }, { "controllers_added_per_call", limits::kControllersPerCall },
                                        { "batch_calls", limits::kBatchCalls }, { "snapshots", snapshots::kMaxSnapshots },
                                        { "snapshot_name_chars", snapshots::kMaxNameChars } }) },
                 { "export", object ({ { "profiles", profileList }, { "bits", juce::Array<juce::var> { 16, 24, 32 } }, { "file_formats", juce::Array<juce::var> { "wav", "flac", "aiff" } }, { "channel_layouts", juce::Array<juce::var> { "stereo", "mono" } } }) },

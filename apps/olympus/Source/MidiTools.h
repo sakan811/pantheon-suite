@@ -101,6 +101,21 @@ inline juce::var describeClip (const Session& session, int clipIndex, const Midi
     o->setProperty ("muted", mc.mute);
     o->setProperty ("beat_locked", mc.beatLocked);
     o->setProperty ("note_count", (int) mc.notes.size());
+    o->setProperty ("controller_count", (int) mc.controllers.size());
+    {
+        juce::Array<juce::var> ctl;
+        for (const auto& c : mc.controllers)
+        {
+            if (ctl.size() >= 500) break;
+            auto* co = new juce::DynamicObject();
+            co->setProperty ("beat", c.beat);
+            if (c.kind == MidiController::Kind::Bend) co->setProperty ("bend", c.value);
+            else { co->setProperty ("cc", c.number); co->setProperty ("value", c.value); }
+            co->setProperty ("channel", c.channel);
+            ctl.add (juce::var (co));
+        }
+        o->setProperty ("controllers", juce::var (ctl));
+    }
     o->setProperty ("matching_count", (int) indices.size());
     juce::Array<juce::var> columns;
     for (const char* c : { "index", "start_beats", "duration_beats", "pitch", "name", "velocity", "channel" })

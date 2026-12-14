@@ -241,11 +241,11 @@ inline void mutePointChecks()
         insertcheck::prepare (t);
         test::check (t.load (file, err) && t.warnings.isEmpty() && ! t.tracks[0]->mutePreSends && t.tracks[1]->mutePreSends, "it loads as saved: " + err);
         auto xml = s.toXml (juce::File());
-        xml->setAttribute ("version", 14);
+        xml->setAttribute ("version", 15);
         const auto newer = tempFolder().getChildFile ("insert/mute-newer.olympus");
         xml->writeTo (newer);
         err = {};
-        test::check (! t.load (newer, err) && err.contains ("newer"), "version 14 is refused: " + err);
+        test::check (! t.load (newer, err) && err.contains ("newer"), "version 15 is refused: " + err);
     }
 
     // 10. MCP
@@ -264,6 +264,6 @@ inline void mutePointChecks()
         juce::var req;
         juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":102,\"method\":\"tools/list\"}", req);
         const auto tools = server.handle (req)["result"]["tools"];
-        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 87, "the server still lists 87 tools");
+        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 88, "the server still lists 88 tools");
     }
 }

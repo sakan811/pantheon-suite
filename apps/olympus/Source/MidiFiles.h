@@ -21,6 +21,7 @@ struct ImportedMidiTrack
 {
     juce::String name;
     std::vector<MidiNote> notes;
+    std::vector<MidiController> controllers; // control changes and pitch bends, at beats from the file's start
 };
 
 // One track to write: the notes are at absolute beats (a clip's start beat is already added).
@@ -28,6 +29,7 @@ struct ExportMidiTrack
 {
     juce::String name;
     std::vector<MidiNote> notes;
+    std::vector<MidiController> controllers;
 };
 
 inline constexpr int kMidiTicksPerQuarter = 960;
@@ -133,6 +135,30 @@ inline bool readMidiFile (const juce::File& file, std::vector<ImportedMidiTrack>
                 trackName = msg.getTextFromTextMetaEvent().trim();
         }
 
+        std::vector<MidiController> controllers;
+        for (int i = 0; i < seq.getNumEvents(); ++i)
+        {
+            const auto& msg = seq.getEventPointer (i)->message;
+            MidiController c;
+            c.beat = msg.getTimeStamp() / ticksPerQuarter;
+            c.channel = msg.getChannel();
+            if (msg.isController())
+            {
+                c.kind = MidiController::Kind::Cc;
+                c.number = msg.getControllerNumber();
+                c.value = msg.getControllerValue();
+            }
+            else if (msg.isPitchWheel())
+            {
+                c.kind = MidiController::Kind::Bend;
+                c.value = msg.getPitchWheelValue() - 8192;
+            }
+            else
+                continue;
+            if (c.channel >= 1 && c.channel <= 16 && std::isfinite (c.beat))
+                controllers.push_back (c);
+        }
+
         for (int i = 0; i < seq.getNumEvents(); ++i)
         {
             const auto* holder = seq.getEventPointer (i);
@@ -172,6 +198,7 @@ inline bool readMidiFile (const juce::File& file, std::vector<ImportedMidiTrack>
         ImportedMidiTrack imported;
         imported.name = trackName.isNotEmpty() ? trackName : "MIDI " + juce::String ((int) out.size() + 1);
         imported.notes = std::move (notes);
+        imported.controllers = std::move (controllers);
         out.push_back (std::move (imported));
     }
 
@@ -277,6 +304,14 @@ inline bool writeMidiFile (const juce::File& target, const std::vector<ExportMid
             const auto velocity = (juce::uint8) juce::jlimit (1, 127, n.velocity);
             events.push_back ({ on, true, juce::MidiMessage::noteOn (channel, pitch, velocity) });
             events.push_back ({ off, false, juce::MidiMessage::noteOff (channel, pitch) });
+        }
+        for (const auto& c : t.controllers)
+        {
+            if (! std::isfinite (c.beat)) continue;
+            const int channel = juce::jlimit (1, 16, c.channel);
+            events.push_back ({ tick (c.beat), true, c.kind == MidiController::Kind::Bend
+                                                         ? juce::MidiMessage::pitchWheel (channel, juce::jlimit (0, 16383, c.value + 8192))
+                                                         : juce::MidiMessage::controllerEvent (channel, juce::jlimit (0, 127, c.number), juce::jlimit (0, 127, c.value)) });
         }
         // at one tick: note-offs first, so a repeated pitch ends before it starts again
         std::stable_sort (events.begin(), events.end(), [] (const Event& a, const Event& b)
