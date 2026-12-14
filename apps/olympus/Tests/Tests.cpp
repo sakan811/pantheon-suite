@@ -2013,9 +2013,15 @@ void settingsFileChecks()
     Settings good;
     good.lastProject = "/tmp/song.olympus";
     good.extraLatencySamples = 128;
+    good.unlicensedPlugins.add ("Pro-R 2");
     good.save (file);
     const auto back = Settings::load (file);
     test::check (back.lastProject == "/tmp/song.olympus" && back.extraLatencySamples == 128, "the settings are written and read back");
+    {
+        Catalog cat;
+        cat.setUnlicensed (back.unlicensedPlugins);
+        test::check (cat.isUnlicensed ("pro-r 2") && ! cat.isUnlicensed ("Pro-R"), "an unlicensed plugin is told apart from its older sibling");
+    }
     test::check (dir.getNumberOfChildFiles (juce::File::findFiles, "*") == 1, "and no temporary file is left beside them");
 
     file.replaceWithText ("this is not XML <<");

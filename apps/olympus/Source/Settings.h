@@ -38,6 +38,9 @@ struct Settings
     int countInBars = 0;
     // Tracks rendered on helper threads (Session::setParallelTracks): off by default, never tried on a real device. The output is the same bytes.
     bool parallelTracks = false;
+    // Plugins that are installed but not licensed (exact catalog names, e.g. "Pro-R 2"). They load, yet may not process audio, so the
+    // session description marks them `licensed: false` and `usable: false`, and the model must not rely on them.
+    juce::StringArray unlicensedPlugins;
 
     // OLYMPUS_SETTINGS names another file (the tests use it, so they never touch the real one).
     static juce::File defaultFile()
@@ -98,6 +101,9 @@ struct Settings
             s.exportRange = (range == "loop" || range == "markers") ? range : juce::String ("whole");
             s.countInBars = juce::jlimit (0, 2, xml->getIntAttribute ("countInBars", 0));
             s.parallelTracks = xml->getBoolAttribute ("parallelTracks", false);
+            for (auto* u : xml->getChildWithTagNameIterator ("Unlicensed"))
+                if (const auto n = u->getStringAttribute ("plugin"); n.trim().isNotEmpty())
+                    s.unlicensedPlugins.addIfNotAlreadyThere (n);
             if (auto* device = xml->getChildByName ("AudioDevice"); device != nullptr && device->getFirstChildElement() != nullptr)
                 s.audioDeviceState = device->getFirstChildElement()->toString();
         }
@@ -130,6 +136,8 @@ struct Settings
         xml.setAttribute ("exportRange", exportRange);
         xml.setAttribute ("countInBars", juce::jlimit (0, 2, countInBars));
         xml.setAttribute ("parallelTracks", parallelTracks ? 1 : 0);
+        for (auto& u : unlicensedPlugins)
+            xml.createNewChildElement ("Unlicensed")->setAttribute ("plugin", u);
         for (auto& f : pluginFolders)
             xml.createNewChildElement ("PluginFolder")->setAttribute ("path", f);
         if (auto device = juce::parseXML (audioDeviceState); device != nullptr)

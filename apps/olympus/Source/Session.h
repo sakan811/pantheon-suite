@@ -5111,6 +5111,7 @@ public:
                 inst->setProperty ("plugin", t->instrument->plugin);
                 inst->setProperty ("bypass", t->instrument->bypass);
                 inst->setProperty ("missing", t->instrument->instance == nullptr);
+                addLicence (*inst, *t->instrument);
                 inst->setProperty ("latencySamples", t->instrument->latency());
                 inst->setProperty ("maker", t->instrument->instance != nullptr
                                                 ? t->instrument->instance->getPluginDescription().manufacturerName
@@ -5128,6 +5129,7 @@ public:
                 c->setProperty ("index", j++);
                 c->setProperty ("plugin", s->plugin);
                 c->setProperty ("installed", s->instance != nullptr);
+                addLicence (*c, *s);
                 if (s->instance == nullptr) c->setProperty ("reason", slotProblem (*s));
                 c->setProperty ("bypass", s->bypass);
                 c->setProperty ("wet", (double) s->wet);
@@ -5153,6 +5155,7 @@ public:
             entry->setProperty ("wet", (double) s->wet);
             entry->setProperty ("latencySamples", s->latency());
             entry->setProperty ("loaded", s->instance != nullptr);
+            addLicence (*entry, *s);
             if (s->instance == nullptr) entry->setProperty ("reason", slotProblem (*s));
             masterList.add (juce::var (entry));
         }
@@ -5168,12 +5171,26 @@ public:
             entry->setProperty ("wet", (double) s->wet);
             entry->setProperty ("latency_samples", s->latency());
             entry->setProperty ("installed", s->instance != nullptr);
+            addLicence (*entry, *s);
             if (s->instance == nullptr) entry->setProperty ("reason", slotProblem (*s));
             monitorList.add (juce::var (entry));
         }
         root->setProperty ("monitor", monitorList);
         root->setProperty ("monitor_bypass", monitorBypass.load());
         return juce::var (root);
+    }
+
+    // Tells the model whether a slot's plugin will do anything: `licensed` (false when the user listed it in Settings::unlicensedPlugins),
+    // `usable` (installed, licensed and not refused by the stereo check) and, when it is not usable for a licence reason, `licence_warning`.
+    // An unlicensed plugin still loads, so without this it would look like a working one.
+    void addLicence (juce::DynamicObject& o, const Slot& s) const
+    {
+        const bool unlicensed = catalog.isUnlicensed (s.plugin);
+        o.setProperty ("licensed", ! unlicensed);
+        o.setProperty ("usable", s.instance != nullptr && ! unlicensed);
+        if (unlicensed)
+            o.setProperty ("licence_warning", s.plugin + " is not licensed on this machine: it may pass audio unchanged, output silence or run as a demo. "
+                                              "Do not count on its effect; use a licensed alternative.");
     }
 
     // Why a slot holds no instance, for anything that describes it: a plugin the catalog here does have was refused by the stereo check

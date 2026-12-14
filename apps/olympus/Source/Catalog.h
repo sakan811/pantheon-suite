@@ -313,6 +313,17 @@ public:
         return {};
     }
 
+    // Plugins the user has no licence for (Settings::unlicensedPlugins). Such a plugin still loads (a demo mode, or a plugin that passes
+    // audio through silently), so nothing in the load tells it apart from a working one: the session's description says so from this list.
+    void setUnlicensed (const juce::StringArray& names) { unlicensedNames = names; }
+    bool isUnlicensed (const juce::String& name) const
+    {
+        for (auto& n : unlicensedNames)
+            if (n.trim().equalsIgnoreCase (name.trim()))
+                return true;
+        return false;
+    }
+
     bool has (const juce::String& name) const
     {
         juce::String error;
@@ -517,6 +528,7 @@ private:
     juce::AudioPluginFormatManager formats;
     juce::KnownPluginList list;
     bool suiteOnlyMode = false;
+    juce::StringArray unlicensedNames;
     bool forgetBlacklistOnNextSave = false; // set by clearBlacklist: the next save writes the emptied blacklist instead of merging the file's
     std::vector<Internal> internals;
     juce::Array<juce::PluginDescription> all; // the made-in-code ones, then the scanned ones (see refresh)
