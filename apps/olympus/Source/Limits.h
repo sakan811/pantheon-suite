@@ -15,4 +15,5 @@ inline constexpr int kExportRanges = 64;          // ranges in one export_mix ca
 inline constexpr int kNotesPerCall = 2000;        // describe_midi: most notes per clip per call
 inline constexpr int kNotesDefaultPerCall = 500;  // describe_midi: the default
 inline constexpr int kChangesListed = 200;        // transform_notes: changed notes listed (all are counted)
+inline constexpr int kBatchCalls = 50;            // batch: tool calls in one batch
 } // namespace olympus::limits

@@ -334,6 +334,11 @@ private:
         juce::Array<juce::var> list;
         list.add (tool ("list_plugins", "The plugins that are installed (VST3, and Audio Units on macOS) and can be put on a track.", {}));
         list.add (tool ("get_capabilities", "What this build can do and where it stops, as numbers an agent can plan with: the tools, the project versions it reads and writes, every limit a tool enforces (chain and copy sizes, scenes, undo steps, render and export lengths, ranges, notes per call), the export profiles, the MIDI ops, the grids, the plugin formats this machine scans, and what is not available (so a limit is never discovered by failing). Changes nothing.", {}));
+        list.add (tool ("batch", "Applies a list of tool calls all or nothing, as ONE undo step. Each call is {tool, arguments}; they run in order and each sees what the one before it did (a track added by call 1 is there for call 2), and every call's own answer comes back in 'results'. If any call is refused the whole batch is rolled back: nothing is changed, no undo step is kept, and the refusal names the call ('failed_call', its index and tool) and says why and what would work. dry_run runs it and puts everything back, so 'results' shows what each call would answer. Only tools that edit the session belong in a batch; the ones that write files, open or save a project or move the history (new_project, open_project, save_project, render_stems, export_mix, export_midi, analyze_audio, get_engine_stats, set_clip_effects, undo, redo, batch) are refused before anything runs, and so is set_track with 'frozen' (it writes a file).",
+                        { { "calls", object ({ { "type", "array" }, { "description", "[{tool, arguments?}], 1 to 50 calls, run in order" },
+                                               { "items", object ({ { "type", "object" } }) } }) },
+                          { "label", prop ("string", "The name of the undo step (default 'Batch of N calls'); at most 60 characters") },
+                          { "dry_run", prop ("boolean", "Run the calls, report each answer, then put everything back; default false") } }, { "calls" }));
         list.add (tool ("project_info", "The whole session: tracks, faders, chains, latency.", {}));
         list.add (tool ("new_project", "Empties the session.", { { "name", prop ("string", "Project name") } }));
         list.add (tool ("open_project", "Opens a saved .olympus project.", { { "path", prop ("string", "Absolute path of the project file") } }, { "path" }));
@@ -1528,6 +1533,91 @@ private:
             return object ({ { "stems", stems }, { "mix", r.mixFile }, { "mix_peak_db", r.mixPeakDb }, { "seconds", r.seconds } });
         }
 
+        if (name == "batch")
+        {
+            const auto fail = [&error] (const juce::String& why, const juce::String& fix)
+            {
+                error = why + " " + fix;
+                return object ({ { "why", why }, { "fix", fix } });
+            };
+            if (! a["calls"].isArray() || a["calls"].getArray()->isEmpty())
+                return fail ("'calls' must be a list of {tool, arguments} with at least one call.", "Give e.g. {\"calls\":[{\"tool\":\"set_master\",\"arguments\":{\"master_db\":-3}}]}.");
+            const auto callList = a["calls"];   // kept: getArray() points into it
+            const auto& calls = *callList.getArray();
+            if (calls.size() > limits::kBatchCalls)
+                return fail ("A batch holds at most " + juce::String (limits::kBatchCalls) + " calls (got " + juce::String (calls.size()) + ").",
+                             "Split it into batches of " + juce::String (limits::kBatchCalls) + " or fewer; each is one undo step.");
+            bool dryRun = false;
+            if (a.hasProperty ("dry_run") && ! a["dry_run"].isVoid())
+            {
+                if (! a["dry_run"].isBool()) return fail ("'dry_run' must be true or false.", "Give {\"dry_run\":true}, or leave it out.");
+                dryRun = (bool) a["dry_run"];
+            }
+            auto label = "Batch of " + juce::String (calls.size()) + " call" + (calls.size() == 1 ? "" : "s");
+            if (a.hasProperty ("label") && ! a["label"].isVoid())
+            {
+                const auto given = a["label"].isString() ? a["label"].toString().trim() : juce::String();
+                if (given.isEmpty() || given.length() > 60) return fail ("'label' must be text of 1 to 60 characters.", "Give a short name for the undo step, or leave it out.");
+                label = given;
+            }
+            // Every call is checked before the first one runs, so a refusal here has changed nothing.
+            const auto toolList = tools();   // kept: getArray() points into it
+            for (int i = 0; i < calls.size(); ++i)
+            {
+                const auto& c = calls.getReference (i);
+                const auto where = "Call " + juce::String (i) + " ";
+                if (! c.isObject() || ! c["tool"].isString())
+                    return fail (where + "has no 'tool'.", "Each call is {\"tool\":\"<name>\",\"arguments\":{...}}.");
+                const auto toolName = c["tool"].toString();
+                bool known = false;
+                if (const auto* list = toolList.getArray())
+                    for (const auto& t : *list)
+                        known = known || t["name"].toString() == toolName;
+                if (! known)
+                    return fail (where + "names '" + toolName + "', which is not a tool.", "Use a name from get_capabilities (tools).");
+                if (c.hasProperty ("arguments") && ! c["arguments"].isVoid() && c["arguments"].getDynamicObject() == nullptr) // an array also answers isObject()
+                    return fail (where + "(" + toolName + ") has 'arguments' that are not an object.", "Give the arguments as an object, or leave them out.");
+                if (! batchable (toolName, c["arguments"]))
+                    return fail (where + "(" + toolName + ") cannot run in a batch: it writes files, opens or saves a project, or moves the undo history, and a batch could not take that back.",
+                                 "Run it on its own, before or after the batch.");
+            }
+            juce::Array<juce::var> results;
+            juce::String failureText;
+            juce::var failedCall;
+            bool changed = false;
+            juce::String batchError;
+            const bool ok = editor.runBatch (label, [&] (juce::String& err)
+            {
+                for (int i = 0; i < calls.size(); ++i)
+                {
+                    const auto toolName = calls.getReference (i)["tool"].toString();
+                    const auto args = calls.getReference (i)["arguments"];
+                    juce::String callError;
+                    auto out = call (toolName, args.getDynamicObject() != nullptr ? args : object ({}), callError);
+                    if (callError.isNotEmpty())
+                    {
+                        err = "Call " + juce::String (i) + " (" + toolName + ") was refused: " + callError;
+                        failedCall = object ({ { "index", i }, { "tool", toolName }, { "error", callError } });
+                        return false;
+                    }
+                    results.add (object ({ { "index", i }, { "tool", toolName }, { "result", out } }));
+                }
+                return true;
+            }, dryRun, changed, batchError);
+            if (! ok)
+            {
+                // nothing changed: the calls before the refused one are put back too
+                error = batchError + " Nothing was changed.";
+                auto refusal = object ({ { "why", batchError }, { "fix", "Fix that call and send the batch again; nothing was applied, so nothing needs undoing." },
+                                         { "rolled_back", true } });
+                if (failedCall.isObject()) refusal.getDynamicObject()->setProperty ("failed_call", failedCall);
+                return refusal;
+            }
+            return object ({ { "applied", ! dryRun && changed }, { "dry_run", dryRun }, { "changed", changed }, { "calls", calls.size() },
+                             { "undo_step", (! dryRun && changed) ? label : juce::String() }, { "results", results },
+                             { "can_undo", editor.canUndo() } });
+        }
+
         if (name == "get_capabilities")
         {
             const auto numbers = [] (std::initializer_list<std::pair<const char*, juce::var>> items)
@@ -1564,7 +1654,7 @@ private:
                                    "an export sample rate or channel layout other than the session's",
                                    "controllers, pitch bend and channel pressure inside a MIDI clip (notes only)",
                                    "adding MIDI notes one by one (import_midi, the piano roll and recording write notes)",
-                                   "batch calls, a session journal and structured refusals (error text says why and what would work)",
+                                   "a session journal, and the structured 'why' and 'fix' fields on every refusal (only some tools give them; the error text of the rest says both)",
                                    "window controls for most of the newer tools (see the README)" })
                 missing.add (juce::String::fromUTF8 (m));
             int trackCount = 0;
@@ -1585,7 +1675,8 @@ private:
                                        { "render_hours", limits::kRenderHours }, { "export_hours", limits::kExportHours },
                                        { "audio_file_hours", limits::kAudioFileHours }, { "tail_seconds", limits::kTailSeconds },
                                        { "export_ranges", limits::kExportRanges }, { "describe_midi_notes_per_call", limits::kNotesPerCall },
-                                       { "transform_notes_changes_listed", limits::kChangesListed } }) },
+                                       { "transform_notes_changes_listed", limits::kChangesListed },
+                                       { "batch_calls", limits::kBatchCalls } }) },
                 { "export", object ({ { "profiles", profileList }, { "bits", juce::Array<juce::var> { 16, 24, 32 } }, { "file_format", "WAV" } }) },
                 { "midi", object ({ { "ops", ops }, { "grids", grids } }) },
                 { "plugin_formats", formats },
@@ -2800,6 +2891,17 @@ private:
     static juce::String masterPointError()
     {
         return "The master chain has no insert point: it runs on the sum of the tracks, always before the master fader.";
+    }
+
+    // The tools a batch refuses: they write files (an export, a render, a freeze, the rendered audio of clip effects), open or save a project, or move the undo history, none of which a rollback could undo.
+    static bool batchable (const juce::String& toolName, const juce::var& args)
+    {
+        static const char* const refused[] = { "new_project", "open_project", "save_project", "render_stems", "export_mix", "export_midi",
+                                               "analyze_audio", "get_engine_stats", "set_clip_effects", "undo", "redo", "batch" };
+        for (const char* r : refused)
+            if (toolName == r) return false;
+        if (toolName == "set_track" && args.isObject() && args.hasProperty ("frozen")) return false; // freezing writes a file
+        return true;
     }
 
     static bool finiteNumber (const juce::var& v, double& out) noexcept
