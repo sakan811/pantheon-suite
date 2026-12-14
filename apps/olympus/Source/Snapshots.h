@@ -24,6 +24,7 @@ struct Snapshot
     juce::File project;                       // the project file it was taken in (empty: not saved yet)
     std::shared_ptr<const juce::XmlElement> xml;
     int bytes = 0;
+    bool onDisk = false;                      // also a file beside the project (<project>.snapshots/), so it outlives the server
 };
 
 // What a snapshot (or the session now) holds, counted from the project XML.
