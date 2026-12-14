@@ -8,7 +8,7 @@
 #include "Dawproject.h"
 #include "Edit.h"
 #include "Export.h"
-#include "Limits.h"
+#include "OlympusLimits.h"
 #include "MidiTools.h"
 #include "Session.h"
 #include "SessionImport.h"
@@ -833,7 +833,7 @@ private:
                         { { "master_db", prop ("number", "-100 to +12 dB") } }, { "master_db" }));
         list.add (tool ("undo", "Undoes the last timeline edit (a clip, the mix, the master, the tempo, a marker, the loop, tracks, or plugins).", {}));
         list.add (tool ("redo", "Redoes the edit that undo took back.", {}));
-        list.add (tool ("import_session", "Reads a session file into the open project: a DAWproject file (.dawproject, the open session format of several programs) or a REAPER project (.rpp, plain text; its audio is referenced where it stands, a missing file is named in skipped, and FX chains, envelopes, sends and folders are named too) as ONE undo step: its audio tracks (with fader, pan and mute) and their audio clips, its note tracks with their note clips (one MIDI clip per clip, notes as they are), the volume and pan automation of its tracks (linear gain, normalised or linear pan), its markers, and, only when the project has no tracks yet, its tempo and meter; its audio is written into 'audio_folder' (default: NAME.import beside the file). Everything it cannot carry over (other automation, plugins, sends, warping, track groups, a clip that is not an audio or note clip) is listed by name in 'skipped'. dry_run reads the file and reports what would come in and what would not, writing nothing. Not for a project made by Olympus: use open_project for that.",
+        list.add (tool ("import_session", "Reads a session file into the open project: a DAWproject file (.dawproject, the open session format of several programs) or an .rpp text session (.rpp, plain text; its audio is referenced where it stands, a missing file is named in skipped, and FX chains, envelopes, sends and folders are named too) as ONE undo step: its audio tracks (with fader, pan and mute) and their audio clips, its note tracks with their note clips (one MIDI clip per clip, notes as they are), the volume and pan automation of its tracks (linear gain, normalised or linear pan), its markers, and, only when the project has no tracks yet, its tempo and meter; its audio is written into 'audio_folder' (default: NAME.import beside the file). Everything it cannot carry over (other automation, plugins, sends, warping, track groups, a clip that is not an audio or note clip) is listed by name in 'skipped'. dry_run reads the file and reports what would come in and what would not, writing nothing. Not for a project made by Olympus: use open_project for that.",
                         { { "path", prop ("string", "Absolute path of a .dawproject or .rpp file") },
                           { "audio_folder", prop ("string", "Folder for the audio of the file (default NAME.import beside it)") },
                           { "dry_run", prop ("boolean", "true: report what would come in and what would not; write nothing") } }, { "path" }));

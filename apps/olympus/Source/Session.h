@@ -5,7 +5,7 @@
 
 #include "Catalog.h"
 #include "DelayLine.h"
-#include "Limits.h"
+#include "OlympusLimits.h"
 #include "LiveLoudness.h"
 #include "PumpedTask.h"
 #include "Synth.h"
