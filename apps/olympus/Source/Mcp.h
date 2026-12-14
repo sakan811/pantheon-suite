@@ -5,6 +5,7 @@
 
 #include "Advice.h"
 #include "Analyze.h"
+#include "Dawproject.h"
 #include "Edit.h"
 #include "Export.h"
 #include "Limits.h"
@@ -624,7 +625,8 @@ private:
         list.add (tool ("add_track", "Adds an audio track (from 'file'), a MIDI track (kind='midi'), or a bus/group track (kind='bus').",
                         { { "file", prop ("string", "Absolute path of the audio file (required for kind='audio')") },
                           { "name", prop ("string", "Track name (default: the file's name or track kind)") },
-                          { "kind", prop ("string", "Track kind: 'audio' (default), 'midi', or 'bus'") } }));
+                          { "kind", prop ("string", "Track kind: 'audio' (default), 'midi', or 'bus'") },
+                          { "empty", prop ("boolean", "true: an audio track with no clip (no 'file' needed); clips are placed with add_clip") } }));
         list.add (tool ("remove_track", "Removes a track.", { { "track", trackRef } }, { "track" }));
         list.add (tool ("set_track", "Fader (dB), pan, stereo width, mute, mute point (mute_pre_sends), solo, solo-isolate, solo-safe, name, frozen state, output bus routing, aux sends, colour, polarity (Ø), group or input monitoring of a track.",
                         { { "track", trackRef }, { "gain_db", prop ("number", "Fader in dB") }, { "pan", prop ("number", "-1 (left) .. 1 (right)") },
@@ -824,6 +826,10 @@ private:
                         { { "master_db", prop ("number", "-100 to +12 dB") } }, { "master_db" }));
         list.add (tool ("undo", "Undoes the last timeline edit (a clip, the mix, the master, the tempo, a marker, the loop, tracks, or plugins).", {}));
         list.add (tool ("redo", "Redoes the edit that undo took back.", {}));
+        list.add (tool ("import_session", "Reads a DAWproject file (.dawproject, the open session format of several programs) into the open project as ONE undo step: its audio tracks (with fader, pan and mute) and their audio clips, its markers, and, only when the project has no tracks yet, its tempo and meter; its audio is written into 'audio_folder' (default: NAME.import beside the file). Everything it cannot carry over (plugins, automation, sends, note clips, warping, track groups, a clip that is not an audio file) is listed by name in 'skipped', and a note track becomes an empty MIDI track. dry_run reads the file and reports what would come in and what would not, writing nothing. Not for a project made by Olympus: use open_project for that.",
+                        { { "path", prop ("string", "Absolute path of the .dawproject file") },
+                          { "audio_folder", prop ("string", "Folder for the audio of the file (default NAME.import beside it)") },
+                          { "dry_run", prop ("boolean", "true: report what would come in and what would not; write nothing") } }, { "path" }));
         list.add (tool ("import_midi", "Reads a Standard MIDI File (type 0 or 1, in beats) into the timeline as one undo step: one new MIDI track per track of the file, or, with 'track', all its notes into one clip on that MIDI track.",
                         { { "path", prop ("string", "Absolute path, or relative to the working directory, of a .mid file") },
                           { "track", prop ("string", "A MIDI track (number from 0 or name): put the notes in one clip on it. Default: new tracks") },
@@ -1027,6 +1033,11 @@ private:
                 editor.addMidiTrack (a["name"].toString());
                 return session.describe();
             }
+            if (a.hasProperty ("empty") && a["empty"].isBool() && (bool) a["empty"])
+            {
+                editor.addEmptyTrack (a["name"].toString());
+                return session.describe();
+            }
             // the file is named before anything reads it: a missing or a non-string 'file' is the caller's mistake, not " contains no audio."
             if (! a.hasProperty ("file") || a["file"].isVoid())
             { error = "Give 'file' (an audio file path)."; return {}; }
@@ -1037,6 +1048,164 @@ private:
         }
 
         // the timeline that names no track: the tempo, the time signature, markers, the loop and the master
+        if (name == "import_session")
+        {
+            const auto fail = [&error] (const juce::String& why, const juce::String& fix)
+            {
+                error = why + " " + fix;
+                return object ({ { "why", why }, { "fix", fix } });
+            };
+            if (! a.hasProperty ("path") || ! a["path"].isString() || a["path"].toString().trim().isEmpty())
+                return fail ("Give 'path': the absolute path of a .dawproject file.", "Export the session from the other program as DAWproject first.");
+            const auto file = resolvePath (a["path"].toString().trim());
+            bool dryRun = false;
+            if (a.hasProperty ("dry_run") && ! a["dry_run"].isVoid())
+            {
+                if (! a["dry_run"].isBool()) return fail ("'dry_run' must be true or false.", "Leave it out for false.");
+                dryRun = (bool) a["dry_run"];
+            }
+            juce::File folder = file.getParentDirectory().getChildFile (file.getFileNameWithoutExtension() + ".import");
+            if (a.hasProperty ("audio_folder") && ! a["audio_folder"].isVoid())
+            {
+                if (! a["audio_folder"].isString() || a["audio_folder"].toString().trim().isEmpty()) return fail ("'audio_folder' must be a folder path.", "Leave it out for NAME.import beside the file.");
+                folder = resolvePath (a["audio_folder"].toString().trim());
+            }
+            dawproject::Parsed parsed;
+            juce::String parseError;
+            if (! dawproject::parse (file, parsed, parseError)) return fail (parseError, "Give a file exported as DAWproject.");
+            int clipCount = 0;
+            for (const auto& t : parsed.tracks) clipCount += (int) t.clips.size();
+            if ((int) parsed.tracks.size() > limits::kBatchCalls * 4 || clipCount > 2000)
+                return fail ("The file holds " + juce::String ((int) parsed.tracks.size()) + " tracks and " + juce::String (clipCount) + " clips, more than one import takes.", "Import a smaller session.");
+            bool emptySession;
+            int baseTrack;
+            { const juce::ScopedLock sl (session.lock); baseTrack = (int) session.tracks.size(); emptySession = baseTrack == 0; }
+            const bool takesTempo = emptySession && (parsed.bpm > 0.0 || parsed.numerator > 0);
+            juce::StringArray skipped = parsed.skipped;
+            if (! emptySession && (parsed.bpm > 0.0 || parsed.numerator > 0))
+                skipped.add ("tempo and meter (the project already has tracks; open an empty project to take them)");
+            for (const auto& t : parsed.tracks)
+                if (t.kind == "notes") skipped.add ("the notes of '" + t.name + "' (kept as an empty MIDI track)");
+                else if (t.kind == "other") skipped.add ("track '" + t.name + "' (not an audio or note track)");
+            juce::Array<juce::var> skippedVar;
+            for (const auto& x : skipped) skippedVar.add (x);
+            int imported = 0;
+            for (const auto& t : parsed.tracks) if (t.kind != "other") ++imported;
+            if (dryRun)
+                return object ({ { "dry_run", true }, { "tracks", imported }, { "clips", clipCount }, { "markers", (int) parsed.markers.size() },
+                                 { "tempo_bpm", takesTempo ? parsed.bpm : 0.0 }, { "skipped", juce::var (skippedVar) }, { "audio_files", parsed.entries.size() } });
+            // the audio first (files, not the session), then every change as one batch
+            std::vector<std::pair<juce::String, juce::File>> extracted;
+            for (const auto& e : parsed.entries)
+            {
+                juce::String why;
+                const auto out = dawproject::extract (file, e, folder, why);
+                if (out == juce::File()) { for (auto& x : extracted) x.second.deleteFile(); return fail (why, "Nothing was imported."); }
+                extracted.push_back ({ e, out });
+            }
+            const auto pathOf = [&] (const juce::String& entry) -> juce::String
+            {
+                for (auto& x : extracted) if (x.first == entry) return x.second.getFullPathName();
+                return {};
+            };
+            // an empty session has no rate to place a clip by: it takes the first file's, as the first imported file would
+            if (! extracted.empty())
+            {
+                bool noRate;
+                { const juce::ScopedLock sl (session.lock); noRate = ! (session.sampleRate > 0.0); }
+                if (noRate)
+                {
+                    juce::AudioFormatManager formats;
+                    formats.registerBasicFormats();
+                    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (extracted.front().second));
+                    juce::String rateError;
+                    if (reader == nullptr || ! session.adoptRate (reader->sampleRate, rateError))
+                    {
+                        for (auto& x : extracted) x.second.deleteFile();
+                        return fail ("The audio file " + extracted.front().second.getFileName() + " cannot be read" + (rateError.isEmpty() ? juce::String (".") : ": " + rateError), "Nothing was imported.");
+                    }
+                }
+            }
+            juce::Array<juce::var> calls;
+            const auto add = [&] (const char* tool, juce::var args) { calls.add (object ({ { "tool", tool }, { "arguments", args } })); };
+            if (takesTempo)
+            {
+                juce::Array<juce::var> points, meters;
+                if (parsed.bpm > 0.0) points.add (object ({ { "beat", 0.0 }, { "bpm", parsed.bpm } }));
+                if (parsed.numerator > 0 && parsed.denominator > 0) meters.add (object ({ { "bar", 1 }, { "numerator", parsed.numerator }, { "denominator", parsed.denominator } }));
+                auto args = object ({});
+                if (! points.isEmpty()) args.getDynamicObject()->setProperty ("points", juce::var (points));
+                if (! meters.isEmpty()) args.getDynamicObject()->setProperty ("meters", juce::var (meters));
+                add ("set_tempo_map", args);
+            }
+            const double bpm = takesTempo && parsed.bpm > 0.0 ? parsed.bpm : [&] { const juce::ScopedLock sl (session.lock); return session.tempo.bpmAtBeat (0.0); }();
+            int next = baseTrack;
+            juce::StringArray notes;
+            for (const auto& t : parsed.tracks)
+            {
+                if (t.kind == "other") continue;
+                auto args = object ({ { "name", t.name } });
+                if (t.kind == "notes") args.getDynamicObject()->setProperty ("kind", "midi");
+                else args.getDynamicObject()->setProperty ("empty", true);
+                add ("add_track", args);
+                add ("set_track", object ({ { "track", next }, { "gain_db", t.gainDb }, { "pan", t.pan }, { "mute", t.mute } }));
+                for (const auto& c : t.clips)
+                {
+                    const double toSeconds = parsed.timeInBeats ? 60.0 / bpm : 1.0;
+                    // a clip longer than its file (the other program may loop or stretch it) plays what the file holds, and the cut is said
+                    double length = c.duration * toSeconds;
+                    {
+                        juce::AudioFormatManager formats;
+                        formats.registerBasicFormats();
+                        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (juce::File (pathOf (c.entry))));
+                        if (reader != nullptr && reader->sampleRate > 0.0)
+                        {
+                            const double held = (double) reader->lengthInSamples / reader->sampleRate - c.playStart;
+                            if (held <= 0.0) { notes.add ("clip on '" + t.name + "' starts after the end of its audio and was left out"); continue; }
+                            if (length > held) { length = held; notes.add ("clip on '" + t.name + "' shortened to the audio's end (" + juce::String (held, 3) + " s)"); }
+                        }
+                    }
+                    auto clipArgs = object ({ { "track", next }, { "file", pathOf (c.entry) }, { "length_seconds", length } });
+                    if (parsed.timeInBeats) clipArgs.getDynamicObject()->setProperty ("start_beats", c.time);
+                    else clipArgs.getDynamicObject()->setProperty ("start_seconds", c.time);
+                    if (c.playStart > 0.0) clipArgs.getDynamicObject()->setProperty ("offset_seconds", c.playStart);
+                    add ("add_clip", clipArgs);
+                }
+                ++next;
+            }
+            for (const auto& m : parsed.markers)
+                add ("add_marker", object ({ { "name", m.name }, { parsed.timeInBeats ? "at_beats" : "at_seconds", m.time } }));
+            juce::String batchError;
+            bool changed = false;
+            juce::var failedCall;
+            const auto label = "Import " + file.getFileName();
+            const bool ok = editor.runBatch (label, [&] (juce::String& err)
+            {
+                for (int i = 0; i < calls.size(); ++i)
+                {
+                    const auto toolName = calls.getReference (i)["tool"].toString();
+                    juce::String callError;
+                    call (toolName, calls.getReference (i)["arguments"], callError);
+                    if (callError.isNotEmpty())
+                    {
+                        err = "Call " + juce::String (i) + " (" + toolName + ") was refused: " + callError;
+                        return false;
+                    }
+                }
+                return true;
+            }, false, changed, batchError);
+            if (! ok)
+            {
+                for (auto& x : extracted) x.second.deleteFile();
+                return fail (batchError + " Nothing was imported.", "Fix the file or the project and import again; the audio written for it was removed.");
+            }
+            for (const auto& n : notes) skippedVar.add (n);
+            juce::Array<juce::var> files;
+            for (auto& x : extracted) files.add (x.second.getFullPathName());
+            return object ({ { "imported", true }, { "tracks", imported }, { "clips", clipCount }, { "markers", (int) parsed.markers.size() },
+                             { "tempo_taken", takesTempo }, { "audio_files", juce::var (files) }, { "skipped", juce::var (skippedVar) },
+                             { "undo_step", label }, { "can_undo", editor.canUndo() } });
+        }
         if (name == "import_midi")
         {
             if (! a.hasProperty ("path") || ! a["path"].isString() || a["path"].toString().trim().isEmpty())
@@ -3639,7 +3808,7 @@ private:
     // The tools a batch refuses: they write files (an export, a render, a freeze, the rendered audio of clip effects), open or save a project, or move the undo history, none of which a rollback could undo.
     static bool batchable (const juce::String& toolName, const juce::var& args)
     {
-        static const char* const refused[] = { "new_project", "open_project", "new_from_template", "save_project", "render_stems", "export_mix", "export_midi",
+        static const char* const refused[] = { "import_session", "new_project", "open_project", "new_from_template", "save_project", "render_stems", "export_mix", "export_midi",
                                                "analyze_audio", "get_engine_stats", "set_clip_effects", "save_snapshot", "restore_snapshot", "delete_snapshot", "set_template_folder", "set_journal_file", "replay_journal", "undo", "redo", "batch" };
         for (const char* r : refused)
             if (toolName == r) return false;
