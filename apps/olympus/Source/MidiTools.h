@@ -116,6 +116,25 @@ struct Op
     bool scaleVelocity = false;
 };
 
+// The ops transform_notes takes and the settings each one takes, in one table: the handler checks a call against it and
+// `get_capabilities` lists it.
+struct OpSpec { const char* name; Kind kind; std::vector<const char*> settings; };
+inline const std::vector<OpSpec>& opSpecs()
+{
+    static const std::vector<OpSpec> specs {
+        { "quantize", Kind::Quantize, { "grid", "strength", "swing" } },
+        { "transpose", Kind::Transpose, { "semitones" } },
+        { "move", Kind::Move, { "delta_beats", "delta_pitch" } },
+        { "resize", Kind::Resize, { "delta_beats" } },
+        { "humanize", Kind::Humanize, { "timing_beats", "velocity" } },
+        { "velocity", Kind::Velocity, { "set", "add", "scale" } },
+        { "legato", Kind::Legato, {} },
+        { "remove_overlaps", Kind::RemoveOverlaps, {} },
+        { "reverse", Kind::Reverse, {} },
+        { "invert", Kind::Invert, {} } };
+    return specs;
+}
+
 // Runs the operator on the chosen notes as one undo step.
 inline bool apply (Session& session, Editor& ed, int track, int clip, const std::vector<int>& idx, const Op& op, juce::String& error)
 {

@@ -4091,6 +4091,9 @@ public:
 
 private:
     static constexpr size_t kMaxSteps = 100;
+public:
+    static constexpr int maxUndoSteps() { return (int) kMaxSteps; }
+private:
 
     struct Step
     {
