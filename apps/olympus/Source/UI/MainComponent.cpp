@@ -2,6 +2,7 @@
 // Copyright (C) 2026 The Pantheon authors
 
 #include "MainComponent.h"
+#include "../Export.h"
 
 namespace olympus::gui
 {
@@ -2967,8 +2968,15 @@ bool MainComponent::askExportDialog (RenderOptions& options, bool& exportMidi)
     juce::AlertWindow box ("Export final audio",
                            "Writes the final mix (mix.wav) with the master gain. No stems are written, and the monitor/headphone chain is never rendered.",
                            juce::AlertWindow::NoIcon);
-    box.addComboBox ("bits", { "32-bit float", "24-bit", "16-bit" }, "Bit depth:");
+    box.addComboBox ("bits", { "32-bit float", "24-bit", "16-bit" }, "Bit depth (a profile sets its own):");
     box.getComboBoxComponent ("bits")->setSelectedItemIndex (options.bits == 16 ? 2 : options.bits == 24 ? 1 : 0, juce::dontSendNotification);
+    box.addComboBox ("profile", { "Plain mix, no level change", "Streaming, -14 LUFS, 24-bit", "CD, 16-bit with dither", "Master, 24-bit" }, "Profile:");
+    box.getComboBoxComponent ("profile")->setSelectedItemIndex (settings.exportProfile == "streaming" ? 1 : settings.exportProfile == "cd_16" ? 2 : settings.exportProfile == "master_24" ? 3 : 0, juce::dontSendNotification);
+    box.addComboBox ("format", { "WAV", "FLAC (16 or 24-bit)", "AIFF (16 or 24-bit)" }, "File format:");
+    box.getComboBoxComponent ("format")->setSelectedItemIndex (settings.exportFormat == "flac" ? 1 : settings.exportFormat == "aiff" ? 2 : 0, juce::dontSendNotification);
+    box.addTextBlock ("Mono averages left and right into one channel.");
+    box.addComboBox ("channels", { "Stereo", "Mono" }, "Channels:");
+    box.getComboBoxComponent ("channels")->setSelectedItemIndex (settings.exportMono ? 1 : 0, juce::dontSendNotification);
     box.addButton ("Export", 1, juce::KeyPress (juce::KeyPress::returnKey));
     box.addButton ("Export all MIDI...", 2);
     box.addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
@@ -2982,6 +2990,11 @@ bool MainComponent::askExportDialog (RenderOptions& options, bool& exportMidi)
         return false;
     const int index = box.getComboBoxComponent ("bits")->getSelectedItemIndex();
     options.bits = index == 2 ? 16 : index == 1 ? 24 : 32;
+    const int profile = box.getComboBoxComponent ("profile")->getSelectedItemIndex();
+    settings.exportProfile = profile == 1 ? "streaming" : profile == 2 ? "cd_16" : profile == 3 ? "master_24" : "plain";
+    const int format = box.getComboBoxComponent ("format")->getSelectedItemIndex();
+    settings.exportFormat = format == 1 ? "flac" : format == 2 ? "aiff" : "wav";
+    settings.exportMono = box.getComboBoxComponent ("channels")->getSelectedItemIndex() == 1;
     options.writeStems = false;
     options.writeMix = true;
     return true;
@@ -3023,11 +3036,12 @@ void MainComponent::runRenderJob (const juce::File& folder, RenderOptions choice
     finishRender (folder, job.result, job.error);
 }
 
-void MainComponent::launchRenderChooser (const juce::String& chooserTitle, const juce::String& progressTitle, const juce::File& start, RenderOptions choice)
+void MainComponent::launchRenderChooser (const juce::String& chooserTitle, const juce::String& progressTitle, const juce::File& start, RenderOptions choice,
+                                         std::function<void (const juce::File&)> run)
 {
     if (dialogOpen) return;
     dialogOpen = true;
-    auto finish = [safe = juce::Component::SafePointer<MainComponent> (this), choice, progressTitle] (const juce::File& folder)
+    auto finish = [safe = juce::Component::SafePointer<MainComponent> (this), choice, progressTitle, run] (const juce::File& folder)
     {
         if (safe == nullptr) return;
         struct BusyReset
@@ -3035,7 +3049,10 @@ void MainComponent::launchRenderChooser (const juce::String& chooserTitle, const
             juce::Component::SafePointer<MainComponent> s;
             ~BusyReset() { if (s != nullptr) s->dialogOpen = false; }
         } reset { safe };
-        safe->runRenderJob (folder, choice, progressTitle);
+        if (run)
+            run (folder);
+        else
+            safe->runRenderJob (folder, choice, progressTitle);
     };
     if (chooseRenderFolder)
     {
@@ -3099,7 +3116,78 @@ void MainComponent::chooseAndExport()
     settings.renderBits = choice.bits;
     settings.save (opts.settingsFile);
     const auto start = session.projectFile != juce::File() ? session.projectFile.getParentDirectory() : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
-    launchRenderChooser ("Export final audio into this folder", "Exporting final audio", start, choice);
+    // a plain WAV mix keeps the old path (the render's own bytes); a profile, FLAC, AIFF or mono goes through exportmix::run
+    const bool plain = settings.exportProfile == "plain" && settings.exportFormat == "wav" && ! settings.exportMono;
+    if (plain)
+    {
+        launchRenderChooser ("Export final audio into this folder", "Exporting final audio", start, choice);
+        return;
+    }
+    launchRenderChooser ("Export final audio into this folder", "Exporting final audio", start, choice,
+                         [safe = juce::Component::SafePointer<MainComponent> (this), bits = choice.bits] (const juce::File& folder)
+                         {
+                             if (safe != nullptr) safe->runProfiledExport (folder, bits);
+                         });
+}
+
+void MainComponent::runProfiledExport (const juce::File& folder, int bits)
+{
+    if (folder == juce::File())
+        return;
+    source.halt();
+    automation.stop();
+    closeTrackEditors();
+    session.prepare (true);
+    struct RestoreRealtime { Session& s; ~RestoreRealtime() { s.prepare (false); } } restoreRealtime { session };
+    exportmix::Options o;
+    o.folder = folder;
+    const bool plainLevel = settings.exportProfile == "plain";
+    o.profile = plainLevel ? juce::String ("float") : settings.exportProfile;
+    // a plain mix keeps the dialog's bit depth; FLAC and AIFF hold 16 or 24 bits, so 32 becomes 24
+    if (plainLevel)
+        o.bits = (settings.exportFormat != "wav" && bits == 32) ? 24 : bits;
+    o.format = settings.exportFormat;
+    o.channels = settings.exportMono ? 1 : 2;
+    exportmix::Result result;
+    juce::String error;
+    bool ok = false;
+    if (chooseRenderFolder) // the checks: no progress window
+        ok = exportmix::run (session, o, result, error);
+    else
+    {
+    struct Job : juce::ThreadWithProgressWindow
+    {
+        Job (MainComponent& m, exportmix::Options opts) : juce::ThreadWithProgressWindow ("Exporting final audio", true, true), owner (m), options (std::move (opts)) {}
+        void run() override
+        {
+            ok = exportmix::run (owner.session, options, result, error, [this] (float p) { setProgress ((double) p); return ! threadShouldExit(); });
+        }
+        MainComponent& owner;
+        exportmix::Options options;
+        exportmix::Result result;
+        juce::String error;
+        bool ok = false;
+    } job (*this, o);
+    job.runThread();
+    result = job.result;
+    error = job.error;
+    ok = job.ok;
+    }
+    if (result.stopped)
+        return;
+    if (! ok)
+    {
+        showError (error);
+        return;
+    }
+    if (notify && ! result.items.empty())
+    {
+        const auto& item = result.items.front();
+        notify ("Exported " + juce::File (item.file).getFileName() + " into " + folder.getFullPathName()
+                + juce::String::formatted (": %.1f LUFS, true peak %.1f dBTP", item.measured.integratedLufs, item.measured.truePeakDb));
+    }
+    if (reveal)
+        reveal (folder);
 }
 
 // Standard MIDI File export: the chooser names the file after the clip or track, then Editor::exportMidi writes it (not an undo step).

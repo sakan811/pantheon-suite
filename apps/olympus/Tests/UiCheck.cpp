@@ -2647,6 +2647,30 @@ int main()
                          && w->settings.renderBits == 24 && w->settings.renderStems,
                      "24-bit Export writes 24-bit mix.wav, remembers renderBits, and keeps renderStems");
 
+        // The dialog's profile, format and mono: the streaming profile as FLAC lands on -14 LUFS in a file of its own, and a note says so.
+        {
+            const auto profDir = expRoot.getChildFile ("export-streaming");
+            w->settings.exportProfile = "streaming";
+            w->settings.exportFormat = "flac";
+            w->settings.exportMono = true;
+            w->chooseRenderOptions = [] (RenderOptions&) { return true; };
+            w->chooseRenderFolder = [&] (const juce::String&, const juce::File&, std::function<void (const juce::File&)> done) { done (profDir); };
+            gErrors.clear();
+            gNotes.clear();
+            press (w->exportButton);
+            const auto flac = profDir.getChildFile ("mix.flac");
+            juce::AudioFormatManager fm;
+            fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> rd (flac.existsAsFile() ? fm.createReaderFor (flac) : nullptr);
+            test::check (gErrors.empty() && rd != nullptr && rd->numChannels == 1 && profDir.getNumberOfChildFiles (juce::File::findFiles) == 1,
+                         "Export with the streaming profile, FLAC and mono writes one one-channel mix.flac");
+            test::check (! gNotes.empty() && gNotes.back().contains ("LUFS") && gNotes.back().contains ("mix.flac"),
+                         "the note after a profiled export names the file and its measured loudness");
+            w->settings.exportProfile = "plain";
+            w->settings.exportFormat = "wav";
+            w->settings.exportMono = false;
+        }
+
         // Export refuses while another render is running.
         gErrors.clear();
         w->session.renderBusy = true;

@@ -28,6 +28,9 @@ struct Settings
     // The last render's choice (the dialog before the folder chooser remembers it): bit depth 16, 24 or 32, and whether the stems are written.
     int renderBits = 32;
     bool renderStems = true;
+    // The Export dialog's choice: a profile of Export.h ("plain" is the mix as it is), the file format and mono.
+    juce::String exportProfile = "plain", exportFormat = "wav";
+    bool exportMono = false;
     // The count-in before a take (F5): 0, 1 or 2 bars of clicks before the take starts. A preference of the machine, saved beside the render's.
     int countInBars = 0;
     // Tracks rendered on helper threads (Session::setParallelTracks): off by default, never tried on a real device. The output is the same bytes.
@@ -81,6 +84,11 @@ struct Settings
             const int bits = xml->getIntAttribute ("renderBits", 32);
             s.renderBits = (bits == 16 || bits == 24 || bits == 32) ? bits : 32;
             s.renderStems = xml->getBoolAttribute ("renderStems", true);
+            const auto profile = xml->getStringAttribute ("exportProfile", "plain");
+            s.exportProfile = (profile == "streaming" || profile == "cd_16" || profile == "master_24") ? profile : juce::String ("plain");
+            const auto format = xml->getStringAttribute ("exportFormat", "wav");
+            s.exportFormat = (format == "flac" || format == "aiff") ? format : juce::String ("wav");
+            s.exportMono = xml->getBoolAttribute ("exportMono", false);
             s.countInBars = juce::jlimit (0, 2, xml->getIntAttribute ("countInBars", 0));
             s.parallelTracks = xml->getBoolAttribute ("parallelTracks", false);
             if (auto* device = xml->getChildByName ("AudioDevice"); device != nullptr && device->getFirstChildElement() != nullptr)
@@ -108,6 +116,9 @@ struct Settings
         xml.setAttribute ("extraLatency", extraLatencySamples);
         xml.setAttribute ("renderBits", renderBits);
         xml.setAttribute ("renderStems", renderStems ? 1 : 0);
+        xml.setAttribute ("exportProfile", exportProfile);
+        xml.setAttribute ("exportFormat", exportFormat);
+        xml.setAttribute ("exportMono", exportMono ? 1 : 0);
         xml.setAttribute ("countInBars", juce::jlimit (0, 2, countInBars));
         xml.setAttribute ("parallelTracks", parallelTracks ? 1 : 0);
         for (auto& f : pluginFolders)
