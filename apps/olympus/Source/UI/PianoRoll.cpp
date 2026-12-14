@@ -3,6 +3,8 @@
 
 #include "PianoRoll.h"
 
+#include "../MidiTools.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -62,6 +64,30 @@ juce::String pitchName (int pitch)
     const int p = juce::jlimit (0, 127, pitch);
     const int octave = (p / 12) - 1;
     return juce::String (kNames[p % 12]) + juce::String (octave);
+}
+
+// The controllers the lane can show: a control change by number, or the pitch bend.
+struct ControllerChoice
+{
+    const char* label;
+    const char* tag;      // the gutter's word
+    int number;
+    bool bend;
+};
+constexpr ControllerChoice kControllerChoices[] = {
+    { "Sustain (64)",    "SUS",  64, false },
+    { "Mod wheel (1)",   "MOD",   1, false },
+    { "Volume (7)",      "VOL",   7, false },
+    { "Expression (11)", "EXP",  11, false },
+    { "Pitch bend",      "BEND",  0, true  } };
+constexpr int kNumControllers = (int) (sizeof (kControllerChoices) / sizeof (kControllerChoices[0]));
+constexpr Grid kStepGrids[] = { Grid::Quarter, Grid::Eighth, Grid::Sixteenth, Grid::ThirtySecond };
+
+// A whole number typed in a dialog field, or -1 when it is not one (the step checks refuse -1 with their own reason).
+int typedWhole (const juce::String& text)
+{
+    const auto t = text.trim();
+    return (t.isNotEmpty() && t.length() <= 6 && t.containsOnly ("0123456789")) ? t.getIntValue() : -1;
 }
 
 Grid nextPianoRollGrid (Grid g)
@@ -138,6 +164,22 @@ PianoRollView::PianoRollView (Session& s, Editor& e) : session (s), editor (e)
     closeButton.setTooltip ("Close the Piano Roll.");
     closeButton.onClick = [this] { if (onClose) onClose(); };
 
+    stepsButton.setWantsKeyboardFocus (false);
+    stepsButton.setTooltip ("Write a step pattern (x hit, X accent, . rest) into this clip as notes, one undo step.");
+    stepsButton.onClick = [this] { openStepDialog(); };
+
+    ctrlButton.setWantsKeyboardFocus (false);
+    ctrlButton.setClickingTogglesState (true);
+    ctrlButton.setTooltip ("Show the controller lane under the velocity lane: click to add a point, drag to move it, Alt+click to delete it.");
+    ctrlButton.onClick = [this] { resized(); repaint(); };
+
+    for (int i = 0; i < kNumControllers; ++i)
+        controllerBox.addItem (kControllerChoices[i].label, i + 1);
+    controllerBox.setSelectedItemIndex (0, juce::dontSendNotification);
+    controllerBox.setWantsKeyboardFocus (false);
+    controllerBox.setTooltip ("The controller the lane shows.");
+    controllerBox.onChange = [this] { repaint(); };
+
     const auto stepBars = [this] (int deltaBars)
     {
         if (! targetRef.valid()) return;
@@ -175,8 +217,9 @@ PianoRollView::PianoRollView (Session& s, Editor& e) : session (s), editor (e)
     lengthPlusButton.setTooltip ("Extend MIDI clip by 1 bar.");
     lengthPlusButton.onClick = [stepBars] { stepBars (1); };
 
-    for (auto* b : std::initializer_list<juce::Component*> { &scaleButton, &toolsButton, &lengthMinusButton, &lengthLabel, &lengthPlusButton, &snapButton, &gridButton, &quantizeButton, &closeButton })
+    for (auto* b : std::initializer_list<juce::Component*> { &scaleButton, &stepsButton, &ctrlButton, &toolsButton, &lengthMinusButton, &lengthLabel, &lengthPlusButton, &snapButton, &gridButton, &quantizeButton, &closeButton })
         addAndMakeVisible (*b);
+    addChildComponent (controllerBox);
 
     centerOnPitch (60);
 }
@@ -701,27 +744,104 @@ juce::Rectangle<int> PianoRollView::toolbarBounds() const
 
 juce::Rectangle<int> PianoRollView::rulerBounds() const
 {
-    const int gridH = juce::jmax (0, getHeight() - kToolbarHeight - kRulerHeight - kVelocityHeight);
+    const int gridH = juce::jmax (0, getHeight() - kToolbarHeight - kRulerHeight - kVelocityHeight - controllerLaneHeight());
     juce::ignoreUnused (gridH);
     return { kKeyWidth, kToolbarHeight, juce::jmax (0, getWidth() - kKeyWidth), kRulerHeight };
 }
 
 juce::Rectangle<int> PianoRollView::keyboardBounds() const
 {
-    const int gridH = juce::jmax (0, getHeight() - kToolbarHeight - kRulerHeight - kVelocityHeight);
+    const int gridH = juce::jmax (0, getHeight() - kToolbarHeight - kRulerHeight - kVelocityHeight - controllerLaneHeight());
     return { 0, kToolbarHeight + kRulerHeight, kKeyWidth, gridH };
 }
 
 juce::Rectangle<int> PianoRollView::noteGridBounds() const
 {
-    const int gridH = juce::jmax (0, getHeight() - kToolbarHeight - kRulerHeight - kVelocityHeight);
+    const int gridH = juce::jmax (0, getHeight() - kToolbarHeight - kRulerHeight - kVelocityHeight - controllerLaneHeight());
     return { kKeyWidth, kToolbarHeight + kRulerHeight, juce::jmax (0, getWidth() - kKeyWidth), gridH };
 }
 
 juce::Rectangle<int> PianoRollView::velocityLaneBounds() const
 {
-    const int vy = juce::jmax (kToolbarHeight + kRulerHeight, getHeight() - kVelocityHeight);
-    return { kKeyWidth, vy, juce::jmax (0, getWidth() - kKeyWidth), juce::jmax (0, getHeight() - vy) };
+    const int bottom = getHeight() - controllerLaneHeight();
+    const int vy = juce::jmax (kToolbarHeight + kRulerHeight, bottom - kVelocityHeight);
+    return { kKeyWidth, vy, juce::jmax (0, getWidth() - kKeyWidth), juce::jmax (0, bottom - vy) };
+}
+
+// The controller lane sits under the velocity lane and takes its height out of the note grid; hidden, it is no height at all.
+int PianoRollView::controllerLaneHeight() const
+{
+    return controllerLaneShown() ? juce::jmin (kControllerHeight, getHeight()) : 0;
+}
+
+juce::Rectangle<int> PianoRollView::controllerLaneBounds() const
+{
+    const int h = controllerLaneHeight();
+    return { kKeyWidth, getHeight() - h, juce::jmax (0, getWidth() - kKeyWidth), h };
+}
+
+// The leftmost control of the toolbar's right-hand group: the title stops before it.
+int PianoRollView::toolbarLeftEdge() const
+{
+    int left = juce::jmin (scaleButton.getX(), juce::jmin (stepsButton.getX(), ctrlButton.getX()));
+    if (controllerBox.isVisible())
+        left = juce::jmin (left, controllerBox.getX());
+    return left;
+}
+
+bool PianoRollView::isShownController (const MidiController& c) const
+{
+    const auto& choice = kControllerChoices[juce::jlimit (0, kNumControllers - 1, controllerBox.getSelectedItemIndex())];
+    if (choice.bend)
+        return c.kind == MidiController::Kind::Bend;
+    return c.kind == MidiController::Kind::Cc && c.number == choice.number;
+}
+
+// A controller value as a height in the lane: a control change 0 at the bottom and 127 at the top, a pitch bend 0 at the middle.
+int PianoRollView::ctrlValueToY (int value) const
+{
+    const auto r = controllerLaneBounds();
+    const double usable = juce::jmax (1, r.getHeight() - 12);
+    const auto& choice = kControllerChoices[juce::jlimit (0, kNumControllers - 1, controllerBox.getSelectedItemIndex())];
+    if (choice.bend)
+        return juce::roundToInt ((double) r.getCentreY() - (double) juce::jlimit (-8192, 8191, value) / 8192.0 * usable / 2.0);
+    return r.getBottom() - 4 - juce::roundToInt ((double) juce::jlimit (0, 127, value) / 127.0 * usable);
+}
+
+int PianoRollView::yToCtrlValue (int y) const
+{
+    const auto r = controllerLaneBounds();
+    const double usable = juce::jmax (1, r.getHeight() - 12);
+    const auto& choice = kControllerChoices[juce::jlimit (0, kNumControllers - 1, controllerBox.getSelectedItemIndex())];
+    if (choice.bend)
+        return juce::jlimit (-8192, 8191, juce::roundToInt ((double) (r.getCentreY() - y) / (usable / 2.0) * 8192.0));
+    return juce::jlimit (0, 127, juce::roundToInt ((double) (r.getBottom() - 4 - y) / usable * 127.0));
+}
+
+// The nearest point of the shown controller within a few pixels of `p`, or -1.
+int PianoRollView::controllerIndexAt (const PianoRollSnapshot& s, juce::Point<int> p) const
+{
+    int best = -1;
+    int bestD2 = 7 * 7 + 1;
+    for (int i = 0; i < (int) s.clip.controllers.size(); ++i)
+    {
+        const auto& c = s.clip.controllers[(size_t) i];
+        if (! isShownController (c)) continue;
+        const int dx = juce::roundToInt (beatToX (c.beat)) - p.x;
+        const int dy = ctrlValueToY (c.value) - p.y;
+        const int d2 = dx * dx + dy * dy;
+        if (d2 < bestD2) { bestD2 = d2; best = i; }
+    }
+    return best;
+}
+
+juce::Point<int> PianoRollView::controllerPointCentreForTest (int controllerIndex) const
+{
+    const auto sp = snapshotPtr();
+    if (! sp->valid || ! juce::isPositiveAndBelow (controllerIndex, (int) sp->clip.controllers.size()))
+        return {};
+    const auto& c = sp->clip.controllers[(size_t) controllerIndex];
+    return { juce::roundToInt (beatToX (c.beat)), ctrlValueToY (c.value) };
 }
 
 double PianoRollView::beatToX (double beat) const
@@ -883,6 +1003,10 @@ void PianoRollView::resized()
     lengthMinusButton.setBounds (lengthLabel.getX() - 26, by, 24, bh);
     toolsButton.setBounds (lengthMinusButton.getX() - 60, by, 54, bh);
     scaleButton.setBounds (toolsButton.getX() - 92, by, 86, bh);
+    stepsButton.setBounds (scaleButton.getX() - 66, by, 60, bh);
+    ctrlButton.setBounds (stepsButton.getX() - 52, by, 46, bh);
+    controllerBox.setBounds (ctrlButton.getX() - 126, by, 120, bh);
+    controllerBox.setVisible (controllerLaneShown());
 
     if (! centeredOnce && noteGridBounds().getHeight() > 0)
     {
@@ -907,7 +1031,7 @@ void PianoRollView::paint (juce::Graphics& g)
     g.fillRect (0, tb.getBottom() - 1, getWidth(), 1);
 
     const auto title = s.valid ? (s.trackName + "  \xe2\x80\x94  " + s.clip.name) : juce::String ("Piano Roll");
-    const int titleW = juce::jmax (0, scaleButton.getX() - 18);
+    const int titleW = juce::jmax (0, toolbarLeftEdge() - 18);
     if (titleW > 0)
         ui::hw::drawLabel (g, title, { 10, 0, titleW, kToolbarHeight },
                            juce::Justification::centredLeft, s.valid ? colours::text : colours::dim, 11.0f);
@@ -1184,7 +1308,45 @@ void PianoRollView::paint (juce::Graphics& g)
         g.restoreState();
     }
 
-    // Playhead across ruler, grid, and velocity lane
+    // Controller lane: the shown controller's points as stems from its baseline (a pitch bend's is the centre, 0)
+    const auto ctl = controllerLaneBounds();
+    if (ctl.getHeight() > 0)
+    {
+        const auto& choice = kControllerChoices[juce::jlimit (0, kNumControllers - 1, controllerBox.getSelectedItemIndex())];
+        ui::hw::fillMetal (g, juce::Rectangle<float> (0.0f, (float) ctl.getY(), (float) kKeyWidth, (float) ctl.getHeight()),
+                           colours::panel.darker (0.15f));
+        ui::hw::drawLabel (g, choice.tag, { 4, ctl.getY(), kKeyWidth - 8, ctl.getHeight() }, juce::Justification::centred, colours::dim, 9.5f);
+        g.setColour (colours::panelEdge);
+        g.fillRect (0, ctl.getY(), bounds.getWidth(), 1);
+
+        g.setColour (colours::glass);
+        g.fillRect (ctl);
+        g.saveState();
+        g.reduceClipRegion (ctl);
+        const int baseline = ctrlValueToY (0);
+        g.setColour (colours::glassGrid.withAlpha (0.5f));
+        g.drawHorizontalLine (ctrlValueToY (choice.bend ? 0 : 127), (float) ctl.getX(), (float) ctl.getRight());
+        g.drawHorizontalLine (baseline, (float) ctl.getX(), (float) ctl.getRight());
+        if (s.valid)
+        {
+            for (const auto& c : s.clip.controllers)
+            {
+                if (! isShownController (c)) continue;
+                const int cx = juce::roundToInt (beatToX (c.beat));
+                if (cx < ctl.getX() - 8 || cx > ctl.getRight() + 8)
+                    continue;
+                const int vy = ctrlValueToY (c.value);
+                g.setColour (colours::accent.withAlpha (0.85f));
+                g.fillRect (cx - 1, juce::jmin (baseline, vy), 3, juce::jmax (2, std::abs (vy - baseline)));
+                g.setColour (colours::accent);
+                g.fillEllipse ((float) cx - 3.5f, (float) vy - 3.5f, 7.0f, 7.0f);
+            }
+        }
+        g.restoreState();
+    }
+
+    // Playhead across ruler, grid, and velocity lane (and the controller lane, when it is shown)
+    const int phBottom = controllerLaneHeight() > 0 ? ctl.getBottom() : vel.getBottom();
     if (s.valid && s.tempo.sampleRate > 0.0)
     {
         const double phBeat = s.tempo.samplesToBeats (playhead) - s.tempo.samplesToBeats ((double) s.clip.start);
@@ -1194,9 +1356,9 @@ void PianoRollView::paint (juce::Graphics& g)
             if (phX >= (float) grid.getX() && phX <= (float) grid.getRight())
             {
                 g.saveState();
-                g.reduceClipRegion (juce::Rectangle<int> (grid.getX(), ruler.getY(), grid.getWidth(), vel.getBottom() - ruler.getY()));
+                g.reduceClipRegion (juce::Rectangle<int> (grid.getX(), ruler.getY(), grid.getWidth(), phBottom - ruler.getY()));
                 g.setColour (colours::text.withAlpha (0.85f));
-                g.fillRect (phX - 0.75f, (float) ruler.getY(), 1.5f, (float) (vel.getBottom() - ruler.getY()));
+                g.fillRect (phX - 0.75f, (float) ruler.getY(), 1.5f, (float) (phBottom - ruler.getY()));
                 juce::Path cap;
                 cap.addTriangle (phX - 4.5f, (float) ruler.getY(),
                                  phX + 4.5f, (float) ruler.getY(),
@@ -1290,6 +1452,14 @@ void PianoRollView::mouseDown (const juce::MouseEvent& e)
     appliedDeltaDur = 0.0;
     marqueeRect = {};
     marqueeInitialSelection.clear();
+
+    if (controllerLaneShown() && controllerLaneBounds().contains (p) && targetRef.valid())
+    {
+        const auto sp = snapshotPtr();
+        if (sp->valid)
+            controllerPress (*sp, e);
+        return;
+    }
 
     if (e.mods.isPopupMenu())
     {
@@ -1585,6 +1755,20 @@ void PianoRollView::mouseDrag (const juce::MouseEvent& e)
         refresh();
         if (onStructure) onStructure();
     }
+    else if (mode == Mode::controllerPoint)
+    {
+        if (! juce::isPositiveAndBelow (dragController, (int) controllerOrig.size()))
+            return;
+        // the point goes to the pointer (snapped in beats when Snap is on); the list it started from is the base of every step
+        const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid, sp->tempo.samplesToBeats ((double) sp->clip.start)));
+        double beat = juce::jmin (1.0e7, juce::jmax (0.0, xToBeat (p.x)));
+        if (sp->snapOn)
+            beat = juce::jmax (0.0, std::floor (beat / step + 0.5 + TempoMap::kGridEps) * step);
+        auto list = controllerOrig;
+        list[(size_t) dragController].beat = beat;
+        list[(size_t) dragController].value = yToCtrlValue (p.y);
+        setControllerList (list, "Move MIDI controller");
+    }
     else if (mode == Mode::velocity)
     {
         const int curVel = yToVel (p.y);
@@ -1609,10 +1793,12 @@ void PianoRollView::mouseUp (const juce::MouseEvent& e)
         repaint();
         return;
     }
-    const bool wasEdit = (mode == Mode::moveNote || mode == Mode::resizeNote || mode == Mode::resizeClipEnd || mode == Mode::velocity);
+    const bool wasEdit = (mode == Mode::moveNote || mode == Mode::resizeNote || mode == Mode::resizeClipEnd || mode == Mode::velocity || mode == Mode::controllerPoint);
     mode = Mode::none;
     dragNote = -1;
     origNotes.clear();
+    controllerOrig.clear();
+    dragController = -1;
     endGesture();
     if (wasEdit)
         edited();
@@ -1641,6 +1827,169 @@ void PianoRollView::applyVelocitySweep (const PianoRollSnapshot& s, int x0, int 
         if (! editor.setMidiNoteVelocity (targetRef.track, targetRef.clip, i, vel, error))
             report (error);
     }
+}
+
+// A press in the controller lane: on a point it starts a move (Alt or right-click deletes it instead); on empty space it adds a point at
+// the snapped beat, its value from the height. Each action is one undo step.
+void PianoRollView::controllerPress (const PianoRollSnapshot& s, const juce::MouseEvent& e)
+{
+    const auto p = e.getPosition();
+    const int hit = controllerIndexAt (s, p);
+    if (e.mods.isPopupMenu() || e.mods.isAltDown())
+    {
+        if (hit < 0) return;
+        auto list = s.clip.controllers;
+        list.erase (list.begin() + hit);
+        setControllerList (list, "Delete MIDI controller");
+        return;
+    }
+    if (hit >= 0)
+    {
+        mode = Mode::controllerPoint;
+        dragController = hit;
+        controllerOrig = s.clip.controllers;
+        beginGesture ("Move MIDI controller");
+        return;
+    }
+    const double step = juce::jmax (0.125, s.tempo.gridBeats (s.grid, s.tempo.samplesToBeats ((double) s.clip.start)));
+    double beat = juce::jmin (1.0e7, juce::jmax (0.0, xToBeat (p.x)));
+    if (s.snapOn)
+        beat = juce::jmax (0.0, std::floor (beat / step + 0.5 + TempoMap::kGridEps) * step);
+    const auto& choice = kControllerChoices[juce::jlimit (0, kNumControllers - 1, controllerBox.getSelectedItemIndex())];
+    MidiController c;
+    c.beat = beat;
+    c.kind = choice.bend ? MidiController::Kind::Bend : MidiController::Kind::Cc;
+    c.number = choice.number;
+    c.value = yToCtrlValue (p.y);
+    c.channel = 1;
+    auto list = s.clip.controllers;
+    list.push_back (c);
+    setControllerList (list, "Add MIDI controller");
+}
+
+void PianoRollView::setControllerList (const std::vector<MidiController>& list, const juce::String& label)
+{
+    juce::String error;
+    if (! editor.setMidiControllers (targetRef.track, targetRef.clip, list, label, error))
+        report (error);
+    edited();
+}
+
+// The Steps dialog: the test seam answers it when set; otherwise a modal box asks, and OK writes the notes.
+void PianoRollView::openStepDialog()
+{
+    if (! targetRef.valid() || stepDialogOpen) return;
+    const auto sp = snapshotPtr();
+    if (! sp->valid) return;
+    StepDialog d;
+    if (chooseSteps)
+    {
+        if (chooseSteps (d))
+            applySteps (d);
+        return;
+    }
+    stepDialogOpen = true;
+    auto* box = new juce::AlertWindow ("Steps", "A step pattern for this clip: x a hit, X an accent, . a rest. The notes are one undo step.",
+                                       juce::MessageBoxIconType::NoIcon);
+    box->addTextEditor ("pitch", d.pitch, "Pitch (a name or a number)");
+    box->addTextEditor ("pattern", d.pattern, "Pattern");
+    box->addComboBox ("grid", { "1/4", "1/8", "1/16", "1/32" }, "Step");
+    box->getComboBoxComponent ("grid")->setSelectedItemIndex (d.gridIndex, juce::dontSendNotification);
+    box->addTextEditor ("repeat", d.repeat, "Repeat");
+    box->addTextEditor ("velocity", d.velocity, "Velocity");
+    box->addTextEditor ("accent", d.accentVelocity, "Accent velocity");
+    box->addTextEditor ("gate", d.gate, "Gate (share of a step)");
+    box->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<PianoRollView> safe (this);
+    box->enterModalState (true, juce::ModalCallbackFunction::create ([safe, box] (int result)
+    {
+        if (safe == nullptr) return;
+        safe->stepDialogOpen = false;
+        if (result != 1) return;
+        StepDialog answer;
+        answer.pitch = box->getTextEditorContents ("pitch");
+        answer.pattern = box->getTextEditorContents ("pattern");
+        answer.gridIndex = box->getComboBoxComponent ("grid")->getSelectedItemIndex();
+        answer.repeat = box->getTextEditorContents ("repeat");
+        answer.velocity = box->getTextEditorContents ("velocity");
+        answer.accentVelocity = box->getTextEditorContents ("accent");
+        answer.gate = box->getTextEditorContents ("gate");
+        safe->applySteps (answer);
+    }), true);
+}
+
+// The pattern becomes notes at the grid's step from the start: the first selected note's start, else the playhead when it is inside the
+// clip, else 0. Refusals are shown and change nothing.
+void PianoRollView::applySteps (const StepDialog& d)
+{
+    if (! targetRef.valid()) return;
+    const auto sp = snapshotPtr();
+    if (! sp->valid) return;
+
+    const auto pitchText = d.pitch.trim();
+    int pitch = -1;
+    if (pitchText.isNotEmpty() && pitchText.length() <= 3 && pitchText.containsOnly ("0123456789"))
+        pitch = pitchText.getIntValue();
+    else
+        pitch = miditools::parsePitch (juce::var (pitchText));
+    if (pitch < 0 || pitch > 127)
+    {
+        report ("'pitch' must be a number 0-127 or a note name like \"C2\". 60 is C4.");
+        return;
+    }
+
+    const auto gridIndex = juce::jlimit (0, 3, d.gridIndex);
+    const double step = sp->tempo.gridBeats (kStepGrids[gridIndex], 0.0);
+    const double clipStart = sp->tempo.samplesToBeats ((double) sp->clip.start);
+    double start = 0.0;
+    bool fromSelection = false;
+    for (int idx : selectedNotes)
+    {
+        if (! juce::isPositiveAndBelow (idx, (int) sp->clip.notes.size())) continue;
+        const double b = sp->clip.notes[(size_t) idx].startBeat;
+        start = fromSelection ? juce::jmin (start, b) : b;
+        fromSelection = true;
+    }
+    if (! fromSelection && sp->clip.length > 0 && playhead >= (double) sp->clip.start && playhead < (double) sp->clip.end())
+    {
+        start = sp->tempo.samplesToBeats (playhead) - clipStart;
+        if (sp->snapOn)
+            start = std::floor (start / step + 0.5 + TempoMap::kGridEps) * step;
+    }
+    start = juce::jmax (0.0, start);
+
+    miditools::StepSpec spec;
+    spec.stepBeats = step;
+    spec.startBeats = start;
+    spec.repeat = typedWhole (d.repeat);
+    spec.velocity = typedWhole (d.velocity);
+    spec.accentVelocity = typedWhole (d.accentVelocity);
+    const auto gateText = d.gate.trim();
+    spec.gate = (gateText.isNotEmpty() && gateText.containsOnly ("0123456789.")) ? gateText.getDoubleValue() : -1.0;
+
+    miditools::StepLane lane;
+    lane.pitch = pitch;
+    lane.pattern = d.pattern;
+    std::vector<MidiNote> notes;
+    miditools::StepRefusal refusal;
+    if (! miditools::stepNotes (spec, { lane }, notes, refusal))
+    {
+        report (refusal.why + " " + refusal.fix);
+        return;
+    }
+
+    int first = 0;
+    juce::String error;
+    if (! editor.addMidiNotes (targetRef.track, targetRef.clip, notes, first, error))
+    {
+        report (error);
+        return;
+    }
+    selectedNotes.clear();
+    for (int i = 0; i < (int) notes.size(); ++i)
+        selectedNotes.push_back (first + i);
+    edited();
 }
 
 void PianoRollView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)

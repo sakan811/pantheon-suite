@@ -5,7 +5,9 @@
 
 #include <juce_core/juce_core.h>
 
+#include <algorithm>
 #include <cmath>
+#include <functional>
 #include <vector>
 
 // Reads a session written in the open DAWproject format (a zip holding project.xml and the audio) into what Olympus can carry over: the tempo and
@@ -20,12 +22,42 @@ struct Clip
     juce::String entry;                                  // the audio file's path inside the zip
 };
 
+// A note of a note clip: its start from the clip's start and its length, in beats, with the key, velocity (1-127) and channel (1-16) Olympus holds.
+struct Note
+{
+    double beat = 0.0, durationBeats = 0.0;
+    int key = 60, velocity = 100, channel = 1;
+};
+
+// A note clip of a notes track: its place on the arrangement in beats, and its notes (beats from the clip's start).
+struct NoteClip
+{
+    juce::String name;
+    double beat = 0.0, durationBeats = 0.0;
+    std::vector<Note> notes;
+};
+
+// One point of an automation lane: its time in beats and the value as the file gives it (linear gain for volume, normalised for pan).
+struct AutoPoint
+{
+    double beat = 0.0, value = 0.0;
+};
+
+// The automation of one track's parameter ("volume" or "pan"), its points sorted by beat.
+struct Automation
+{
+    juce::String parameter, unit;
+    std::vector<AutoPoint> points;
+};
+
 struct Track
 {
     juce::String name, kind; // kind: "audio", "notes" or "other"
     double gainDb = 0.0, pan = 0.0;
     bool mute = false;
     std::vector<Clip> clips;
+    std::vector<NoteClip> noteClips;
+    std::vector<Automation> automation;
 };
 
 struct Marker { double time = 0.0; juce::String name; };
@@ -138,17 +170,48 @@ inline bool parse (const juce::File& file, Parsed& out, juce::String& error)
         {
             const auto thisUnit = l.getStringAttribute ("timeUnit", unit);
             const auto trackId = l.getStringAttribute ("track");
+            // a time of this lane in beats (seconds go by the file's tempo, 120 bpm when it gives none)
+            const auto toBeats = [&] (double t) { return thisUnit == "seconds" ? t * (out.bpm > 0.0 ? out.bpm : 120.0) / 60.0 : t; };
+            Track* owner = nullptr;
             if (trackId.isNotEmpty())
             {
                 for (auto& [id, index] : byId)
                 {
                     if (id != trackId) continue;
-                    auto& tr = out.tracks[index];
-                    if (const auto* clips = child (l, "Clips"))
+                    owner = &out.tracks[index];
+                    break;
+                }
+            }
+            if (owner != nullptr)
+            {
+                auto& tr = *owner;
+                if (const auto* clips = child (l, "Clips"))
                         for (const auto* c : clips->getChildWithTagNameIterator ("Clip"))
                         {
                             const auto* audio = child (*c, "Audio");
                             const auto* f = audio != nullptr ? child (*audio, "File") : nullptr;
+                            if (f == nullptr && tr.kind == "notes" && child (*c, "Notes") != nullptr)
+                            {
+                                NoteClip nc;
+                                nc.name = c->getStringAttribute ("name", tr.name);
+                                nc.beat = toBeats (numberAttr (*c, "time", 0.0));
+                                nc.durationBeats = toBeats (numberAttr (*c, "duration", 0.0));
+                                for (const auto* n : child (*c, "Notes")->getChildWithTagNameIterator ("Note"))
+                                {
+                                    const int key = n->getIntAttribute ("key", -1);
+                                    if (key < 0 || key > 127) { out.skipped.add ("a note on '" + tr.name + "' with no key 0-127 (left out)"); continue; }
+                                    Note note;
+                                    note.beat = toBeats (numberAttr (*n, "time", 0.0));
+                                    note.durationBeats = juce::jmax (1.0 / 64.0, toBeats (numberAttr (*n, "duration", 0.0)));
+                                    note.key = key;
+                                    note.velocity = juce::jlimit (1, 127, (int) std::lround (numberAttr (*n, "vel", 0.8) * 127.0));
+                                    note.channel = juce::jlimit (1, 16, n->getIntAttribute ("channel", 0) + 1);
+                                    nc.notes.push_back (note);
+                                }
+                                if (nc.durationBeats <= 0.0) { out.skipped.add ("a note clip on '" + tr.name + "' with no length (left out)"); continue; }
+                                tr.noteClips.push_back (nc);
+                                continue;
+                            }
                             if (f == nullptr)
                             {
                                 out.skipped.add ((child (*c, "Notes") != nullptr ? "note clip '" : "clip '") + c->getStringAttribute ("name", tr.name) + "' on '" + tr.name + "' (not an audio file)");
@@ -168,13 +231,38 @@ inline bool parse (const juce::File& file, Parsed& out, juce::String& error)
                             tr.clips.push_back (clip);
                             out.entries.addIfNotAlreadyThere (clip.entry);
                         }
-                    break;
+            }
+            // automation: volume and pan of the track the lane names; any other parameter, or points with no track, are named in `skipped`
+            for (const auto* pts : l.getChildWithTagNameIterator ("Points"))
+            {
+                if (owner == nullptr)
+                {
+                    out.skipped.add ("automation (" + pts->getStringAttribute ("unit", "points") + ")");
+                    continue;
+                }
+                juce::String parameter = pts->getStringAttribute ("target", "");
+                if (const auto* target = child (*pts, "Target"))
+                    parameter = target->getStringAttribute ("parameter", parameter);
+                const auto unitOfPoints = pts->getStringAttribute ("unit", "linear");
+                Automation a;
+                a.parameter = parameter;
+                a.unit = unitOfPoints;
+                for (const auto* p : pts->getChildWithTagNameIterator ("Point"))
+                    a.points.push_back ({ toBeats (numberAttr (*p, "time", 0.0)), numberAttr (*p, "value", 0.0) });
+                if (parameter != "volume" && parameter != "pan")
+                    out.skipped.add ("automation of '" + (parameter.isEmpty() ? juce::String ("a parameter") : parameter) + "' on '" + owner->name + "' (only volume and pan are carried over)");
+                else if (parameter == "volume" && unitOfPoints != "linear")
+                    out.skipped.add ("automation of volume in " + unitOfPoints + " units on '" + owner->name + "' (only linear gain is carried over)");
+                else if (a.points.empty())
+                    out.skipped.add ("automation of " + parameter + " on '" + owner->name + "' with no points");
+                else
+                {
+                    std::stable_sort (a.points.begin(), a.points.end(), [] (const AutoPoint& x, const AutoPoint& y) { return x.beat < y.beat; });
+                    owner->automation.push_back (a);
                 }
             }
             for (const auto* sub : l.getChildWithTagNameIterator ("Lanes"))
                 lanes (*sub, thisUnit);
-            for (const auto* pts : l.getChildWithTagNameIterator ("Points"))
-                out.skipped.add ("automation (" + pts->getStringAttribute ("unit", "points") + ")");
         };
         for (const auto* l : arr->getChildWithTagNameIterator ("Lanes"))
             lanes (*l, arr->getStringAttribute ("timeUnit", "beats"));

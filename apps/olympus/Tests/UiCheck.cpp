@@ -271,7 +271,8 @@ void layoutCheck (MainComponent& w, const char* label)
     }
     ok = ok && w.positionBox.getRight() <= w.getWidth() - 16 && w.positionBox.getY() >= 0;
     // the master section (row C, left of the device line): its controls and its meter inside the window, over no other control
-    const std::vector<juce::Component*> master { &w.masterFader, &w.masterPeakLabel, &w.loudnessButton, &w.masterClipLamp, &w.masterFxButton };
+    const std::vector<juce::Component*> master { &w.masterFader, &w.masterPeakLabel, &w.loudnessButton, &w.masterClipLamp, &w.masterFxButton,
+                                                  &w.liveLoudnessLabel };
     for (size_t i = 0; i < master.size(); ++i)
     {
         auto* m = master[i];
@@ -2707,6 +2708,33 @@ int main()
                          && w->loudnessButton.getRight() <= w->masterClipLamp.getX()
                          && w->masterClipLamp.getRight() <= w->masterFxButton.getX(),
                      "the LUFS button sits after the peak read-out and before CLIP and FX at 1280x800");
+
+        // the live loudness read-out in the master row: a window of its own (no track here, so the LUFS checks above see none), laid out at
+        // 1280x800, shows -inf until a tone plays, then a number while it plays, and nothing is over another control
+        {
+            auto lw = makeWindow();
+            lw->setSize (MainComponent::kDesignWidth, MainComponent::kDesignHeight);
+            lw->resized();
+            layoutCheck (*lw, "live loudness label at 1280x800");
+            lw->updateMaster (0.0);
+            auto& lbl = lw->liveLoudnessLabel;
+            test::check (lbl.isVisible() && inside (lbl, *lw) && lbl.getRight() <= lw->deviceLabel.getX()
+                             && lbl.getX() >= lw->masterFxButton.getRight() && lbl.getText() == "M -inf  S -inf  I -inf LUFS",
+                         "the live loudness read-out sits after the master's FX button and before the device line, and reads -inf with nothing played (" + lbl.getText() + ")");
+            test::check (lbl.getTooltip() == "Live loudness of the master: momentary (400 ms), short-term (3 s) and integrated since play started (BS.1770, gated)",
+                         "the live loudness read-out has its tooltip");
+
+            lw->addTracks ({ makeLevelWav ("live-loudness.wav", 0.1f, 96000).getFullPathName() });   // 2 s of a sine at -20 dBFS
+            lw->seek (0);
+            if (! lw->isPlaying()) lw->togglePlay();
+            double ms = 0.0;
+            for (int b = 0; b < 10; ++b)       // one second of playback in 100 ms blocks, the timer reading the meter each time
+                masterBlock (*lw, ms += 100.0, 4800);
+            const auto shown = lbl.getText();
+            test::check (shown.startsWith ("M -") && ! shown.contains ("M -inf") && ! shown.contains ("I -inf") && shown.endsWith (" LUFS"),
+                         "after a second of a -20 dBFS tone the read-out shows numbers (" + shown + ")");
+            if (lw->isPlaying()) lw->togglePlay();
+        }
 
         gErrors.clear();
         gNotes.clear();
@@ -6208,6 +6236,344 @@ int main()
                      "a template starts a project with no file, named after it, and the recent list does not name the template");
         const auto before = templateFolder.getChildFile ("podcast.olympus").getLastModificationTime();
         test::check (templateFolder.getChildFile ("podcast.olympus").getLastModificationTime() == before, "the template file is not touched");
+    }
+
+    std::printf ("[69] Lib menu DAWproject import: the item, one undo step for the tracks, clips and markers, the note names what was left out, a non-zip refused with the project unchanged\n");
+    {
+        const auto root = tempFolder().getChildFile ("lib-import");
+        root.deleteRecursively();
+        root.createDirectory();
+        const auto tone = makeWav ("lib-import-tone.wav", 48000);
+        const auto build = [&] (const juce::String& name, const juce::String& xml) -> juce::File
+        {
+            const auto xmlFile = root.getChildFile (name + "-project.xml");
+            xmlFile.replaceWithText (xml);
+            juce::ZipFile::Builder b;
+            b.addFile (xmlFile, 0, "project.xml");
+            b.addFile (tone, 0, "audio/tone.wav");
+            const auto out = root.getChildFile (name + ".dawproject");
+            out.deleteFile();
+            juce::FileOutputStream stream (out);
+            b.writeToStream (stream, nullptr);
+            return out;
+        };
+        const juce::String xml =
+            "<Project version=\"1.0\"><Application name=\"Other\"/>"
+            "<Transport><Tempo unit=\"bpm\" value=\"90\"/></Transport>"
+            "<Structure>"
+            "<Track contentType=\"audio\" id=\"t1\" name=\"Vocal\"><Channel role=\"regular\"><Devices><Vst3Plugin name=\"Eq\"/></Devices></Channel></Track>"
+            "<Track contentType=\"notes\" id=\"t2\" name=\"Keys\"><Channel role=\"regular\"/></Track>"
+            "</Structure>"
+            "<Arrangement timeUnit=\"beats\"><Lanes timeUnit=\"beats\">"
+            "<Lanes track=\"t1\"><Clips><Clip time=\"0\" duration=\"1\"><Audio><File path=\"audio/tone.wav\"/></Audio></Clip></Clips></Lanes>"
+            "<Lanes track=\"t2\"><Clips><Clip time=\"0\" duration=\"4\"><Notes/></Clip></Clips></Lanes>"
+            "</Lanes><Markers><Marker time=\"2\" name=\"Chorus\"/></Markers></Arrangement></Project>";
+        const auto good = build ("session", xml);
+        const auto notZip = root.getChildFile ("plain.dawproject");
+        notZip.replaceWithText ("not a zip");
+
+        auto w = makeWindow();
+        const auto menuTexts = [] (juce::PopupMenu& m)
+        {
+            juce::StringArray texts;
+            juce::PopupMenu::MenuItemIterator it (m, true);
+            while (it.next()) texts.add (it.getItem().text);
+            return texts;
+        };
+        auto menu = w->buildLibraryMenu();
+        test::check (menuTexts (menu).contains ("Import DAWproject session..."), "the Lib menu has the item after the template section");
+
+        // the chooser answers the file; the item's action runs the import
+        juce::File chosen = good;
+        w->chooseDawprojectFile = [&] (const juce::File&, std::function<void (const juce::StringArray&)> done) { done (juce::StringArray (chosen.getFullPathName())); };
+        gErrors.clear();
+        gNotes.clear();
+        w->chooseAndImportDawproject();
+        test::check (gErrors.empty() && w->session.tracks.size() == 2 && ! w->isDialogOpen(), "the import makes two tracks: the audio track and the MIDI track");
+        test::check (w->session.tracks[0]->clips.size() == 1 && w->session.markers.size() == 1 && w->session.markers[0].name == "Chorus",
+                     "the clip of Vocal and the marker Chorus are in the session");
+        test::check (w->editor.undoLabel() == "Import session.dawproject", "the import is one undo step, named after the file");
+        test::check (gNotes.size() == 1 && gNotes.back().startsWith ("Imported 2 tracks, 2 clips from session.dawproject; ") && gNotes.back().contains ("items not carried over")
+                         && gNotes.back().contains ("plugins on 'Vocal'"),
+                     "the note names the counts and what was left out: " + (gNotes.empty() ? juce::String ("<none>") : gNotes.back()));
+        w->editor.undo();
+        test::check (w->session.tracks.empty() && w->session.markers.empty(), "one undo takes the whole import out");
+
+        // a file that is no DAWproject is refused, and the project is as it was
+        w->addTracks ({ makeWav ("lib-import-keep.wav", 24000).getFullPathName() });
+        const auto before = w->session.tracks.size();
+        chosen = notZip;
+        gErrors.clear();
+        gNotes.clear();
+        w->chooseAndImportDawproject();
+        test::check (gErrors.size() == 1 && gErrors[0].contains ("not a DAWproject") && gNotes.empty(), "a file that is not a zip is refused, and told");
+        test::check (w->session.tracks.size() == before && ! w->isDialogOpen() && w->session.markers.empty(), "the refused import changes nothing");
+
+        // a recording refuses the import before any chooser
+        w->chooseDawprojectFile = [] (const juce::File&, std::function<void (const juce::StringArray&)>) { gAsked.push_back ("chooser"); };
+        gAsked.clear();
+        gErrors.clear();
+        w->session.renderBusy = true;
+        w->chooseAndImportDawproject();
+        w->session.renderBusy = false;
+        test::check (gAsked.empty() && gErrors.size() == 1 && gErrors[0].contains ("A render is running"), "while a render runs the import is refused before the chooser");
+    }
+
+    std::printf ("[69b] Export range: the loop writes one file of the loop's length; each marker section writes a file named after its marker; refusals leave the folder empty\n");
+    {
+        const auto root = tempFolder().getChildFile ("export-ranges");
+        root.deleteRecursively();
+        root.createDirectory();
+        const auto countFiles = [] (const juce::File& dir) { return dir.getNumberOfChildFiles (juce::File::findFiles); };
+        const auto lengthOf = [] (const juce::File& f)
+        {
+            juce::AudioFormatManager formats;
+            formats.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (f));
+            return reader != nullptr ? (juce::int64) reader->lengthInSamples : (juce::int64) -1;
+        };
+        juce::File target;
+        auto w = makeWindow();
+        w->chooseRenderFolder = [&] (const juce::String&, const juce::File&, std::function<void (const juce::File&)> done) { done (target); };
+        w->addTracks ({ makeWav ("range-src.wav", 48000).getFullPathName() });   // one second of audio
+
+        // the loop: 12000 to 36000 samples is one file of 24000 samples
+        w->editor.setLoop (12000, 36000, true);
+        w->settings.exportRange = "loop";
+        target = root.getChildFile ("loop");
+        gErrors.clear();
+        gNotes.clear();
+        press (w->exportButton);
+        test::check (gErrors.empty() && countFiles (target) == 1 && lengthOf (target.getChildFile ("loop.wav")) == 24000,
+                     "the loop range writes exactly one loop.wav of the loop's 24000 samples");
+        test::check (gNotes.size() == 1 && gNotes.back().startsWith ("Exported 1 file into ") && gNotes.back().contains ("loop.wav") && gNotes.back().contains ("LUFS"),
+                     "the note names one file and its loudness: " + (gNotes.empty() ? juce::String ("<none>") : gNotes.back()));
+
+        // the markers: three sections, the last to the end of the audio; a repeated name gets a number
+        w->editor.addMarker ("Intro", 0, false);
+        w->editor.addMarker ("Chorus", 16000, false);
+        w->editor.addMarker ("Chorus", 32000, false);
+        w->settings.exportRange = "markers";
+        target = root.getChildFile ("markers");
+        gErrors.clear();
+        gNotes.clear();
+        press (w->exportButton);
+        test::check (gErrors.empty() && countFiles (target) == 3 && lengthOf (target.getChildFile ("Intro.wav")) == 16000 && lengthOf (target.getChildFile ("Chorus.wav")) == 16000
+                         && lengthOf (target.getChildFile ("Chorus 2.wav")) == 16000,
+                     "each marker section is a file named after its marker, the repeated name numbered");
+        test::check (gNotes.size() == 1 && gNotes.back().startsWith ("Exported 3 files into ") && gNotes.back().contains ("Intro.wav"),
+                     "the note names three files and the first one: " + (gNotes.empty() ? juce::String ("<none>") : gNotes.back()));
+
+        // refusals: the loop off, and no markers; the folder stays empty
+        w->editor.setLoop (12000, 36000, false);
+        w->settings.exportRange = "loop";
+        target = root.getChildFile ("loop-off");
+        gErrors.clear();
+        press (w->exportButton);
+        test::check (gErrors.size() == 1 && gErrors[0].contains ("loop is off") && countFiles (target) == 0 && ! target.exists(),
+                     "a loop that is off is refused with a message, and no folder is made");
+
+        auto bare = makeWindow();
+        bare->chooseRenderFolder = [&] (const juce::String&, const juce::File&, std::function<void (const juce::File&)> done) { done (root.getChildFile ("no-markers")); };
+        bare->addTracks ({ makeWav ("range-bare.wav", 24000).getFullPathName() });
+        bare->settings.exportRange = "markers";
+        gErrors.clear();
+        press (bare->exportButton);
+        test::check (gErrors.size() == 1 && gErrors[0].contains ("There are no markers") && ! root.getChildFile ("no-markers").exists(),
+                     "markers with none in the session are refused, and no folder is made");
+        bare->settings.exportRange = "whole";
+        w->settings.exportRange = "whole";
+    }
+
+    std::printf ("[69c] Cancel: with the cancel seam set, a LUFS measure is quiet and leaves no temporary folder; a cancelled profiled export writes no file and changes nothing\n");
+    {
+        const auto root = tempFolder().getChildFile ("cancel-check");
+        root.deleteRecursively();
+        root.createDirectory();
+        const auto tempCount = [] { return juce::File::getSpecialLocation (juce::File::tempDirectory).findChildFiles (juce::File::findDirectories, false, "olympus-loudness-*").size(); };
+        const auto countFiles = [] (const juce::File& dir) { return dir.getNumberOfChildFiles (juce::File::findFiles); };
+        juce::File target;
+        auto w = makeWindow();
+        w->chooseRenderFolder = [&] (const juce::String&, const juce::File&, std::function<void (const juce::File&)> done) { done (target); };
+        w->addTracks ({ makeWav ("cancel-src.wav", 48000).getFullPathName() });
+        w->shouldCancelForTest = [] { return true; };
+
+        const int tempBefore = tempCount();
+        w->session.dirty = false;
+        const bool undoBefore = w->editor.canUndo();
+        gErrors.clear();
+        gNotes.clear();
+        press (w->loudnessButton);
+        test::check (gErrors.empty() && gNotes.empty() && tempCount() == tempBefore && ! w->session.dirty && w->editor.canUndo() == undoBefore,
+                     "a cancelled LUFS measure gives no note and no error, leaves no olympus-loudness folder, and changes nothing");
+
+        w->settings.exportProfile = "streaming";
+        w->settings.exportRange = "whole";   // the settings file is shared with the checks before: this export is the whole mix
+        target = root.getChildFile ("cancelled");
+        const auto tracksBefore = w->session.tracks.size();
+        gErrors.clear();
+        gNotes.clear();
+        press (w->exportButton);
+        test::check (gErrors.empty() && gNotes.empty() && countFiles (target) == 0 && ! target.exists(),
+                     "a cancelled profiled export writes no file into its folder: errors " + juce::String (gErrors.size()) + ", notes " + juce::String (gNotes.size())
+                         + ", files " + juce::String (countFiles (target)) + ", folder exists " + juce::String ((int) target.exists())
+                         + (gErrors.empty() ? juce::String() : ", first error: " + gErrors[0]));
+        test::check (w->session.tracks.size() == tracksBefore && ! w->session.dirty && w->session.tracks[0]->clips.size() == 1,
+                     "a cancelled profiled export leaves the project unchanged");
+        w->shouldCancelForTest = nullptr;
+        w->settings.exportProfile = "plain";
+    }
+
+    // [70] Piano roll: Steps... writes a step pattern as notes in one undo step (a refusal adds nothing and says why, the playhead sets the
+    // start), and the CTRL lane draws, adds, moves and deletes the shown controller's points, one undo each; the toolbar fits at several sizes
+    std::printf ("[70] Piano roll: Steps... (notes from a pattern, one undo step, a refusal changes nothing, the playhead's start) and the CTRL controller lane (add, move, Alt+click delete, one undo each), toolbar layout\n");
+    {
+        const auto dir70 = tempFolder().getChildFile ("piano-roll-steps");
+        dir70.deleteRecursively();
+        dir70.createDirectory();
+        auto w = makeWindow (true, dir70.getChildFile ("settings.xml"));
+        press (w->addMidiButton);
+        w->arrange.openLaneActionForTest (0, 0, 2);
+        w->refreshNow();
+        const auto mcBounds = w->arrange.midiClipBounds ({ 0, 0 });
+        w->arrange.mouseDoubleClick (mouseAt (w->arrange, mcBounds.getCentre()));
+        auto& pr = w->pianoRoll;
+        const auto notesNow = [&] () -> const std::vector<MidiNote>& { return w->session.tracks[0]->midiClips[0].notes; };
+        const auto ctlNow = [&] () -> const std::vector<MidiController>& { return w->session.tracks[0]->midiClips[0].controllers; };
+
+        // the toolbar: every visible control inside the piano roll's top bar and over no other one
+        const auto toolbarOk = [&] (const char* label)
+        {
+            juce::Array<juce::Component*> bar { &pr.scaleButton, &pr.stepsButton, &pr.ctrlButton, &pr.toolsButton, &pr.lengthMinusButton, &pr.lengthLabel,
+                                                &pr.lengthPlusButton, &pr.snapButton, &pr.gridButton, &pr.quantizeButton, &pr.closeButton };
+            if (pr.controllerBox.isVisible()) bar.add (&pr.controllerBox);
+            bool ok = inside (pr.stepsButton, pr) && pr.stepsButton.getBottom() <= PianoRollView::kToolbarHeight && pr.stepsButton.getX() >= 0;
+            for (int i = 0; i < bar.size(); ++i)
+            {
+                ok = ok && inside (*bar[i], pr) && bar[i]->getBottom() <= PianoRollView::kToolbarHeight;
+                for (int j = i + 1; j < bar.size(); ++j)
+                    ok = ok && ! bar[i]->getBounds().intersects (bar[j]->getBounds());
+            }
+            test::check (ok, juce::String ("Steps... and the toolbar controls are inside the top bar and overlap none (") + label + ")");
+        };
+        toolbarOk ("CTRL hidden");
+
+        // Steps: the seam answers the dialog; the grid is 1/4 and the pattern is a bar of kick hits on C2
+        pr.chooseSteps = [] (PianoRollView::StepDialog& d)
+        {
+            d.pitch = "C2";
+            d.pattern = "xxxx";   // one character is one step: four hits on the quarter grid are beats 0 to 3
+            d.gridIndex = 0;
+            return true;
+        };
+        pr.playhead = 0.0;
+        gErrors.clear();
+        press (pr.stepsButton);
+        juce::String seen;
+        for (const auto& n : notesNow()) seen << juce::String (n.startBeat, 3) << "/" << juce::String (n.durationBeats, 3) << "/" << juce::String (n.pitch) << "/" << juce::String (n.velocity) << " ";
+        test::check (notesNow().size() == 4 && std::abs (notesNow()[0].startBeat) < 1e-9 && std::abs (notesNow()[1].startBeat - 1.0) < 1e-9
+                     && std::abs (notesNow()[2].startBeat - 2.0) < 1e-9 && std::abs (notesNow()[3].startBeat - 3.0) < 1e-9
+                     && notesNow()[0].pitch == 36 && std::abs (notesNow()[0].durationBeats - 0.5) < 1e-9 && notesNow()[0].velocity == 100,
+                     "Steps 'xxxx' on C2 with 1/4: four notes at beats 0, 1, 2, 3, pitch 36, half a beat long (start/dur/pitch/vel: " + seen.toStdString() + ")");
+        test::check (pr.selectedNotesCountForTest() == 4, "the notes written by Steps are selected");
+        test::check (w->editor.undoLabel() == "Add MIDI notes" && w->editor.undo() && notesNow().empty(), "one undo removes all four notes");
+        test::check (w->editor.redo() && notesNow().size() == 4, "redo writes them again");
+        w->editor.undo();
+
+        // a refusal: nothing added, the reason shown
+        pr.chooseSteps = [] (PianoRollView::StepDialog& d)
+        {
+            d.pitch = "C2";
+            d.pattern = "x.q.";
+            d.gridIndex = 0;
+            return true;
+        };
+        const auto labelBefore = w->editor.undoLabel();
+        press (pr.stepsButton);
+        test::check (notesNow().empty() && w->editor.undoLabel() == labelBefore && ! gErrors.empty() && gErrors.back().contains ("step 2"),
+                     "a pattern with 'q' is refused with its step shown and nothing added: " + (gErrors.empty() ? juce::String() : gErrors.back()));
+        pr.chooseSteps = [] (PianoRollView::StepDialog& d)
+        {
+            d.pitch = "C2";
+            d.pattern = "x.x.";
+            d.gridIndex = 0;
+            d.repeat = "2x";   // not a whole number: refused, nothing added
+            return true;
+        };
+        gErrors.clear();
+        press (pr.stepsButton);
+        test::check (notesNow().empty() && ! gErrors.empty() && gErrors.back().contains ("'repeat'"), "a repeat that is not a whole number is refused with nothing added");
+
+        // the playhead sets the start: two beats in, the pattern 'x.x.' on 1/4 lands at beats 2 and 4
+        const double clipStartBeat = w->session.tempo.samplesToBeats ((double) w->session.tracks[0]->midiClips[0].start);
+        pr.playhead = (double) w->session.tempo.beatsToSamples (clipStartBeat + 2.0);
+        pr.chooseSteps = [] (PianoRollView::StepDialog& d)
+        {
+            d.pitch = "60";
+            d.pattern = "x.x.";
+            d.gridIndex = 0;
+            return true;
+        };
+        press (pr.stepsButton);
+        test::check (notesNow().size() == 2 && std::abs (notesNow()[0].startBeat - 2.0) < 1e-6 && std::abs (notesNow()[1].startBeat - 4.0) < 1e-6 && notesNow()[0].pitch == 60,
+                     "with the playhead at beat 2 the steps start there (beats 2 and 4, pitch 60 by number)");
+        w->editor.undo();
+        pr.playhead = 0.0;
+
+        // CTRL: the lane takes its height out of the grid, under the velocity lane
+        press (pr.ctrlButton);
+        const auto lane = pr.controllerLaneBoundsForTest();
+        test::check (pr.controllerLaneShownForTest() && lane.getHeight() == PianoRollView::kControllerHeight && lane.getBottom() == pr.getHeight()
+                     && pr.velocityLaneBoundsForTest().getBottom() == lane.getY() && pr.noteGridBoundsForTest().getBottom() <= pr.velocityLaneBoundsForTest().getY()
+                     && pr.controllerBox.isVisible(),
+                     "CTRL shows the controller lane under the velocity lane, which takes the height from the grid");
+        toolbarOk ("CTRL shown");
+
+        // a click on empty space adds a sustain point at the snapped beat, its value from the height
+        const auto at = [&] (double beat, int value) { return pr.controllerPositionForTest (beat, value); };
+        pr.mouseDown (mouseAtComp (pr, at (2.0, 64)));
+        pr.mouseUp (mouseAtComp (pr, at (2.0, 64)));
+        test::check (ctlNow().size() == 1 && ctlNow()[0].kind == MidiController::Kind::Cc && ctlNow()[0].number == 64 && std::abs (ctlNow()[0].beat - 2.0) < 1e-6
+                     && std::abs (ctlNow()[0].value - 64) <= 1,
+                     "a click in the lane adds a sustain point at beat 2, value 64 (" + juce::String (ctlNow().empty() ? -1 : ctlNow()[0].value) + ")");
+        test::check (w->editor.undoLabel() == "Add MIDI controller" && w->editor.undo() && ctlNow().empty() && w->editor.redo() && ctlNow().size() == 1,
+                     "that point is one undo step, and redo puts it back");
+
+        // a drag moves the point in beat and value: one undo step
+        const auto p0 = pr.controllerPointCentreForTest (0);
+        pr.mouseDown (mouseAtComp (pr, p0));
+        pr.mouseDrag (mouseAtComp (pr, at (3.0, 100)));
+        pr.mouseUp (mouseAtComp (pr, at (3.0, 100)));
+        test::check (ctlNow().size() == 1 && std::abs (ctlNow()[0].beat - 3.0) < 1e-6 && std::abs (ctlNow()[0].value - 100) <= 1,
+                     "a drag moves the point to beat 3, value 100 (" + juce::String (ctlNow()[0].value) + ")");
+        test::check (w->editor.undoLabel() == "Move MIDI controller" && w->editor.undo() && std::abs (ctlNow()[0].beat - 2.0) < 1e-6,
+                     "one undo puts the point back at beat 2");
+        w->editor.redo();
+
+        // a second point, then Alt+click deletes the one under the pointer: one undo step
+        pr.mouseDown (mouseAtComp (pr, at (1.0, 30)));
+        pr.mouseUp (mouseAtComp (pr, at (1.0, 30)));
+        test::check (ctlNow().size() == 2, "a second point is added at beat 1");
+        const auto victim = pr.controllerPointCentreForTest (0);
+        pr.mouseDown (mouseAtComp (pr, victim, juce::ModifierKeys::altModifier));
+        pr.mouseUp (mouseAtComp (pr, victim, juce::ModifierKeys::altModifier));
+        test::check (ctlNow().size() == 1 && std::abs (ctlNow()[0].beat - 3.0) < 1e-6 && ctlNow()[0].value > 90 && w->editor.undoLabel() == "Delete MIDI controller",
+                     "Alt+click deletes the point at beat 1 (the dragged point at beat 3 stays) and is one step");
+        test::check (w->editor.undo() && ctlNow().size() == 2, "one undo brings the deleted point back");
+
+        // layouts at several sizes: the toolbar and the lane fit
+        for (const auto size : { juce::Point<int> (1280, 800), juce::Point<int> (1100, 760), juce::Point<int> (1600, 900) })
+        {
+            w->setSize (size.x, size.y);
+            w->resized();
+            w->pianoRoll.resized();
+            toolbarOk ("resized");
+            test::check (w->pianoRoll.getLocalBounds().contains (w->pianoRoll.controllerLaneBoundsForTest()) && w->pianoRoll.velocityLaneBoundsForTest().getBottom()
+                         <= w->pianoRoll.controllerLaneBoundsForTest().getY(), "the lane and the velocity lane do not overlap at " + juce::String (size.x) + "x" + juce::String (size.y));
+        }
+        press (pr.ctrlButton);
+        test::check (! pr.controllerLaneShownForTest() && pr.controllerLaneBoundsForTest().getHeight() == 0 && ! pr.controllerBox.isVisible(),
+                     "CTRL off hides the lane and its combo box, and the grid takes the height back");
     }
 
     tempFolder().deleteRecursively();

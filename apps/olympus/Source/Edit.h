@@ -2578,12 +2578,9 @@ public:
         return true;
     }
 
-    // Controller events (control changes and pitch bends) into a MIDI clip, one undo step; `clear` removes the clip's own first.
-    bool addMidiControllers (int track, int clip, const std::vector<MidiController>& events, bool clear, int& added, juce::String& error)
+    // The checks every controller event meets before a clip keeps it (addMidiControllers and setMidiControllers).
+    static bool controllersValid (const std::vector<MidiController>& events, juce::String& error)
     {
-        const juce::ScopedLock sl (session.lock);
-        MidiClip* mc = midiClipAt (track, clip, error);
-        if (mc == nullptr) return false;
         for (const auto& c : events)
         {
             if (! std::isfinite (c.beat) || c.beat < 0.0 || c.beat > 1e7) { error = "A controller's beat must be between 0 and 1e7."; return false; }
@@ -2591,6 +2588,16 @@ public:
             if (c.kind == MidiController::Kind::Cc && (c.number < 0 || c.number > 127 || c.value < 0 || c.value > 127)) { error = "A control change's number and value are 0-127."; return false; }
             if (c.kind == MidiController::Kind::Bend && (c.value < -8192 || c.value > 8191)) { error = "A pitch bend is -8192 to 8191."; return false; }
         }
+        return true;
+    }
+
+    // Controller events (control changes and pitch bends) into a MIDI clip, one undo step; `clear` removes the clip's own first.
+    bool addMidiControllers (int track, int clip, const std::vector<MidiController>& events, bool clear, int& added, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        MidiClip* mc = midiClipAt (track, clip, error);
+        if (mc == nullptr) return false;
+        if (! controllersValid (events, error)) return false;
         added = (int) events.size();
         if (events.empty() && (! clear || mc->controllers.empty())) return true;
         auto before = captureIfNeeded();
@@ -2598,6 +2605,30 @@ public:
         for (const auto& c : events) mc->controllers.push_back (c);
         std::stable_sort (mc->controllers.begin(), mc->controllers.end(), [] (const MidiController& a, const MidiController& b) { return a.beat < b.beat; });
         record (before, "Add MIDI controllers");
+        return true;
+    }
+
+    // Replaces a MIDI clip's controller events with `list` (kept sorted by beat), as ONE undo step under `label`. A list the same as the
+    // clip's changes nothing. The piano roll's lane makes each edit this way, and a Gesture of several calls is one step.
+    bool setMidiControllers (int track, int clip, const std::vector<MidiController>& list, const juce::String& label, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        MidiClip* mc = midiClipAt (track, clip, error);
+        if (mc == nullptr) return false;
+        if (! controllersValid (list, error)) return false;
+        std::vector<MidiController> sorted = list;
+        std::stable_sort (sorted.begin(), sorted.end(), [] (const MidiController& a, const MidiController& b) { return a.beat < b.beat; });
+        bool same = sorted.size() == mc->controllers.size();
+        for (size_t i = 0; same && i < sorted.size(); ++i)
+        {
+            const auto& a = sorted[i];
+            const auto& b = mc->controllers[i];
+            same = std::abs (a.beat - b.beat) < 1.0e-12 && a.kind == b.kind && a.number == b.number && a.value == b.value && a.channel == b.channel;
+        }
+        if (same) return true;
+        auto before = captureIfNeeded();
+        mc->controllers = std::move (sorted);
+        record (before, label.isEmpty() ? juce::String ("Edit MIDI controllers") : label);
         return true;
     }
 

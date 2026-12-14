@@ -6,6 +6,7 @@
 #include "Catalog.h"
 #include "DelayLine.h"
 #include "Limits.h"
+#include "LiveLoudness.h"
 #include "PumpedTask.h"
 #include "Synth.h"
 #include "Tempo.h"
@@ -1019,6 +1020,8 @@ public:
     float masterDb = 0.0f;          // a gain on the sum of the tracks
     std::vector<std::unique_ptr<Slot>> masterChain; // master bus FX chain (after tracks sum, before masterDb and metronome)
     std::atomic<float> masterPeakL { 0.0f }, masterPeakR { 0.0f }; // max since the display last read them
+    LiveLoudness liveLoudness;      // the master's momentary, short-term and integrated loudness, fed by processBlock's rolling blocks
+    bool loudnessStopped = true;    // audio thread: the last block was a stopped pass, so the next rolling block restarts the integrated value
     std::vector<Marker> markers;    // sorted by start
     // The mixer scenes, in the order they were saved. A scene is never changed in place, so an undo step shares it instead of copying it.
     std::vector<std::shared_ptr<const Scene>> scenes;
@@ -3525,6 +3528,14 @@ public:
         // the stopped pass leaves the fallback and the discontinuity state alone: nothing plays, so nothing is discontinuous, and the synths
         // are not reset every block while the transport is stopped
         const bool rolling = rollingPass.load (std::memory_order_relaxed);
+        if (rolling)
+        {
+            if (loudnessStopped)
+                liveLoudness.requestReset();
+            loudnessStopped = false;
+        }
+        else
+            loudnessStopped = true;
         // a clear asked for by the transport (requestDelayClear) happens here, under the lock, before the block renders; the stopped pass leaves it pending
         const bool resetSynths = rolling && resetSynthsRequest.exchange (false);
         if (rolling && (clearLinesRequest.exchange (false) || resetSynths))
@@ -3604,6 +3615,9 @@ public:
             const float mR = out.getMagnitude (1, 0, n);
             if (std::isfinite (mR)) masterPeakR = juce::jmax (masterPeakR.load(), mR);
         }
+        // before the device clamp, as the peaks: the meter reads what the master sends, not what the device can take
+        if (rolling && channels > 0)
+            liveLoudness.push (out.getReadPointer (0), out.getReadPointer (channels > 1 ? 1 : 0), n);
         if (rolling)
             lastProcessedEnd = start + n;
         recordEngineBlock (began, n);
@@ -3953,7 +3967,8 @@ public:
     }
 
     // Audio thread. The hardware notes of a block that the take keeps: note on and off, sustain (CC 64) and pitch bend, each at `start` plus its
-    // offset in the block. Other controllers are not recorded; the MIDI clip holds notes only. Allocates nothing, takes no lock.
+    // offset in the block. Other controllers are not recorded (a take keeps the sustain and the bends; the MIDI clip holds them as controllers).
+    // Allocates nothing, takes no lock.
     void captureMidiInput (const juce::MidiBuffer& input, juce::int64 start) noexcept
     {
         for (const auto metadata : input)
@@ -5863,6 +5878,8 @@ private:
     {
         const bool changed = std::abs (r - sampleRate) > 0.5;
         sampleRate = r;
+        if (changed)
+            liveLoudness.prepare (r);
         atomicSampleRate.store (r > 0.0 ? r : 44100.0, std::memory_order_relaxed);
         if (r > 0.0)
             tempo.sampleRate = r;

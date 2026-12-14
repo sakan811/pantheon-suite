@@ -11,6 +11,7 @@
 #include "Limits.h"
 #include "MidiTools.h"
 #include "Session.h"
+#include "SessionImport.h"
 #include "Settings.h"
 #include "Snapshots.h"
 #include "Tempo.h"
@@ -34,7 +35,12 @@ namespace olympus
 class McpServer
 {
 public:
-    explicit McpServer (Session& s) : session (s), editor (s) {}
+    explicit McpServer (Session& s) : session (s), ownEditor (std::make_unique<Editor> (s)), editor (*ownEditor) {}
+    // A server whose tools edit the caller's editor: the window's Lib menu runs its import this way, so the undo steps are the window's.
+    McpServer (Session& s, Editor& e) : session (s), editor (e) {}
+
+    // One tool, as the server runs it for a call (the window's import calls its tools through this).
+    juce::var callTool (const juce::String& name, const juce::var& a, juce::String& error) { return call (name, a, error); }
 
     // The window's engine report (engine.json, Diagnostics.h) that get_engine_stats reads as "window". Empty: none is read. The server and the
     // window are separate processes, so the report is the only way the window's own load reaches an agent.
@@ -185,7 +191,8 @@ public:
 
 private:
     Session& session;
-    Editor editor; // every timeline edit goes through it (the lock, the undo steps); the server never edits the timeline any other way
+    std::unique_ptr<Editor> ownEditor;  // the server's own editor, when it was not given one
+    Editor& editor; // every timeline edit goes through it (the lock, the undo steps); the server never edits the timeline any other way
     juce::File windowReport;
     juce::File settingsFile;
     juce::StringArray recent;       // list_recent: the projects opened or saved, newest first
@@ -826,8 +833,8 @@ private:
                         { { "master_db", prop ("number", "-100 to +12 dB") } }, { "master_db" }));
         list.add (tool ("undo", "Undoes the last timeline edit (a clip, the mix, the master, the tempo, a marker, the loop, tracks, or plugins).", {}));
         list.add (tool ("redo", "Redoes the edit that undo took back.", {}));
-        list.add (tool ("import_session", "Reads a DAWproject file (.dawproject, the open session format of several programs) into the open project as ONE undo step: its audio tracks (with fader, pan and mute) and their audio clips, its markers, and, only when the project has no tracks yet, its tempo and meter; its audio is written into 'audio_folder' (default: NAME.import beside the file). Everything it cannot carry over (plugins, automation, sends, note clips, warping, track groups, a clip that is not an audio file) is listed by name in 'skipped', and a note track becomes an empty MIDI track. dry_run reads the file and reports what would come in and what would not, writing nothing. Not for a project made by Olympus: use open_project for that.",
-                        { { "path", prop ("string", "Absolute path of the .dawproject file") },
+        list.add (tool ("import_session", "Reads a session file into the open project: a DAWproject file (.dawproject, the open session format of several programs) or a REAPER project (.rpp, plain text; its audio is referenced where it stands, a missing file is named in skipped, and FX chains, envelopes, sends and folders are named too) as ONE undo step: its audio tracks (with fader, pan and mute) and their audio clips, its note tracks with their note clips (one MIDI clip per clip, notes as they are), the volume and pan automation of its tracks (linear gain, normalised or linear pan), its markers, and, only when the project has no tracks yet, its tempo and meter; its audio is written into 'audio_folder' (default: NAME.import beside the file). Everything it cannot carry over (other automation, plugins, sends, warping, track groups, a clip that is not an audio or note clip) is listed by name in 'skipped'. dry_run reads the file and reports what would come in and what would not, writing nothing. Not for a project made by Olympus: use open_project for that.",
+                        { { "path", prop ("string", "Absolute path of a .dawproject or .rpp file") },
                           { "audio_folder", prop ("string", "Folder for the audio of the file (default NAME.import beside it)") },
                           { "dry_run", prop ("boolean", "true: report what would come in and what would not; write nothing") } }, { "path" }));
         list.add (tool ("import_midi", "Reads a Standard MIDI File (type 0 or 1, in beats) into the timeline as one undo step: one new MIDI track per track of the file, or, with 'track', all its notes into one clip on that MIDI track.",
@@ -1056,7 +1063,7 @@ private:
                 return object ({ { "why", why }, { "fix", fix } });
             };
             if (! a.hasProperty ("path") || ! a["path"].isString() || a["path"].toString().trim().isEmpty())
-                return fail ("Give 'path': the absolute path of a .dawproject file.", "Export the session from the other program as DAWproject first.");
+                return fail ("Give 'path': the absolute path of a .dawproject or .rpp file.", "Export the session from the other program as DAWproject first.");
             const auto file = resolvePath (a["path"].toString().trim());
             bool dryRun = false;
             if (a.hasProperty ("dry_run") && ! a["dry_run"].isVoid())
@@ -1070,148 +1077,23 @@ private:
                 if (! a["audio_folder"].isString() || a["audio_folder"].toString().trim().isEmpty()) return fail ("'audio_folder' must be a folder path.", "Leave it out for NAME.import beside the file.");
                 folder = resolvePath (a["audio_folder"].toString().trim());
             }
-            dawproject::Parsed parsed;
-            juce::String parseError;
-            if (! dawproject::parse (file, parsed, parseError)) return fail (parseError, "Give a file exported as DAWproject.");
-            int clipCount = 0;
-            for (const auto& t : parsed.tracks) clipCount += (int) t.clips.size();
-            if ((int) parsed.tracks.size() > limits::kBatchCalls * 4 || clipCount > 2000)
-                return fail ("The file holds " + juce::String ((int) parsed.tracks.size()) + " tracks and " + juce::String (clipCount) + " clips, more than one import takes.", "Import a smaller session.");
-            bool emptySession;
-            int baseTrack;
-            { const juce::ScopedLock sl (session.lock); baseTrack = (int) session.tracks.size(); emptySession = baseTrack == 0; }
-            const bool takesTempo = emptySession && (parsed.bpm > 0.0 || parsed.numerator > 0);
-            juce::StringArray skipped = parsed.skipped;
-            if (! emptySession && (parsed.bpm > 0.0 || parsed.numerator > 0))
-                skipped.add ("tempo and meter (the project already has tracks; open an empty project to take them)");
-            for (const auto& t : parsed.tracks)
-                if (t.kind == "notes") skipped.add ("the notes of '" + t.name + "' (kept as an empty MIDI track)");
-                else if (t.kind == "other") skipped.add ("track '" + t.name + "' (not an audio or note track)");
+            // the file is read and its changes made by sessionimport::run (the same code as the window's Lib menu), through this server's tools
+            const auto result = sessionimport::run (session, editor, file, folder, dryRun, [this] (const juce::String& tool, const juce::var& args, juce::String& callError)
+            {
+                call (tool, args, callError);
+            });
+            if (! result.ok)
+                return fail (result.why, result.fix);
             juce::Array<juce::var> skippedVar;
-            for (const auto& x : skipped) skippedVar.add (x);
-            int imported = 0;
-            for (const auto& t : parsed.tracks) if (t.kind != "other") ++imported;
-            if (dryRun)
-                return object ({ { "dry_run", true }, { "tracks", imported }, { "clips", clipCount }, { "markers", (int) parsed.markers.size() },
-                                 { "tempo_bpm", takesTempo ? parsed.bpm : 0.0 }, { "skipped", juce::var (skippedVar) }, { "audio_files", parsed.entries.size() } });
-            // the audio first (files, not the session), then every change as one batch
-            std::vector<std::pair<juce::String, juce::File>> extracted;
-            for (const auto& e : parsed.entries)
-            {
-                juce::String why;
-                const auto out = dawproject::extract (file, e, folder, why);
-                if (out == juce::File()) { for (auto& x : extracted) x.second.deleteFile(); return fail (why, "Nothing was imported."); }
-                extracted.push_back ({ e, out });
-            }
-            const auto pathOf = [&] (const juce::String& entry) -> juce::String
-            {
-                for (auto& x : extracted) if (x.first == entry) return x.second.getFullPathName();
-                return {};
-            };
-            // an empty session has no rate to place a clip by: it takes the first file's, as the first imported file would (put back if the import is refused)
-            bool tookRate = false;
-            if (! extracted.empty())
-            {
-                bool noRate;
-                { const juce::ScopedLock sl (session.lock); noRate = ! (session.sampleRate > 0.0); }
-                if (noRate)
-                {
-                    juce::AudioFormatManager formats;
-                    formats.registerBasicFormats();
-                    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (extracted.front().second));
-                    juce::String rateError;
-                    tookRate = true;
-                    if (reader == nullptr || ! session.adoptRate (reader->sampleRate, rateError))
-                    {
-                        for (auto& x : extracted) x.second.deleteFile();
-                        return fail ("The audio file " + extracted.front().second.getFileName() + " cannot be read" + (rateError.isEmpty() ? juce::String (".") : ": " + rateError), "Nothing was imported.");
-                    }
-                }
-            }
-            juce::Array<juce::var> calls;
-            const auto add = [&] (const char* tool, juce::var args) { calls.add (object ({ { "tool", tool }, { "arguments", args } })); };
-            if (takesTempo)
-            {
-                juce::Array<juce::var> points, meters;
-                if (parsed.bpm > 0.0) points.add (object ({ { "beat", 0.0 }, { "bpm", parsed.bpm } }));
-                if (parsed.numerator > 0 && parsed.denominator > 0) meters.add (object ({ { "bar", 1 }, { "numerator", parsed.numerator }, { "denominator", parsed.denominator } }));
-                auto args = object ({});
-                if (! points.isEmpty()) args.getDynamicObject()->setProperty ("points", juce::var (points));
-                if (! meters.isEmpty()) args.getDynamicObject()->setProperty ("meters", juce::var (meters));
-                add ("set_tempo_map", args);
-            }
-            const double bpm = takesTempo && parsed.bpm > 0.0 ? parsed.bpm : [&] { const juce::ScopedLock sl (session.lock); return session.tempo.bpmAtBeat (0.0); }();
-            int next = baseTrack;
-            juce::StringArray notes;
-            for (const auto& t : parsed.tracks)
-            {
-                if (t.kind == "other") continue;
-                auto args = object ({ { "name", t.name } });
-                if (t.kind == "notes") args.getDynamicObject()->setProperty ("kind", "midi");
-                else args.getDynamicObject()->setProperty ("empty", true);
-                add ("add_track", args);
-                add ("set_track", object ({ { "track", next }, { "gain_db", t.gainDb }, { "pan", t.pan }, { "mute", t.mute } }));
-                for (const auto& c : t.clips)
-                {
-                    const double toSeconds = parsed.timeInBeats ? 60.0 / bpm : 1.0;
-                    // a clip longer than its file (the other program may loop or stretch it) plays what the file holds, and the cut is said
-                    double length = c.duration * toSeconds;
-                    {
-                        juce::AudioFormatManager formats;
-                        formats.registerBasicFormats();
-                        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (juce::File (pathOf (c.entry))));
-                        if (reader != nullptr && reader->sampleRate > 0.0)
-                        {
-                            const double held = (double) reader->lengthInSamples / reader->sampleRate - c.playStart;
-                            if (held <= 0.0) { notes.add ("clip on '" + t.name + "' starts after the end of its audio and was left out"); continue; }
-                            if (length > held) { length = held; notes.add ("clip on '" + t.name + "' shortened to the audio's end (" + juce::String (held, 3) + " s)"); }
-                        }
-                    }
-                    auto clipArgs = object ({ { "track", next }, { "file", pathOf (c.entry) }, { "length_seconds", length } });
-                    if (parsed.timeInBeats) clipArgs.getDynamicObject()->setProperty ("start_beats", c.time);
-                    else clipArgs.getDynamicObject()->setProperty ("start_seconds", c.time);
-                    if (c.playStart > 0.0) clipArgs.getDynamicObject()->setProperty ("offset_seconds", c.playStart);
-                    add ("add_clip", clipArgs);
-                }
-                ++next;
-            }
-            for (const auto& m : parsed.markers)
-                add ("add_marker", object ({ { "name", m.name }, { parsed.timeInBeats ? "at_beats" : "at_seconds", m.time } }));
-            juce::String batchError;
-            bool changed = false;
-            juce::var failedCall;
-            const auto label = "Import " + file.getFileName();
-            const bool ok = editor.runBatch (label, [&] (juce::String& err)
-            {
-                for (int i = 0; i < calls.size(); ++i)
-                {
-                    const auto toolName = calls.getReference (i)["tool"].toString();
-                    juce::String callError;
-                    call (toolName, calls.getReference (i)["arguments"], callError);
-                    if (callError.isNotEmpty())
-                    {
-                        err = "Call " + juce::String (i) + " (" + toolName + ") was refused: " + callError;
-                        return false;
-                    }
-                }
-                return true;
-            }, false, changed, batchError);
-            if (! ok)
-            {
-                for (auto& x : extracted) x.second.deleteFile();
-                if (tookRate)
-                {
-                    const juce::ScopedLock sl (session.lock);
-                    if (session.tracks.empty()) session.sampleRate = 0.0;
-                }
-                return fail (batchError + " Nothing was imported.", "Fix the file or the project and import again; the audio written for it was removed.");
-            }
-            for (const auto& n : notes) skippedVar.add (n);
+            for (const auto& x : result.skipped) skippedVar.add (x);
+            if (result.dryRun)
+                return object ({ { "dry_run", true }, { "tracks", result.tracks }, { "clips", result.clips }, { "markers", result.markers },
+                                 { "tempo_bpm", result.tempoBpm }, { "skipped", juce::var (skippedVar) }, { "audio_files", result.audioFiles } });
             juce::Array<juce::var> files;
-            for (auto& x : extracted) files.add (x.second.getFullPathName());
-            return object ({ { "imported", true }, { "tracks", imported }, { "clips", clipCount }, { "markers", (int) parsed.markers.size() },
-                             { "tempo_taken", takesTempo }, { "audio_files", juce::var (files) }, { "skipped", juce::var (skippedVar) },
-                             { "undo_step", label }, { "can_undo", editor.canUndo() } });
+            for (const auto& f : result.files) files.add (f);
+            return object ({ { "imported", true }, { "tracks", result.tracks }, { "clips", result.clips }, { "markers", result.markers },
+                             { "tempo_taken", result.tempoTaken }, { "audio_files", juce::var (files) }, { "skipped", juce::var (skippedVar) },
+                             { "undo_step", result.undoStep }, { "can_undo", result.canUndo } });
         }
         if (name == "import_midi")
         {
@@ -1339,49 +1221,37 @@ private:
             }
             else
             {
-                double stepBeats = 0.25, startBeats = 0.0, gate = 0.5;
-                int repeat = 1, velocity = 100, accent = 127;
+                // The JSON types are read here; the numbers and the pattern are checked by miditools::stepNotes, which the dialog uses too.
+                miditools::StepSpec spec;
                 if (a.hasProperty ("step_beats") && ! a["step_beats"].isVoid())
                 {
                     bool found = false;
                     for (const Grid g : { Grid::Bar, Grid::Half, Grid::Quarter, Grid::Eighth, Grid::Sixteenth, Grid::ThirtySecond })
-                        if (a["step_beats"].isString() && a["step_beats"].toString() == gridName (g)) { stepBeats = session.tempo.gridBeats (g, 0.0); found = true; }
-                    if (! found && (! finiteNumber (a["step_beats"], stepBeats) || stepBeats <= 0.0 || stepBeats > 16.0))
+                        if (a["step_beats"].isString() && a["step_beats"].toString() == gridName (g)) { spec.stepBeats = session.tempo.gridBeats (g, 0.0); found = true; }
+                    if (! found && ! finiteNumber (a["step_beats"], spec.stepBeats))
                         return fail ("'step_beats' must be a grid (\"1/16\", \"1/8\", ...) or a number of beats above 0 and at most 16.", "Leave it out for 1/16.");
                 }
-                if (a.hasProperty ("start_beats") && (! finiteNumber (a["start_beats"], startBeats) || startBeats < 0.0)) return fail ("'start_beats' must be a number, 0 or more.", "Leave it out for 0.");
-                if (a.hasProperty ("repeat") && (! wholeNumber (a["repeat"], repeat) || repeat < 1 || repeat > 64)) return fail ("'repeat' must be a whole number from 1 to 64.", "Leave it out for 1.");
-                if (a.hasProperty ("velocity") && (! wholeNumber (a["velocity"], velocity) || velocity < 1 || velocity > 127)) return fail ("'velocity' must be a whole number from 1 to 127.", "Leave it out for 100.");
-                if (a.hasProperty ("accent_velocity") && (! wholeNumber (a["accent_velocity"], accent) || accent < 1 || accent > 127)) return fail ("'accent_velocity' must be a whole number from 1 to 127.", "Leave it out for 127.");
-                if (a.hasProperty ("gate") && (! finiteNumber (a["gate"], gate) || gate <= 0.0 || gate > 1.0)) return fail ("'gate' must be a number above 0 and up to 1.", "Leave it out for 0.5.");
+                if (a.hasProperty ("start_beats") && ! finiteNumber (a["start_beats"], spec.startBeats)) return fail ("'start_beats' must be a number, 0 or more.", "Leave it out for 0.");
+                if (a.hasProperty ("repeat") && ! wholeNumber (a["repeat"], spec.repeat)) return fail ("'repeat' must be a whole number from 1 to 64.", "Leave it out for 1.");
+                if (a.hasProperty ("velocity") && ! wholeNumber (a["velocity"], spec.velocity)) return fail ("'velocity' must be a whole number from 1 to 127.", "Leave it out for 100.");
+                if (a.hasProperty ("accent_velocity") && ! wholeNumber (a["accent_velocity"], spec.accentVelocity)) return fail ("'accent_velocity' must be a whole number from 1 to 127.", "Leave it out for 127.");
+                if (a.hasProperty ("gate") && ! finiteNumber (a["gate"], spec.gate)) return fail ("'gate' must be a number above 0 and up to 1.", "Leave it out for 0.5.");
                 const auto& lanes = *notesVar.getArray();
+                std::vector<miditools::StepLane> stepLanes;
                 for (int i = 0; i < lanes.size(); ++i)
                 {
                     const auto& lane = lanes.getReference (i);
                     const auto where = "Lane " + juce::String (i) + ": ";
                     if (! lane.isObject() || ! lane["pattern"].isString()) return fail (where + "needs a 'pattern' string.", "Each lane is {pitch, pattern, velocity?}, e.g. \"x...x...\".");
-                    const int pitch = miditools::parsePitch (lane["pitch"]);
-                    if (pitch < 0) return fail (where + "'pitch' must be a number 0-127 or a note name like \"C2\".", "60 is C4.");
-                    int laneVelocity = velocity;
-                    if (lane.hasProperty ("velocity") && (! wholeNumber (lane["velocity"], laneVelocity) || laneVelocity < 1 || laneVelocity > 127)) return fail (where + "'velocity' must be a whole number from 1 to 127.", "Leave it out for the call's velocity.");
-                    const auto pattern = lane["pattern"].toString();
-                    for (int r = 0; r < repeat; ++r)
-                        for (int k = 0; k < pattern.length(); ++k)
-                        {
-                            const auto c = pattern[k];
-                            if (c == '.' || c == '-' || c == ' ') continue;
-                            if (c != 'x' && c != 'X') return fail (where + "the pattern has '" + juce::String::charToString (c) + "' at step " + juce::String (k) + ".", "Use x (hit), X (accent) and . (rest).");
-                            MidiNote note;
-                            note.startBeat = startBeats + ((double) r * pattern.length() + k) * stepBeats;
-                            note.durationBeats = stepBeats * gate;
-                            note.pitch = pitch;
-                            note.velocity = c == 'X' ? accent : laneVelocity;
-                            toAdd.push_back (note);
-                            if ((int) toAdd.size() > limits::kNotesAddedPerCall)
-                                return fail ("The pattern makes more than " + juce::String (limits::kNotesAddedPerCall) + " notes.", "Write fewer steps or repeats per call.");
-                        }
+                    miditools::StepLane sl;
+                    sl.pitch = miditools::parsePitch (lane["pitch"]);
+                    if (sl.pitch < 0) return fail (where + "'pitch' must be a number 0-127 or a note name like \"C2\".", "60 is C4.");
+                    if (lane.hasProperty ("velocity") && (! wholeNumber (lane["velocity"], sl.velocity) || sl.velocity < 1 || sl.velocity > 127)) return fail (where + "'velocity' must be a whole number from 1 to 127.", "Leave it out for the call's velocity.");
+                    sl.pattern = lane["pattern"].toString();
+                    stepLanes.push_back (sl);
                 }
-                if (toAdd.empty()) return fail ("The pattern has no hits.", "Put an x or X in a pattern.");
+                miditools::StepRefusal refusal;
+                if (! miditools::stepNotes (spec, stepLanes, toAdd, refusal)) return fail (refusal.why, refusal.fix);
             }
             int first = 0;
             if (! editor.addMidiNotes (track, clip, toAdd, first, error)) return {};

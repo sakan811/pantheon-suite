@@ -11,10 +11,13 @@
 // A second picture, next to <out.png> as screenshot-record.png: the same session while a take runs on two armed tracks (IN 1 and IN 3+4),
 // with a device the picture describes (there is no audio device in a headless run; the takes are written to a folder of the snapshot's own).
 // A third, next to <out.png> as screenshot-mixer.png: the same session with the mixer shown (the VCA strip of the group Rhythm, the Ø buttons).
+// A fourth, next to <out.png> as screenshot-pianoroll.png: a one-bar MIDI clip in the piano roll, its kick, snare and hat written by the
+// step pattern, with the CTRL lane open on the sustain pedal (three events) and a pitch bend the lane does not show.
 
 #include "TestPlugin.h"
 #include "UI/MainComponent.h"
 #include "UI/TrackColours.h"
+#include "MidiTools.h"
 
 #include <string_view>
 
@@ -336,6 +339,55 @@ int main (int argc, char** argv)
     window.arrange.refresh();
     ok = writePicture (window, juce::File (argv[1]).getSiblingFile ("screenshot-record.png")) && ok;
     window.toggleRecord();   // the take ends: its takes go to the snapshot's folder, which is removed below
+
+    // the fourth picture: a MIDI clip of one bar, three step lanes (16 steps of a sixteenth each), the CTRL lane on the sustain pedal
+    {
+        const int drums = window.session.addMidiTrack ("Drums");
+        const auto barSamples = (juce::int64) window.session.tempo.beatsToSamples (4.0);
+        window.editor.addMidiClip (drums, 0, barSamples, "Beat", error);
+        olympus::miditools::StepSpec spec;
+        spec.stepBeats = 0.25;
+        spec.gate = 0.4;
+        std::vector<olympus::miditools::StepLane> lanes (3);
+        lanes[0] = { 37, "x...x...x...x...", 0 };          // kick
+        lanes[1] = { 38, "....x.......x...", 0 };          // snare
+        lanes[2] = { 39, "x.x.x.x.x.x.x.x.", 84 };         // closed hat, softer
+        std::vector<olympus::MidiNote> notes;
+        olympus::miditools::StepRefusal refusal;
+        if (olympus::miditools::stepNotes (spec, lanes, notes, refusal))
+        {
+            int first = 0;
+            window.editor.addMidiNotes (drums, 0, notes, first, error);
+        }
+        auto cc = [] (double beat, int value)
+        {
+            olympus::MidiController c;
+            c.beat = beat;
+            c.kind = olympus::MidiController::Kind::Cc;
+            c.number = 64;
+            c.value = value;
+            return c;
+        };
+        olympus::MidiController bend;
+        bend.beat = 2.0;
+        bend.kind = olympus::MidiController::Kind::Bend;
+        bend.value = 4096;
+        int added = 0;
+        window.editor.addMidiControllers (drums, 0, { cc (0.0, 127), cc (1.5, 0), cc (3.0, 127), bend }, false, added, error);
+
+        olympus::MidiClipRef ref;
+        ref.track = drums;
+        ref.clip = 0;
+        window.arrange.onOpenMidiClip (ref);
+        window.pianoRoll.scrollToPitch (36);   // the grid is about four and a half rows tall at this size: the hat row on top, the snare and kick under it
+        window.pianoRoll.ctrlButton.setToggleState (true, juce::dontSendNotification);
+        window.pianoRoll.ctrlButton.onClick();
+        window.resized();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+        window.arrange.refresh();
+        window.pianoRoll.refresh();
+        ok = writePicture (window, juce::File (argv[1]).getSiblingFile ("screenshot-pianoroll.png")) && ok;
+    }
 
     folder.deleteRecursively();
     return ok ? 0 : 1;

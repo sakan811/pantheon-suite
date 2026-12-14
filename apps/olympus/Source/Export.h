@@ -243,6 +243,70 @@ inline bool writeAudio (const juce::File& f, const juce::AudioBuffer<float>& b, 
 }
 } // namespace detail
 
+// A marker's name as the file name of its section: no path characters, no leading dot, at most 60 characters, and unique among `taken` (compared
+// without case, as run() compares the names). A blank name is "Section N".
+inline juce::String sectionName (const juce::String& marker, int number, const juce::StringArray& taken)
+{
+    auto base = juce::File::createLegalFileName (marker.trim().replaceCharacters ("/\\", "__").substring (0, 60))
+                    .trimCharactersAtStart (". ").trimCharactersAtEnd (" ");
+    if (base.isEmpty())
+        base = "Section " + juce::String (number);
+    auto name = base;
+    for (int k = 2; taken.contains (name, true); ++k)
+        name = base + " " + juce::String (k);
+    return name;
+}
+
+// The ranges of the Export dialog's Range choice: "loop" is the loop; "markers" is each marker's section, from the marker to the next one, the last
+// to the end of the audio. The ranges go to `out` (cleared first). False, with the reason, when there is nothing to write: the loop is off or empty,
+// there are no markers, or no section has audio. Nothing in the session changes.
+inline bool rangesFor (Session& session, const juce::String& choice, std::vector<Options::Range>& out, juce::String& error)
+{
+    out.clear();
+    const juce::ScopedLock sl (session.lock);
+    const double rate = session.sampleRate;
+    if (rate <= 0.0) { error = "Nothing to export: no audio has been added."; return false; }
+    if (choice == "loop")
+    {
+        if (! session.loopOn || session.loopEnd <= session.loopStart)
+        {
+            error = "The loop is off or empty: turn the loop on and set its end, or export the whole mix.";
+            return false;
+        }
+        out.push_back ({ "loop", (double) session.loopStart / rate, (double) session.loopEnd / rate });
+        return true;
+    }
+    if (session.markers.empty())
+    {
+        error = "There are no markers: add some, or export the whole mix.";
+        return false;
+    }
+    const auto end = session.endOfAudio();
+    juce::StringArray names;
+    for (size_t i = 0; i < session.markers.size(); ++i)
+    {
+        const auto start = session.markers[i].start;
+        const auto stop = i + 1 < session.markers.size() ? session.markers[i + 1].start : end;
+        if (stop <= start)
+            continue;   // a marker on the next one, or past the audio, has no section of its own
+        const auto name = sectionName (session.markers[i].name, (int) i + 1, names);
+        names.add (name);
+        out.push_back ({ name, (double) start / rate, (double) stop / rate });
+    }
+    if (out.empty())
+    {
+        error = "No marker has audio after it: move a marker into the audio, or export the whole mix.";
+        return false;
+    }
+    if ((int) out.size() > limits::kExportRanges)
+    {
+        error = "At most 64 sections in one export; move some markers, or export the whole mix.";
+        out.clear();
+        return false;
+    }
+    return true;
+}
+
 // Plans and, unless `dryRun`, writes the export. Returns false with a reason that says what would work. `progress` gets 0..1 and returns
 // false to stop; a stop leaves the folder untouched and sets `result.stopped`.
 inline bool run (Session& session, const Options& in, Result& result, juce::String& error, const std::function<bool (float)>& progress = {})
