@@ -20,6 +20,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <vector>
 
 // A Model Context Protocol server over stdio (one JSON message per line, JSON-RPC 2.0), so an agent can build the session of a
 // song: add the tracks and clips, put a chain of the suite's plugins on each, set the plugins' settings, lay out the tempo, markers
@@ -61,7 +62,7 @@ public:
             const auto version = (requested == "2024-11-05" || requested == "2025-03-26" || requested == kOwnProtocol)
                                      ? requested : juce::String (kOwnProtocol);
             auto result = object ({ { "protocolVersion", version },
-                                    { "capabilities", object ({ { "tools", object ({}) } }) },
+                                    { "capabilities", object ({ { "tools", object ({}) }, { "resources", object ({}) }, { "prompts", object ({}) } }) },
                                     { "serverInfo", object ({ { "name", "olympus" }, { "version", "1.0.0" } }) },
                                     { "instructions", instructions() } });
             return reply (id, result);
@@ -85,6 +86,55 @@ public:
             if (failed && out.isObject())
                 result.getDynamicObject()->setProperty ("structuredContent", out);
             return reply (id, result);
+        }
+        if (method == "resources/list")
+        {
+            juce::Array<juce::var> list;
+            for (const auto& r : resourceList())
+                list.add (object ({ { "uri", r.uri }, { "name", r.name }, { "description", r.description }, { "mimeType", "application/json" } }));
+            return reply (id, object ({ { "resources", list } }));
+        }
+        if (method == "resources/read")
+        {
+            const auto uri = request["params"]["uri"].toString();
+            for (const auto& r : resourceList())
+            {
+                if (uri != r.uri) continue;
+                juce::String error;
+                const auto out = call (r.tool, object ({}), error);
+                if (error.isNotEmpty()) return failure (id, -32603, error);
+                juce::Array<juce::var> contents;
+                contents.add (object ({ { "uri", r.uri }, { "mimeType", "application/json" }, { "text", juce::JSON::toString (out, true) } }));
+                return reply (id, object ({ { "contents", contents } }));
+            }
+            return failure (id, -32002, "Resource not found: " + uri + " (resources/list names them)");
+        }
+        if (method == "prompts/list")
+        {
+            juce::Array<juce::var> list;
+            for (const auto& pr : promptList())
+            {
+                juce::Array<juce::var> args;
+                if (pr.argument != nullptr)
+                    args.add (object ({ { "name", pr.argument }, { "description", pr.argumentAbout }, { "required", false } }));
+                list.add (object ({ { "name", pr.name }, { "description", pr.description }, { "arguments", args } }));
+            }
+            return reply (id, object ({ { "prompts", list } }));
+        }
+        if (method == "prompts/get")
+        {
+            const auto promptName = request["params"]["name"].toString();
+            for (const auto& pr : promptList())
+            {
+                if (promptName != pr.name) continue;
+                auto text = juce::String::fromUTF8 (pr.text);
+                const auto given = pr.argument != nullptr ? request["params"]["arguments"][pr.argument].toString().trim() : juce::String();
+                text = text.replace ("{arg}", given.isNotEmpty() ? given : juce::String (pr.argumentDefault != nullptr ? pr.argumentDefault : ""));
+                juce::Array<juce::var> messages;
+                messages.add (object ({ { "role", "user" }, { "content", object ({ { "type", "text" }, { "text", text } }) } }));
+                return reply (id, object ({ { "description", pr.description }, { "messages", messages } }));
+            }
+            return failure (id, -32602, "Unknown prompt: " + promptName + " (prompts/list names them)");
         }
         return failure (id, -32601, "Method not found: " + method);
     }
@@ -114,6 +164,36 @@ private:
     // so an unbounded array would make one tool call build thousands of instances.
     static constexpr int kMaxPluginsPerChain = 64;   // set_chain
     static constexpr int kMaxChainTargets = 128;     // copy_chain
+
+    // What resources/read serves: a tool that reads, answered as a document an agent can fetch without a call.
+    struct Resource { const char* uri; const char* name; const char* description; const char* tool; };
+    static const std::vector<Resource>& resourceList()
+    {
+        static const std::vector<Resource> list {
+            { "olympus://project", "The session", "The whole session now: tracks, faders, chains, clips, latency (what project_info answers).", "project_info" },
+            { "olympus://capabilities", "Capabilities and limits", "What this build can do and where it stops (what get_capabilities answers).", "get_capabilities" },
+            { "olympus://snapshots", "Snapshots", "The named checkpoints of the project (what list_snapshots answers).", "list_snapshots" },
+            { "olympus://tempo_map", "The tempo map", "Tempo points and meters with ticks, samples and seconds (what get_tempo_map answers).", "get_tempo_map" } };
+        return list;
+    }
+
+    // What prompts/get serves: a way of working, in the tools of this server. `{arg}` is the one argument.
+    struct Prompt { const char* name; const char* description; const char* argument; const char* argumentAbout; const char* argumentDefault; const char* text; };
+    static const std::vector<Prompt>& promptList()
+    {
+        static const std::vector<Prompt> list {
+            { "mix_stems", "Mix a folder of stems into a balanced stereo mix.", "folder", "The folder with the stems", "the folder you were given",
+              "Mix the stems in {arg}. Call get_capabilities first. Then new_project, add_track for each stem, save_snapshot named 'stems in', set_chain or add_plugin on each track, and set levels with set_track. "
+              "After each group of changes call analyze_audio on the session mix and compare it with the target; use batch for several edits that belong together, restore_snapshot if a step makes it worse. "
+              "Finish with save_project and render_stems." },
+            { "master_mix", "Master a stereo mix to a loudness target with the Pantheon chain.", "target_lufs", "Integrated loudness in LUFS", "-14",
+              "Master the mix in this session to {arg} LUFS integrated and -1 dBTP. save_snapshot first. Put the mastering chain on the master with set_chain on the master bus or add_plugin, check each stage with analyze_audio, "
+              "then export_mix with normalise_to set to the target (dry_run first) and read the 'analysis' of each file it answers." },
+            { "check_session", "Look over the session for problems before a render.", nullptr, nullptr, nullptr,
+              "Read olympus://project and olympus://capabilities. Call plugin_notes and list the tracks that are muted, missing audio, or have a chain with a bypassed plugin. "
+              "Call analyze_audio on the session mix for loudness, true peak, phase and tonal balance, and report what you find with the numbers, without changing anything." } };
+        return list;
+    }
 
     using Pair = std::pair<const char*, juce::var>;
     static juce::var object (std::initializer_list<Pair> items)
