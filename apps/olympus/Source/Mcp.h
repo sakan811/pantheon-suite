@@ -1108,7 +1108,8 @@ private:
                 for (auto& x : extracted) if (x.first == entry) return x.second.getFullPathName();
                 return {};
             };
-            // an empty session has no rate to place a clip by: it takes the first file's, as the first imported file would
+            // an empty session has no rate to place a clip by: it takes the first file's, as the first imported file would (put back if the import is refused)
+            bool tookRate = false;
             if (! extracted.empty())
             {
                 bool noRate;
@@ -1119,6 +1120,7 @@ private:
                     formats.registerBasicFormats();
                     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (extracted.front().second));
                     juce::String rateError;
+                    tookRate = true;
                     if (reader == nullptr || ! session.adoptRate (reader->sampleRate, rateError))
                     {
                         for (auto& x : extracted) x.second.deleteFile();
@@ -1197,6 +1199,11 @@ private:
             if (! ok)
             {
                 for (auto& x : extracted) x.second.deleteFile();
+                if (tookRate)
+                {
+                    const juce::ScopedLock sl (session.lock);
+                    if (session.tracks.empty()) session.sampleRate = 0.0;
+                }
                 return fail (batchError + " Nothing was imported.", "Fix the file or the project and import again; the audio written for it was removed.");
             }
             for (const auto& n : notes) skippedVar.add (n);

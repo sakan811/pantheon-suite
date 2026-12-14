@@ -140,6 +140,12 @@ inline void importSessionChecks()
         refuse ("{\"path\":\"" + path (bad) + "\"}", "not a DAWproject project");
         const auto missing = importcheck::makeProject (root.getChildFile ("noaudio"), xml, juce::File(), "");
         refuse ("{\"path\":\"" + path (missing) + "\",\"audio_folder\":\"" + path (root.getChildFile ("none-out")) + "\"}", "is not in");
+        {
+            // an audio entry whose name is a dot path is refused and writes nothing
+            juce::String why;
+            const auto dots = olympus::dawproject::extract (file, "audio/..", root.getChildFile ("dots-out"), why);
+            test::check (dots == juce::File() && root.getChildFile ("dots-out").getNumberOfChildFiles (juce::File::findFiles) == 0, "an entry named .. is not extracted");
+        }
         test::check (root.getChildFile ("none-out").getNumberOfChildFiles (juce::File::findFiles) == 0, "a missing audio file leaves no file behind");
     }
 }
