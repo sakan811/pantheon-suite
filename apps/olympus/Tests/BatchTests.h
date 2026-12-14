@@ -15,7 +15,7 @@ inline void batchChecks()
     using olympus::Editor;
     using olympus::Session;
     std::printf ("[108] batch: results in order, a later call sees the earlier ones, one undo step, a refused call rolls everything back "
-                 "(tracks, plugins, history, dirty flag), a dry run changes nothing, file-writing tools are refused up front; 78 tools\n");
+                 "(tracks, plugins, history, dirty flag), a dry run changes nothing, file-writing tools are refused up front; 79 tools\n");
     juce::String err;
 
     const auto build = [&] (Session& s, Editor& ed)
@@ -140,7 +140,7 @@ inline void batchChecks()
         refuses ("{\"calls\":[" + ok + ",{\"arguments\":{}}]}", "Call 1 has no 'tool'", "a call without a tool");
         refuses ("{\"calls\":[" + ok + ",{\"tool\":\"set_mastr\"}]}", "Call 1 names 'set_mastr', which is not a tool", "a tool that does not exist");
         refuses ("{\"calls\":[" + ok + ",{\"tool\":\"set_master\",\"arguments\":[1]}]}", "Call 1 (set_master) has 'arguments' that are not an object", "arguments that are not an object");
-        for (const char* t : { "undo", "redo", "new_project", "open_project", "save_project", "render_stems", "export_mix", "export_midi", "analyze_audio", "get_engine_stats", "set_clip_effects", "batch" })
+        for (const char* t : { "undo", "redo", "new_project", "open_project", "new_from_template", "save_project", "render_stems", "export_mix", "export_midi", "analyze_audio", "get_engine_stats", "set_clip_effects", "batch" })
             refuses ("{\"calls\":[" + ok + ",{\"tool\":\"" + juce::String (t) + "\"}]}", "Call 1 (" + juce::String (t) + ") cannot run in a batch", t);
         refuses ("{\"calls\":[" + ok + ",{\"tool\":\"set_track\",\"arguments\":{\"track\":0,\"frozen\":true}}]}", "Call 1 (set_track) cannot run in a batch", "freezing, which writes a file");
         refuses ("{\"calls\":[" + ok + "],\"dry_run\":\"yes\"}", "'dry_run' must be true or false", "a dry_run that is not a boolean");
@@ -149,7 +149,7 @@ inline void batchChecks()
         test::check (s.masterDb == 0.0f, "the set_master before each refused call never ran");
     }
 
-    // 7. the server lists 78 tools, batch among them
+    // 7. the server lists 79 tools, batch among them
     {
         Session s;
         olympus::McpServer server (s);
@@ -160,6 +160,6 @@ inline void batchChecks()
         if (tools.getArray() != nullptr)
             for (const auto& t : *tools.getArray())
                 named = named || t["name"].toString() == "batch";
-        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 78 && named, "the server lists 78 tools, batch among them");
+        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 79 && named, "the server lists 79 tools, batch among them");
     }
 }

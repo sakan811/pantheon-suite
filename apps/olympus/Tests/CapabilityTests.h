@@ -15,7 +15,7 @@ inline void capabilityChecks()
     using olympus::Editor;
     using olympus::Session;
     std::printf ("[107] get_capabilities: the tools, profiles and MIDI ops are the server's own; each limit is the number the tool refuses past "
-                 "(ranges, tail, notes per call, mix length, chain and copy sizes, scenes, undo steps); the claims of 'not_available' hold; 78 tools\n");
+                 "(ranges, tail, notes per call, mix length, chain and copy sizes, scenes, undo steps); the claims of 'not_available' hold; 79 tools\n");
     juce::String err;
     Session s;
     insertcheck::prepare (s);
@@ -42,7 +42,7 @@ inline void capabilityChecks()
         hasBatch = hasBatch || n.contains ("journal") || n == "get_journal";
         hasBatchTool = hasBatchTool || n == "batch";
     }
-    test::check (sameNames && (int) cap["tool_count"] == 78 && (int) cap["tool_count"] == listed.getArray()->size(), "tool_count is 78 and the names are tools/list's, in order");
+    test::check (sameNames && (int) cap["tool_count"] == 79 && (int) cap["tool_count"] == listed.getArray()->size(), "tool_count is 79 and the names are tools/list's, in order");
     test::check (! hasBatch && hasBatchTool && cap["not_available"].size() >= 5 && cap["not_available"][6].toString().contains ("a session journal")
                      && ! cap["not_available"].toString().contains ("batch calls"),
                  "it says a journal is not available (and no longer batch calls: the server has batch)");

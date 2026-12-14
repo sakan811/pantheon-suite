@@ -142,7 +142,8 @@ Each phase lists **adopts**, **builds on top (agent side)**, **tests that must e
 - **Builds on top:** `save_snapshot`, `list_snapshots`, `restore_snapshot` (an agent's checkpoint before a risky change, cheaper than undo across a long run), `new_from_template`.
 - **Tests:** a snapshot restores byte-identical `.olympus`; an import reports every item it could not carry over, by name.
 - **Snapshots, as built (slice 1):** `save_snapshot`, `list_snapshots`, `restore_snapshot` (one undo step, `dry_run`) and `delete_snapshot`: the project XML as `save_project` writes it, held in memory by the server (20 at most, `snapshots::kMaxSnapshots`), refused in another project file and cleared by `new_project` / `open_project`; the four are refused in a `batch`. A saved project after a restore is byte for byte the file saved before. Test [109].
-- **Open:** `new_from_template` and session templates (a project kept as a starting point, with a recent list), snapshots kept as files beside the project so they outlive the server (and a window control for them), and the importer for a foreign session format, which reports every item it could not carry over, by name.
+- **Templates, as built (slice 2):** `new_from_template` opens a saved project as a template: no file, its own name, no history, no snapshots; the template is only read. Test [110]. A template is any `.olympus` file, so there is no template folder or list yet.
+- **Open:** a recent list and a template folder, snapshots kept as files beside the project so they outlive the server (and window controls for both), and the importer for a foreign session format, which reports every item it could not carry over, by name.
 
 ## 6. Order and dependencies
 

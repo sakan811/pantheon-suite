@@ -336,7 +336,7 @@ private:
         juce::Array<juce::var> list;
         list.add (tool ("list_plugins", "The plugins that are installed (VST3, and Audio Units on macOS) and can be put on a track.", {}));
         list.add (tool ("get_capabilities", "What this build can do and where it stops, as numbers an agent can plan with: the tools, the project versions it reads and writes, every limit a tool enforces (chain and copy sizes, scenes, undo steps, render and export lengths, ranges, notes per call), the export profiles, the MIDI ops, the grids, the plugin formats this machine scans, and what is not available (so a limit is never discovered by failing). Changes nothing.", {}));
-        list.add (tool ("batch", "Applies a list of tool calls all or nothing, as ONE undo step. Each call is {tool, arguments}; they run in order and each sees what the one before it did (a track added by call 1 is there for call 2), and every call's own answer comes back in 'results'. If any call is refused the whole batch is rolled back: nothing is changed, no undo step is kept, and the refusal names the call ('failed_call', its index and tool) and says why and what would work. dry_run runs it and puts everything back, so 'results' shows what each call would answer. Only tools that edit the session belong in a batch; the ones that write files, open or save a project or move the history (new_project, open_project, save_project, render_stems, export_mix, export_midi, analyze_audio, get_engine_stats, set_clip_effects, save_snapshot, restore_snapshot, delete_snapshot, undo, redo, batch) are refused before anything runs, and so is set_track with 'frozen' (it writes a file).",
+        list.add (tool ("batch", "Applies a list of tool calls all or nothing, as ONE undo step. Each call is {tool, arguments}; they run in order and each sees what the one before it did (a track added by call 1 is there for call 2), and every call's own answer comes back in 'results'. If any call is refused the whole batch is rolled back: nothing is changed, no undo step is kept, and the refusal names the call ('failed_call', its index and tool) and says why and what would work. dry_run runs it and puts everything back, so 'results' shows what each call would answer. Only tools that edit the session belong in a batch; the ones that write files, open or save a project or move the history (new_project, open_project, new_from_template, save_project, render_stems, export_mix, export_midi, analyze_audio, get_engine_stats, set_clip_effects, save_snapshot, restore_snapshot, delete_snapshot, undo, redo, batch) are refused before anything runs, and so is set_track with 'frozen' (it writes a file).",
                         { { "calls", object ({ { "type", "array" }, { "description", "[{tool, arguments?}], 1 to 50 calls, run in order" },
                                                { "items", object ({ { "type", "object" } }) } }) },
                           { "label", prop ("string", "The name of the undo step (default 'Batch of N calls'); at most 60 characters") },
@@ -351,6 +351,8 @@ private:
         list.add (tool ("project_info", "The whole session: tracks, faders, chains, latency.", {}));
         list.add (tool ("new_project", "Empties the session.", { { "name", prop ("string", "Project name") } }));
         list.add (tool ("open_project", "Opens a saved .olympus project.", { { "path", prop ("string", "Absolute path of the project file") } }, { "path" }));
+        list.add (tool ("new_from_template", "Starts a new project from a saved .olympus project used as a template: its tracks, plugins and their settings, clips, markers, tempo, scenes and master come over, but the new project has no file (save_project needs a path, so the template can never be overwritten by mistake), is named 'name' (default: the template's file name) and has an empty undo history. The template file is only read. Anything it could not load (a plugin that is not installed, audio that is missing) comes back in 'warnings'. Like open_project it replaces the session, and the snapshots go.",
+                        { { "path", prop ("string", "Absolute path of the template (.olympus)") }, { "name", prop ("string", "Name of the new project; 1 to 60 characters") } }, { "path" }));
         list.add (tool ("save_project", "Saves the project (to `path`, or where it was opened from).", { { "path", prop ("string", "Absolute path ending in .olympus") } }));
         list.add (tool ("add_track", "Adds an audio track (from 'file'), a MIDI track (kind='midi'), or a bus/group track (kind='bus').",
                         { { "file", prop ("string", "Absolute path of the audio file (required for kind='audio')") },
@@ -635,6 +637,34 @@ private:
             juce::Array<juce::var> w;
             for (auto& s : session.warnings) w.add (s);
             d.getDynamicObject()->setProperty ("warnings", w);
+            return d;
+        }
+        if (name == "new_from_template")
+        {
+            const auto path = a["path"].isString() ? a["path"].toString().trim() : juce::String();
+            if (path.isEmpty()) { error = "Give 'path': the template, a saved .olympus project."; return {}; }
+            juce::String newName;
+            if (a.hasProperty ("name") && ! a["name"].isVoid())
+            {
+                newName = a["name"].isString() ? a["name"].toString().trim() : juce::String();
+                if (newName.isEmpty() || newName.length() > 60) { error = "'name' must be text of 1 to 60 characters."; return {}; }
+            }
+            const auto file = resolvePath (path);
+            if (! session.load (file, error)) return {};
+            {
+                // the template is read and let go: the new project has no file, so it cannot be saved over the template
+                const juce::ScopedLock sl (session.lock);
+                session.projectFile = juce::File();
+                session.name = newName.isNotEmpty() ? newName : file.getFileNameWithoutExtension();
+                session.dirty = true;
+            }
+            editor.clearUndo();
+            snapshotStore.clear();
+            auto d = session.describe();
+            juce::Array<juce::var> w;
+            for (auto& m : session.warnings) w.add (m);
+            d.getDynamicObject()->setProperty ("warnings", w);
+            d.getDynamicObject()->setProperty ("template", file.getFullPathName());
             return d;
         }
         if (name == "save_project")
@@ -3007,7 +3037,7 @@ private:
     // The tools a batch refuses: they write files (an export, a render, a freeze, the rendered audio of clip effects), open or save a project, or move the undo history, none of which a rollback could undo.
     static bool batchable (const juce::String& toolName, const juce::var& args)
     {
-        static const char* const refused[] = { "new_project", "open_project", "save_project", "render_stems", "export_mix", "export_midi",
+        static const char* const refused[] = { "new_project", "open_project", "new_from_template", "save_project", "render_stems", "export_mix", "export_midi",
                                                "analyze_audio", "get_engine_stats", "set_clip_effects", "save_snapshot", "restore_snapshot", "delete_snapshot", "undo", "redo", "batch" };
         for (const char* r : refused)
             if (toolName == r) return false;
