@@ -5,6 +5,7 @@
 
 #include "Catalog.h"
 #include "DelayLine.h"
+#include "Limits.h"
 #include "PumpedTask.h"
 #include "Synth.h"
 #include "Tempo.h"
@@ -1731,7 +1732,7 @@ public:
             }
             const juce::int64 maxTail = (juce::int64) std::llround (1.0 * sampleRate);
             const juce::int64 renderLen = baseLength + maxTail;
-            if (renderLen > (juce::int64) (3.0 * 3600.0 * sampleRate)
+            if (renderLen > (juce::int64) (limits::kRenderHours * 3600.0 * sampleRate)
                 || renderLen > (juce::int64) std::numeric_limits<int>::max() - kBlockSize)
             {
                 error = "Track '" + t.name + "' is too long to freeze.";
@@ -3930,9 +3931,9 @@ public:
         if (sampleRate <= 0.0) { error = "Nothing to render: no audio has been added."; return false; }
         if (! options.writeStems && ! options.writeMix) { error = "Nothing to write: stems and mix are both off."; return false; }
         // The tail is at most a minute: a reverb or delay ringing out, not a way to write hours of silence.
-        const double tail = std::isfinite (options.tailSeconds) ? juce::jlimit (0.0, 60.0, options.tailSeconds) : 0.0;
+        const double tail = std::isfinite (options.tailSeconds) ? juce::jlimit (0.0, limits::kTailSeconds, options.tailSeconds) : 0.0;
         const juce::int64 stemLength = length() + (juce::int64) std::llround (tail * sampleRate);
-        if (stemLength > (juce::int64) (3.0 * 3600.0 * sampleRate)) { error = "The render would be longer than three hours."; return false; }
+        if (stemLength > (juce::int64) (limits::kRenderHours * 3600.0 * sampleRate)) { error = "The render would be longer than three hours."; return false; }
         if (! options.folder.createDirectory().wasOk()) { error = "Cannot make the folder " + options.folder.getFullPathName(); return false; }
         const OfflineScope offlineScope (*this); // plugins in render mode for this function; back to real time on every way out
 
@@ -5580,7 +5581,7 @@ private:
         if (! std::isfinite (reader->sampleRate) || reader->sampleRate <= 0.0) { error = file.getFileName() + " has an invalid sample rate."; return false; }
         if (reader->numChannels == 0 || reader->lengthInSamples <= 0) { error = file.getFileName() + " contains no audio."; return false; }
         if (reader->lengthInSamples > (juce::int64) std::numeric_limits<int>::max()) { error = file.getFileName() + " is too long to load."; return false; }
-        if ((double) reader->lengthInSamples > reader->sampleRate * 3600.0 * 2.0) { error = file.getFileName() + " is longer than two hours."; return false; }
+        if ((double) reader->lengthInSamples > reader->sampleRate * 3600.0 * limits::kAudioFileHours) { error = file.getFileName() + " is longer than two hours."; return false; }
 
         const bool isWav = reader->getFormatName() == "WAV file";
         const bool isAiff = reader->getFormatName() == "AIFF file";

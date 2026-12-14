@@ -65,7 +65,7 @@ inline void exportChecks()
     namespace ex = olympus::exportmix;
     std::printf ("[105] Export: no level change is the render's own bytes at 16 and 24 bits; a target of -14 LUFS measures -14 +-0.1 on the file; "
                  "a hot target stops at the ceiling; a true-peak target; ranges are sample-exact; dither is off by default, triangular and repeatable; "
-                 "refusals name the reason and change nothing; a cancel leaves no file; dry_run renders nothing; 72 tools\n");
+                 "refusals name the reason and change nothing; a cancel leaves no file; dry_run renders nothing; 73 tools\n");
     const auto root = tempFolder().getChildFile ("export");
     root.deleteRecursively();
     root.createDirectory();
@@ -275,7 +275,7 @@ inline void exportChecks()
                      "dry_run lists verse.wav (replaced) and chorus.wav (new) without an analysis and writes nothing");
     }
 
-    // 9. the server lists 72 tools, export_mix among them
+    // 9. the server lists 73 tools, export_mix among them
     {
         Session s;
         olympus::McpServer server (s);
@@ -286,6 +286,6 @@ inline void exportChecks()
         if (tools.getArray() != nullptr)
             for (const auto& t : *tools.getArray())
                 named = named || t["name"].toString() == "export_mix";
-        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 72 && named, "the server lists 72 tools, export_mix among them");
+        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 73 && named, "the server lists 73 tools, export_mix among them");
     }
 }

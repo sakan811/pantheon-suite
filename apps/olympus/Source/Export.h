@@ -271,7 +271,7 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         error = "'ceiling_db' must be between -60 and 0 (dBTP).";
         return false;
     }
-    if (in.ranges.size() > 64)
+    if ((int) in.ranges.size() > limits::kExportRanges)
     {
         error = "At most 64 ranges in one export; split the list across two calls.";
         return false;
@@ -284,10 +284,10 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         if (session.tracks.empty()) { error = "There are no tracks."; return false; }
         rate = session.sampleRate;
         if (rate <= 0.0) { error = "Nothing to export: no audio has been added."; return false; }
-        const double tail = std::isfinite (in.tailSeconds) ? juce::jlimit (0.0, 60.0, in.tailSeconds) : 0.0;
+        const double tail = std::isfinite (in.tailSeconds) ? juce::jlimit (0.0, limits::kTailSeconds, in.tailSeconds) : 0.0;
         total = session.length() + (juce::int64) std::llround (tail * rate);
     }
-    if ((double) total > rate * 3600.0 * 2.0)
+    if ((double) total > rate * 3600.0 * limits::kExportHours)
     {
         error = "The mix is longer than two hours (" + juce::String ((double) total / rate / 60.0, 1) + " min), which an export holds in memory at most. "
                 "Split the session into parts under two hours, or use render_stems, which writes the whole mix to disk without holding it.";

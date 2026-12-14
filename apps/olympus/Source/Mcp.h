@@ -7,6 +7,7 @@
 #include "Analyze.h"
 #include "Edit.h"
 #include "Export.h"
+#include "Limits.h"
 #include "MidiTools.h"
 #include "Session.h"
 #include "Tempo.h"
@@ -332,6 +333,7 @@ private:
         const auto slotRef = prop ("string", "Position in the chain (from 0), the plugin's name, or -1 / 'instrument' for a MIDI track's instrument");
         juce::Array<juce::var> list;
         list.add (tool ("list_plugins", "The plugins that are installed (VST3, and Audio Units on macOS) and can be put on a track.", {}));
+        list.add (tool ("get_capabilities", "What this build can do and where it stops, as numbers an agent can plan with: the tools, the project versions it reads and writes, every limit a tool enforces (chain and copy sizes, scenes, undo steps, render and export lengths, ranges, notes per call), the export profiles, the MIDI ops, the grids, the plugin formats this machine scans, and what is not available (so a limit is never discovered by failing). Changes nothing.", {}));
         list.add (tool ("project_info", "The whole session: tracks, faders, chains, latency.", {}));
         list.add (tool ("new_project", "Empties the session.", { { "name", prop ("string", "Project name") } }));
         list.add (tool ("open_project", "Opens a saved .olympus project.", { { "path", prop ("string", "Absolute path of the project file") } }, { "path" }));
@@ -746,9 +748,9 @@ private:
 
             if (name == "describe_midi")
             {
-                int offset = 0, limit = 500;
+                int offset = 0, limit = limits::kNotesDefaultPerCall;
                 if (a.hasProperty ("offset") && (! wholeNumber (a["offset"], offset))) { error = "'offset' must be a whole number from 0."; return {}; }
-                if (a.hasProperty ("limit") && (! wholeNumber (a["limit"], limit) || limit < 1 || limit > 2000)) { error = "'limit' must be a whole number from 1 to 2000."; return {}; }
+                if (a.hasProperty ("limit") && (! wholeNumber (a["limit"], limit) || limit < 1 || limit > limits::kNotesPerCall)) { error = "'limit' must be a whole number from 1 to 2000."; return {}; }
                 const juce::ScopedLock sl (session.lock);
                 if (! session.tracks[(size_t) track]->isMidi) { error = "Track " + juce::String (track) + " is not a MIDI track."; return {}; }
                 const auto& clips = session.tracks[(size_t) track]->midiClips;
@@ -763,20 +765,8 @@ private:
 
             // transform_notes
             std::string opName = a["op"].toString().toStdString();
-            struct OpSpec { const char* name; miditools::Kind kind; std::vector<const char*> settings; };
-            static const std::vector<OpSpec> specs {
-                { "quantize", miditools::Kind::Quantize, { "grid", "strength", "swing" } },
-                { "transpose", miditools::Kind::Transpose, { "semitones" } },
-                { "move", miditools::Kind::Move, { "delta_beats", "delta_pitch" } },
-                { "resize", miditools::Kind::Resize, { "delta_beats" } },
-                { "humanize", miditools::Kind::Humanize, { "timing_beats", "velocity" } },
-                { "velocity", miditools::Kind::Velocity, { "set", "add", "scale" } },
-                { "legato", miditools::Kind::Legato, {} },
-                { "remove_overlaps", miditools::Kind::RemoveOverlaps, {} },
-                { "reverse", miditools::Kind::Reverse, {} },
-                { "invert", miditools::Kind::Invert, {} } };
-            const OpSpec* spec = nullptr;
-            for (const auto& sp : specs) if (opName == sp.name) spec = &sp;
+            const miditools::OpSpec* spec = nullptr;
+            for (const auto& sp : miditools::opSpecs()) if (opName == sp.name) spec = &sp;
             if (spec == nullptr)
             { error = "'op' must be one of: quantize, transpose, move, resize, humanize, velocity, legato, remove_overlaps, reverse, invert."; return {}; }
             static const char* const allSettings[] = { "grid", "strength", "swing", "semitones", "delta_beats", "delta_pitch", "timing_beats", "velocity", "set", "add", "scale" };
@@ -852,7 +842,7 @@ private:
             }
             if (! ok) return {};
             int changed = 0;
-            auto diff = miditools::changesVar (before, after, 200, changed);
+            auto diff = miditools::changesVar (before, after, limits::kChangesListed, changed);
             auto* d = diff.getDynamicObject();
             d->setProperty ("track", track);
             d->setProperty ("clip", clip);
@@ -1354,7 +1344,7 @@ private:
                     err = f.getFileName() + " is too long to load.";
                     return false;
                 }
-                if ((double) reader->lengthInSamples > reader->sampleRate * 3600.0 * 2.0)
+                if ((double) reader->lengthInSamples > reader->sampleRate * 3600.0 * limits::kAudioFileHours)
                 {
                     err = f.getFileName() + " is longer than two hours.";
                     return false;
@@ -1515,7 +1505,7 @@ private:
             if (a.hasProperty ("tail_seconds"))
             {
                 double tail = 0.0;
-                if (! finiteNumber (a["tail_seconds"], tail) || tail < 0.0 || tail > 60.0)
+                if (! finiteNumber (a["tail_seconds"], tail) || tail < 0.0 || tail > limits::kTailSeconds)
                 { error = "'tail_seconds' must be a number from 0 to 60."; return {}; }
                 o.tailSeconds = tail;
             }
@@ -1536,6 +1526,71 @@ private:
             juce::Array<juce::var> stems;
             for (auto& s : r.stems) stems.add (object ({ { "track", s.track }, { "file", s.file }, { "peak_db", s.peakDb } }));
             return object ({ { "stems", stems }, { "mix", r.mixFile }, { "mix_peak_db", r.mixPeakDb }, { "seconds", r.seconds } });
+        }
+
+        if (name == "get_capabilities")
+        {
+            const auto numbers = [] (std::initializer_list<std::pair<const char*, juce::var>> items)
+            {
+                auto* o = new juce::DynamicObject();
+                for (const auto& [k, v] : items) o->setProperty (k, v);
+                return juce::var (o);
+            };
+            juce::Array<juce::var> toolNames;
+            const auto toolList = tools();   // kept: getArray() points into it
+            if (const auto* list = toolList.getArray())
+                for (const auto& t : *list) toolNames.add (t["name"]);
+            juce::Array<juce::var> profileList;
+            for (const auto& p : exportmix::profiles())
+                profileList.add (object ({ { "name", p.name }, { "about", p.about }, { "bits", p.bits }, { "dither", p.dither } }));
+            juce::Array<juce::var> ops;
+            for (const auto& sp : miditools::opSpecs())
+            {
+                juce::Array<juce::var> settings;
+                for (const char* k : sp.settings) settings.add (juce::String (k));
+                ops.add (object ({ { "op", sp.name }, { "settings", settings } }));
+            }
+            juce::Array<juce::var> grids;
+            for (const Grid g : { Grid::Bar, Grid::Half, Grid::Quarter, Grid::Eighth, Grid::Sixteenth, Grid::ThirtySecond })
+                grids.add (juce::String (gridName (g)));
+            juce::Array<juce::var> formats;
+            formats.add ("VST3");
+#if JUCE_PLUGINHOST_AU && JUCE_MAC
+            formats.add ("AudioUnit");
+#endif
+            juce::Array<juce::var> missing;
+            for (const char* m : { "live playback or recording over MCP (the window plays and records; the server edits and renders)",
+                                   "an audio file other than WAV for export (WAV only; AIFF and others are read on import)",
+                                   "an export sample rate or channel layout other than the session's",
+                                   "controllers, pitch bend and channel pressure inside a MIDI clip (notes only)",
+                                   "adding MIDI notes one by one (import_midi, the piano roll and recording write notes)",
+                                   "batch calls, a session journal and structured refusals (error text says why and what would work)",
+                                   "window controls for most of the newer tools (see the README)" })
+                missing.add (juce::String::fromUTF8 (m));
+            int trackCount = 0;
+            double rate = 0.0;
+            {
+                const juce::ScopedLock sl (session.lock);
+                trackCount = (int) session.tracks.size();
+                rate = session.sampleRate;
+            }
+            return object ({
+                { "app", "Olympus" },
+                { "tool_count", toolNames.size() },
+                { "tools", toolNames },
+                { "project", numbers ({ { "version_written", kProjectVersion }, { "oldest_version_read", 1 }, { "max_scenes", kMaxScenes },
+                                        { "max_plugins_per_clip_effects", kMaxEffectsPerClip }, { "undo_steps", Editor::maxUndoSteps() },
+                                        { "min_sample_rate_hz", kMinValidRate }, { "max_sample_rate_hz", kMaxValidRate } }) },
+                { "limits", numbers ({ { "plugins_per_chain", kMaxPluginsPerChain }, { "copy_chain_targets", kMaxChainTargets },
+                                       { "render_hours", limits::kRenderHours }, { "export_hours", limits::kExportHours },
+                                       { "audio_file_hours", limits::kAudioFileHours }, { "tail_seconds", limits::kTailSeconds },
+                                       { "export_ranges", limits::kExportRanges }, { "describe_midi_notes_per_call", limits::kNotesPerCall },
+                                       { "transform_notes_changes_listed", limits::kChangesListed } }) },
+                { "export", object ({ { "profiles", profileList }, { "bits", juce::Array<juce::var> { 16, 24, 32 } }, { "file_format", "WAV" } }) },
+                { "midi", object ({ { "ops", ops }, { "grids", grids } }) },
+                { "plugin_formats", formats },
+                { "session_now", numbers ({ { "tracks", trackCount }, { "sample_rate_hz", rate } }) },
+                { "not_available", missing } });
         }
 
         if (name == "export_mix")
@@ -1586,7 +1641,7 @@ private:
             if (a.hasProperty ("tail_seconds"))
             {
                 double tail = 0.0;
-                if (! finiteNumber (a["tail_seconds"], tail) || tail < 0.0 || tail > 60.0)
+                if (! finiteNumber (a["tail_seconds"], tail) || tail < 0.0 || tail > limits::kTailSeconds)
                 { error = "'tail_seconds' must be a number from 0 to 60."; return {}; }
                 o.tailSeconds = tail;
             }
@@ -1595,7 +1650,7 @@ private:
                 const auto* list = a["ranges"].getArray();
                 if (list == nullptr || list->isEmpty())
                 { error = "'ranges' must be a non-empty list of {name?, start_seconds, end_seconds}; leave it out for the whole mix."; return {}; }
-                if (list->size() > 64)
+                if (list->size() > limits::kExportRanges)
                 { error = "At most 64 ranges in one export; split the list across two calls."; return {}; }
                 for (int i = 0; i < list->size(); ++i)
                 {

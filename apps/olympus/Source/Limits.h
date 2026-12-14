@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The Pantheon authors
+
+#pragma once
+
+// The limits the server and the render and export paths enforce, in one place, so that `get_capabilities` reports the numbers the code
+// uses and a test can check each against its behaviour (the README's `### Limits` says the same things in words).
+namespace olympus::limits
+{
+inline constexpr double kRenderHours = 3.0;       // renderStems: the longest mix or stem
+inline constexpr double kExportHours = 2.0;       // export_mix holds the mix as float in memory
+inline constexpr double kAudioFileHours = 2.0;    // the longest audio file an import or analyze_audio reads
+inline constexpr double kTailSeconds = 60.0;      // the most tail a render or an export adds
+inline constexpr int kExportRanges = 64;          // ranges in one export_mix call
+inline constexpr int kNotesPerCall = 2000;        // describe_midi: most notes per clip per call
+inline constexpr int kNotesDefaultPerCall = 500;  // describe_midi: the default
+inline constexpr int kChangesListed = 200;        // transform_notes: changed notes listed (all are counted)
+} // namespace olympus::limits
