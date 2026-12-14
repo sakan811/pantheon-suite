@@ -9672,6 +9672,7 @@ void parallelTrackChecks()
 #include "BatchTests.h"
 #include "SnapshotTests.h"
 #include "TemplateTests.h"
+#include "ResourceTests.h"
 
 int main()
 {
@@ -9787,6 +9788,7 @@ int main()
     batchChecks();
     snapshotChecks();
     templateChecks();
+    resourceChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }
