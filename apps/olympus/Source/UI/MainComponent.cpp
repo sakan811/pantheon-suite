@@ -938,7 +938,7 @@ MainComponent::MainComponent (Options options) : opts (options)
     addChildComponent (splitterBar);
     addChildComponent (loadingOverlay);
 
-    for (auto* b : { &newButton, &openButton, &saveButton, &saveAsButton, &addTrackButton, &addMidiButton, &addBusButton, &importButton, &pluginsButton, &renderButton, &exportButton, &audioButton,
+    for (auto* b : { &newButton, &openButton, &libraryButton, &saveButton, &saveAsButton, &addTrackButton, &addMidiButton, &addBusButton, &importButton, &pluginsButton, &renderButton, &exportButton, &audioButton,
                      &rewindButton, &undoButton, &redoButton, &zoomOutButton, &zoomInButton, &zoomFitButton })
         addAndMakeVisible (*b);
     for (auto* b : { &playButton, &recordButton, &loopButton, &metronomeButton, &snapButton, &mixerButton, &punchButton })
@@ -986,7 +986,7 @@ MainComponent::MainComponent (Options options) : opts (options)
     masterFxButton.setTooltip ("Master bus FX chain");
     masterFxButton.onClick = [this] { showMasterMenu(); };
     // a focused button would take Space and Return for itself: the keys stay with the window
-    for (auto* c : std::initializer_list<juce::Component*> { &newButton, &openButton, &saveButton, &saveAsButton, &addTrackButton, &addMidiButton, &addBusButton, &importButton, &pluginsButton,
+    for (auto* c : std::initializer_list<juce::Component*> { &newButton, &openButton, &libraryButton, &saveButton, &saveAsButton, &addTrackButton, &addMidiButton, &addBusButton, &importButton, &pluginsButton,
                                                              &renderButton, &exportButton, &audioButton, &rewindButton, &undoButton, &redoButton, &zoomOutButton, &zoomInButton,
                                                              &zoomFitButton, &playButton, &recordButton, &loopButton, &metronomeButton, &snapButton, &mixerButton, &guideButton,
                                                              &signatureBox, &gridBox, &punchButton, &countInButton })
@@ -994,6 +994,7 @@ MainComponent::MainComponent (Options options) : opts (options)
 
     newButton.onClick = [this] { askToDiscard ("Start a new project and lose them?", [this] { newProject(); }); };
     openButton.onClick = [this] { askToDiscard ("Open another project and lose them?", [this] { chooseAndOpen(); }); };
+    libraryButton.onClick = [this] { showLibraryMenu(); };
     saveButton.onClick = [this] { saveProject(); };
     saveAsButton.onClick = [this] { saveProjectAs(); };
     addTrackButton.onClick = [this] { addEmptyTrack(); };
@@ -1021,6 +1022,7 @@ MainComponent::MainComponent (Options options) : opts (options)
 
     newButton.setTooltip ("Empty the session.");
     openButton.setTooltip ("Open a saved project (.olympus).");
+    libraryButton.setTooltip ("Library: the projects you opened last, templates to start a new project from, and snapshots of this project to come back to.");
     saveButton.setTooltip ("Save the project: the tracks, clips, chains, tempo, markers and loop, and every plugin's settings. Cmd+S.");
     addTrackButton.setTooltip ("Add an empty track.");
     addMidiButton.setTooltip ("Add a MIDI track with the built-in synth.");
@@ -1289,6 +1291,193 @@ void MainComponent::askToDiscard (const juce::String& action, std::function<void
             if (safe != nullptr && ! safe->closingTake) proceed();
         });
     });
+}
+
+// ---- the library ----------------------------------------------------------------------------------------------------------------
+namespace
+{
+enum LibraryId { recentBase = 1, templateBase = 100, chooseTemplateFolder = 300, saveSnapshotId = 400, restoreBase = 500, deleteBase = 600 };
+}
+
+juce::PopupMenu MainComponent::buildLibraryMenu()
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Recent projects");
+    int shown = 0;
+    for (int i = 0; i < settings.recentProjects.size(); ++i)
+    {
+        const juce::File f (settings.recentProjects[i]);
+        if (! f.existsAsFile()) continue;
+        menu.addItem (recentBase + i, f.getFileNameWithoutExtension() + "   " + f.getParentDirectory().getFileName());
+        ++shown;
+    }
+    if (shown == 0)
+        menu.addItem (-1, "(none yet)", false);
+
+    menu.addSeparator();
+    menu.addSectionHeader ("New from a template");
+    const juce::File folder (settings.templateFolder);
+    int templates = 0;
+    if (settings.templateFolder.isNotEmpty() && folder.isDirectory())
+        for (const auto& f : folder.findChildFiles (juce::File::findFiles, false, "*.olympus"))
+            if (templates < 90)
+                menu.addItem (templateBase + templates++, f.getFileNameWithoutExtension());
+    if (templates == 0)
+        menu.addItem (-2, settings.templateFolder.isEmpty() ? "(no template folder)" : "(no templates in the folder)", false);
+    menu.addItem (chooseTemplateFolder, "Choose the template folder...");
+
+    menu.addSeparator();
+    menu.addSectionHeader ("Snapshots of this project");
+    menu.addItem (saveSnapshotId, "Save a snapshot...");
+    const auto& store = snapshotList();
+    juce::PopupMenu restore, remove;
+    for (int i = 0; i < store.size() && i < 20; ++i)
+    {
+        const auto& sn = store.all()[(std::size_t) i];
+        const auto label = sn.name + (sn.onDisk ? "" : "  (this run)");
+        restore.addItem (restoreBase + i, label);
+        remove.addItem (deleteBase + i, label);
+    }
+    if (store.size() == 0)
+    {
+        restore.addItem (-3, "(none)", false);
+        remove.addItem (-4, "(none)", false);
+    }
+    menu.addSubMenu ("Restore a snapshot", restore, store.size() > 0);
+    menu.addSubMenu ("Delete a snapshot", remove, store.size() > 0);
+    return menu;
+}
+
+void MainComponent::showLibraryMenu()
+{
+    if (refuseWhileBusy()) return;
+    auto menu = buildLibraryMenu();
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&libraryButton),
+                        [safe = juce::Component::SafePointer<MainComponent> (this)] (int id)
+    {
+        if (safe == nullptr || id <= 0) return;
+        auto& self = *safe;
+        if (id >= recentBase && id < recentBase + 100 - 1 && id < templateBase)
+        {
+            const juce::File f (self.settings.recentProjects[id - recentBase]);
+            self.openProjectRequested (f);
+        }
+        else if (id >= templateBase && id < chooseTemplateFolder)
+        {
+            int n = 0;
+            for (const auto& f : juce::File (self.settings.templateFolder).findChildFiles (juce::File::findFiles, false, "*.olympus"))
+                if (n++ == id - templateBase)
+                {
+                    self.askToDiscard ("Start from the template and lose them?", [safe, f] { if (safe != nullptr) safe->newFromTemplate (f); });
+                    break;
+                }
+        }
+        else if (id == chooseTemplateFolder)
+        {
+            if (self.dialogOpen) return;
+            self.dialogOpen = true;
+            self.chooser = std::make_unique<juce::FileChooser> ("The folder whose projects are the templates",
+                                                                self.settings.templateFolder.isNotEmpty() ? juce::File (self.settings.templateFolder) : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory));
+            self.chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [safe] (const juce::FileChooser& fc)
+            {
+                if (safe == nullptr) return;
+                safe->dialogOpen = false;
+                if (fc.getResult() == juce::File()) return;
+                safe->settings.templateFolder = fc.getResult().getFullPathName();
+                safe->settings.save (safe->opts.settingsFile);
+            });
+        }
+        else if (id == saveSnapshotId)
+        {
+            if (self.dialogOpen) return;
+            auto* box = new juce::AlertWindow ("Save a snapshot", "A name for this state of the project:", juce::MessageBoxIconType::NoIcon);
+            box->addTextEditor ("name", self.session.name, {});
+            box->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            box->enterModalState (true, juce::ModalCallbackFunction::create ([safe, box] (int result)
+            {
+                if (safe != nullptr && result == 1) safe->saveSnapshotNamed (box->getTextEditorContents ("name"));
+            }), true);
+        }
+        else if (id >= restoreBase && id < deleteBase)
+        {
+            const auto& store = self.snapshotList();
+            if (id - restoreBase < store.size()) self.restoreSnapshotNamed (store.all()[(std::size_t) (id - restoreBase)].name);
+        }
+        else if (id >= deleteBase)
+        {
+            const auto& store = self.snapshotList();
+            if (id - deleteBase < store.size()) self.deleteSnapshotNamed (store.all()[(std::size_t) (id - deleteBase)].name);
+        }
+    });
+}
+
+bool MainComponent::newFromTemplate (const juce::File& file)
+{
+    const auto recentBefore = settings.recentProjects;
+    const auto lastBefore = settings.lastProject;
+    if (! openProject (file))
+        return false;
+    // the template is read and let go: the new project has no file, and the recent list and the last project do not name the template
+    settings.recentProjects = recentBefore;
+    settings.lastProject = lastBefore;
+    settings.save (opts.settingsFile);
+    {
+        const juce::ScopedLock sl (session.lock);
+        session.projectFile = juce::File();
+        session.name = file.getFileNameWithoutExtension();
+        session.dirty = true;
+    }
+    snapshotStore.clear();
+    updateTitle();
+    refreshNow();
+    return true;
+}
+
+bool MainComponent::saveSnapshotNamed (const juce::String& rawName)
+{
+    const auto name = rawName.trim();
+    if (name.isEmpty() || name.length() > snapshots::kMaxNameChars) { showError ("Give the snapshot a name of 1 to " + juce::String (snapshots::kMaxNameChars) + " characters."); return false; }
+    snapshotStore.syncFromDisk (session.projectFile);
+    const int at = snapshotStore.find (name);
+    if (at < 0 && snapshotStore.size() >= snapshots::kMaxSnapshots) { showError ("There are " + juce::String (snapshots::kMaxSnapshots) + " snapshots: delete one first."); return false; }
+    snapshots::Snapshot sn;
+    sn.name = name;
+    sn.created = juce::Time::getCurrentTime().toISO8601 (true);
+    sn.project = session.projectFile;
+    sn.xml = editor.captureSnapshot();
+    if (sn.xml == nullptr) { showError ("The project could not be captured."); return false; }
+    sn.bytes = (int) sn.xml->toString().getNumBytesAsUTF8();
+    sn.onDisk = session.projectFile != juce::File();
+    juce::String error;
+    if (sn.onDisk && ! snapshots::Store::writeFile (sn, session.projectFile, error)) { showError (error); return false; }
+    snapshotStore.put (std::move (sn));
+    return true;
+}
+
+bool MainComponent::restoreSnapshotNamed (const juce::String& name)
+{
+    if (refuseWhileBusy()) return false;
+    const int at = snapshotList().find (name);
+    if (at < 0) { showError ("There is no snapshot called '" + name + "'."); return false; }
+    const auto sn = snapshotStore.all()[(std::size_t) at];
+    if (sn.project != session.projectFile) { showError ("The snapshot '" + sn.name + "' was taken in another project file: its audio paths would point to the wrong folder."); return false; }
+    juce::String error;
+    if (! editor.restoreSnapshot (*sn.xml, "Restore snapshot '" + sn.name + "'", error)) { showError (error); return false; }
+    lastEditorHash = 0;
+    arrange.clearSelection();
+    refreshNow();
+    return true;
+}
+
+bool MainComponent::deleteSnapshotNamed (const juce::String& name)
+{
+    const int at = snapshotList().find (name);
+    if (at < 0) return false;
+    if (snapshotStore.all()[(std::size_t) at].onDisk)
+        snapshots::Store::fileFor (session.projectFile, snapshotStore.all()[(std::size_t) at].name).deleteFile();
+    snapshotStore.remove (at);
+    return true;
 }
 
 bool MainComponent::refuseWhileBusy()
@@ -2135,6 +2324,7 @@ void MainComponent::newProject()
     closeTrackEditors();
     source.halt();
     session.newProject ("Untitled");
+    snapshotStore.clear();
     lastEditorHash = 0;
     loadedProjectMtime = {};
     editor.clearUndo();
@@ -2225,7 +2415,9 @@ bool MainComponent::openProject (const juce::File& file)
     }
     seek (0);
     settings.lastProject = file.getFullPathName();
+    settings.addRecent (file.getFullPathName());
     settings.save (opts.settingsFile);
+    snapshotStore.clear();   // the snapshots of the project before are not this one's
     refreshNow();
     arrange.zoomToFit();
     arrange.repaint();
@@ -2276,6 +2468,7 @@ bool MainComponent::saveTo (const juce::File& file)
     lastEditorHash = 0;
     loadedProjectMtime = file.getLastModificationTime();
     settings.lastProject = file.getFullPathName();
+    settings.addRecent (file.getFullPathName());
     settings.save (opts.settingsFile);
     deleteAutosaves();   // the project is on disk: its autosave is no longer news
     // Save As: the old project's autosave holds this session's work too, so it goes; an untitled session's autosave goes with its first save
@@ -4381,25 +4574,25 @@ void MainComponent::resized()
 
     // row A: the project and the tracks, the audio devices
     int x = 290;
-    for (auto* b : { &newButton, &openButton, &saveButton, &saveAsButton })
+    for (auto* b : { &newButton, &openButton, &libraryButton, &saveButton, &saveAsButton })
     {
-        const int bw = b == &saveAsButton ? 64 : 58;
+        const int bw = b == &saveAsButton ? 60 : b == &libraryButton ? 40 : 54;
         b->setBounds (x, rowA, bw, h);
         x += bw + 4;
     }
     x += 6;
-    addTrackButton.setBounds (x, rowA, 78, h);
-    x += 82;
+    addTrackButton.setBounds (x, rowA, 74, h);
+    x += 78;
     addMidiButton.setBounds (x, rowA, 62, h);
     x += 66;
     addBusButton.setBounds (x, rowA, 58, h);
     x += 62;
-    importButton.setBounds (x, rowA, 92, h);
-    x += 96;
-    pluginsButton.setBounds (x, rowA, 70, h);
-    x += 74;
-    renderButton.setBounds (x, rowA, 94, h);
-    x += 98;
+    importButton.setBounds (x, rowA, 82, h);
+    x += 86;
+    pluginsButton.setBounds (x, rowA, 66, h);
+    x += 70;
+    renderButton.setBounds (x, rowA, 88, h);
+    x += 92;
     exportButton.setBounds (x, rowA, 68, h);
     x += 72;
     audioButton.setBounds (x, rowA, 68, h);

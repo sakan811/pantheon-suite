@@ -270,7 +270,7 @@ inline void soloChecks()
         juce::var req;
         juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":100,\"method\":\"tools/list\"}", req);
         const auto tools = server.handle (req)["result"]["tools"];
-        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 85, "the server lists 85 tools");
+        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 87, "the server lists 87 tools");
     }
     // one set_track call is one undo step, whatever it sets (the server's Editor is its own, so the step is read through undo)
     {

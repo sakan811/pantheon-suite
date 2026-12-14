@@ -67,6 +67,60 @@ public:
 
     void remove (int index) { list.erase (list.begin() + index); }
 
+    // The folder snapshots written to disk go in: beside the project file, named after it. Empty while the project has no file.
+    static juce::File folderFor (const juce::File& project)
+    {
+        return project == juce::File() ? juce::File() : project.getSiblingFile (project.getFileNameWithoutExtension() + ".snapshots");
+    }
+    static juce::File fileFor (const juce::File& project, const juce::String& snapName)
+    {
+        const auto dir = folderFor (project);
+        return dir == juce::File() ? juce::File() : dir.getChildFile (juce::File::createLegalFileName (snapName.trim().toLowerCase()) + ".snapshot.xml");
+    }
+
+    // Takes the snapshots the project's folder holds into the store (those it already has are left alone), so they outlive the program.
+    void syncFromDisk (const juce::File& project)
+    {
+        const auto dir = folderFor (project);
+        if (dir == juce::File() || ! dir.isDirectory()) return;
+        for (const auto& f : dir.findChildFiles (juce::File::findFiles, false, "*.snapshot.xml"))
+        {
+            auto xml = juce::parseXML (f);
+            if (xml == nullptr || ! xml->hasTagName ("OlympusProject") || xml->getStringAttribute ("snapshotName").isEmpty()) continue;
+            if (find (xml->getStringAttribute ("snapshotName")) >= 0 || size() >= kMaxSnapshots) continue;
+            Snapshot sn;
+            sn.name = xml->getStringAttribute ("snapshotName");
+            sn.note = xml->getStringAttribute ("snapshotNote");
+            sn.created = xml->getStringAttribute ("snapshotCreated");
+            sn.project = project;
+            sn.onDisk = true;
+            xml->removeAttribute ("snapshotName");
+            xml->removeAttribute ("snapshotNote");
+            xml->removeAttribute ("snapshotCreated");
+            sn.bytes = (int) xml->toString().getNumBytesAsUTF8();
+            sn.xml = std::shared_ptr<const juce::XmlElement> (xml.release());
+            put (std::move (sn));
+        }
+    }
+
+    // Writes `sn` as a file in the project's snapshot folder (beside the project, never over it).
+    static bool writeFile (const Snapshot& sn, const juce::File& project, juce::String& error)
+    {
+        const auto file = fileFor (project, sn.name);
+        juce::XmlElement copy (*sn.xml);
+        copy.setAttribute ("snapshotName", sn.name);
+        copy.setAttribute ("snapshotNote", sn.note);
+        copy.setAttribute ("snapshotCreated", sn.created);
+        file.getParentDirectory().createDirectory();
+        juce::TemporaryFile temp (file);
+        if (! copy.writeTo (temp.getFile()) || ! temp.overwriteTargetFileWithTemporary())
+        {
+            error = "Cannot write " + file.getFullPathName() + ".";
+            return false;
+        }
+        return true;
+    }
+
     juce::String names() const
     {
         juce::StringArray n;

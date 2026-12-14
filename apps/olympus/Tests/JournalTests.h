@@ -13,7 +13,7 @@ inline void journalChecks()
 {
     using olympus::Editor;
     using olympus::Session;
-    std::printf ("[112] journal and replay (a file, from the last save, one undo step), the generic dry_run, why and fix on every refusal; 85 tools\n");
+    std::printf ("[112] journal and replay (a file, from the last save, one undo step), the generic dry_run, why and fix on every refusal; 87 tools\n");
     juce::String err;
     const auto folder = tempFolder().getChildFile ("journal");
     folder.deleteRecursively();
@@ -92,7 +92,7 @@ inline void journalChecks()
             if (t["name"].toString() == "add_track") addTrackHas = t["inputSchema"]["properties"].hasProperty ("dry_run");
             if (t["name"].toString() == "list_plugins") listHas = t["inputSchema"]["properties"].hasProperty ("dry_run");
         }
-        test::check (addTrackHas && ! listHas && list["tool_count"].operator int() == 85, "the schema of add_track lists dry_run, a read does not");
+        test::check (addTrackHas && ! listHas && list["tool_count"].operator int() == 87, "the schema of add_track lists dry_run, a read does not");
     }
 
     // 3. why and fix on every refusal

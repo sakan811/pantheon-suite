@@ -16,6 +16,7 @@
 #include "LevelMeter.h"
 #include "Session.h"
 #include "Settings.h"
+#include "Snapshots.h"
 #include "../Transport.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -242,6 +243,7 @@ public:
 
     Session session;
     Settings settings;
+    snapshots::Store snapshotStore;   // the Lib menu's snapshots, kept in memory and (with a saved project) beside it
     Editor editor { session };          // every timeline edit, and the undo of it, goes through here
     AutomationWriter automation { session, editor }; // records the lanes in Touch, Latch or Write while the transport plays (AutoWrite.h)
 
@@ -347,6 +349,18 @@ public:
     void askToDiscard (const juce::String& action, std::function<void()> proceed);
     // True (and shows the reason when a render runs) when NEW, OPEN or Quit must wait: a render is running or a dialog is open.
     bool refuseWhileBusy();
+
+    // ---- the library: the recent projects, the templates and the project's snapshots (the Lib button) ----------------------------------
+    // The menu the button shows: what each entry does is one of the methods below, so a check can call them without a menu.
+    juce::PopupMenu buildLibraryMenu();
+    void showLibraryMenu();
+    // Starts a new project from `file` (a saved project used as a template): it has no file, so Save asks for one and the template is never overwritten.
+    bool newFromTemplate (const juce::File& file);
+    // Keeps the project as it is under `name` (also as a file beside the project when it has one); false and an error shown when it cannot.
+    bool saveSnapshotNamed (const juce::String& name);
+    bool restoreSnapshotNamed (const juce::String& name);   // one undo step
+    bool deleteSnapshotNamed (const juce::String& name);
+    const snapshots::Store& snapshotList() { snapshotStore.syncFromDisk (session.projectFile); return snapshotStore; }
     bool isDialogOpen() const { return dialogOpen; }
     // Quit with the changes dropped: deletes this session's autosave (the action that drops it goes through only after the question).
     void dropAutosave() { deleteAutosaves(); }
@@ -431,7 +445,7 @@ public:
 
     // ---- the controls (public so the checks can find and press them) ---------------------------------------------------------------
     ui::GuideButton guideButton { guideTitle(), guideText() };
-    juce::TextButton newButton { "New" }, openButton { "Open" }, saveButton { "Save" }, saveAsButton { "Save as" }, addTrackButton { "Add track" },
+    juce::TextButton newButton { "New" }, openButton { "Open" }, libraryButton { "Lib" }, saveButton { "Save" }, saveAsButton { "Save as" }, addTrackButton { "Add track" },
         addMidiButton { "+ MIDI" }, addBusButton { "+ Bus" }, importButton { "Import audio" }, pluginsButton { "Plugins" }, renderButton { "Render stems" }, exportButton { "Export" }, audioButton { "Audio" };
     juce::TextButton rewindButton { "|<" }, undoButton { "Undo" }, redoButton { "Redo" }, zoomOutButton { "-" }, zoomInButton { "+" }, zoomFitButton { "Fit" };
     LampButton playButton { "Play" }, recordButton { "Rec" }, loopButton { "Loop" }, metronomeButton { "Click" }, snapButton { "Snap" },

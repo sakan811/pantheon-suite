@@ -2509,6 +2509,69 @@ public:
         return true;
     }
 
+    // Strum: the notes of each chord (notes that start together, within a 32nd of a beat) start one after the other, `spacingBeats` apart, low
+    // note first when `down` (a down-stroke) else high first. Each note ends where it did, so the chord rings together.
+    bool strumMidiNotes (int track, int clip, const std::vector<int>& notes, double spacingBeats, bool down, juce::String& error)
+    {
+        if (! std::isfinite (spacingBeats) || spacingBeats <= 0.0 || spacingBeats > 4.0) { error = "Strum spacing must be above 0 and at most 4 beats."; return false; }
+        const juce::ScopedLock sl (session.lock);
+        MidiClip* mc = midiClipAt (track, clip, error);
+        if (mc == nullptr) return false;
+        auto targets = resolveMidiNoteTargets (*mc, notes, true);
+        std::sort (targets.begin(), targets.end(), [mc] (int x, int y)
+        {
+            const auto& a = mc->notes[(size_t) x]; const auto& b = mc->notes[(size_t) y];
+            return a.startBeat != b.startBeat ? a.startBeat < b.startBeat : a.pitch < b.pitch;
+        });
+        constexpr double kChordTolerance = 1.0 / 32.0;
+        std::vector<std::pair<int, double>> moves;   // note index, new start
+        for (size_t i = 0; i < targets.size();)
+        {
+            size_t j = i + 1;
+            while (j < targets.size() && mc->notes[(size_t) targets[j]].startBeat - mc->notes[(size_t) targets[i]].startBeat < kChordTolerance) ++j;
+            const double chordStart = mc->notes[(size_t) targets[i]].startBeat;
+            const size_t n = j - i;
+            if (n >= 2)
+                for (size_t k = 0; k < n; ++k)
+                {
+                    const size_t order = down ? k : n - 1 - k;   // targets are low to high
+                    moves.push_back ({ targets[i + k], chordStart + spacingBeats * (double) order });
+                }
+            i = j;
+        }
+        if (moves.empty()) return true;
+        auto before = captureIfNeeded();
+        for (const auto& [idx, start] : moves)
+        {
+            auto& n = mc->notes[(size_t) idx];
+            const double end = n.startBeat + n.durationBeats;
+            n.startBeat = start;
+            n.durationBeats = juce::jmax (0.05, end - start);
+        }
+        record (before, "Strum MIDI notes");
+        return true;
+    }
+
+    // Adds `notes` to a MIDI clip as ONE undo step; false (and nothing added) when one is out of range. `first` is the index of the first one added.
+    bool addMidiNotes (int track, int clip, const std::vector<MidiNote>& notes, int& first, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        MidiClip* mc = midiClipAt (track, clip, error);
+        if (mc == nullptr) return false;
+        for (const auto& n : notes)
+        {
+            if (! std::isfinite (n.startBeat) || n.startBeat < 0.0 || n.startBeat > 1e7) { error = "A note start must be between 0 and 1e7 beats."; return false; }
+            if (! std::isfinite (n.durationBeats) || n.durationBeats <= 0.0 || n.durationBeats > 1e6) { error = "A note duration must be above 0 and at most 1e6 beats."; return false; }
+            if (n.pitch < 0 || n.pitch > 127 || n.velocity < 1 || n.velocity > 127 || n.channel < 1 || n.channel > 16) { error = "A note's pitch is 0-127, its velocity 1-127 and its channel 1-16."; return false; }
+        }
+        first = (int) mc->notes.size();
+        if (notes.empty()) return true;
+        auto before = captureIfNeeded();
+        for (const auto& n : notes) mc->notes.push_back (n);
+        record (before, "Add MIDI notes");
+        return true;
+    }
+
     bool humanizeMidiNotes (int track, int clip, const std::vector<int>& notes, double maxTimingBeats, int maxVelocityDelta, juce::String& error)
     {
         if (! std::isfinite (maxTimingBeats)) { error = "Timing humanize amount must be a finite number."; return false; }

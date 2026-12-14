@@ -10,6 +10,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <vector>
 
 // Export you can name and measure (roadmap P6, slice 1). The mix is rendered once by `Session::renderStems` as 32-bit float (so the render
@@ -71,6 +72,8 @@ struct Options
     bool ceilingSet = false;
     double ceilingDb = -1.0;
     double tailSeconds = 0.0;
+    juce::String format = "wav";         // "wav", "flac" or "aiff"
+    int channels = 2;                    // 2 (stereo, as the session) or 1 (mono: left and right averaged)
     struct Range { juce::String name; double startSeconds = 0.0, endSeconds = 0.0; };
     std::vector<Range> ranges;           // none: the whole mix, as mix.wav
     bool dryRun = false;
@@ -97,6 +100,8 @@ struct Result
     double seconds = 0.0;
     bool dryRun = false;
     bool stopped = false;
+    juce::String format = "wav";
+    int channels = 2;
 };
 
 inline const char* normaliseName (Normalise n)
@@ -119,6 +124,8 @@ inline juce::var toVar (const Result& r)
         prof->setProperty ("ceiling_dbtp", r.used.ceilingDb);
     }
     root->setProperty ("settings", juce::var (prof));
+    prof->setProperty ("format", r.format);
+    prof->setProperty ("channels", r.channels);
     root->setProperty ("dry_run", r.dryRun);
     root->setProperty ("sample_rate_hz", r.sampleRate);
     root->setProperty ("seconds", r.seconds);
@@ -208,14 +215,23 @@ inline void quantiseWithDither (juce::AudioBuffer<float>& b, int bits, juce::uin
     }
 }
 
-inline bool writeWav (const juce::File& f, const juce::AudioBuffer<float>& b, double rate, int bits, juce::String& error)
+// The file extension of a format name (lower case): wav, flac or aiff; empty when it is none of them.
+inline juce::String extensionOf (const juce::String& format)
+{
+    return (format == "wav" || format == "flac" || format == "aiff") ? format : juce::String();
+}
+
+inline bool writeAudio (const juce::File& f, const juce::AudioBuffer<float>& b, double rate, int bits, const juce::String& format, juce::String& error)
 {
     f.deleteFile();
     std::unique_ptr<juce::OutputStream> stream (f.createOutputStream());
     if (stream == nullptr) { error = "Cannot write " + f.getFullPathName(); return false; }
     juce::WavAudioFormat wav;
-    auto writer = wav.createWriterFor (stream, juce::AudioFormatWriter::Options {}.withSampleRate (rate).withNumChannels (2).withBitsPerSample (bits));
-    if (writer == nullptr) { error = "Cannot create a WAV writer for " + f.getFileName(); return false; }
+    juce::FlacAudioFormat flac;
+    juce::AiffAudioFormat aiff;
+    juce::AudioFormat& fmt = format == "flac" ? static_cast<juce::AudioFormat&> (flac) : format == "aiff" ? static_cast<juce::AudioFormat&> (aiff) : static_cast<juce::AudioFormat&> (wav);
+    auto writer = fmt.createWriterFor (stream, juce::AudioFormatWriter::Options {}.withSampleRate (rate).withNumChannels (b.getNumChannels()).withBitsPerSample (bits));
+    if (writer == nullptr) { error = "Cannot create a " + format.toUpperCase() + " writer for " + f.getFileName(); return false; }
     if (! writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples()))
     {
         writer.reset();
@@ -249,6 +265,21 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
     if (p.bits != 16 && p.bits != 24 && p.bits != 32)
     {
         error = "'bits' must be 16, 24 or 32.";
+        return false;
+    }
+    if (detail::extensionOf (in.format).isEmpty())
+    {
+        error = "'format' must be \"wav\", \"flac\" or \"aiff\" (got '" + in.format + "').";
+        return false;
+    }
+    if (in.format != "wav" && p.bits == 32)
+    {
+        error = juce::String (in.format == "flac" ? "FLAC" : "AIFF") + " holds 16 or 24 bits, not 32-bit float. Set bits to 16 or 24 (or use format wav for float).";
+        return false;
+    }
+    if (in.channels != 1 && in.channels != 2)
+    {
+        error = "'channels' must be 2 (stereo) or 1 (mono).";
         return false;
     }
     if (p.dither && p.bits == 32)
@@ -299,20 +330,23 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
     result = {};
     result.used = p;
     result.profileName = in.profile;
+    result.format = in.format;
+    result.channels = in.channels;
     result.sampleRate = rate;
     result.seconds = (double) total / rate;
     result.dryRun = in.dryRun;
     juce::StringArray seen;
     const auto addItem = [&] (const juce::String& name, juce::int64 a, juce::int64 b)
     {
+        const auto fileName = name + "." + in.format;
         Item it;
         it.name = name;
         it.startSample = a;
         it.endSample = b;
         it.startSeconds = (double) a / rate;
         it.endSeconds = (double) b / rate;
-        it.file = in.folder.getChildFile (name + ".wav").getFullPathName();
-        it.overwrites = in.folder.getChildFile (name + ".wav").existsAsFile();
+        it.file = in.folder.getChildFile (fileName).getFullPathName();
+        it.overwrites = in.folder.getChildFile (fileName).existsAsFile();
         result.items.push_back (it);
     };
     if (in.ranges.empty())
@@ -437,9 +471,18 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         if (p.dither)
             detail::quantiseWithDither (cut, p.bits, 0x9E3779B9u + (juce::uint32) i);
 
-        const auto tmp = in.folder.getChildFile ("." + it.name + ".part.wav");
+        if (in.channels == 1)
+        {
+            // mono: the two channels averaged; the file is measured below as it is found, as played on two speakers
+            juce::AudioBuffer<float> mono (1, n);
+            mono.copyFrom (0, 0, cut, 0, 0, n);
+            mono.addFrom (0, 0, cut, 1, 0, n);
+            mono.applyGain (0.5f);
+            cut.makeCopyOf (mono);
+        }
+        const auto tmp = in.folder.getChildFile ("." + it.name + ".part." + in.format);
         temps.push_back (tmp);
-        if (! detail::writeWav (tmp, cut, fileRate, p.bits, error))
+        if (! detail::writeAudio (tmp, cut, fileRate, p.bits, in.format, error))
         {
             discard();
             return false;
@@ -474,7 +517,7 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         const juce::File target (result.items[i].file);
         if (target.existsAsFile())
         {
-            const auto aside = in.folder.getChildFile ("." + target.getFileNameWithoutExtension() + ".old.wav");
+            const auto aside = in.folder.getChildFile ("." + target.getFileNameWithoutExtension() + ".old." + in.format);
             aside.deleteFile();
             if (! target.moveFileTo (aside))
             {
