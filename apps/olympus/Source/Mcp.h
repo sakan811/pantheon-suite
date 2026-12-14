@@ -10,6 +10,7 @@
 #include "Limits.h"
 #include "MidiTools.h"
 #include "Session.h"
+#include "Settings.h"
 #include "Snapshots.h"
 #include "Tempo.h"
 #include "UI/Diagnostics.h"
@@ -37,6 +38,19 @@ public:
     // The window's engine report (engine.json, Diagnostics.h) that get_engine_stats reads as "window". Empty: none is read. The server and the
     // window are separate processes, so the report is the only way the window's own load reaches an agent.
     void setWindowReport (const juce::File& file) { windowReport = file; }
+
+    // The settings file the recent list and the template folder are kept in (Settings.h). Empty (the default): they live for this run only, and
+    // nothing is written; the server's own main sets the real one, a test sets its own.
+    void setSettingsFile (const juce::File& file)
+    {
+        settingsFile = file;
+        if (file != juce::File())
+        {
+            const auto st = Settings::load (file);
+            recent = st.recentProjects;
+            templateFolder = st.templateFolder;
+        }
+    }
 
     // One incoming message; the reply, or a void var for a notification (which has none).
     juce::var handle (const juce::var& request)
@@ -76,15 +90,29 @@ public:
             const auto name = request["params"]["name"].toString();
             const auto args = request["params"]["arguments"];
             juce::String error;
-            juce::var out = call (name, args.isObject() ? args : object ({}), error);
+            const auto callArgs = args.getDynamicObject() != nullptr ? args : object ({});
+            juce::var out;
+            if (callArgs.hasProperty ("dry_run") && callArgs["dry_run"].isBool() && (bool) callArgs["dry_run"] && ! hasOwnDryRun (name) && ! readOnlyTool (name))
+            {
+                if (! batchable (name, callArgs))
+                    error = name + " has no dry_run: it writes files, opens or saves a project, or moves the history, so it cannot be tried and put back.";
+                else
+                    out = genericDryRun (name, callArgs, error);
+            }
+            else
+                out = call (name, callArgs, error);
             const bool failed = error.isNotEmpty();
+            if (! (callArgs.hasProperty ("dry_run") && callArgs["dry_run"].isBool() && (bool) callArgs["dry_run"]))
+                journalRecord (name, callArgs, failed, error);
             const auto text = failed ? error : juce::JSON::toString (out, true);
             juce::Array<juce::var> content;
             content.add (object ({ { "type", "text" }, { "text", text } }));
             auto result = object ({ { "content", content }, { "isError", failed } });
             // A refusal that carries its reason and fix (tempo tools) also says them as fields an agent can read.
-            if (failed && out.isObject())
+            if (failed && out.isObject() && out.hasProperty ("why"))
                 result.getDynamicObject()->setProperty ("structuredContent", out);
+            else if (failed)
+                result.getDynamicObject()->setProperty ("structuredContent", structuredRefusal (name, error));
             return reply (id, result);
         }
         if (method == "resources/list")
@@ -158,6 +186,13 @@ private:
     Session& session;
     Editor editor; // every timeline edit goes through it (the lock, the undo steps); the server never edits the timeline any other way
     juce::File windowReport;
+    juce::File settingsFile;
+    juce::StringArray recent;       // list_recent: the projects opened or saved, newest first
+    juce::String templateFolder;    // set_template_folder
+    std::vector<juce::var> journal;     // get_journal: what changed the session since the project was opened or made
+    bool journalTruncated = false;
+    juce::File journalFile;             // set_journal_file: every entry is also appended here, one JSON object a line
+    int journalSeq = 0;
     snapshots::Store snapshotStore; // save_snapshot and the others: in memory, for the project file they were taken in
 
     // What one call is allowed to spin up: every entry of these arrays instantiates a plugin (or copies a chain onto a track),
@@ -408,7 +443,198 @@ private:
         return juce::var (list);
     }
 
+    // Every refusal carries "why" (what the error says) and "fix": a refusal that gave none of its own gets the tool's arguments to check
+    // against, from its schema, and where the numbers come from.
+    static juce::var structuredRefusal (const juce::String& toolName, const juce::String& why)
+    {
+        juce::StringArray required, optional;
+        const auto list = baseTools();
+        if (const auto* arr = list.getArray())
+            for (const auto& t : *arr)
+            {
+                if (t["name"].toString() != toolName) continue;
+                if (const auto* req = t["inputSchema"]["required"].getArray())
+                    for (const auto& r : *req) required.add (r.toString());
+                if (auto* props = t["inputSchema"]["properties"].getDynamicObject())
+                    for (const auto& prop : props->getProperties())
+                        if (! required.contains (prop.name.toString())) optional.add (prop.name.toString());
+            }
+        juce::String fix = "Check the arguments of " + toolName + " against tools/list";
+        if (required.size() > 0) fix << " (required: " << required.joinIntoString (", ") << ")";
+        if (optional.size() > 0) fix << " (optional: " << optional.joinIntoString (", ") << ")";
+        fix << "; project_info gives the track, clip and plugin numbers, get_capabilities the limits. Nothing was changed.";
+        return object ({ { "why", why }, { "fix", fix } });
+    }
+
+    // The tools as listed: each one that changes the session and has no dry_run of its own gets the generic one (see genericDryRun).
     static juce::var tools()
+    {
+        auto list = baseTools();
+        if (auto* arr = list.getArray())
+            for (auto& t : *arr)
+            {
+                const auto n = t["name"].toString();
+                auto props = t["inputSchema"]["properties"];
+                if (props.getDynamicObject() == nullptr || props.hasProperty ("dry_run") || readOnlyTool (n) || ! batchable (n, juce::var()))
+                    continue;
+                props.getDynamicObject()->setProperty ("dry_run", prop ("boolean", "true: run the call, answer what it would answer and whether it would change the session, then put everything back (no undo step, not dirty)"));
+            }
+        return list;
+    }
+
+    // The folder snapshots written to disk go in: beside the project file, named after it. Empty while the project has no file.
+    juce::File snapshotFolder() const
+    {
+        const auto f = session.projectFile;
+        return f == juce::File() ? juce::File() : f.getSiblingFile (f.getFileNameWithoutExtension() + ".snapshots");
+    }
+    juce::File snapshotFileFor (const juce::String& snapName) const
+    {
+        const auto dir = snapshotFolder();
+        return dir == juce::File() ? juce::File() : dir.getChildFile (juce::File::createLegalFileName (snapName.trim().toLowerCase()) + ".snapshot.xml");
+    }
+    // Takes the snapshots the project's folder holds into the store (those it already has are left alone), so they outlive the server.
+    void syncSnapshotsFromDisk()
+    {
+        const auto dir = snapshotFolder();
+        if (dir == juce::File() || ! dir.isDirectory()) return;
+        for (const auto& f : dir.findChildFiles (juce::File::findFiles, false, "*.snapshot.xml"))
+        {
+            auto xml = juce::parseXML (f);
+            if (xml == nullptr || ! xml->hasTagName ("OlympusProject") || xml->getStringAttribute ("snapshotName").isEmpty()) continue;
+            if (snapshotStore.find (xml->getStringAttribute ("snapshotName")) >= 0 || snapshotStore.size() >= snapshots::kMaxSnapshots) continue;
+            snapshots::Snapshot sn;
+            sn.name = xml->getStringAttribute ("snapshotName");
+            sn.note = xml->getStringAttribute ("snapshotNote");
+            sn.created = xml->getStringAttribute ("snapshotCreated");
+            sn.project = session.projectFile;
+            sn.onDisk = true;
+            xml->removeAttribute ("snapshotName");
+            xml->removeAttribute ("snapshotNote");
+            xml->removeAttribute ("snapshotCreated");
+            sn.bytes = (int) xml->toString().getNumBytesAsUTF8();
+            sn.xml = std::shared_ptr<const juce::XmlElement> (xml.release());
+            snapshotStore.put (std::move (sn));
+        }
+    }
+    bool writeSnapshotFile (const snapshots::Snapshot& sn, juce::String& error) const
+    {
+        const auto file = snapshotFileFor (sn.name);
+        juce::XmlElement copy (*sn.xml);
+        copy.setAttribute ("snapshotName", sn.name);
+        copy.setAttribute ("snapshotNote", sn.note);
+        copy.setAttribute ("snapshotCreated", sn.created);
+        file.getParentDirectory().createDirectory();
+        juce::TemporaryFile temp (file);
+        if (! copy.writeTo (temp.getFile()) || ! temp.overwriteTargetFileWithTemporary())
+        {
+            error = "Cannot write " + file.getFullPathName() + ".";
+            return false;
+        }
+        return true;
+    }
+
+    // Puts a project file first in the recent list and, when a settings file is set, keeps it there.
+    void recordRecent (const juce::File& file)
+    {
+        if (file == juce::File()) return;
+        recent.removeString (file.getFullPathName());
+        recent.insert (0, file.getFullPathName());
+        while (recent.size() > Settings::kMaxRecent) recent.remove (recent.size() - 1);
+        persistSettings();
+    }
+
+    // Writes the recent list and the template folder into the settings file, beside what the window keeps there. Nothing when none is set.
+    void persistSettings()
+    {
+        if (settingsFile == juce::File()) return;
+        auto st = Settings::load (settingsFile);
+        st.recentProjects = recent;
+        st.templateFolder = templateFolder;
+        st.save (settingsFile);
+    }
+
+    // Where a journal's replay starts: the entry after the last 'event' (a save, an open or a new project), or 0.
+    static int afterLastMarker (const std::vector<juce::var>& entries)
+    {
+        for (int i = (int) entries.size() - 1; i >= 0; --i)
+            if (entries[(size_t) i].hasProperty ("event"))
+                return i + 1;
+        return 0;
+    }
+
+    // Writes one entry to the journal (and its file). Only what changed the session is kept: reads are not, and a call that is not
+    // accepted is kept as such so the journal says what was tried.
+    void journalRecord (const juce::String& toolName, const juce::var& args, bool failed, const juce::String& errorText)
+    {
+        juce::var entry;
+        const auto now = juce::Time::getCurrentTime().toISO8601 (true);
+        if (toolName == "new_project" || toolName == "open_project" || toolName == "new_from_template" || toolName == "save_project")
+        {
+            if (failed) return;
+            if (toolName != "save_project") { journal.clear(); journalTruncated = false; }
+            if (toolName == "save_project" || toolName == "open_project") recordRecent (session.projectFile);
+            entry = object ({ { "seq", ++journalSeq }, { "time", now }, { "event", toolName == "save_project" ? "save" : toolName }, { "path", args["path"] } });
+        }
+        else if (readOnlyTool (toolName) || toolName.endsWith ("_journal") || toolName == "undo" || toolName == "redo" || (toolName != "batch" && ! batchable (toolName, args)))
+            return;
+        else
+            entry = object ({ { "seq", ++journalSeq }, { "time", now }, { "tool", toolName }, { "arguments", args }, { "ok", ! failed }, { "error", failed ? errorText : juce::String() } });
+        journal.push_back (entry);
+        if (journal.size() > 10000) { journal.erase (journal.begin(), journal.begin() + (std::ptrdiff_t) (journal.size() - 10000)); journalTruncated = true; }
+        if (journalFile != juce::File())
+            journalFile.appendText (juce::JSON::toString (entry, true).replaceCharacters ("\n\r", "  ") + "\n");
+    }
+
+    // Tools that only read: they get no generic dry_run, and are not journalled.
+    static bool readOnlyTool (const juce::String& n)
+    {
+        static const char* const reads[] = { "project_info", "plugin_notes", "diff_scenes", "convert_time", "describe_midi", "detect_transients", "analyze_audio" };
+        if (n.startsWith ("list_") || n.startsWith ("get_"))
+            return true;
+        for (const char* r : reads)
+            if (n == r) return true;
+        return false;
+    }
+
+    // Whether the tool's own schema has a dry_run (it answers a dry run itself).
+    static bool hasOwnDryRun (const juce::String& n)
+    {
+        const auto list = baseTools();
+        if (const auto* arr = list.getArray())
+            for (const auto& t : *arr)
+                if (t["name"].toString() == n)
+                    return t["inputSchema"]["properties"].hasProperty ("dry_run");
+        return false;
+    }
+
+    // A dry run for a tool that has none of its own: the call runs, then the session, the history and the dirty flag are put back
+    // (Editor::runBatch). The answer is what the call would answer, and what the session would hold after it.
+    juce::var genericDryRun (const juce::String& toolName, const juce::var& a, juce::String& error)
+    {
+        auto args = a.clone();
+        args.getDynamicObject()->removeProperty ("dry_run");
+        juce::var inner, after;
+        bool changed = false;
+        const auto before = editor.captureSnapshot();
+        const bool ok = editor.runBatch ("Dry run", [&] (juce::String& err)
+        {
+            juce::String e;
+            inner = call (toolName, args, e);
+            if (e.isNotEmpty()) { err = e; return false; }
+            if (const auto x = editor.captureSnapshot()) after = snapshots::summaryOf (*x);
+            return true;
+        }, true, changed, error);
+        if (! ok)
+        {
+            error = "Dry run: " + error + " Nothing was changed.";
+            return {};
+        }
+        return object ({ { "dry_run", true }, { "would_change", changed }, { "result", inner },
+                         { "now", before != nullptr ? snapshots::summaryOf (*before) : juce::var() }, { "after", after } });
+    }
+
+    static juce::var baseTools()
     {
         const auto trackRef = prop ("string", "Track number (from 0) or name");
         const auto chainTargetRef = prop ("string", "Track number (from 0), track name, or 'master' for the master bus");
@@ -416,23 +642,36 @@ private:
         juce::Array<juce::var> list;
         list.add (tool ("list_plugins", "The plugins that are installed (VST3, and Audio Units on macOS) and can be put on a track.", {}));
         list.add (tool ("get_capabilities", "What this build can do and where it stops, as numbers an agent can plan with: the tools, the project versions it reads and writes, every limit a tool enforces (chain and copy sizes, scenes, undo steps, render and export lengths, ranges, notes per call), the export profiles, the MIDI ops, the grids, the plugin formats this machine scans, and what is not available (so a limit is never discovered by failing). Changes nothing.", {}));
-        list.add (tool ("batch", "Applies a list of tool calls all or nothing, as ONE undo step. Each call is {tool, arguments}; they run in order and each sees what the one before it did (a track added by call 1 is there for call 2), and every call's own answer comes back in 'results'. If any call is refused the whole batch is rolled back: nothing is changed, no undo step is kept, and the refusal names the call ('failed_call', its index and tool) and says why and what would work. dry_run runs it and puts everything back, so 'results' shows what each call would answer. Only tools that edit the session belong in a batch; the ones that write files, open or save a project or move the history (new_project, open_project, new_from_template, save_project, render_stems, export_mix, export_midi, analyze_audio, get_engine_stats, set_clip_effects, save_snapshot, restore_snapshot, delete_snapshot, undo, redo, batch) are refused before anything runs, and so is set_track with 'frozen' (it writes a file).",
+        list.add (tool ("batch", "Applies a list of tool calls all or nothing, as ONE undo step. Each call is {tool, arguments}; they run in order and each sees what the one before it did (a track added by call 1 is there for call 2), and every call's own answer comes back in 'results'. If any call is refused the whole batch is rolled back: nothing is changed, no undo step is kept, and the refusal names the call ('failed_call', its index and tool) and says why and what would work. dry_run runs it and puts everything back, so 'results' shows what each call would answer. Only tools that edit the session belong in a batch; the ones that write files, open or save a project or move the history (new_project, open_project, new_from_template, save_project, render_stems, export_mix, export_midi, analyze_audio, get_engine_stats, set_clip_effects, save_snapshot, restore_snapshot, delete_snapshot, set_template_folder, set_journal_file, replay_journal, undo, redo, batch) are refused before anything runs, and so is set_track with 'frozen' (it writes a file).",
                         { { "calls", object ({ { "type", "array" }, { "description", "[{tool, arguments?}], 1 to 50 calls, run in order" },
                                                { "items", object ({ { "type", "object" } }) } }) },
                           { "label", prop ("string", "The name of the undo step (default 'Batch of N calls'); at most 60 characters") },
                           { "dry_run", prop ("boolean", "Run the calls, report each answer, then put everything back; default false") } }, { "calls" }));
-        list.add (tool ("save_snapshot", "Keeps the project as it is now under a name, so you can come back to exactly this state after a risky change (cheaper and surer than counting undo steps). A snapshot is the project as save_project would write it, held in memory by this server: it is not a file, it does not touch the project on disk, and it goes when the server stops or a project is opened or created. At most 20; a name already used is refused unless 'replace' is true.",
+        list.add (tool ("save_snapshot", "Keeps the project as it is now under a name, so you can come back to exactly this state after a risky change (cheaper and surer than counting undo steps). A snapshot is the project as save_project would write it, held in memory by this server and, with to_disk, also written as a file in a folder beside the project (NAME.snapshots). The project file itself is never touched; an in-memory snapshot goes when the server stops or a project is opened or created, one written to disk is found again by the next snapshot tool call on the same project file. At most 20; a name already used is refused unless 'replace' is true.",
                         { { "name", prop ("string", "1 to 60 characters; case does not matter") }, { "note", prop ("string", "Why it was taken, up to 200 characters (shown by list_snapshots)") },
-                          { "replace", prop ("boolean", "Replace the snapshot of that name; default false") } }, { "name" }));
+                          { "replace", prop ("boolean", "Replace the snapshot of that name; default false") },
+                          { "to_disk", prop ("boolean", "Also write it as a file beside the project (NAME.snapshots/), so it outlives the server and is listed again after open_project; needs a saved project. Default: as the snapshot it replaces, else false") } }, { "name" }));
         list.add (tool ("list_snapshots", "The snapshots, oldest first: name, note, when, the project file they belong to, what they hold (tracks, markers, tempo points, scenes, master dB), their size, and whether each is identical to the project now.", {}));
         list.add (tool ("restore_snapshot", "Puts the project back to a snapshot as ONE undo step ('Restore snapshot NAME'), so undo brings back what it replaced. Refused when the snapshot was taken in another project file (save_project to another path changes where its audio paths point); nothing is changed then. dry_run reports what the snapshot holds against the project now and changes nothing.",
                         { { "name", prop ("string", "The snapshot") }, { "dry_run", prop ("boolean", "Report only; default false") } }, { "name" }));
         list.add (tool ("delete_snapshot", "Deletes a snapshot (it frees one of the 20 places). The project is not touched.", { { "name", prop ("string", "The snapshot") } }, { "name" }));
+        list.add (tool ("get_journal", "The session journal: every call that changed the session (tool, arguments, whether it was accepted, when), oldest first, with the saves and the opens between them as 'event' entries. It starts when a project is opened or made, keeps the last 10000 calls, and is also appended to the file set with set_journal_file. Reads only.",
+                        { { "limit", prop ("integer", "Most entries to return, newest kept (1 to 1000, default 100)") }, { "since_last_save", prop ("boolean", "Only the entries after the last save or open; default false") } }));
+        list.add (tool ("set_journal_file", "Appends every journal entry to a file (JSON lines) as it happens, so the journal survives a crash of this server; 'path' ends in .jsonl, its folder is made. Leave 'path' out to stop. The file is only ever appended to.",
+                        { { "path", prop ("string", "Absolute path of the journal file, ending in .jsonl") } }));
+        list.add (tool ("replay_journal", "Runs the accepted calls of a journal again, all or nothing and as ONE undo step, to rebuild a session from its last save: open_project the saved file, then replay_journal. Takes the entries after the last save or open of the journal file 'path' (or of this server's journal when 'path' is left out). Calls that cannot run again (files written, projects opened or saved, the journal tools) are skipped and named. dry_run replays and puts everything back.",
+                        { { "path", prop ("string", "A journal file (.jsonl); default: this server's own journal") }, { "dry_run", prop ("boolean", "Replay, report, put everything back; default false") } }));
+        list.add (tool ("list_recent", "The projects opened or saved last, newest first (at most 10), with whether each file is still there and when it was changed. Kept in the settings file the window uses, when the server was started with one. Reads only.", {}));
+        list.add (tool ("set_template_folder", "Sets the folder whose .olympus files are the templates (list_templates, and new_from_template by name). Leave 'path' out to forget it.",
+                        { { "path", prop ("string", "Absolute path of an existing folder") } }));
+        list.add (tool ("list_templates", "The templates: the .olympus files in a folder (default: the template folder), with their track count, size and date. new_from_template takes one by 'template' (its file name without .olympus). Reads only.",
+                        { { "folder", prop ("string", "A folder to list instead of the template folder") } }));
         list.add (tool ("project_info", "The whole session: tracks, faders, chains, latency.", {}));
         list.add (tool ("new_project", "Empties the session.", { { "name", prop ("string", "Project name") } }));
         list.add (tool ("open_project", "Opens a saved .olympus project.", { { "path", prop ("string", "Absolute path of the project file") } }, { "path" }));
         list.add (tool ("new_from_template", "Starts a new project from a saved .olympus project used as a template: its tracks, plugins and their settings, clips, markers, tempo, scenes and master come over, but the new project has no file (save_project needs a path, so the template can never be overwritten by mistake), is named 'name' (default: the template's file name) and has an empty undo history. The template file is only read. Anything it could not load (a plugin that is not installed, audio that is missing) comes back in 'warnings'. Like open_project it replaces the session, and the snapshots go.",
-                        { { "path", prop ("string", "Absolute path of the template (.olympus)") }, { "name", prop ("string", "Name of the new project; 1 to 60 characters") } }, { "path" }));
+                        { { "path", prop ("string", "Absolute path of the template (.olympus)") }, { "template", prop ("string", "Instead of path: a template of the template folder, by file name") },
+                          { "name", prop ("string", "Name of the new project; 1 to 60 characters") } }));
         list.add (tool ("save_project", "Saves the project (to `path`, or where it was opened from).", { { "path", prop ("string", "Absolute path ending in .olympus") } }));
         list.add (tool ("add_track", "Adds an audio track (from 'file'), a MIDI track (kind='midi'), or a bus/group track (kind='bus').",
                         { { "file", prop ("string", "Absolute path of the audio file (required for kind='audio')") },
@@ -719,10 +958,54 @@ private:
             d.getDynamicObject()->setProperty ("warnings", w);
             return d;
         }
+        if (name == "list_recent")
+        {
+            juce::Array<juce::var> items;
+            for (const auto& r : recent)
+            {
+                const juce::File f (r);
+                items.add (object ({ { "path", r }, { "name", f.getFileNameWithoutExtension() }, { "exists", f.existsAsFile() },
+                                     { "modified", f.existsAsFile() ? f.getLastModificationTime().toISO8601 (true) : juce::String() } }));
+            }
+            return object ({ { "recent", items }, { "count", items.size() }, { "settings_file", settingsFile.getFullPathName() } });
+        }
+        if (name == "set_template_folder")
+        {
+            if (! a.hasProperty ("path") || a["path"].isVoid() || (a["path"].isString() && a["path"].toString().trim().isEmpty()))
+            {
+                templateFolder = {};
+                persistSettings();
+                return object ({ { "template_folder", "" } });
+            }
+            const auto f = a["path"].isString() ? resolvePath (a["path"].toString().trim()) : juce::File();
+            if (! f.isDirectory()) { error = "'path' must be an existing folder (got '" + a["path"].toString() + "'). Make it, or give another."; return {}; }
+            templateFolder = f.getFullPathName();
+            persistSettings();
+            return object ({ { "template_folder", templateFolder } });
+        }
+        if (name == "list_templates")
+        {
+            const auto dir = a["folder"].isString() && a["folder"].toString().trim().isNotEmpty() ? resolvePath (a["folder"].toString().trim()) : juce::File (templateFolder);
+            if (dir == juce::File() || ! dir.isDirectory()) { error = "No template folder: give 'folder', or set_template_folder first."; return {}; }
+            juce::Array<juce::var> items;
+            for (const auto& f : dir.findChildFiles (juce::File::findFiles, false, "*.olympus"))
+            {
+                const auto xml = juce::parseXML (f);
+                if (xml == nullptr || ! xml->hasTagName ("OlympusProject")) continue;
+                items.add (object ({ { "template", f.getFileNameWithoutExtension() }, { "path", f.getFullPathName() }, { "name", xml->getStringAttribute ("name") },
+                                     { "tracks", snapshots::summaryOf (*xml)["tracks"] }, { "bytes", (juce::int64) f.getSize() }, { "modified", f.getLastModificationTime().toISO8601 (true) } }));
+            }
+            return object ({ { "templates", items }, { "count", items.size() }, { "folder", dir.getFullPathName() } });
+        }
         if (name == "new_from_template")
         {
-            const auto path = a["path"].isString() ? a["path"].toString().trim() : juce::String();
-            if (path.isEmpty()) { error = "Give 'path': the template, a saved .olympus project."; return {}; }
+            auto path = a["path"].isString() ? a["path"].toString().trim() : juce::String();
+            if (path.isEmpty() && a["template"].isString() && a["template"].toString().trim().isNotEmpty())
+            {
+                if (templateFolder.isEmpty()) { error = "No template folder is set: give 'path', or set_template_folder first."; return {}; }
+                path = juce::File (templateFolder).getChildFile (a["template"].toString().trim() + ".olympus").getFullPathName();
+            }
+            if (path.isEmpty()) { error = "Give 'path' (a saved .olympus project) or 'template' (a name from list_templates)."; return {}; }
             juce::String newName;
             if (a.hasProperty ("name") && ! a["name"].isVoid())
             {
@@ -1662,6 +1945,7 @@ private:
                 return object ({ { "why", why }, { "fix", fix } });
             };
             const auto summaryJson = [] (const juce::XmlElement& xml) { return snapshots::summaryOf (xml); };
+            syncSnapshotsFromDisk();
             if (name == "list_snapshots")
             {
                 const auto now = editor.captureSnapshot();
@@ -1674,6 +1958,7 @@ private:
                     d.getDynamicObject()->setProperty ("created", sn.created);
                     d.getDynamicObject()->setProperty ("project", sn.project.getFullPathName());
                     d.getDynamicObject()->setProperty ("bytes", sn.bytes);
+                    d.getDynamicObject()->setProperty ("on_disk", sn.onDisk);
                     d.getDynamicObject()->setProperty ("identical_to_now", now != nullptr && sn.project == session.projectFile && now->isEquivalentTo (sn.xml.get(), true));
                     items.add (d);
                 }
@@ -1698,6 +1983,14 @@ private:
                         return fail ("'note' must be text of at most " + juce::String (snapshots::kMaxNoteChars) + " characters.", "Shorten it, or leave it out.");
                     note = a["note"].toString();
                 }
+                bool toDisk = at >= 0 && snapshotStore.all()[(std::size_t) at].onDisk;
+                if (a.hasProperty ("to_disk") && ! a["to_disk"].isVoid())
+                {
+                    if (! a["to_disk"].isBool()) return fail ("'to_disk' must be true or false.", "Give {\"to_disk\":true}, or leave it out.");
+                    toDisk = (bool) a["to_disk"];
+                }
+                if (toDisk && session.projectFile == juce::File())
+                    return fail ("A snapshot can be written to disk only beside a saved project, and this project has no file yet.", "Run save_project first, or leave 'to_disk' out to keep it in memory.");
                 if (at >= 0 && ! replace)
                     return fail ("A snapshot called '" + snapshotStore.all()[(std::size_t) at].name + "' exists.", "Give {\"replace\":true} to replace it, or another name.");
                 if (at < 0 && snapshotStore.size() >= snapshots::kMaxSnapshots)
@@ -1711,7 +2004,11 @@ private:
                 sn.xml = editor.captureSnapshot();
                 if (sn.xml == nullptr) return fail ("The project could not be captured.", "Try again.");
                 sn.bytes = (int) sn.xml->toString().getNumBytesAsUTF8();
+                sn.onDisk = toDisk;
+                if (toDisk && ! writeSnapshotFile (sn, error)) return {};
+                if (! toDisk && at >= 0 && snapshotStore.all()[(std::size_t) at].onDisk) snapshotFileFor (snapName).deleteFile();
                 auto d = summaryJson (*sn.xml);
+                d.getDynamicObject()->setProperty ("on_disk", toDisk);
                 d.getDynamicObject()->setProperty ("saved", snapName);
                 d.getDynamicObject()->setProperty ("replaced", at >= 0);
                 d.getDynamicObject()->setProperty ("bytes", sn.bytes);
@@ -1725,6 +2022,7 @@ private:
             if (name == "delete_snapshot")
             {
                 const auto removed = snapshotStore.all()[(std::size_t) at].name;
+                if (snapshotStore.all()[(std::size_t) at].onDisk) snapshotFileFor (removed).deleteFile();
                 snapshotStore.remove (at);
                 return object ({ { "deleted", removed }, { "count", snapshotStore.size() } });
             }
@@ -1750,6 +2048,102 @@ private:
             d.getDynamicObject()->setProperty ("restored", sn.name);
             d.getDynamicObject()->setProperty ("can_undo", editor.canUndo());
             return d;
+        }
+
+        if (name == "get_journal" || name == "set_journal_file" || name == "replay_journal")
+        {
+            const auto fail = [&error] (const juce::String& why, const juce::String& fix)
+            {
+                error = why + " " + fix;
+                return object ({ { "why", why }, { "fix", fix } });
+            };
+            if (name == "set_journal_file")
+            {
+                if (! a.hasProperty ("path") || a["path"].isVoid() || (a["path"].isString() && a["path"].toString().trim().isEmpty()))
+                {
+                    journalFile = juce::File();
+                    return object ({ { "journal_file", "" } });
+                }
+                if (! a["path"].isString() || ! a["path"].toString().trim().endsWithIgnoreCase (".jsonl"))
+                    return fail ("'path' must be a file name ending in .jsonl.", "Give e.g. {\"path\":\"/music/song.journal.jsonl\"}, or leave it out to stop.");
+                const auto f = resolvePath (a["path"].toString().trim());
+                if (! f.getParentDirectory().createDirectory().wasOk())
+                    return fail ("Cannot make the folder " + f.getParentDirectory().getFullPathName() + ".", "Give a path in a folder that can be written.");
+                journalFile = f;
+                return object ({ { "journal_file", f.getFullPathName() } });
+            }
+            if (name == "get_journal")
+            {
+                int limit = 100;
+                if (a.hasProperty ("limit") && (! wholeNumber (a["limit"], limit) || limit < 1 || limit > 1000))
+                    return fail ("'limit' must be a whole number from 1 to 1000.", "Give e.g. {\"limit\":100}, or leave it out.");
+                bool sinceSave = false;
+                if (a.hasProperty ("since_last_save") && ! a["since_last_save"].isVoid())
+                {
+                    if (! a["since_last_save"].isBool()) return fail ("'since_last_save' must be true or false.", "Give {\"since_last_save\":true}, or leave it out.");
+                    sinceSave = (bool) a["since_last_save"];
+                }
+                const auto from = sinceSave ? afterLastMarker (journal) : 0;
+                const int total = (int) journal.size() - from;
+                const int first = from + juce::jmax (0, total - limit);
+                juce::Array<juce::var> items;
+                for (int i = first; i < (int) journal.size(); ++i) items.add (journal[(size_t) i]);
+                return object ({ { "entries", items }, { "count", items.size() }, { "total", total }, { "truncated_at_the_start", journalTruncated && ! sinceSave },
+                                 { "journal_file", journalFile.getFullPathName() } });
+            }
+            // replay_journal
+            bool dryRun = false;
+            if (! dryRunArg (a, dryRun, error)) return object ({ { "why", error }, { "fix", "Give {\"dry_run\":true}, or leave it out." } });
+            std::vector<juce::var> entries;
+            if (a.hasProperty ("path") && ! a["path"].isVoid())
+            {
+                if (! a["path"].isString() || a["path"].toString().trim().isEmpty())
+                    return fail ("'path' must be the path of a journal file.", "Give the .jsonl file set with set_journal_file, or leave 'path' out.");
+                const auto f = resolvePath (a["path"].toString().trim());
+                if (! f.existsAsFile()) return fail ("There is no journal file " + f.getFullPathName() + ".", "Give the .jsonl file set with set_journal_file.");
+                for (const auto& line : juce::StringArray::fromLines (f.loadFileAsString()))
+                {
+                    juce::var v;
+                    if (line.trim().isNotEmpty() && juce::JSON::parse (line, v).wasOk() && v.isObject()) entries.push_back (v);
+                }
+            }
+            else
+                entries = journal;
+            const int from = afterLastMarker (entries);
+            std::vector<juce::var> toRun;
+            juce::Array<juce::var> skipped;
+            for (int i = from; i < (int) entries.size(); ++i)
+            {
+                const auto& e = entries[(size_t) i];
+                if (! (bool) e["ok"]) continue;     // a refused call changed nothing
+                const auto t = e["tool"].toString();
+                if ((t != "batch" && ! batchable (t, e["arguments"])) || t.endsWith ("_journal") || t == "set_journal_file")
+                    skipped.add (object ({ { "seq", e["seq"] }, { "tool", t }, { "why", "it writes files, opens or saves a project, or is a journal tool" } }));
+                else
+                    toRun.push_back (e);
+            }
+            bool changed = false;
+            juce::String batchError;
+            int ran = 0;
+            const bool ok = editor.runBatch ("Replay journal (" + juce::String ((int) toRun.size()) + " calls)", [&] (juce::String& err)
+            {
+                for (const auto& e : toRun)
+                {
+                    juce::String e2;
+                    const auto args = e["arguments"].getDynamicObject() != nullptr ? e["arguments"] : object ({});
+                    call (e["tool"].toString(), args, e2);
+                    if (e2.isNotEmpty())
+                    {
+                        err = "Entry " + e["seq"].toString() + " (" + e["tool"].toString() + ") was refused when replayed: " + e2;
+                        return false;
+                    }
+                    ++ran;
+                }
+                return true;
+            }, dryRun, changed, batchError);
+            if (! ok)
+                return fail (batchError + " Nothing was changed.", "Open the project the journal was recorded from (open_project) and replay again; the journal assumes the state of its last save.");
+            return object ({ { "replayed", ran }, { "skipped", skipped }, { "dry_run", dryRun }, { "changed", changed }, { "applied", ! dryRun && changed } });
         }
 
         if (name == "batch")
@@ -1873,9 +2267,7 @@ private:
                                    "an export sample rate or channel layout other than the session's",
                                    "controllers, pitch bend and channel pressure inside a MIDI clip (notes only)",
                                    "adding MIDI notes one by one (import_midi, the piano roll and recording write notes)",
-                                   "snapshots that outlive the server (they are held in memory; save_project is the file)",
-                                   "a session journal, and the structured 'why' and 'fix' fields on every refusal (only some tools give them; the error text of the rest says both)",
-                                   "window controls for most of the newer tools (see the README)" })
+                                                                                                         "window controls for most of the newer tools (see the README)" })
                 missing.add (juce::String::fromUTF8 (m));
             int trackCount = 0;
             double rate = 0.0;
@@ -3118,7 +3510,7 @@ private:
     static bool batchable (const juce::String& toolName, const juce::var& args)
     {
         static const char* const refused[] = { "new_project", "open_project", "new_from_template", "save_project", "render_stems", "export_mix", "export_midi",
-                                               "analyze_audio", "get_engine_stats", "set_clip_effects", "save_snapshot", "restore_snapshot", "delete_snapshot", "undo", "redo", "batch" };
+                                               "analyze_audio", "get_engine_stats", "set_clip_effects", "save_snapshot", "restore_snapshot", "delete_snapshot", "set_template_folder", "set_journal_file", "replay_journal", "undo", "redo", "batch" };
         for (const char* r : refused)
             if (toolName == r) return false;
         if (toolName == "set_track" && args.isObject() && args.hasProperty ("frozen")) return false; // freezing writes a file

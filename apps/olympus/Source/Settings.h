@@ -14,6 +14,10 @@ struct Settings
 {
     juce::StringArray pluginFolders;
     juce::String lastProject;
+    // The projects opened or saved last, newest first (at most kMaxRecent), and the folder whose .olympus files are the templates.
+    static constexpr int kMaxRecent = 10;
+    juce::StringArray recentProjects;
+    juce::String templateFolder;
     // false: every VST3 (and AU on macOS) the folders hold is scanned and can be hosted. true: only bundles named as one of the suite's are
     // read, as before the scan looked at everything (a scan then never opens a third-party plugin).
     bool scanSuiteOnly = false;
@@ -67,6 +71,10 @@ struct Settings
                 if (const auto path = f->getStringAttribute ("path"); path.trim().isNotEmpty())
                     s.pluginFolders.addIfNotAlreadyThere (path);
             s.lastProject = xml->getStringAttribute ("lastProject");
+            s.templateFolder = xml->getStringAttribute ("templateFolder");
+            for (auto* r : xml->getChildWithTagNameIterator ("Recent"))
+                if (const auto path = r->getStringAttribute ("path"); path.trim().isNotEmpty() && s.recentProjects.size() < kMaxRecent)
+                    s.recentProjects.addIfNotAlreadyThere (path);
             s.scanSuiteOnly = xml->getBoolAttribute ("scanSuiteOnly", false);
             s.extraLatencySamples = juce::jlimit (0, 1000000, xml->getIntAttribute ("extraLatency", 0));
             // an older file has none of these: the defaults (32-bit float, stems on); an unknown depth is 32 too
@@ -93,6 +101,9 @@ struct Settings
     {
         juce::XmlElement xml ("OlympusSettings");
         xml.setAttribute ("lastProject", lastProject);
+        xml.setAttribute ("templateFolder", templateFolder);
+        for (int i = 0; i < juce::jmin (recentProjects.size(), kMaxRecent); ++i)
+            xml.createNewChildElement ("Recent")->setAttribute ("path", recentProjects[i]);
         xml.setAttribute ("scanSuiteOnly", scanSuiteOnly ? 1 : 0);
         xml.setAttribute ("extraLatency", extraLatencySamples);
         xml.setAttribute ("renderBits", renderBits);
@@ -107,6 +118,14 @@ struct Settings
         juce::TemporaryFile temp (file);
         if (xml.writeTo (temp.getFile()))
             temp.overwriteTargetFileWithTemporary();
+    }
+
+    // Puts `path` first in the recent list (once, at most kMaxRecent).
+    void addRecent (const juce::String& path)
+    {
+        recentProjects.removeString (path);
+        recentProjects.insert (0, path);
+        while (recentProjects.size() > kMaxRecent) recentProjects.remove (recentProjects.size() - 1);
     }
 
     // The folders to search besides the system's: the chosen ones and those named in OLYMPUS_PLUGIN_PATH.

@@ -15,7 +15,7 @@ inline void capabilityChecks()
     using olympus::Editor;
     using olympus::Session;
     std::printf ("[107] get_capabilities: the tools, profiles and MIDI ops are the server's own; each limit is the number the tool refuses past "
-                 "(ranges, tail, notes per call, mix length, chain and copy sizes, scenes, undo steps); the claims of 'not_available' hold; 79 tools\n");
+                 "(ranges, tail, notes per call, mix length, chain and copy sizes, scenes, undo steps); the claims of 'not_available' hold; 85 tools\n");
     juce::String err;
     Session s;
     insertcheck::prepare (s);
@@ -34,18 +34,20 @@ inline void capabilityChecks()
     juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":107,\"method\":\"tools/list\"}", req);
     const auto listed = server.handle (req)["result"]["tools"];
     bool sameNames = listed.getArray() != nullptr && cap["tools"].getArray() != nullptr && listed.getArray()->size() == cap["tools"].getArray()->size();
-    bool hasBatch = false, hasBatchTool = false;
+    bool hasJournalTool = false, hasBatchTool = false;
     for (int i = 0; sameNames && i < listed.getArray()->size(); ++i)
     {
         sameNames = listed[i]["name"].toString() == cap["tools"][i].toString();
         const auto n = listed[i]["name"].toString();
-        hasBatch = hasBatch || n.contains ("journal") || n == "get_journal";
+        hasJournalTool = hasJournalTool || n == "get_journal";
         hasBatchTool = hasBatchTool || n == "batch";
     }
-    test::check (sameNames && (int) cap["tool_count"] == 79 && (int) cap["tool_count"] == listed.getArray()->size(), "tool_count is 79 and the names are tools/list's, in order");
-    test::check (! hasBatch && hasBatchTool && cap["not_available"].size() >= 5 && cap["not_available"][6].toString().contains ("a session journal")
-                     && ! cap["not_available"].toString().contains ("batch calls"),
-                 "it says a journal is not available (and no longer batch calls: the server has batch)");
+    test::check (sameNames && (int) cap["tool_count"] == 85 && (int) cap["tool_count"] == listed.getArray()->size(), "tool_count is 85 and the names are tools/list's, in order");
+    bool claimsJournalMissing = false;
+    for (const auto& m : *cap["not_available"].getArray())
+        claimsJournalMissing = claimsJournalMissing || m.toString().contains ("journal") || m.toString().contains ("batch calls");
+    test::check (hasBatchTool && hasJournalTool && ! claimsJournalMissing && cap["not_available"].size() >= 5,
+                 "not_available no longer claims batch calls or a journal: the server has both");
 
     // what the code has
     juce::StringArray profileNames, capProfiles;
