@@ -2734,6 +2734,16 @@ int main()
             test::check (shown.startsWith ("M -") && ! shown.contains ("M -inf") && ! shown.contains ("I -inf") && shown.endsWith (" LUFS"),
                          "after a second of a -20 dBFS tone the read-out shows numbers (" + shown + ")");
             if (lw->isPlaying()) lw->togglePlay();
+            // Stop then Play with no monitoring track must reset liveLoudness for the new run
+            masterBlock (*lw, ms += 100.0, 4800);   // stopped block (anyMonitoring is false)
+            juce::String muteErr;
+            lw->editor.setTrackMute (0, true, muteErr);
+            lw->seek (0);
+            lw->togglePlay();
+            masterBlock (*lw, ms += 100.0, 4800);
+            test::check (lw->session.liveLoudness.integratedLufs() <= -70.0,
+                         "Stop then Play with no monitoring track resets liveLoudness for the new run");
+            if (lw->isPlaying()) lw->togglePlay();
         }
 
         gErrors.clear();
@@ -6228,6 +6238,21 @@ int main()
         w->editor.undo();
         test::check (w->session.tracks.size() == 2, "and one undo brings back what it replaced");
         test::check (! w->saveSnapshotNamed ("   ") && ! gErrors.empty(), "an empty name is refused with a message");
+
+        // saveSnapshotNamed refuses while a render runs; restoreSnapshotNamed refuses while recording
+        w->session.renderBusy = true;
+        gErrors.clear();
+        test::check (! w->saveSnapshotNamed ("DuringRender") && gErrors.size() == 1 && gErrors[0].contains ("render is running"),
+                     "saveSnapshotNamed refuses while session.renderBusy is true");
+        w->session.renderBusy = false;
+        w->setDeviceForTest (fakeDevice());
+        juce::String armErr;
+        test::check (w->session.setTrackArm (0, true, armErr) && w->startRecording() && w->isRecording(), "MIDI take starts for snapshot refusal check");
+        gErrors.clear();
+        test::check (! w->restoreSnapshotNamed ("Rough") && gErrors.size() == 1 && gErrors[0].contains ("Stop the recording"),
+                     "restoreSnapshotNamed refuses while recording");
+        w->stopRecording();
+
         test::check (w->deleteSnapshotNamed ("Rough") && w->snapshotList().size() == 0 && ! project.getSiblingFile ("song.snapshots").getChildFile ("rough.snapshot.xml").existsAsFile(), "a snapshot is deleted with its file");
 
         const auto lastBefore = w->settings.lastProject;

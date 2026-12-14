@@ -10,12 +10,12 @@
 #include <cmath>
 #include <vector>
 
-// Reads a REAPER project (.rpp, plain text) into the structure the DAWproject reader makes (dawproject::Parsed), so the importer has one path for
+// Reads an .rpp text session (.rpp, plain text) into the structure the DAWproject reader makes (dawproject::Parsed), so the importer has one path for
 // both formats. Written from the format's public description of its text: a block opens with a line "<TAG ..." and closes with a line holding
 // ">"; any other line is a key and its values, a double-quoted run being one value. The tracks (name, VOLPAN, MUTESOLO), their audio items (POSITION,
 // LENGTH, SOFFS and the source's FILE), and the project's TEMPO come in. Audio is referenced by path (absolute, or relative to the .rpp's folder)
 // and never copied; a file that is not there is named in `skipped` and its item is left out. FX chains, envelopes, sends, folders, MIDI items
-// and markers are named in `skipped`. Tested only on files built in the checks (tests [120]), not on files saved by REAPER.
+// and markers are named in `skipped`. Tested only on files built in the checks (tests [120]), not on files saved by another program.
 namespace olympus::reaper
 {
 struct Node
@@ -113,10 +113,10 @@ inline bool parse (const juce::File& file, dawproject::Parsed& out, juce::String
     const Node* project = nullptr;
     for (const auto& c : root.children)
         if (c.tag == "REAPER_PROJECT") project = &c;
-    if (project == nullptr) { error = file.getFileName() + " is not a REAPER project (it has no <REAPER_PROJECT block)."; return false; }
+    if (project == nullptr) { error = file.getFileName() + " is not an .rpp text session (it has no <REAPER_PROJECT block)."; return false; }
     if (bad) { error = file.getFileName() + " is cut short: a block in it is not closed."; return false; }
 
-    out.timeInBeats = false; // REAPER places its items in seconds
+    out.timeInBeats = false; // .rpp text sessions place their items in seconds
     if (const auto* tempo = lineOf (*project, "TEMPO"))
     {
         const double bpm = numberAt (tempo, 1, 0.0);

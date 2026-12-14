@@ -8,9 +8,9 @@
 #include <cmath>
 #include <cstdio>
 
-// [120] import_session of a REAPER project (.rpp, plain text): two tracks with volume, pan and mute, an audio item with an offset, the tempo, a
+// [120] import_session of an .rpp text session (.rpp, plain text): two tracks with volume, pan and mute, an audio item with an offset, the tempo, a
 // missing file and an FX chain (named), one undo step, and the refusals (an empty file, no tracks, another extension) change nothing. The .rpp is
-// written here by hand from the format's public description; the format has not been checked against a file REAPER saved.
+// written here by hand from the format's public description; the format has not been checked against a file saved by another program.
 namespace reapercheck
 {
 inline juce::File writeTone (const juce::File& f, int frames)
@@ -29,7 +29,7 @@ inline juce::File writeTone (const juce::File& f, int frames)
 inline void reaperImportChecks()
 {
     using olympus::Session;
-    std::printf ("[120] import_session of a REAPER project: tracks with volume, pan and mute, the item's place and offset, the tempo, a missing file and an FX chain named, one undo step, refusals change nothing; 89 tools\n");
+    std::printf ("[120] import_session of an .rpp text session: tracks with volume, pan and mute, the item's place and offset, the tempo, a missing file and an FX chain named, one undo step, refusals change nothing; 89 tools\n");
     const auto root = tempFolder().getChildFile ("reaper-import");
     root.deleteRecursively();
     root.createDirectory();

@@ -467,6 +467,7 @@ void MainComponent::Source::getNextAudioBlock (const juce::AudioSourceChannelInf
     else if (step.action == Action::Start)
     {
         owner.session.requestDelayClear (position.load() != rolledTo);   // the lines hold an earlier run's audio; a moved playhead also resets the synths
+        owner.session.liveLoudness.requestReset();
         rolls = true;
         beginFade();
     }
@@ -510,6 +511,7 @@ void MainComponent::Source::getNextAudioBlock (const juce::AudioSourceChannelInf
     if (! rolls && clicked && done < n && ! rendering && playing.load() && countInLeft.load() == 0)
     {
         owner.session.requestDelayClear (position.load() != rolledTo);   // a moved playhead also resets the synths
+        owner.session.liveLoudness.requestReset();
         state = transport::State::Rolling;
         rolls = true;
         beginFade();
@@ -1409,13 +1411,15 @@ void MainComponent::showLibraryMenu()
         }
         else if (id == saveSnapshotId)
         {
-            if (self.dialogOpen) return;
+            if (self.refuseWhileBusy() || self.dialogOpen) return;
+            self.dialogOpen = true;
             auto* box = new juce::AlertWindow ("Save a snapshot", "A name for this state of the project:", juce::MessageBoxIconType::NoIcon);
             box->addTextEditor ("name", self.session.name, {});
             box->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
             box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
             box->enterModalState (true, juce::ModalCallbackFunction::create ([safe, box] (int result)
             {
+                if (safe != nullptr) safe->dialogOpen = false;
                 if (safe != nullptr && result == 1) safe->saveSnapshotNamed (box->getTextEditorContents ("name"));
             }), true);
         }
@@ -1456,6 +1460,7 @@ bool MainComponent::newFromTemplate (const juce::File& file)
 
 bool MainComponent::saveSnapshotNamed (const juce::String& rawName)
 {
+    if (refuseWhileBusy()) return false;
     const auto name = rawName.trim();
     if (name.isEmpty() || name.length() > snapshots::kMaxNameChars) { showError ("Give the snapshot a name of 1 to " + juce::String (snapshots::kMaxNameChars) + " characters."); return false; }
     snapshotStore.syncFromDisk (session.projectFile);
@@ -1478,6 +1483,7 @@ bool MainComponent::saveSnapshotNamed (const juce::String& rawName)
 bool MainComponent::restoreSnapshotNamed (const juce::String& name)
 {
     if (refuseWhileBusy()) return false;
+    if (recorder.isRecording()) { showError ("Stop the recording before you restore a snapshot."); return false; }
     const int at = snapshotList().find (name);
     if (at < 0) { showError ("There is no snapshot called '" + name + "'."); return false; }
     const auto sn = snapshotStore.all()[(std::size_t) at];
@@ -2353,6 +2359,7 @@ void MainComponent::newProject()
     closeTrackEditors();
     source.halt();
     session.newProject ("Untitled");
+    session.liveLoudness.requestReset();
     snapshotStore.clear();
     lastEditorHash = 0;
     loadedProjectMtime = {};
@@ -2420,6 +2427,7 @@ bool MainComponent::openProject (const juce::File& file)
         showError (error);
         return false;
     }
+    session.liveLoudness.requestReset();
     if (session.hasMissingAudio())
     {
         const auto searchRoot = file.getParentDirectory().getParentDirectory();
@@ -2884,7 +2892,7 @@ void MainComponent::chooseAndImportDawproject()
         chooseDawprojectFile (start, std::move (finish));
         return;
     }
-    chooser = std::make_unique<juce::FileChooser> ("Import a DAWproject or REAPER session", start, "*.dawproject;*.rpp");
+    chooser = std::make_unique<juce::FileChooser> ("Import a DAWproject or .rpp session", start, "*.dawproject;*.rpp");
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [finishCb = std::move (finish)] (const juce::FileChooser& fc)
                           {
