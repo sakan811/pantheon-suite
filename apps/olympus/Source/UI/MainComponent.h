@@ -580,13 +580,16 @@ private:
     void chooseAndExport();
     // Standard MIDI File export (F1): one chooser, then Editor::exportMidi. track -1: every MIDI track; clip -1: the whole track.
     void chooseAndExportMidi (int track, int clip);
-    void launchRenderChooser (const juce::String& chooserTitle, const juce::String& progressTitle, const juce::File& start, RenderOptions choice);
+    void launchRenderChooser (const juce::String& chooserTitle, const juce::String& progressTitle, const juce::File& start, RenderOptions choice,
+                              std::function<void (const juce::File&)> run = {});
+    // The Export button with a profile, a format or mono chosen: exportmix::run in a progress job, the measured numbers in the note.
+    void runProfiledExport (const juce::File& folder, int bits);
     void runRenderJob (const juce::File& folder, RenderOptions choice, const juce::String& title);
     // The render dialog's default: bit depth and mix-only, as AlertWindow (modal). Returns false when cancelled.
     static bool askRenderDialog (RenderOptions& options);
     // The export dialog's default: bit depth only, as AlertWindow (modal). Returns false when cancelled.
     // exportMidi is set when the user chose "Export all MIDI..." instead of the mix.
-    static bool askExportDialog (RenderOptions& options, bool& exportMidi);
+    bool askExportDialog (RenderOptions& options, bool& exportMidi);
     // Autosave and recovery (the file names are in autosaveFile and offerRecovery).
     juce::File autosaveFileFor (const juce::File& project) const;
     juce::File untitledAutosaveFile() const;
