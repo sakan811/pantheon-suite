@@ -1,0 +1,505 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The Pantheon authors
+
+#pragma once
+
+#include "Analyze.h"
+#include "Session.h"
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <memory>
+#include <vector>
+
+// Export you can name and measure (roadmap P6, slice 1). The mix is rendered once by `Session::renderStems` as 32-bit float (so the render
+// path is untouched and its parity tests stay), then cut into ranges, set to a target level, quantised (with dither only when asked) and
+// written; each file is measured again from the bytes on disk, so the numbers an agent quotes are those of the file it was given.
+// Nothing is written into the folder until every file is made: a refusal, an error or a cancel leaves the folder as it was.
+namespace olympus::exportmix
+{
+enum class Normalise { None, Loudness, TruePeak };
+
+// A profile is a name for a set of choices; every one of them can be overridden by the call.
+struct Profile
+{
+    juce::String name;
+    juce::String about;
+    int bits = 24;
+    bool dither = false;
+    Normalise normalise = Normalise::None;
+    double target = 0.0;       // LUFS for Loudness, dBTP for TruePeak
+    double ceilingDb = -1.0;   // the true-peak ceiling a loudness target may not pass
+};
+
+inline const std::vector<Profile>& profiles()
+{
+    static const std::vector<Profile> list {
+        { "float", "32-bit float, the render as it is: cannot clip, for editing later", 32, false, Normalise::None, 0.0, -1.0 },
+        { "master_24", "24-bit, no dither, no level change: a master to hand on", 24, false, Normalise::None, 0.0, -1.0 },
+        { "cd_16", "16-bit with dither, no level change: the format of a disc", 16, true, Normalise::None, 0.0, -1.0 },
+        { "streaming", "24-bit, set to -14 LUFS integrated with a true-peak ceiling of -1 dBTP", 24, false, Normalise::Loudness, -14.0, -1.0 },
+    };
+    return list;
+}
+
+inline const Profile* findProfile (const juce::String& name)
+{
+    for (const auto& p : profiles())
+        if (p.name == name)
+            return &p;
+    return nullptr;
+}
+
+inline juce::String profileNames()
+{
+    juce::StringArray names;
+    for (const auto& p : profiles())
+        names.add (p.name);
+    return names.joinIntoString (", ");
+}
+
+// What the caller asked for. Anything left unset (-1, false) comes from the profile.
+struct Options
+{
+    juce::File folder;
+    juce::String profile = "master_24";
+    int bits = 0;                        // 0: the profile's
+    int dither = -1;                     // -1: the profile's, 0 off, 1 on
+    int normalise = -1;                  // -1: the profile's, otherwise a Normalise value
+    double target = 0.0;                 // with `normalise`
+    bool ceilingSet = false;
+    double ceilingDb = -1.0;
+    double tailSeconds = 0.0;
+    struct Range { juce::String name; double startSeconds = 0.0, endSeconds = 0.0; };
+    std::vector<Range> ranges;           // none: the whole mix, as mix.wav
+    bool dryRun = false;
+};
+
+// What is written, from one range: the file, its place in the mix and the numbers measured on it.
+struct Item
+{
+    juce::String name, file;
+    juce::int64 startSample = 0, endSample = 0;
+    double startSeconds = 0.0, endSeconds = 0.0;
+    double gainDb = 0.0;
+    bool limitedByCeiling = false;       // the target would have passed the ceiling, so the gain stopped at it
+    bool overwrites = false;
+    analyze::detail::LoudnessAndPeaks measured;
+};
+
+struct Result
+{
+    Profile used;                        // the profile after the call's overrides
+    juce::String profileName;
+    std::vector<Item> items;
+    double sampleRate = 0.0;
+    double seconds = 0.0;
+    bool dryRun = false;
+    bool stopped = false;
+};
+
+inline const char* normaliseName (Normalise n)
+{
+    return n == Normalise::Loudness ? "lufs" : n == Normalise::TruePeak ? "true_peak_db" : "none";
+}
+
+inline juce::var toVar (const Result& r)
+{
+    const auto number = [] (double v) { return juce::var (std::isfinite (v) ? v : -200.0); };
+    auto* root = new juce::DynamicObject();
+    auto* prof = new juce::DynamicObject();
+    prof->setProperty ("profile", r.profileName);
+    prof->setProperty ("bits", r.used.bits);
+    prof->setProperty ("dither", r.used.dither);
+    prof->setProperty ("normalise", normaliseName (r.used.normalise));
+    if (r.used.normalise != Normalise::None)
+    {
+        prof->setProperty ("target", r.used.target);
+        prof->setProperty ("ceiling_dbtp", r.used.ceilingDb);
+    }
+    root->setProperty ("settings", juce::var (prof));
+    root->setProperty ("dry_run", r.dryRun);
+    root->setProperty ("sample_rate_hz", r.sampleRate);
+    root->setProperty ("seconds", r.seconds);
+    root->setProperty ("stopped", r.stopped);
+    juce::Array<juce::var> list;
+    for (const auto& it : r.items)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("name", it.name);
+        o->setProperty ("file", it.file);
+        o->setProperty ("start_seconds", it.startSeconds);
+        o->setProperty ("end_seconds", it.endSeconds);
+        o->setProperty ("start_samples", (juce::int64) it.startSample);
+        o->setProperty ("end_samples", (juce::int64) it.endSample);
+        o->setProperty ("overwrites_existing_file", it.overwrites);
+        if (! r.dryRun)
+        {
+            o->setProperty ("gain_db", number (it.gainDb));
+            o->setProperty ("limited_by_ceiling", it.limitedByCeiling);
+            auto* an = new juce::DynamicObject();
+            an->setProperty ("integrated_lufs", number (it.measured.integratedLufs));
+            an->setProperty ("short_term_max_lufs", number (it.measured.shortTermMaxLufs));
+            an->setProperty ("loudness_range_lu", number (it.measured.lraLu));
+            an->setProperty ("true_peak_dbtp", number (it.measured.truePeakDb));
+            an->setProperty ("sample_peak_db", number (it.measured.samplePeakDb));
+            an->setProperty ("clipped_samples", (juce::int64) it.measured.clippedSamples);
+            an->setProperty ("rms_db", number (it.measured.rmsDb));
+            o->setProperty ("analysis", juce::var (an));
+        }
+        list.add (juce::var (o));
+    }
+    root->setProperty ("files", juce::var (list));
+    return juce::var (root);
+}
+
+namespace detail
+{
+// A small, fixed generator: the same file twice gives the same bytes. Two draws make the dither triangular.
+struct Xorshift
+{
+    explicit Xorshift (juce::uint32 seed) : s (seed != 0 ? seed : 1u) {}
+    float next01() noexcept
+    {
+        s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+        return (float) (s >> 8) * (1.0f / 16777216.0f);
+    }
+    juce::uint32 s;
+};
+
+inline bool readFloatWav (const juce::File& f, juce::AudioBuffer<float>& out, double& rate, juce::String& error)
+{
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (f));
+    if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels < 1)
+    {
+        error = "Cannot read back " + f.getFullPathName();
+        return false;
+    }
+    rate = reader->sampleRate;
+    const int n = (int) reader->lengthInSamples;
+    out.setSize (2, n);
+    out.clear();
+    if (! reader->read (&out, 0, n, 0, true, true))
+    {
+        error = "Cannot read back " + f.getFullPathName();
+        return false;
+    }
+    return true;
+}
+
+// Rounds to the grid of `bits` with triangular dither of one step (peak to peak two): the quantisation error no longer follows the signal.
+inline void quantiseWithDither (juce::AudioBuffer<float>& b, int bits, juce::uint32 seed)
+{
+    const float steps = (float) (1 << (bits - 1));
+    const float top = (steps - 1.0f) / steps;
+    for (int ch = 0; ch < b.getNumChannels(); ++ch)
+    {
+        Xorshift rng (seed + (juce::uint32) ch * 2654435761u);
+        float* p = b.getWritePointer (ch);
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const float tpdf = rng.next01() + rng.next01() - 1.0f;
+            const float q = std::floor (p[i] * steps + tpdf + 0.5f) / steps;
+            p[i] = juce::jlimit (-1.0f, top, q);
+        }
+    }
+}
+
+inline bool writeWav (const juce::File& f, const juce::AudioBuffer<float>& b, double rate, int bits, juce::String& error)
+{
+    f.deleteFile();
+    std::unique_ptr<juce::OutputStream> stream (f.createOutputStream());
+    if (stream == nullptr) { error = "Cannot write " + f.getFullPathName(); return false; }
+    juce::WavAudioFormat wav;
+    auto writer = wav.createWriterFor (stream, juce::AudioFormatWriter::Options {}.withSampleRate (rate).withNumChannels (2).withBitsPerSample (bits));
+    if (writer == nullptr) { error = "Cannot create a WAV writer for " + f.getFileName(); return false; }
+    if (! writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples()))
+    {
+        writer.reset();
+        f.deleteFile();
+        error = "Writing " + f.getFileName() + " failed (disk full?).";
+        return false;
+    }
+    return true;
+}
+} // namespace detail
+
+// Plans and, unless `dryRun`, writes the export. Returns false with a reason that says what would work. `progress` gets 0..1 and returns
+// false to stop; a stop leaves the folder untouched and sets `result.stopped`.
+inline bool run (Session& session, const Options& in, Result& result, juce::String& error, const std::function<bool (float)>& progress = {})
+{
+    const Profile* base = findProfile (in.profile);
+    if (base == nullptr)
+    {
+        error = "Unknown profile '" + in.profile + "'. Profiles: " + profileNames() + ".";
+        return false;
+    }
+    Profile p = *base;
+    if (in.bits != 0) p.bits = in.bits;
+    if (in.dither >= 0) p.dither = in.dither == 1;
+    if (in.normalise >= 0)
+    {
+        p.normalise = (Normalise) in.normalise;
+        p.target = in.target;
+    }
+    if (in.ceilingSet) p.ceilingDb = in.ceilingDb;
+    if (p.bits != 16 && p.bits != 24 && p.bits != 32)
+    {
+        error = "'bits' must be 16, 24 or 32.";
+        return false;
+    }
+    if (p.dither && p.bits == 32)
+    {
+        error = "Dither is for 16 or 24 bits; a 32-bit float file has no step to hide. Set bits to 16 or 24, or dither to false.";
+        return false;
+    }
+    if (p.normalise == Normalise::Loudness && (p.target < -60.0 || p.target > 0.0))
+    {
+        error = "The loudness target must be between -60 and 0 LUFS.";
+        return false;
+    }
+    if (p.normalise == Normalise::TruePeak && (p.target < -60.0 || p.target > 0.0))
+    {
+        error = "The true-peak target must be between -60 and 0 dBTP.";
+        return false;
+    }
+    if (! (p.ceilingDb >= -60.0 && p.ceilingDb <= 0.0))
+    {
+        error = "'ceiling_db' must be between -60 and 0 (dBTP).";
+        return false;
+    }
+    if (in.ranges.size() > 64)
+    {
+        error = "At most 64 ranges in one export; split the list across two calls.";
+        return false;
+    }
+
+    double rate = 0.0;
+    juce::int64 total = 0;
+    {
+        const juce::ScopedLock sl (session.lock);
+        if (session.tracks.empty()) { error = "There are no tracks."; return false; }
+        rate = session.sampleRate;
+        if (rate <= 0.0) { error = "Nothing to export: no audio has been added."; return false; }
+        const double tail = std::isfinite (in.tailSeconds) ? juce::jlimit (0.0, 60.0, in.tailSeconds) : 0.0;
+        total = session.length() + (juce::int64) std::llround (tail * rate);
+    }
+    if ((double) total > rate * 3600.0 * 2.0)
+    {
+        error = "The mix is longer than two hours (" + juce::String ((double) total / rate / 60.0, 1) + " min), which an export holds in memory at most. "
+                "Split the session into parts under two hours, or use render_stems, which writes the whole mix to disk without holding it.";
+        return false;
+    }
+    if (total <= 0) { error = "Nothing to export: the session has no length."; return false; }
+
+    // the ranges, checked against the length before anything is rendered
+    result = {};
+    result.used = p;
+    result.profileName = in.profile;
+    result.sampleRate = rate;
+    result.seconds = (double) total / rate;
+    result.dryRun = in.dryRun;
+    juce::StringArray seen;
+    const auto addItem = [&] (const juce::String& name, juce::int64 a, juce::int64 b)
+    {
+        Item it;
+        it.name = name;
+        it.startSample = a;
+        it.endSample = b;
+        it.startSeconds = (double) a / rate;
+        it.endSeconds = (double) b / rate;
+        it.file = in.folder.getChildFile (name + ".wav").getFullPathName();
+        it.overwrites = in.folder.getChildFile (name + ".wav").existsAsFile();
+        result.items.push_back (it);
+    };
+    if (in.ranges.empty())
+        addItem ("mix", 0, total);
+    for (size_t i = 0; i < in.ranges.size(); ++i)
+    {
+        const auto& r = in.ranges[i];
+        const juce::String name = r.name.isEmpty() ? "range-" + juce::String ((int) i + 1) : r.name;
+        if (name != juce::File::createLegalFileName (name) || name.contains ("/") || name.contains ("\\") || name.startsWith ("."))
+        {
+            error = "Range " + juce::String ((int) i + 1) + ": '" + name + "' is not a plain file name. Use letters, digits, spaces, '-' or '_'.";
+            return false;
+        }
+        if (seen.contains (name, true))
+        {
+            error = "Range " + juce::String ((int) i + 1) + ": the name '" + name + "' is used twice; each range is a file, so each needs its own name.";
+            return false;
+        }
+        seen.add (name);
+        if (! std::isfinite (r.startSeconds) || ! std::isfinite (r.endSeconds) || r.startSeconds < 0.0 || r.endSeconds <= r.startSeconds)
+        {
+            error = "Range " + juce::String ((int) i + 1) + ": 'start_seconds' must be 0 or more and 'end_seconds' after it.";
+            return false;
+        }
+        const auto a = (juce::int64) std::llround (r.startSeconds * rate);
+        const auto b = (juce::int64) std::llround (r.endSeconds * rate);
+        if (b > total || b <= a)
+        {
+            error = "Range " + juce::String ((int) i + 1) + " ('" + name + "') ends at " + juce::String (r.endSeconds, 3) + " s but the mix is "
+                    + juce::String (result.seconds, 3) + " s long (with the tail). Shorten the range, or add tail_seconds.";
+            return false;
+        }
+        addItem (name, a, b);
+    }
+    if (in.dryRun)
+        return true;
+
+    // render the mix once as float, in a private folder
+    struct TempDir { juce::File dir; ~TempDir() { dir.deleteRecursively(); } };
+    const TempDir work { juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("olympus-export-" + juce::Uuid().toString()) };
+    RenderOptions ro;
+    ro.folder = work.dir;
+    ro.tailSeconds = in.tailSeconds;
+    ro.writeMix = true;
+    ro.writeStems = false;
+    ro.bits = 32;
+    RenderResult rr;
+    const auto renderShare = [&progress] (float f) { return progress ? progress (0.7f * f) : true; };
+    if (! session.renderStems (ro, rr, error, renderShare))
+    {
+        if (! rr.stopped)
+            return false;
+        error.clear();   // renderStems answers a stop with false and "Stopped."; here a stop is an answer, not a failure
+        result.stopped = true;
+        result.items.clear();
+        return true;
+    }
+
+    juce::AudioBuffer<float> mix;
+    double fileRate = 0.0;
+    if (! detail::readFloatWav (juce::File (rr.mixFile), mix, fileRate, error))
+        return false;
+    if (mix.getNumSamples() < total)
+    {
+        error = "The rendered mix is shorter than the session (" + juce::String (mix.getNumSamples()) + " of " + juce::String ((juce::int64) total) + " samples).";
+        return false;
+    }
+
+    // every file is made under a temporary name in the target folder and moved into place at the end
+    if (! in.folder.createDirectory().wasOk())
+    {
+        error = "Cannot make the folder " + in.folder.getFullPathName();
+        return false;
+    }
+    std::vector<juce::File> temps;
+    const auto discard = [&temps] { for (auto& t : temps) t.deleteFile(); };
+    for (size_t i = 0; i < result.items.size(); ++i)
+    {
+        auto& it = result.items[i];
+        if (progress && ! progress (0.7f + 0.3f * (float) i / (float) result.items.size()))
+        {
+            discard();
+            result.stopped = true;
+            result.items.clear();
+            return true;
+        }
+        const int n = (int) (it.endSample - it.startSample);
+        juce::AudioBuffer<float> cut (2, n);
+        for (int ch = 0; ch < 2; ++ch)
+            cut.copyFrom (ch, 0, mix, ch, (int) it.startSample, n);
+
+        double gainDb = 0.0;
+        if (p.normalise != Normalise::None)
+        {
+            const auto before = analyze::detail::computeLoudnessAndPeaks (cut, fileRate, false);
+            const double level = p.normalise == Normalise::Loudness ? before.integratedLufs : before.truePeakDb;
+            if (before.truePeakDb <= -70.0)
+            {
+                discard();
+                error = "'" + it.name + "' is silent (peak " + juce::String (before.truePeakDb, 1) + " dBTP), so there is nothing to bring to a target. "
+                        "Pick a range that has sound, or export without normalise_to.";
+                return false;
+            }
+            if (level <= -70.0)
+            {
+                discard();
+                error = "'" + it.name + "' has sound but no loudness reading (" + juce::String (level, 1) + (p.normalise == Normalise::Loudness ? " LUFS" : " dBTP")
+                        + "): a loudness reading needs at least 400 ms above -70 LUFS. Use a longer range, or normalise_to {true_peak_db}.";
+                return false;
+            }
+            gainDb = p.target - level;
+            if (p.normalise == Normalise::Loudness && before.truePeakDb + gainDb > p.ceilingDb)
+            {
+                gainDb = p.ceilingDb - before.truePeakDb;
+                it.limitedByCeiling = true;
+            }
+            if (std::abs (gainDb) > 1.0e-9)
+                cut.applyGain ((float) juce::Decibels::decibelsToGain (gainDb));
+        }
+        it.gainDb = gainDb;
+
+        if (p.dither)
+            detail::quantiseWithDither (cut, p.bits, 0x9E3779B9u + (juce::uint32) i);
+
+        const auto tmp = in.folder.getChildFile ("." + it.name + ".part.wav");
+        temps.push_back (tmp);
+        if (! detail::writeWav (tmp, cut, fileRate, p.bits, error))
+        {
+            discard();
+            return false;
+        }
+    }
+
+    // measure each written file as it will be found, then put them all in place
+    for (size_t i = 0; i < result.items.size(); ++i)
+    {
+        juce::AudioBuffer<float> back;
+        double r2 = 0.0;
+        if (! detail::readFloatWav (temps[i], back, r2, error))
+        {
+            discard();
+            return false;
+        }
+        result.items[i].measured = analyze::detail::computeLoudnessAndPeaks (back, r2, true);
+    }
+    // Each file already there is moved aside first and put back if any move fails, so an error leaves the folder as it was.
+    std::vector<std::pair<juce::File, juce::File>> backups;   // the old file, where it waits
+    const auto restore = [&backups]
+    {
+        for (auto& [old, aside] : backups)
+        {
+            old.deleteFile();
+            aside.moveFileTo (old);
+        }
+    };
+    std::vector<juce::File> placed;
+    for (size_t i = 0; i < result.items.size(); ++i)
+    {
+        const juce::File target (result.items[i].file);
+        if (target.existsAsFile())
+        {
+            const auto aside = in.folder.getChildFile ("." + target.getFileNameWithoutExtension() + ".old.wav");
+            aside.deleteFile();
+            if (! target.moveFileTo (aside))
+            {
+                for (auto& f : placed) f.deleteFile();
+                restore();
+                discard();
+                error = "Cannot replace " + target.getFullPathName() + " (is it open elsewhere?). Nothing was changed.";
+                return false;
+            }
+            backups.emplace_back (target, aside);
+        }
+        if (! temps[i].moveFileTo (target))
+        {
+            for (auto& f : placed) f.deleteFile();
+            restore();
+            discard();
+            error = "Cannot move the export into place as " + target.getFullPathName() + ". Nothing was changed.";
+            return false;
+        }
+        placed.push_back (target);
+    }
+    for (auto& b : backups)
+        b.second.deleteFile();
+    if (progress)
+        progress (1.0f);
+    return true;
+}
+} // namespace olympus::exportmix
