@@ -2101,6 +2101,31 @@ public:
         return true;
     }
 
+    // Runs `op` (one of the note operators here) and puts everything back as it was: the session, the undo and redo history and the dirty flag.
+    // `after` gets the clip's notes as the operator left them. This is the server's dry run for the MIDI tools; the MCP server has no live
+    // playback, so the moment the changed notes sit in the session is not heard.
+    bool previewMidi (int track, int clip, const std::function<bool (juce::String&)>& op, std::vector<MidiNote>& after, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        if (gestureDepth > 0) { error = "A drag is in progress; try again when it ends."; return false; }
+        if (midiClipAt (track, clip, error) == nullptr) return false;
+        const auto state = session.captureEdit();
+        const auto undoCopy = undoSteps;
+        const auto redoCopy = redoSteps;
+        const bool wasDirty = session.dirty;
+        const bool ok = op (error);
+        if (ok)
+            if (const auto* mc = midiClipAt (track, clip, error))
+                after = mc->notes;
+        session.restoreEdit (state);
+        undoSteps = undoCopy;
+        redoSteps = redoCopy;
+        session.dirty = wasDirty;
+        session.publishPlaybackSnapshotLocked();
+        session.bumpRevision();
+        return ok;
+    }
+
     bool quantizeMidiNotes (int track, int clip, const std::vector<int>& notes, Grid grid, double strength, double swing, juce::String& error)
     {
         if (! std::isfinite (strength)) { error = "Quantize strength must be a finite number."; return false; }
