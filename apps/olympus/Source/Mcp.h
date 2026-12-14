@@ -482,58 +482,6 @@ private:
         return list;
     }
 
-    // The folder snapshots written to disk go in: beside the project file, named after it. Empty while the project has no file.
-    juce::File snapshotFolder() const
-    {
-        const auto f = session.projectFile;
-        return f == juce::File() ? juce::File() : f.getSiblingFile (f.getFileNameWithoutExtension() + ".snapshots");
-    }
-    juce::File snapshotFileFor (const juce::String& snapName) const
-    {
-        const auto dir = snapshotFolder();
-        return dir == juce::File() ? juce::File() : dir.getChildFile (juce::File::createLegalFileName (snapName.trim().toLowerCase()) + ".snapshot.xml");
-    }
-    // Takes the snapshots the project's folder holds into the store (those it already has are left alone), so they outlive the server.
-    void syncSnapshotsFromDisk()
-    {
-        const auto dir = snapshotFolder();
-        if (dir == juce::File() || ! dir.isDirectory()) return;
-        for (const auto& f : dir.findChildFiles (juce::File::findFiles, false, "*.snapshot.xml"))
-        {
-            auto xml = juce::parseXML (f);
-            if (xml == nullptr || ! xml->hasTagName ("OlympusProject") || xml->getStringAttribute ("snapshotName").isEmpty()) continue;
-            if (snapshotStore.find (xml->getStringAttribute ("snapshotName")) >= 0 || snapshotStore.size() >= snapshots::kMaxSnapshots) continue;
-            snapshots::Snapshot sn;
-            sn.name = xml->getStringAttribute ("snapshotName");
-            sn.note = xml->getStringAttribute ("snapshotNote");
-            sn.created = xml->getStringAttribute ("snapshotCreated");
-            sn.project = session.projectFile;
-            sn.onDisk = true;
-            xml->removeAttribute ("snapshotName");
-            xml->removeAttribute ("snapshotNote");
-            xml->removeAttribute ("snapshotCreated");
-            sn.bytes = (int) xml->toString().getNumBytesAsUTF8();
-            sn.xml = std::shared_ptr<const juce::XmlElement> (xml.release());
-            snapshotStore.put (std::move (sn));
-        }
-    }
-    bool writeSnapshotFile (const snapshots::Snapshot& sn, juce::String& error) const
-    {
-        const auto file = snapshotFileFor (sn.name);
-        juce::XmlElement copy (*sn.xml);
-        copy.setAttribute ("snapshotName", sn.name);
-        copy.setAttribute ("snapshotNote", sn.note);
-        copy.setAttribute ("snapshotCreated", sn.created);
-        file.getParentDirectory().createDirectory();
-        juce::TemporaryFile temp (file);
-        if (! copy.writeTo (temp.getFile()) || ! temp.overwriteTargetFileWithTemporary())
-        {
-            error = "Cannot write " + file.getFullPathName() + ".";
-            return false;
-        }
-        return true;
-    }
-
     // Puts a project file first in the recent list and, when a settings file is set, keeps it there.
     void recordRecent (const juce::File& file)
     {
@@ -737,6 +685,8 @@ private:
                         { { "folder", prop ("string", "Absolute path of the folder (made if needed); a file of the same name is replaced") },
                           { "profile", prop ("string", "float, master_24 (default), cd_16 or streaming") },
                           { "bits", prop ("integer", "16, 24 or 32 (float): overrides the profile") },
+                          { "format", prop ("string", "\"wav\" (default), \"flac\" or \"aiff\"; FLAC and AIFF hold 16 or 24 bits") },
+                          { "channels", prop ("string", "\"stereo\" (default) or \"mono\" (left and right averaged; the file is measured as played on two speakers)") },
                           { "dither", prop ("boolean", "Triangular dither at 16 or 24 bits: overrides the profile; off is byte-identical to no dither") },
                           { "normalise_to", object ({ { "type", "object" }, { "description", "One of {lufs: -14} (integrated loudness, BS.1770-4) or {true_peak_db: -1}; overrides the profile" } }) },
                           { "ceiling_db", prop ("number", "True-peak ceiling in dBTP for a loudness target; default -1. A target that would pass it stops at it and 'limited_by_ceiling' says so") },
@@ -885,14 +835,26 @@ private:
                           { "select", selectProp }, { "offset", prop ("integer", "First matching note to return; default 0") },
                           { "limit", prop ("integer", "Most notes per clip; default 500, at most 2000") } }, { "track" }));
         list.add (tool ("transform_notes", "Edits the notes of one MIDI clip in one undo step, by 'op' on the notes 'select' reaches (none: all). Ops and their settings: quantize (grid \"1 bar\"|\"1/2\"|\"1/4\"|\"1/8\"|\"1/16\"|\"1/32\", default the 1/4; strength 0-1, default 1; swing 0-1, default 0); transpose (semitones); move (delta_beats, delta_pitch); resize (delta_beats); humanize (timing_beats, velocity: the most each note moves, seeded, so the same call gives the same result); velocity (exactly one of set 1-127, add, scale); legato; remove_overlaps; reverse; invert. A setting that does not belong to the op is refused. Returns how many notes were selected and changed, and each changed note before and after (at most 200). dry_run returns the same and changes nothing.",
-                        { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'") }, { "op", prop ("string", "quantize, transpose, move, resize, humanize, velocity, legato, remove_overlaps, reverse or invert") },
+                        { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'") }, { "op", prop ("string", "quantize, transpose, move, resize, humanize, velocity, legato, remove_overlaps, reverse, invert or strum") },
                           { "select", selectProp }, { "grid", prop ("string", "quantize: \"1 bar\", \"1/2\", \"1/4\", \"1/8\", \"1/16\" or \"1/32\"") },
                           { "strength", prop ("number", "quantize: 0 to 1; 1 puts the start on the grid, 0.5 half way") }, { "swing", prop ("number", "quantize: 0 to 1; delays every other grid line by that part of half a step") },
                           { "semitones", prop ("integer", "transpose: up (positive) or down; a note stays inside 0-127") }, { "delta_beats", prop ("number", "move: later (positive) or earlier; resize: longer or shorter") },
                           { "delta_pitch", prop ("integer", "move: semitones") }, { "timing_beats", prop ("number", "humanize: the most a start moves, in beats") },
                           { "velocity", prop ("integer", "humanize: the most a velocity moves (0-127)") }, { "set", prop ("integer", "velocity: every note gets this velocity (1-127)") },
                           { "add", prop ("integer", "velocity: added to each note's velocity") }, { "scale", prop ("number", "velocity: each note's velocity times this") },
+                          { "spacing_beats", prop ("number", "strum: the gap between one note of a chord and the next, above 0 and at most 4") },
+                          { "direction", prop ("string", "strum: \"down\" (low note first, the default) or \"up\"") },
                           { "dry_run", prop ("boolean", "true: report what would change, change nothing (no undo step)") } }, { "track", "clip", "op" }));
+        list.add (tool ("add_notes", "Adds notes to a MIDI clip in one undo step (at most 500 a call): each is {start_beats, duration_beats, pitch, velocity?, channel?}, with times in beats from the clip's start, pitch a number 0-127 or a name (\"C4\" is 60, \"F#3\", \"Bb2\"), velocity 1-127 (default 100) and channel 1-16 (default 1). Nothing is added if one note is refused. The answer names the index of the first note added (describe_midi lists them).",
+                        { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'") },
+                          { "notes", object ({ { "type", "array" }, { "description", "[{start_beats, duration_beats, pitch, velocity?, channel?}]" }, { "items", object ({ { "type", "object" } }) } }) } }, { "track", "clip", "notes" }));
+        list.add (tool ("step_sequence", "Writes a step pattern into a MIDI clip in one undo step: 'lanes' are [{pitch, pattern, velocity?}] where the pattern is a string of steps, 'x' a hit, 'X' an accent, '.' (or '-') a rest, e.g. {\"pitch\":\"C2\",\"pattern\":\"x...x...x...x...\"}. A step is 'step_beats' long (a grid \"1/16\" or a number of beats; default 1/16); the pattern runs 'repeat' times (default 1) from 'start_beats' (default 0). A hit lasts 'gate' of a step (default 0.5). At most 500 notes; nothing is added if one lane is refused.",
+                        { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'") },
+                          { "lanes", object ({ { "type", "array" }, { "description", "[{pitch, pattern, velocity?}]" }, { "items", object ({ { "type", "object" } }) } }) },
+                          { "step_beats", prop ("string", "\"1/16\" (default), \"1/8\", \"1/4\", \"1/32\", \"1/2\", \"1 bar\", or a number of beats") },
+                          { "start_beats", prop ("number", "Where the pattern starts, in beats from the clip's start; default 0") }, { "repeat", prop ("integer", "How many times the pattern is written, 1 to 64; default 1") },
+                          { "velocity", prop ("integer", "Velocity of a hit, 1-127; default 100") }, { "accent_velocity", prop ("integer", "Velocity of an accent, 1-127; default 127") },
+                          { "gate", prop ("number", "How much of a step a hit lasts, above 0 and up to 1; default 0.5") } }, { "track", "clip", "lanes" }));
         list.add (tool ("export_midi", "Writes MIDI clips to a Standard MIDI File (type 1, 960 ticks per quarter note; the tempo map and time signature on track 0). Not an undo step.",
                         { { "path", prop ("string", "Absolute path ending in .mid, or relative to the working directory") },
                           { "track", prop ("string", "A MIDI track (number from 0 or name). Default: every MIDI track") },
@@ -1101,6 +1063,101 @@ private:
             for (int t : made) tracks.add (t);
             return object ({ { "tracks", tracks }, { "file", file.getFullPathName() } });
         }
+        if (name == "add_notes" || name == "step_sequence")
+        {
+            const auto fail = [&error] (const juce::String& why, const juce::String& fix)
+            {
+                error = why + " " + fix;
+                return object ({ { "why", why }, { "fix", fix } });
+            };
+            const int track = session.findTrack (a["track"], error);
+            if (track < 0) return {};
+            int clip = -1;
+            if (! wholeNumber (a["clip"], clip)) return fail ("Give 'clip': a MIDI clip number from 0 on the track.", "describe_midi lists the clips.");
+            {
+                const juce::ScopedLock sl (session.lock);
+                if (! session.tracks[(size_t) track]->isMidi) return fail ("Track " + juce::String (track) + " is not a MIDI track.", "Use a track made with add_track kind 'midi'.");
+                const int clips = (int) session.tracks[(size_t) track]->midiClips.size();
+                if (! juce::isPositiveAndBelow (clip, clips))
+                    return fail ("No MIDI clip " + juce::String (clip) + " on track " + juce::String (track) + " (it has " + juce::String (clips) + ").", "describe_midi lists them.");
+            }
+            std::vector<MidiNote> toAdd;
+            const auto notesVar = a[name == "add_notes" ? "notes" : "lanes"];
+            if (notesVar.getArray() == nullptr || notesVar.getArray()->isEmpty())
+                return fail ("'" + juce::String (name == "add_notes" ? "notes" : "lanes") + "' must be a list with at least one entry.", name == "add_notes" ? "Give e.g. {\"notes\":[{\"start_beats\":0,\"duration_beats\":1,\"pitch\":\"C4\"}]}." : "Give e.g. {\"lanes\":[{\"pitch\":\"C2\",\"pattern\":\"x...x...\"}]}.");
+            if (name == "add_notes")
+            {
+                const auto& list = *notesVar.getArray();
+                if (list.size() > limits::kNotesAddedPerCall)
+                    return fail ("At most " + juce::String (limits::kNotesAddedPerCall) + " notes can be added in one call (got " + juce::String (list.size()) + ").", "Split them over several calls.");
+                for (int i = 0; i < list.size(); ++i)
+                {
+                    const auto& n = list.getReference (i);
+                    const auto where = "Note " + juce::String (i) + ": ";
+                    if (! n.isObject()) return fail (where + "is not an object.", "Each note is {start_beats, duration_beats, pitch, velocity?, channel?}.");
+                    MidiNote note;
+                    double start = 0.0, dur = 0.0;
+                    if (! finiteNumber (n["start_beats"], start) || ! finiteNumber (n["duration_beats"], dur))
+                        return fail (where + "'start_beats' and 'duration_beats' must be numbers.", "Give both, in beats from the clip's start.");
+                    const int pitch = miditools::parsePitch (n["pitch"]);
+                    if (pitch < 0) return fail (where + "'pitch' must be a number 0-127 or a note name like \"C4\".", "60 is C4.");
+                    note.startBeat = start; note.durationBeats = dur; note.pitch = pitch;
+                    if (n.hasProperty ("velocity") && (! wholeNumber (n["velocity"], note.velocity) || note.velocity < 1 || note.velocity > 127)) return fail (where + "'velocity' must be a whole number from 1 to 127.", "Leave it out for 100.");
+                    if (n.hasProperty ("channel") && (! wholeNumber (n["channel"], note.channel) || note.channel < 1 || note.channel > 16)) return fail (where + "'channel' must be a whole number from 1 to 16.", "Leave it out for 1.");
+                    toAdd.push_back (note);
+                }
+            }
+            else
+            {
+                double stepBeats = 0.25, startBeats = 0.0, gate = 0.5;
+                int repeat = 1, velocity = 100, accent = 127;
+                if (a.hasProperty ("step_beats") && ! a["step_beats"].isVoid())
+                {
+                    bool found = false;
+                    for (const Grid g : { Grid::Bar, Grid::Half, Grid::Quarter, Grid::Eighth, Grid::Sixteenth, Grid::ThirtySecond })
+                        if (a["step_beats"].isString() && a["step_beats"].toString() == gridName (g)) { stepBeats = session.tempo.gridBeats (g, 0.0); found = true; }
+                    if (! found && (! finiteNumber (a["step_beats"], stepBeats) || stepBeats <= 0.0 || stepBeats > 16.0))
+                        return fail ("'step_beats' must be a grid (\"1/16\", \"1/8\", ...) or a number of beats above 0 and at most 16.", "Leave it out for 1/16.");
+                }
+                if (a.hasProperty ("start_beats") && (! finiteNumber (a["start_beats"], startBeats) || startBeats < 0.0)) return fail ("'start_beats' must be a number, 0 or more.", "Leave it out for 0.");
+                if (a.hasProperty ("repeat") && (! wholeNumber (a["repeat"], repeat) || repeat < 1 || repeat > 64)) return fail ("'repeat' must be a whole number from 1 to 64.", "Leave it out for 1.");
+                if (a.hasProperty ("velocity") && (! wholeNumber (a["velocity"], velocity) || velocity < 1 || velocity > 127)) return fail ("'velocity' must be a whole number from 1 to 127.", "Leave it out for 100.");
+                if (a.hasProperty ("accent_velocity") && (! wholeNumber (a["accent_velocity"], accent) || accent < 1 || accent > 127)) return fail ("'accent_velocity' must be a whole number from 1 to 127.", "Leave it out for 127.");
+                if (a.hasProperty ("gate") && (! finiteNumber (a["gate"], gate) || gate <= 0.0 || gate > 1.0)) return fail ("'gate' must be a number above 0 and up to 1.", "Leave it out for 0.5.");
+                const auto& lanes = *notesVar.getArray();
+                for (int i = 0; i < lanes.size(); ++i)
+                {
+                    const auto& lane = lanes.getReference (i);
+                    const auto where = "Lane " + juce::String (i) + ": ";
+                    if (! lane.isObject() || ! lane["pattern"].isString()) return fail (where + "needs a 'pattern' string.", "Each lane is {pitch, pattern, velocity?}, e.g. \"x...x...\".");
+                    const int pitch = miditools::parsePitch (lane["pitch"]);
+                    if (pitch < 0) return fail (where + "'pitch' must be a number 0-127 or a note name like \"C2\".", "60 is C4.");
+                    int laneVelocity = velocity;
+                    if (lane.hasProperty ("velocity") && (! wholeNumber (lane["velocity"], laneVelocity) || laneVelocity < 1 || laneVelocity > 127)) return fail (where + "'velocity' must be a whole number from 1 to 127.", "Leave it out for the call's velocity.");
+                    const auto pattern = lane["pattern"].toString();
+                    for (int r = 0; r < repeat; ++r)
+                        for (int k = 0; k < pattern.length(); ++k)
+                        {
+                            const auto c = pattern[k];
+                            if (c == '.' || c == '-' || c == ' ') continue;
+                            if (c != 'x' && c != 'X') return fail (where + "the pattern has '" + juce::String::charToString (c) + "' at step " + juce::String (k) + ".", "Use x (hit), X (accent) and . (rest).");
+                            MidiNote note;
+                            note.startBeat = startBeats + ((double) r * pattern.length() + k) * stepBeats;
+                            note.durationBeats = stepBeats * gate;
+                            note.pitch = pitch;
+                            note.velocity = c == 'X' ? accent : laneVelocity;
+                            toAdd.push_back (note);
+                            if ((int) toAdd.size() > limits::kNotesAddedPerCall)
+                                return fail ("The pattern makes more than " + juce::String (limits::kNotesAddedPerCall) + " notes.", "Write fewer steps or repeats per call.");
+                        }
+                }
+                if (toAdd.empty()) return fail ("The pattern has no hits.", "Put an x or X in a pattern.");
+            }
+            int first = 0;
+            if (! editor.addMidiNotes (track, clip, toAdd, first, error)) return {};
+            return object ({ { "track", track }, { "clip", clip }, { "added", (int) toAdd.size() }, { "first_index", first }, { "note_count", first + (int) toAdd.size() } });
+        }
+
         if (name == "describe_midi" || name == "transform_notes")
         {
             const int track = session.findTrack (a["track"], error);
@@ -1177,8 +1234,8 @@ private:
             const miditools::OpSpec* spec = nullptr;
             for (const auto& sp : miditools::opSpecs()) if (opName == sp.name) spec = &sp;
             if (spec == nullptr)
-            { error = "'op' must be one of: quantize, transpose, move, resize, humanize, velocity, legato, remove_overlaps, reverse, invert."; return {}; }
-            static const char* const allSettings[] = { "grid", "strength", "swing", "semitones", "delta_beats", "delta_pitch", "timing_beats", "velocity", "set", "add", "scale" };
+            { error = "'op' must be one of: quantize, transpose, move, resize, humanize, velocity, legato, remove_overlaps, reverse, invert, strum."; return {}; }
+            static const char* const allSettings[] = { "grid", "strength", "swing", "semitones", "delta_beats", "delta_pitch", "timing_beats", "velocity", "set", "add", "scale", "spacing_beats", "direction" };
             for (const char* k : allSettings)
             {
                 if (! a.hasProperty (k)) continue;
@@ -1210,6 +1267,14 @@ private:
             if (a.hasProperty ("set") && (! wholeNumber (a["set"], op.velocitySet) || op.velocitySet < 1 || op.velocitySet > 127)) { error = "'set' must be a whole number from 1 to 127."; return {}; }
             if (a.hasProperty ("add") && (! wholeNumber (a["add"], op.velocityAdd) || op.velocityAdd < -127 || op.velocityAdd > 127)) { error = "'add' must be a whole number from -127 to 127."; return {}; }
             op.scaleVelocity = a.hasProperty ("scale");
+            if (! numberArg (a, "spacing_beats", op.spacingBeats, error)) return {};
+            if (a.hasProperty ("direction"))
+            {
+                const auto dir = a["direction"].isString() ? a["direction"].toString() : juce::String();
+                if (dir != "down" && dir != "up") { error = "'direction' must be \"down\" or \"up\"."; return {}; }
+                op.strumDown = dir == "down";
+            }
+            if (spec->kind == miditools::Kind::Strum && (! a.hasProperty ("spacing_beats") || op.spacingBeats <= 0.0 || op.spacingBeats > 4.0)) { error = "op 'strum' needs 'spacing_beats', above 0 and at most 4."; return {}; }
             if (spec->kind == miditools::Kind::Velocity)
             {
                 const int given = (int) a.hasProperty ("set") + (int) a.hasProperty ("add") + (int) a.hasProperty ("scale");
@@ -1945,7 +2010,7 @@ private:
                 return object ({ { "why", why }, { "fix", fix } });
             };
             const auto summaryJson = [] (const juce::XmlElement& xml) { return snapshots::summaryOf (xml); };
-            syncSnapshotsFromDisk();
+            snapshotStore.syncFromDisk (session.projectFile);
             if (name == "list_snapshots")
             {
                 const auto now = editor.captureSnapshot();
@@ -2005,8 +2070,8 @@ private:
                 if (sn.xml == nullptr) return fail ("The project could not be captured.", "Try again.");
                 sn.bytes = (int) sn.xml->toString().getNumBytesAsUTF8();
                 sn.onDisk = toDisk;
-                if (toDisk && ! writeSnapshotFile (sn, error)) return {};
-                if (! toDisk && at >= 0 && snapshotStore.all()[(std::size_t) at].onDisk) snapshotFileFor (snapName).deleteFile();
+                if (toDisk && ! snapshots::Store::writeFile (sn, session.projectFile, error)) return {};
+                if (! toDisk && at >= 0 && snapshotStore.all()[(std::size_t) at].onDisk) snapshots::Store::fileFor (session.projectFile, snapName).deleteFile();
                 auto d = summaryJson (*sn.xml);
                 d.getDynamicObject()->setProperty ("on_disk", toDisk);
                 d.getDynamicObject()->setProperty ("saved", snapName);
@@ -2022,7 +2087,7 @@ private:
             if (name == "delete_snapshot")
             {
                 const auto removed = snapshotStore.all()[(std::size_t) at].name;
-                if (snapshotStore.all()[(std::size_t) at].onDisk) snapshotFileFor (removed).deleteFile();
+                if (snapshotStore.all()[(std::size_t) at].onDisk) snapshots::Store::fileFor (session.projectFile, removed).deleteFile();
                 snapshotStore.remove (at);
                 return object ({ { "deleted", removed }, { "count", snapshotStore.size() } });
             }
@@ -2263,11 +2328,9 @@ private:
 #endif
             juce::Array<juce::var> missing;
             for (const char* m : { "live playback or recording over MCP (the window plays and records; the server edits and renders)",
-                                   "an audio file other than WAV for export (WAV only; AIFF and others are read on import)",
-                                   "an export sample rate or channel layout other than the session's",
+                                   "an export sample rate other than the session's",
                                    "controllers, pitch bend and channel pressure inside a MIDI clip (notes only)",
-                                   "adding MIDI notes one by one (import_midi, the piano roll and recording write notes)",
-                                                                                                         "window controls for most of the newer tools (see the README)" })
+                                   "window controls for most of the newer tools (see the README)" })
                 missing.add (juce::String::fromUTF8 (m));
             int trackCount = 0;
             double rate = 0.0;
@@ -2287,10 +2350,10 @@ private:
                                        { "render_hours", limits::kRenderHours }, { "export_hours", limits::kExportHours },
                                        { "audio_file_hours", limits::kAudioFileHours }, { "tail_seconds", limits::kTailSeconds },
                                        { "export_ranges", limits::kExportRanges }, { "describe_midi_notes_per_call", limits::kNotesPerCall },
-                                       { "transform_notes_changes_listed", limits::kChangesListed },
+                                       { "transform_notes_changes_listed", limits::kChangesListed }, { "notes_added_per_call", limits::kNotesAddedPerCall },
                                        { "batch_calls", limits::kBatchCalls }, { "snapshots", snapshots::kMaxSnapshots },
                                        { "snapshot_name_chars", snapshots::kMaxNameChars } }) },
-                { "export", object ({ { "profiles", profileList }, { "bits", juce::Array<juce::var> { 16, 24, 32 } }, { "file_format", "WAV" } }) },
+                { "export", object ({ { "profiles", profileList }, { "bits", juce::Array<juce::var> { 16, 24, 32 } }, { "file_formats", juce::Array<juce::var> { "wav", "flac", "aiff" } }, { "channel_layouts", juce::Array<juce::var> { "stereo", "mono" } } }) },
                 { "midi", object ({ { "ops", ops }, { "grids", grids } }) },
                 { "plugin_formats", formats },
                 { "session_now", numbers ({ { "tracks", trackCount }, { "sample_rate_hz", rate } }) },
@@ -2320,6 +2383,19 @@ private:
             {
                 if (! a["dither"].isBool()) { error = "'dither' must be true or false."; return {}; }
                 o.dither = (bool) a["dither"] ? 1 : 0;
+            }
+            if (a.hasProperty ("format"))
+            {
+                if (! a["format"].isString() || exportmix::detail::extensionOf (a["format"].toString().toLowerCase()).isEmpty())
+                { error = "'format' must be \"wav\" (default), \"flac\" or \"aiff\"."; return {}; }
+                o.format = a["format"].toString().toLowerCase();
+            }
+            if (a.hasProperty ("channels"))
+            {
+                const auto ch = a["channels"].isString() ? a["channels"].toString() : juce::String();
+                if (ch == "stereo") o.channels = 2;
+                else if (ch == "mono") o.channels = 1;
+                else { error = "'channels' must be \"stereo\" (as the session, the default) or \"mono\" (left and right averaged)."; return {}; }
             }
             if (a.hasProperty ("normalise_to"))
             {

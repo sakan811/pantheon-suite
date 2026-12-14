@@ -15,7 +15,7 @@ inline void capabilityChecks()
     using olympus::Editor;
     using olympus::Session;
     std::printf ("[107] get_capabilities: the tools, profiles and MIDI ops are the server's own; each limit is the number the tool refuses past "
-                 "(ranges, tail, notes per call, mix length, chain and copy sizes, scenes, undo steps); the claims of 'not_available' hold; 85 tools\n");
+                 "(ranges, tail, notes per call, mix length, chain and copy sizes, scenes, undo steps); the claims of 'not_available' hold; 87 tools\n");
     juce::String err;
     Session s;
     insertcheck::prepare (s);
@@ -42,11 +42,11 @@ inline void capabilityChecks()
         hasJournalTool = hasJournalTool || n == "get_journal";
         hasBatchTool = hasBatchTool || n == "batch";
     }
-    test::check (sameNames && (int) cap["tool_count"] == 85 && (int) cap["tool_count"] == listed.getArray()->size(), "tool_count is 85 and the names are tools/list's, in order");
+    test::check (sameNames && (int) cap["tool_count"] == 87 && (int) cap["tool_count"] == listed.getArray()->size(), "tool_count is 87 and the names are tools/list's, in order");
     bool claimsJournalMissing = false;
     for (const auto& m : *cap["not_available"].getArray())
         claimsJournalMissing = claimsJournalMissing || m.toString().contains ("journal") || m.toString().contains ("batch calls");
-    test::check (hasBatchTool && hasJournalTool && ! claimsJournalMissing && cap["not_available"].size() >= 5,
+    test::check (hasBatchTool && hasJournalTool && ! claimsJournalMissing && cap["not_available"].size() >= 3,
                  "not_available no longer claims batch calls or a journal: the server has both");
 
     // what the code has
@@ -57,7 +57,7 @@ inline void capabilityChecks()
     juce::StringArray opNames, capOps;
     for (const auto& o : olympus::miditools::opSpecs()) opNames.add (o.name);
     for (const auto& o : *cap["midi"]["ops"].getArray()) capOps.add (o["op"].toString());
-    test::check (capOps == opNames && capOps.size() == 10 && cap["midi"]["ops"][0]["settings"].size() == 3 && cap["midi"]["grids"].size() == 6, "the MIDI ops, their settings and the six grids are the code's");
+    test::check (capOps == opNames && capOps.size() == 11 && cap["midi"]["ops"][0]["settings"].size() == 3 && cap["midi"]["grids"].size() == 6, "the MIDI ops, their settings and the six grids are the code's");
     test::check ((int) cap["project"]["version_written"] == olympus::kProjectVersion && (int) cap["session_now"]["tracks"] == 2 && cap["plugin_formats"][0].toString() == "VST3",
                  "the project version, the track count now and the plugin formats");
 

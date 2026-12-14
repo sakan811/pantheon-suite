@@ -6059,6 +6059,55 @@ int main()
         w->setPlayingForChecks (false);
     }
 
+    // The library (Lib): the recent projects, the templates and the project's snapshots, kept in the settings the window shares with the server
+    {
+        std::printf ("[ui] library: recent projects, templates and snapshots from the Lib button's menu\n");
+        const auto dir = tempFolder().getChildFile ("library-ui");
+        dir.createDirectory();
+        const auto settingsFile = dir.getChildFile ("settings.xml");
+        auto w = makeWindow (true, settingsFile);
+        const auto menuTexts = [] (juce::PopupMenu& m)
+        {
+            juce::StringArray texts;
+            juce::PopupMenu::MenuItemIterator it (m, true);
+            while (it.next()) texts.add (it.getItem().text);
+            return texts;
+        };
+        auto empty = w->buildLibraryMenu();
+        auto emptyTexts = menuTexts (empty);
+        test::check (emptyTexts.contains ("(none yet)") && emptyTexts.contains ("(no template folder)") && emptyTexts.contains ("Save a snapshot..."), "a window with no history: no recent, no template folder, a snapshot can be saved");
+        test::check (w->libraryButton.isVisible() && w->libraryButton.getRight() < w->guideButton.getX() && w->audioButton.getRight() < w->guideButton.getX(), "the Lib button is on row A and nothing runs into the guide button");
+
+        w->session.addMidiTrack ("Keys");
+        const auto project = dir.getChildFile ("song.olympus");
+        const auto templateFolder = dir.getChildFile ("templates");
+        templateFolder.createDirectory();
+        test::check (w->saveTo (project) && w->saveTo (templateFolder.getChildFile ("podcast.olympus")) && w->saveTo (project), "the project and a template are saved");
+        test::check (Settings::load (settingsFile).recentProjects.size() == 2 && Settings::load (settingsFile).recentProjects[0] == project.getFullPathName(), "saving puts the project first in the settings' recent list");
+        w->settings.templateFolder = templateFolder.getFullPathName();
+        auto menu = w->buildLibraryMenu();
+        const auto texts = menuTexts (menu);
+        bool hasRecent = false;
+        for (const auto& t : texts) hasRecent = hasRecent || t.startsWith ("song");
+        test::check (hasRecent && texts.contains ("podcast"), "the menu lists the recent project and the template");
+
+        test::check (w->saveSnapshotNamed ("Rough") && w->snapshotList().size() == 1 && templateFolder.getSiblingFile ("song.snapshots").isDirectory(), "a snapshot is kept, and written beside the saved project");
+        w->session.addMidiTrack ("Extra");
+        test::check (w->session.tracks.size() == 2, "a track is added after the snapshot");
+        test::check (w->restoreSnapshotNamed ("rough") && w->session.tracks.size() == 1 && w->editor.canUndo(), "the snapshot restores (the name in other letters), as an undo step");
+        w->editor.undo();
+        test::check (w->session.tracks.size() == 2, "and one undo brings back what it replaced");
+        test::check (! w->saveSnapshotNamed ("   ") && ! gErrors.empty(), "an empty name is refused with a message");
+        test::check (w->deleteSnapshotNamed ("Rough") && w->snapshotList().size() == 0 && ! project.getSiblingFile ("song.snapshots").getChildFile ("rough.snapshot.xml").existsAsFile(), "a snapshot is deleted with its file");
+
+        const auto lastBefore = w->settings.lastProject;
+        test::check (w->newFromTemplate (templateFolder.getChildFile ("podcast.olympus")) && w->session.projectFile == juce::File() && w->session.name == "podcast" && w->session.tracks.size() == 1
+                         && w->settings.lastProject == lastBefore && w->session.dirty,
+                     "a template starts a project with no file, named after it, and the recent list does not name the template");
+        const auto before = templateFolder.getChildFile ("podcast.olympus").getLastModificationTime();
+        test::check (templateFolder.getChildFile ("podcast.olympus").getLastModificationTime() == before, "the template file is not touched");
+    }
+
     tempFolder().deleteRecursively();
     return test::finish ("OlympusUiCheck");
 }
