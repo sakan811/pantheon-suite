@@ -275,4 +275,78 @@ inline juce::var changesVar (const std::vector<MidiNote>& before, const std::vec
     o->setProperty ("truncated", changedOut > cap);
     return juce::var (o);
 }
+
+// The step pattern (step_sequence, and the piano roll's Steps dialog): lanes of steps, 'x' a hit, 'X' an accent, '.' or '-' a rest.
+struct StepLane
+{
+    int pitch = -1;              // 0-127, already read from a number or a name
+    juce::String pattern;
+    int velocity = 0;            // 0: the spec's velocity
+};
+
+struct StepSpec
+{
+    double stepBeats = 0.25;     // one step: a grid's length or a number of beats above 0 and at most 16
+    double startBeats = 0.0;     // 0 or more, from the clip's start
+    int repeat = 1;              // 1 to 64
+    int velocity = 100;          // 1-127, for a hit that is not an accent
+    int accentVelocity = 127;    // 1-127
+    double gate = 0.5;           // above 0 and up to 1: the share of a step a hit lasts
+};
+
+struct StepRefusal
+{
+    juce::String why, fix;
+};
+
+// The notes a pattern makes, or a refusal (`notes` is left as it was). Every number is checked here, so the server and the dialog give the
+// same reasons; the notes are not yet in a clip (the Editor adds them in one undo step).
+inline bool stepNotes (const StepSpec& spec, const std::vector<StepLane>& lanes, std::vector<MidiNote>& notes, StepRefusal& refusal)
+{
+    const auto refuse = [&refusal] (const juce::String& why, const juce::String& fix) { refusal = { why, fix }; return false; };
+    if (! std::isfinite (spec.stepBeats) || spec.stepBeats <= 0.0 || spec.stepBeats > 16.0)
+        return refuse ("'step_beats' must be a grid (\"1/16\", \"1/8\", ...) or a number of beats above 0 and at most 16.", "Leave it out for 1/16.");
+    if (! std::isfinite (spec.startBeats) || spec.startBeats < 0.0)
+        return refuse ("'start_beats' must be a number, 0 or more.", "Leave it out for 0.");
+    if (spec.repeat < 1 || spec.repeat > 64)
+        return refuse ("'repeat' must be a whole number from 1 to 64.", "Leave it out for 1.");
+    if (spec.velocity < 1 || spec.velocity > 127)
+        return refuse ("'velocity' must be a whole number from 1 to 127.", "Leave it out for 100.");
+    if (spec.accentVelocity < 1 || spec.accentVelocity > 127)
+        return refuse ("'accent_velocity' must be a whole number from 1 to 127.", "Leave it out for 127.");
+    if (! std::isfinite (spec.gate) || spec.gate <= 0.0 || spec.gate > 1.0)
+        return refuse ("'gate' must be a number above 0 and up to 1.", "Leave it out for 0.5.");
+    if (lanes.empty())
+        return refuse ("'lanes' must be a list with at least one entry.", "Give e.g. {\"lanes\":[{\"pitch\":\"C2\",\"pattern\":\"x...x...\"}]}.");
+
+    std::vector<MidiNote> out;
+    for (int i = 0; i < (int) lanes.size(); ++i)
+    {
+        const auto& lane = lanes[(size_t) i];
+        const auto where = "Lane " + juce::String (i) + ": ";
+        if (lane.pitch < 0 || lane.pitch > 127) return refuse (where + "'pitch' must be a number 0-127 or a note name like \"C2\".", "60 is C4.");
+        if (lane.velocity < 0 || lane.velocity > 127) return refuse (where + "'velocity' must be a whole number from 1 to 127.", "Leave it out for the call's velocity.");
+        const int laneVelocity = lane.velocity > 0 ? lane.velocity : spec.velocity;
+        const auto& pattern = lane.pattern;
+        for (int r = 0; r < spec.repeat; ++r)
+            for (int k = 0; k < pattern.length(); ++k)
+            {
+                const auto c = pattern[k];
+                if (c == '.' || c == '-' || c == ' ') continue;
+                if (c != 'x' && c != 'X')
+                    return refuse (where + "the pattern has '" + juce::String::charToString (c) + "' at step " + juce::String (k) + ".", "Use x (hit), X (accent) and . (rest).");
+                MidiNote note;
+                note.startBeat = spec.startBeats + ((double) r * pattern.length() + k) * spec.stepBeats;
+                note.durationBeats = spec.stepBeats * spec.gate;
+                note.pitch = lane.pitch;
+                note.velocity = c == 'X' ? spec.accentVelocity : laneVelocity;
+                out.push_back (note);
+                if ((int) out.size() > limits::kNotesAddedPerCall)
+                    return refuse ("The pattern makes more than " + juce::String (limits::kNotesAddedPerCall) + " notes.", "Write fewer steps or repeats per call.");
+            }
+    }
+    if (out.empty()) return refuse ("The pattern has no hits.", "Put an x or X in a pattern.");
+    notes = std::move (out);
+    return true;
+}
 } // namespace olympus::miditools

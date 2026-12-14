@@ -27,6 +27,7 @@ public:
     static constexpr int kRulerHeight = 22;
     static constexpr int kKeyWidth = 54;
     static constexpr int kVelocityHeight = 64;
+    static constexpr int kControllerHeight = 64;   // the controller lane under the velocity lane, when CTRL is on
     static constexpr int kRowHeight = 14;
     static constexpr double kDefaultPxPerBeat = 80.0;
 
@@ -37,12 +38,28 @@ public:
     void clearTarget();
     MidiClipRef target() const { return targetRef; }
     void refresh();
+    // Centres the note grid on a pitch (the Snapshot picture shows the drums, which sit below C4 when the grid opens).
+    void scrollToPitch (int pitch) { centerOnPitch (pitch); repaint(); }
 
     std::function<void()> onClose;
     std::function<void()> onStructure;
     std::function<void (const juce::String&)> reportError;
 
     double playhead = 0.0;
+
+    // The Steps dialog's fields as the user types them; the test seam `chooseSteps` fills the same strings.
+    struct StepDialog
+    {
+        juce::String pitch { "C2" };             // a note name or a number 0-127
+        juce::String pattern { "x...x...x...x..." };
+        int gridIndex = 2;                       // 0: 1/4, 1: 1/8, 2: 1/16, 3: 1/32
+        juce::String repeat { "1" };
+        juce::String velocity { "100" };
+        juce::String accentVelocity { "127" };
+        juce::String gate { "0.5" };
+    };
+    // Answers the Steps dialog for the checks (false: cancelled). Without it a modal box asks.
+    std::function<bool (StepDialog&)> chooseSteps;
 
     // Toolbar controls (public for UI checks)
     juce::TextButton scaleButton { "Scale" };
@@ -54,11 +71,20 @@ public:
     juce::TextButton gridButton { "1/4" };
     juce::TextButton quantizeButton { "Quantize" };
     juce::TextButton closeButton { "Close" };
+    juce::TextButton stepsButton { "Steps..." };
+    juce::TextButton ctrlButton { "CTRL" };
+    juce::ComboBox controllerBox;            // the controller the lane shows; visible with CTRL on
 
     // Test helpers for headless UI checks
     void addNoteForTest (double startBeat, double durationBeats, int pitch, int velocity = 100);
     juce::Rectangle<int> noteBoundsForTest (int noteIndex) const;
     juce::Rectangle<int> velocityLaneBoundsForTest() const { return velocityLaneBounds(); }
+    juce::Rectangle<int> controllerLaneBoundsForTest() const { return controllerLaneBounds(); }
+    bool controllerLaneShownForTest() const { return controllerLaneShown(); }
+    int controllerChoiceForTest() const { return controllerBox.getSelectedItemIndex(); }
+    juce::Point<int> controllerPointCentreForTest (int controllerIndex) const;
+    juce::Point<int> controllerPositionForTest (double beat, int value) const { return { juce::roundToInt (beatToX (beat)), ctrlValueToY (value) }; }
+    juce::Rectangle<int> stepsButtonBoundsForTest() const { return stepsButton.getBounds(); }
     juce::Rectangle<int> noteGridBoundsForTest() const { return noteGridBounds(); }
     juce::Point<int> pianoKeyCenterForTest (int pitch) const;
     int selectedNotesCountForTest() const { return (int) selectedNotes.size(); }
@@ -85,7 +111,7 @@ public:
     bool keyPressed (const juce::KeyPress& key) override;
 
 private:
-    enum class Mode { none, moveNote, resizeNote, resizeClipEnd, velocity, previewKey, marquee };
+    enum class Mode { none, moveNote, resizeNote, resizeClipEnd, velocity, previewKey, marquee, controllerPoint };
 
     struct OrigNote
     {
@@ -133,6 +159,9 @@ private:
     int dragSourceIndex = -1;
     juce::Point<int> hoverPos { -1, -1 };
     std::unique_ptr<Gesture> gesture;
+    bool stepDialogOpen = false;
+    std::vector<MidiController> controllerOrig;   // the clip's controllers when a point's drag began
+    int dragController = -1;                      // the point dragged: its index in controllerOrig
 
     std::shared_ptr<const PianoRollSnapshot> snapshotPtr() const;
     double clipBeats (const PianoRollSnapshot& s) const;
@@ -141,6 +170,18 @@ private:
     juce::Rectangle<int> keyboardBounds() const;
     juce::Rectangle<int> noteGridBounds() const;
     juce::Rectangle<int> velocityLaneBounds() const;
+    juce::Rectangle<int> controllerLaneBounds() const;
+    bool controllerLaneShown() const { return ctrlButton.getToggleState(); }
+    int controllerLaneHeight() const;
+    int toolbarLeftEdge() const;
+    bool isShownController (const MidiController& c) const;
+    int controllerIndexAt (const PianoRollSnapshot& s, juce::Point<int> p) const;
+    int ctrlValueToY (int value) const;
+    int yToCtrlValue (int y) const;
+    void setControllerList (const std::vector<MidiController>& list, const juce::String& label);
+    void controllerPress (const PianoRollSnapshot& s, const juce::MouseEvent& e);
+    void openStepDialog();
+    void applySteps (const StepDialog& d);
 
     double beatToX (double beat) const;
     double xToBeat (double x) const;

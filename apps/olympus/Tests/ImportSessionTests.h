@@ -61,8 +61,12 @@ inline void importSessionChecks()
         "</Structure>"
         "<Arrangement timeUnit=\"beats\"><Lanes timeUnit=\"beats\">"
         "<Lanes track=\"t1\"><Clips><Clip time=\"4\" duration=\"2\" playStart=\"0.25\"><Audio><File path=\"audio/tone.wav\"/></Audio></Clip></Clips></Lanes>"
-        "<Lanes track=\"t2\"><Clips><Clip time=\"0\" duration=\"4\"><Notes/></Clip></Clips></Lanes>"
-        "<Lanes track=\"t3\"><Points unit=\"normalized\"/></Lanes>"
+        "<Lanes track=\"t2\"><Clips><Clip time=\"0\" duration=\"4\"><Notes>"
+        "<Note time=\"0\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.5\"/><Note time=\"1\" duration=\"0.5\" channel=\"1\" key=\"64\" vel=\"1.0\"/>"
+        "</Notes></Clip></Clips></Lanes>"
+        "<Lanes track=\"t1\"><Points unit=\"linear\"><Target parameter=\"volume\"/>"
+        "<Point time=\"0\" value=\"1.0\"/><Point time=\"4\" value=\"0.5\"/><Point time=\"8\" value=\"0.25\"/></Points></Lanes>"
+        "<Lanes track=\"t3\"><Points unit=\"normalized\"><Target parameter=\"cutoff\"/><Point time=\"0\" value=\"0.5\"/></Points></Lanes>"
         "</Lanes><Markers><Marker time=\"8\" name=\"Chorus\"/></Markers></Arrangement></Project>";
     const auto file = importcheck::makeProject (root.getChildFile ("fix"), xml, tone, "audio/tone.wav");
 
@@ -73,12 +77,17 @@ inline void importSessionChecks()
         Session s;
         olympus::McpServer server (s);
         const auto r = toolJson (toolCall (server, "import_session", "{\"path\":\"" + path (file) + "\",\"dry_run\":true}"));
-        test::check ((bool) r["dry_run"] && (int) r["tracks"] == 3 && (int) r["clips"] == 1 && (int) r["markers"] == 1 && s.tracks.empty()
+        test::check ((bool) r["dry_run"] && (int) r["tracks"] == 3 && (int) r["clips"] == 2 && (int) r["markers"] == 1 && s.tracks.empty()
                          && ! root.getChildFile ("fix").getChildFile ("fix.import").exists(),
-                     "a dry run counts 3 tracks, 1 clip and 1 marker, and writes and changes nothing");
-        bool nameds = false;
-        for (const auto& x : *r["skipped"].getArray()) nameds = nameds || x.toString().contains ("plugins on 'Vocal'");
-        test::check (nameds && r["skipped"].getArray()->size() >= 3, "it names what it leaves out: the plugins on Vocal, the notes of Keys, the automation");
+                     "a dry run counts 3 tracks, 2 clips (the audio clip and the note clip) and 1 marker, and writes and changes nothing");
+        bool nameds = false, cutoffNamed = false, keysNamed = false;
+        for (const auto& x : *r["skipped"].getArray())
+        {
+            nameds = nameds || x.toString().contains ("plugins on 'Vocal'");
+            cutoffNamed = cutoffNamed || x.toString().contains ("automation of 'cutoff' on 'Drums'");
+            keysNamed = keysNamed || x.toString().contains ("'Keys'");
+        }
+        test::check (nameds && cutoffNamed && ! keysNamed, "it names what it leaves out: the plugins on Vocal and the cutoff automation of Drums, and not the notes of Keys, which come in");
     }
 
     // 2. the import: tracks, faders, clips, markers, tempo, one undo step
@@ -96,6 +105,33 @@ inline void importSessionChecks()
                      "Vocal's fader is -6.02 dB (linear 0.5), its pan 0.5 right, and it is muted");
         test::check (s.tracks[0]->clips.size() == 1 && folder.getChildFile ("tone.wav").existsAsFile() && s.tracks[0]->clips[0].length > 0,
                      "the clip is on Vocal and its audio is written into the folder");
+        // the note track: one MIDI clip of the clip's length, its notes at their beats, keys, velocities (vel 0.5 -> 64, 1.0 -> 127) and channels (0-based -> 1-16)
+        const auto& keys = s.tracks[1]->midiClips;
+        test::check (keys.size() == 1 && std::abs ((double) keys[0].length - s.tempo.beatsToSamples (4.0)) < 2.0 && keys[0].notes.size() == 2,
+                     "Keys holds one MIDI clip of 4 beats with its two notes");
+        if (keys.size() == 1 && keys[0].notes.size() == 2)
+        {
+            const auto& a = keys[0].notes[0];
+            const auto& b = keys[0].notes[1];
+            test::check (std::abs (a.startBeat) < 1.0e-9 && std::abs (a.durationBeats - 1.0) < 1.0e-9 && a.pitch == 60 && a.velocity == 64 && a.channel == 1,
+                         "the first note is at beat 0 for 1 beat: C4, velocity 64, channel 1");
+            test::check (std::abs (b.startBeat - 1.0) < 1.0e-9 && std::abs (b.durationBeats - 0.5) < 1.0e-9 && b.pitch == 64 && b.velocity == 127 && b.channel == 2,
+                         "the second note is at beat 1 for half a beat: E4, velocity 127, channel 2");
+        }
+        // the volume automation: three points on Vocal's lane, the fader's value of each gain (0.5 is -6.02 dB, 0.25 is -12.04 dB)
+        const olympus::AutomationLane* vol = nullptr;
+        for (const auto& lane : s.tracks[0]->automation)
+            if (lane.targetId == "volume") vol = &lane;
+        test::check (vol != nullptr && vol->points.size() == 3, "Vocal's volume lane has three points");
+        if (vol != nullptr && vol->points.size() == 3)
+        {
+            test::check (std::abs ((double) vol->points[1].sample - s.tempo.beatsToSamples (4.0)) < 2.0 && std::abs (vol->points[0].value - 0.892857f) < 1.0e-3f
+                             && std::abs (vol->points[1].value - 0.839102f) < 1.0e-3f && std::abs (vol->points[2].value - 0.785347f) < 1.0e-3f,
+                         "the points sit at beats 0, 4 and 8 with the values of 0 dB, -6.02 dB and -12.04 dB on the fader's scale");
+        }
+        bool cutoffNamed = false;
+        for (const auto& x : *j["skipped"].getArray()) cutoffNamed = cutoffNamed || x.toString().contains ("automation of 'cutoff' on 'Drums'");
+        test::check (cutoffNamed, "an automation lane of another parameter is named in skipped, and not carried over");
         const double rate = s.sampleRate;
         test::check (std::abs ((double) s.tracks[0]->clips[0].start - s.tempo.beatsToSamples (4.0)) < 2.0 && std::abs ((double) s.tracks[0]->clips[0].length - (1.0 - 0.25 * 60.0 / 90.0) * rate) < 2.0
                          && std::abs ((double) s.tracks[0]->clips[0].offset - 0.25 * 60.0 / 90.0 * rate) < 2.0,

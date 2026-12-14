@@ -3,6 +3,7 @@
 
 #include "MainComponent.h"
 #include "../Export.h"
+#include "../Mcp.h"
 
 namespace olympus::gui
 {
@@ -977,6 +978,12 @@ MainComponent::MainComponent (Options options) : opts (options)
     masterPeakLabel.setColour (juce::Label::textColourId, colours::dim);
     masterPeakLabel.setJustificationType (juce::Justification::centred);
     masterPeakLabel.setTooltip ("The master's peak over the last 2 seconds, dBFS, read before the output ceiling of the device.");
+    addAndMakeVisible (liveLoudnessLabel);
+    liveLoudnessLabel.setFont (ui::font (10.5f));
+    liveLoudnessLabel.setColour (juce::Label::textColourId, colours::dim);
+    liveLoudnessLabel.setJustificationType (juce::Justification::centred);
+    liveLoudnessLabel.setTooltip ("Live loudness of the master: momentary (400 ms), short-term (3 s) and integrated since play started (BS.1770, gated)");
+    liveLoudnessLabel.setText ("M -inf  S -inf  I -inf LUFS", juce::dontSendNotification);
     addAndMakeVisible (loudnessButton);
     loudnessButton.setClickingTogglesState (false);
     loudnessButton.setWantsKeyboardFocus (false);
@@ -1302,7 +1309,7 @@ void MainComponent::askToDiscard (const juce::String& action, std::function<void
 // ---- the library ----------------------------------------------------------------------------------------------------------------
 namespace
 {
-enum LibraryId { recentBase = 1, templateBase = 100, chooseTemplateFolder = 300, saveSnapshotId = 400, restoreBase = 500, deleteBase = 600 };
+enum LibraryId { recentBase = 1, templateBase = 100, chooseTemplateFolder = 300, importDawprojectId = 310, saveSnapshotId = 400, restoreBase = 500, deleteBase = 600 };
 }
 
 juce::PopupMenu MainComponent::buildLibraryMenu()
@@ -1331,6 +1338,9 @@ juce::PopupMenu MainComponent::buildLibraryMenu()
     if (templates == 0)
         menu.addItem (-2, settings.templateFolder.isEmpty() ? "(no template folder)" : "(no templates in the folder)", false);
     menu.addItem (chooseTemplateFolder, "Choose the template folder...");
+
+    menu.addSeparator();
+    menu.addItem (importDawprojectId, "Import DAWproject session...");
 
     menu.addSeparator();
     menu.addSectionHeader ("Snapshots of this project");
@@ -1392,6 +1402,10 @@ void MainComponent::showLibraryMenu()
                 safe->settings.templateFolder = fc.getResult().getFullPathName();
                 safe->settings.save (safe->opts.settingsFile);
             });
+        }
+        else if (id == importDawprojectId)
+        {
+            self.chooseAndImportDawproject();
         }
         else if (id == saveSnapshotId)
         {
@@ -2253,6 +2267,15 @@ void MainComponent::updateMaster (double nowMs)
     const auto peakText = masterHoldDb <= -100.0f ? juce::String ("-inf dB") : juce::String (masterHoldDb, 1) + " dB";
     if (masterPeakLabel.getText() != peakText)
         masterPeakLabel.setText (peakText, juce::dontSendNotification);
+    // the live loudness: atomics only, written by the audio thread, so no lock here
+    const auto lufsText = [] (double lufs)
+    {
+        return lufs <= -119.5 ? juce::String ("-inf") : juce::String (lufs, 1);
+    };
+    const auto liveText = "M " + lufsText (session.liveLoudness.momentaryLufs()) + "  S " + lufsText (session.liveLoudness.shortTermLufs())
+                          + "  I " + lufsText (session.liveLoudness.integratedLufs()) + " LUFS";
+    if (liveLoudnessLabel.getText() != liveText)
+        liveLoudnessLabel.setText (liveText, juce::dontSendNotification);
     updateMasterFader();
     if (std::abs (masterLeft.level - prevL) > 1e-4f || std::abs (masterLeft.hold - prevLH) > 1e-4f
         || std::abs (masterRight.level - prevR) > 1e-4f || std::abs (masterRight.hold - prevRH) > 1e-4f)
@@ -2842,6 +2865,65 @@ void MainComponent::chooseAndImport()
                           });
 }
 
+// The Lib menu's DAWproject import. The chooser answers one file; the import is the MCP server's (SessionImport.h) run on this window's
+// editor, so it is one undo step here and the same answers.
+void MainComponent::chooseAndImportDawproject()
+{
+    if (refuseWhileBusy()) return;
+    if (recorder.isRecording()) { showError ("Stop the recording before you import a session."); return; }
+    dialogOpen = true;
+    const auto start = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+    auto finish = [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::StringArray& files)
+    {
+        if (safe == nullptr) return;
+        safe->dialogOpen = false;
+        if (! files.isEmpty()) safe->importDawprojectFile (juce::File (files[0]));
+    };
+    if (chooseDawprojectFile)
+    {
+        chooseDawprojectFile (start, std::move (finish));
+        return;
+    }
+    chooser = std::make_unique<juce::FileChooser> ("Import a DAWproject or REAPER session", start, "*.dawproject;*.rpp");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [finishCb = std::move (finish)] (const juce::FileChooser& fc)
+                          {
+                              juce::StringArray files;
+                              for (auto& f : fc.getResults()) files.add (f.getFullPathName());
+                              finishCb (files);
+                          });
+}
+
+void MainComponent::importDawprojectFile (const juce::File& file)
+{
+    if (refuseWhileBusy()) return;
+    if (recorder.isRecording()) { showError ("Stop the recording before you import a session."); return; }
+    // the audio goes beside the file, in NAME.import, as import_session puts it when no audio_folder is given
+    const auto folder = file.getParentDirectory().getChildFile (file.getFileNameWithoutExtension() + ".import");
+    olympus::McpServer tools (session, editor);
+    const auto result = olympus::sessionimport::run (session, editor, file, folder, false, [&tools] (const juce::String& tool, const juce::var& args, juce::String& error)
+    {
+        tools.callTool (tool, args, error);
+    });
+    refreshNow();
+    if (! result.ok)
+    {
+        showError (result.why + " " + result.fix);
+        return;
+    }
+    if (! notify) return;
+    const auto counted = [] (int n, const char* one, const char* many) { return juce::String (n) + " " + (n == 1 ? one : many); };
+    juce::String text = "Imported " + counted (result.tracks, "track", "tracks") + ", " + counted (result.clips, "clip", "clips") + " from " + file.getFileName();
+    if (! result.skipped.isEmpty())
+    {
+        juce::StringArray first;
+        for (int i = 0; i < juce::jmin (5, result.skipped.size()); ++i) first.add (result.skipped[i]);
+        text += "; " + juce::String (result.skipped.size()) + " items not carried over: " + first.joinIntoString (", ");
+        if (result.skipped.size() > 5) text += " and " + juce::String (result.skipped.size() - 5) + " more";
+    }
+    notify (text);
+}
+
 void MainComponent::locateMissingAudio (ClipRef ref)
 {
     if (refuseWhileBusy()) return;
@@ -2971,7 +3053,7 @@ bool MainComponent::askExportDialog (RenderOptions& options, bool& exportMidi)
 {
     exportMidi = false;
     juce::AlertWindow box ("Export final audio",
-                           "Writes the final mix (mix.wav) with the master gain. No stems are written, and the monitor/headphone chain is never rendered.",
+                           "Writes the final mix (mix.wav) with the master gain, or one file per range. No stems are written, and the monitor/headphone chain is never rendered.",
                            juce::AlertWindow::NoIcon);
     box.addComboBox ("bits", { "32-bit float", "24-bit", "16-bit" }, "Bit depth (a profile sets its own):");
     box.getComboBoxComponent ("bits")->setSelectedItemIndex (options.bits == 16 ? 2 : options.bits == 24 ? 1 : 0, juce::dontSendNotification);
@@ -2981,6 +3063,8 @@ bool MainComponent::askExportDialog (RenderOptions& options, bool& exportMidi)
     box.getComboBoxComponent ("format")->setSelectedItemIndex (settings.exportFormat == "flac" ? 1 : settings.exportFormat == "aiff" ? 2 : 0, juce::dontSendNotification);
     box.addComboBox ("lufs", { "As it is", "-14 LUFS (streaming)", "-16 LUFS", "-23 LUFS (broadcast)" }, "Loudness target (stops at -1 dBTP):");
     box.getComboBoxComponent ("lufs")->setSelectedItemIndex (settings.exportLufs == -14.0 ? 1 : settings.exportLufs == -16.0 ? 2 : settings.exportLufs == -23.0 ? 3 : 0, juce::dontSendNotification);
+    box.addComboBox ("range", { "Whole mix", "Loop range (loop.wav)", "Each marker section (one file per marker)" }, "Range:");
+    box.getComboBoxComponent ("range")->setSelectedItemIndex (settings.exportRange == "loop" ? 1 : settings.exportRange == "markers" ? 2 : 0, juce::dontSendNotification);
     box.addTextBlock ("Mono averages left and right into one channel.");
     box.addComboBox ("channels", { "Stereo", "Mono" }, "Channels:");
     box.getComboBoxComponent ("channels")->setSelectedItemIndex (settings.exportMono ? 1 : 0, juce::dontSendNotification);
@@ -3004,6 +3088,8 @@ bool MainComponent::askExportDialog (RenderOptions& options, bool& exportMidi)
     settings.exportMono = box.getComboBoxComponent ("channels")->getSelectedItemIndex() == 1;
     const int lufs = box.getComboBoxComponent ("lufs")->getSelectedItemIndex();
     settings.exportLufs = lufs == 1 ? -14.0 : lufs == 2 ? -16.0 : lufs == 3 ? -23.0 : 0.0;
+    const int range = box.getComboBoxComponent ("range")->getSelectedItemIndex();
+    settings.exportRange = range == 1 ? "loop" : range == 2 ? "markers" : "whole";
     options.writeStems = false;
     options.writeMix = true;
     return true;
@@ -3124,25 +3210,39 @@ void MainComponent::chooseAndExport()
     choice.writeMix = true;
     settings.renderBits = choice.bits;
     settings.save (opts.settingsFile);
+    // a range that cannot be written is refused before the folder is asked for
+    if (settings.exportRange != "whole")
+    {
+        std::vector<exportmix::Options::Range> ranges;
+        juce::String rangeError;
+        if (! exportmix::rangesFor (session, settings.exportRange, ranges, rangeError)) { showError (rangeError); return; }
+    }
     const auto start = session.projectFile != juce::File() ? session.projectFile.getParentDirectory() : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
-    // a plain WAV mix keeps the old path (the render's own bytes); a profile, FLAC, AIFF or mono goes through exportmix::run
-    const bool plain = settings.exportProfile == "plain" && settings.exportFormat == "wav" && ! settings.exportMono && settings.exportLufs == 0.0;
+    // a plain WAV mix keeps the old path (the render's own bytes); a profile, FLAC, AIFF, mono or a range goes through exportmix::run
+    const bool plain = settings.exportRange == "whole" && settings.exportProfile == "plain" && settings.exportFormat == "wav" && ! settings.exportMono && settings.exportLufs == 0.0;
     if (plain)
     {
         launchRenderChooser ("Export final audio into this folder", "Exporting final audio", start, choice);
         return;
     }
     launchRenderChooser ("Export final audio into this folder", "Exporting final audio", start, choice,
-                         [safe = juce::Component::SafePointer<MainComponent> (this), bits = choice.bits] (const juce::File& folder)
+                         [safe = juce::Component::SafePointer<MainComponent> (this), bits = choice.bits, range = settings.exportRange] (const juce::File& folder)
                          {
-                             if (safe != nullptr) safe->runProfiledExport (folder, bits);
+                             if (safe != nullptr) safe->runProfiledExport (folder, bits, range);
                          });
 }
 
-void MainComponent::runProfiledExport (const juce::File& folder, int bits)
+void MainComponent::runProfiledExport (const juce::File& folder, int bits, const juce::String& range)
 {
     if (folder == juce::File())
         return;
+    std::vector<exportmix::Options::Range> ranges;
+    juce::String rangeError;
+    if (range != "whole" && ! exportmix::rangesFor (session, range, ranges, rangeError))
+    {
+        showError (rangeError);
+        return;
+    }
     source.halt();
     automation.stop();
     closeTrackEditors();
@@ -3162,11 +3262,12 @@ void MainComponent::runProfiledExport (const juce::File& folder, int bits)
         o.normalise = (int) exportmix::Normalise::Loudness;
         o.target = settings.exportLufs;
     }
+    o.ranges = ranges;
     exportmix::Result result;
     juce::String error;
     bool ok = false;
-    if (chooseRenderFolder) // the checks: no progress window
-        ok = exportmix::run (session, o, result, error);
+    if (chooseRenderFolder || shouldCancelForTest) // the checks: no progress window; the cancel seam is asked at each step
+        ok = exportmix::run (session, o, result, error, [this] (float) { return ! (shouldCancelForTest && shouldCancelForTest()); });
     else
     {
     struct Job : juce::ThreadWithProgressWindow
@@ -3174,7 +3275,7 @@ void MainComponent::runProfiledExport (const juce::File& folder, int bits)
         Job (MainComponent& m, exportmix::Options opts) : juce::ThreadWithProgressWindow ("Exporting final audio", true, true), owner (m), options (std::move (opts)) {}
         void run() override
         {
-            ok = exportmix::run (owner.session, options, result, error, [this] (float p) { setProgress ((double) p); return ! threadShouldExit(); });
+            ok = exportmix::run (owner.session, options, result, error, [this] (float p) { setProgress ((double) p); return ! threadShouldExit() && ! (owner.shouldCancelForTest && owner.shouldCancelForTest()); });
         }
         MainComponent& owner;
         exportmix::Options options;
@@ -3197,8 +3298,13 @@ void MainComponent::runProfiledExport (const juce::File& folder, int bits)
     if (notify && ! result.items.empty())
     {
         const auto& item = result.items.front();
-        notify ("Exported " + juce::File (item.file).getFileName() + " into " + folder.getFullPathName()
-                + juce::String::formatted (": %.1f LUFS, true peak %.1f dBTP", item.measured.integratedLufs, item.measured.truePeakDb));
+        if (o.ranges.empty())
+            notify ("Exported " + juce::File (item.file).getFileName() + " into " + folder.getFullPathName()
+                    + juce::String::formatted (": %.1f LUFS, true peak %.1f dBTP", item.measured.integratedLufs, item.measured.truePeakDb));
+        else
+            notify ("Exported " + juce::String ((int) result.items.size()) + (result.items.size() == 1 ? " file" : " files") + " into " + folder.getFullPathName()
+                    + ", the first " + juce::File (item.file).getFileName()
+                    + juce::String::formatted (" at %.1f LUFS, true peak %.1f dBTP", item.measured.integratedLufs, item.measured.truePeakDb));
     }
     if (reveal)
         reveal (folder);
@@ -3224,8 +3330,8 @@ void MainComponent::measureLoudness()
     exportmix::Result result;
     juce::String error;
     bool ok = false;
-    if (chooseRenderFolder) // the checks: no progress window
-        ok = exportmix::run (session, o, result, error);
+    if (chooseRenderFolder || shouldCancelForTest) // the checks: no progress window; the cancel seam is asked at each step
+        ok = exportmix::run (session, o, result, error, [this] (float) { return ! (shouldCancelForTest && shouldCancelForTest()); });
     else
     {
     struct Job : juce::ThreadWithProgressWindow
@@ -3233,7 +3339,7 @@ void MainComponent::measureLoudness()
         Job (MainComponent& m, exportmix::Options opts) : juce::ThreadWithProgressWindow ("Measuring the loudness", true, true), owner (m), options (std::move (opts)) {}
         void run() override
         {
-            ok = exportmix::run (owner.session, options, result, error, [this] (float p) { setProgress ((double) p); return ! threadShouldExit(); });
+            ok = exportmix::run (owner.session, options, result, error, [this] (float p) { setProgress ((double) p); return ! threadShouldExit() && ! (owner.shouldCancelForTest && owner.shouldCancelForTest()); });
         }
         MainComponent& owner;
         exportmix::Options options;
@@ -4778,7 +4884,9 @@ void MainComponent::resized()
 
     // row C: the device's summary, the take's time or the track count, and the position
     positionBox = { w - kMargin - 184, kRowC, 184, hc };
-    deviceLabel.setBounds (380, kRowC, juce::jmax (120, positionBox.getX() - 154 - 380), hc);
+    // the live loudness read-out follows the master section; the device line starts after it
+    liveLoudnessLabel.setBounds (380, kRowC, 232, hc);
+    deviceLabel.setBounds (618, kRowC, juce::jmax (120, positionBox.getX() - 154 - 618), hc);
     // the master section, in row C left of the device line (x 16 to 372): MASTER (painted), the fader, the stereo meter's two bars, the peak
     // read-out, the LUFS button, the CLIP lamp and the FX button
     masterFader.setBounds (68, kRowC + 6, 80, 16);

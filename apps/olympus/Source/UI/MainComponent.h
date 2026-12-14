@@ -362,6 +362,9 @@ public:
     bool deleteSnapshotNamed (const juce::String& name);
     const snapshots::Store& snapshotList() { snapshotStore.syncFromDisk (session.projectFile); return snapshotStore; }
     bool isDialogOpen() const { return dialogOpen; }
+    // The Lib menu's "Import DAWproject session...": a chooser, then the import as one undo step (sessionimport::run on this window's editor).
+    void chooseAndImportDawproject();
+    void importDawprojectFile (const juce::File& file);
     // Quit with the changes dropped: deletes this session's autosave (the action that drops it goes through only after the question).
     void dropAutosave() { deleteAutosaves(); }
     // The questions, replaceable so the checks answer them without a dialog (the defaults show the real ones).
@@ -369,10 +372,15 @@ public:
     std::function<Unsaved (const juce::String&)> askUnsaved;
     std::function<void (const juce::String& title, const juce::File& start, std::function<void (const juce::File&)> done)> chooseSaveFile;
     std::function<void (const juce::File& start, std::function<void (const juce::StringArray&)> done)> chooseImportFiles;
+    // The DAWproject chooser (the Lib menu's import): `done` gets the one file chosen, or none.
+    std::function<void (const juce::File& start, std::function<void (const juce::StringArray&)> done)> chooseDawprojectFile;
     // Before the render's folder chooser: the bit depth and the mix-only choice in `options` (false when cancelled). Remembered in settings.
     std::function<bool (RenderOptions&)> chooseRenderOptions;
     // Folder chooser for render/export (replaceable so the checks can supply a folder without a native dialog).
     std::function<void (const juce::String& title, const juce::File& start, std::function<void (const juce::File&)> done)> chooseRenderFolder;
+    // Test seam for a cancel: asked at each progress step of the LUFS measure and of a profiled export; true stops it. With it set, those run
+    // exportmix::run here, without a progress window (the checks cannot run one).
+    std::function<bool()> shouldCancelForTest;
     // "Olympus found unsaved work from the last session. Open it?": true to open it.
     std::function<bool (const juce::String&)> askRecover;
     // "The project file was changed on disk (for example by the MCP server). Reload it and lose the unsaved changes in this window?": true to reload.
@@ -457,6 +465,7 @@ public:
     // the master section, in row C left of the device line: the MASTER fader (one undo step a drag), a stereo meter, the peak read-out, CLIP and FX
     juce::Slider masterFader;
     juce::Label masterPeakLabel;
+    juce::Label liveLoudnessLabel;                   // the master's live loudness: momentary, short-term and integrated (read on the timer)
     juce::TextButton loudnessButton { "LUFS" };      // the mix's integrated loudness and true peak, measured on demand (measureLoudness)
     ClipLamp masterClipLamp;
     LampButton masterFxButton { "FX" };
@@ -584,7 +593,8 @@ private:
     void launchRenderChooser (const juce::String& chooserTitle, const juce::String& progressTitle, const juce::File& start, RenderOptions choice,
                               std::function<void (const juce::File&)> run = {});
     // The Export button with a profile, a format or mono chosen: exportmix::run in a progress job, the measured numbers in the note.
-    void runProfiledExport (const juce::File& folder, int bits);
+    // `range` is the Export dialog's choice: "whole", or "loop" and "markers" (one file per section, Export.h rangesFor).
+    void runProfiledExport (const juce::File& folder, int bits, const juce::String& range);
     // The LUFS button: the whole mix rendered offline as float into a temporary folder and measured there, then the folder is deleted. Nothing
     // in the project changes (no undo step, not dirty); a cancel is quiet.
     void measureLoudness();

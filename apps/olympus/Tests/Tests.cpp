@@ -1739,6 +1739,14 @@ void recordSettingsChecks()
     const auto old = Settings::load (dir.getChildFile ("old-settings.xml"));
     test::check (old.lastProject == "y.olympus" && old.scanSuiteOnly && old.extraLatencySamples == 0 && old.audioDeviceState.isEmpty(),
                  "a settings file without the new fields loads with the defaults");
+
+    Settings ranged;
+    ranged.exportRange = "markers";
+    ranged.save (settings);
+    test::check (Settings::load (settings).exportRange == "markers" && Settings::load (dir.getChildFile ("old-settings.xml")).exportRange == "whole",
+                 "the export range comes back as saved, and a file without it is the whole mix");
+    dir.getChildFile ("range-bad.xml").replaceWithText ("<OlympusSettings exportRange=\"nonsense\"/>");
+    test::check (Settings::load (dir.getChildFile ("range-bad.xml")).exportRange == "whole", "an unknown export range loads as the whole mix");
 }
 
 void realPlugins()
@@ -9678,7 +9686,11 @@ void parallelTrackChecks()
 #include "MidiWriteTests.h"
 #include "ExportFormatTests.h"
 #include "ControllerTests.h"
+#include "ControllerEditTests.h"
 #include "ImportSessionTests.h"
+#include "LiveLoudnessTests.h"
+#include "TakeControllerTests.h"
+#include "ReaperImportTests.h"
 
 int main()
 {
@@ -9801,6 +9813,10 @@ int main()
     exportFormatChecks();
     controllerChecks();
     importSessionChecks();
+    takeControllerChecks();
+    controllerEditChecks();
+    reaperImportChecks();
+    liveLoudnessChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }
