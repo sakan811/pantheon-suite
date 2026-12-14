@@ -7,6 +7,7 @@
 #include "Analyze.h"
 #include "Edit.h"
 #include "Export.h"
+#include "MidiTools.h"
 #include "Session.h"
 #include "Tempo.h"
 #include "UI/Diagnostics.h"
@@ -541,6 +542,20 @@ private:
                           { "track", prop ("string", "A MIDI track (number from 0 or name): put the notes in one clip on it. Default: new tracks") },
                           { "at_seconds", pos ("Where the clips begin, in seconds (default 0)") }, { "at_beats", pos ("Where the clips begin, in quarter notes (default 0)") },
                           { "use_file_tempo", prop ("boolean", "Set the project's tempo (from the file's first tempo) and time signature. Default false") } }, { "path" }));
+        const auto selectProp = object ({ { "type", "object" }, { "description", "Which notes: any of pitch_min, pitch_max (0-127), velocity_min, velocity_max (1-127), channel (1-16), start_beats_min and start_beats_max (beats from the clip's start; a note starts at or after the first and before the second), indices (a list from describe_midi). All that are given must hold; none: every note" } });
+        list.add (tool ("describe_midi", "A MIDI track's clips and their notes as a compact table (index, start_beats and duration_beats from the clip's start, pitch, name (60 is C4), velocity, channel), so notes can be read without a picture. 'select' narrows the notes; 'offset' and 'limit' page them (at most 2000 a call). Changes nothing.",
+                        { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'; default: every clip of the track") },
+                          { "select", selectProp }, { "offset", prop ("integer", "First matching note to return; default 0") },
+                          { "limit", prop ("integer", "Most notes per clip; default 500, at most 2000") } }, { "track" }));
+        list.add (tool ("transform_notes", "Edits the notes of one MIDI clip in one undo step, by 'op' on the notes 'select' reaches (none: all). Ops and their settings: quantize (grid \"1 bar\"|\"1/2\"|\"1/4\"|\"1/8\"|\"1/16\"|\"1/32\", default the 1/4; strength 0-1, default 1; swing 0-1, default 0); transpose (semitones); move (delta_beats, delta_pitch); resize (delta_beats); humanize (timing_beats, velocity: the most each note moves, seeded, so the same call gives the same result); velocity (exactly one of set 1-127, add, scale); legato; remove_overlaps; reverse; invert. A setting that does not belong to the op is refused. Returns how many notes were selected and changed, and each changed note before and after (at most 200). dry_run returns the same and changes nothing.",
+                        { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'") }, { "op", prop ("string", "quantize, transpose, move, resize, humanize, velocity, legato, remove_overlaps, reverse or invert") },
+                          { "select", selectProp }, { "grid", prop ("string", "quantize: \"1 bar\", \"1/2\", \"1/4\", \"1/8\", \"1/16\" or \"1/32\"") },
+                          { "strength", prop ("number", "quantize: 0 to 1; 1 puts the start on the grid, 0.5 half way") }, { "swing", prop ("number", "quantize: 0 to 1; delays every other grid line by that part of half a step") },
+                          { "semitones", prop ("integer", "transpose: up (positive) or down; a note stays inside 0-127") }, { "delta_beats", prop ("number", "move: later (positive) or earlier; resize: longer or shorter") },
+                          { "delta_pitch", prop ("integer", "move: semitones") }, { "timing_beats", prop ("number", "humanize: the most a start moves, in beats") },
+                          { "velocity", prop ("integer", "humanize: the most a velocity moves (0-127)") }, { "set", prop ("integer", "velocity: every note gets this velocity (1-127)") },
+                          { "add", prop ("integer", "velocity: added to each note's velocity") }, { "scale", prop ("number", "velocity: each note's velocity times this") },
+                          { "dry_run", prop ("boolean", "true: report what would change, change nothing (no undo step)") } }, { "track", "clip", "op" }));
         list.add (tool ("export_midi", "Writes MIDI clips to a Standard MIDI File (type 1, 960 ticks per quarter note; the tempo map and time signature on track 0). Not an undo step.",
                         { { "path", prop ("string", "Absolute path ending in .mid, or relative to the working directory") },
                           { "track", prop ("string", "A MIDI track (number from 0 or name). Default: every MIDI track") },
@@ -675,6 +690,180 @@ private:
             for (int t : made) tracks.add (t);
             return object ({ { "tracks", tracks }, { "file", file.getFullPathName() } });
         }
+        if (name == "describe_midi" || name == "transform_notes")
+        {
+            const int track = session.findTrack (a["track"], error);
+            if (track < 0) return {};
+            miditools::Selection sel;
+            if (a.hasProperty ("select") && ! a["select"].isVoid())
+            {
+                const auto& sv = a["select"];
+                if (! sv.isObject()) { error = "'select' must be an object, e.g. {\"pitch_min\": 60, \"pitch_max\": 71}."; return {}; }
+                static const char* const keys[] = { "pitch_min", "pitch_max", "velocity_min", "velocity_max", "channel", "start_beats_min", "start_beats_max", "indices" };
+                for (const auto& prop : sv.getDynamicObject()->getProperties())
+                {
+                    bool known = false;
+                    for (const char* k : keys) known = known || prop.name.toString() == k;
+                    if (! known) { error = "'select' has no '" + prop.name.toString() + "'. It takes: pitch_min, pitch_max, velocity_min, velocity_max, channel, start_beats_min, start_beats_max, indices."; return {}; }
+                }
+                const auto whole = [&] (const char* key, int lo, int hi, int& out)
+                {
+                    if (! sv.hasProperty (key)) return true;
+                    if (! wholeNumber (sv[key], out) || out < lo || out > hi) { error = "select." + juce::String (key) + " must be a whole number from " + juce::String (lo) + " to " + juce::String (hi) + "."; return false; }
+                    return true;
+                };
+                const auto real = [&] (const char* key, double& out)
+                {
+                    if (! sv.hasProperty (key)) return true;
+                    if (! finiteNumber (sv[key], out)) { error = "select." + juce::String (key) + " must be a number."; return false; }
+                    return true;
+                };
+                if (! whole ("pitch_min", 0, 127, sel.pitchMin) || ! whole ("pitch_max", 0, 127, sel.pitchMax)
+                    || ! whole ("velocity_min", 0, 127, sel.velocityMin) || ! whole ("velocity_max", 0, 127, sel.velocityMax)
+                    || ! whole ("channel", 1, 16, sel.channel) || ! real ("start_beats_min", sel.startMin) || ! real ("start_beats_max", sel.startMax))
+                    return {};
+                if (sel.pitchMin > sel.pitchMax || sel.velocityMin > sel.velocityMax || sel.startMin >= sel.startMax)
+                { error = "select: a minimum must be below its maximum."; return {}; }
+                if (sv.hasProperty ("indices"))
+                {
+                    const auto* list = sv["indices"].getArray();
+                    if (list == nullptr) { error = "select.indices must be a list of note numbers (from describe_midi)."; return {}; }
+                    for (const auto& v : *list)
+                    {
+                        int n = 0;
+                        if (! wholeNumber (v, n)) { error = "select.indices must be a list of note numbers (from describe_midi)."; return {}; }
+                        sel.indices.push_back (n);
+                    }
+                    sel.hasIndices = true;
+                }
+            }
+            int clip = -1;
+            if (a.hasProperty ("clip") && ! a["clip"].isVoid())
+            {
+                if (! wholeNumber (a["clip"], clip)) { error = "'clip' must be a MIDI clip number from 0."; return {}; }
+            }
+            else if (name == "transform_notes") { error = "Give 'clip': a MIDI clip number from 0 on the track (describe_midi lists them)."; return {}; }
+
+            if (name == "describe_midi")
+            {
+                int offset = 0, limit = 500;
+                if (a.hasProperty ("offset") && (! wholeNumber (a["offset"], offset))) { error = "'offset' must be a whole number from 0."; return {}; }
+                if (a.hasProperty ("limit") && (! wholeNumber (a["limit"], limit) || limit < 1 || limit > 2000)) { error = "'limit' must be a whole number from 1 to 2000."; return {}; }
+                const juce::ScopedLock sl (session.lock);
+                if (! session.tracks[(size_t) track]->isMidi) { error = "Track " + juce::String (track) + " is not a MIDI track."; return {}; }
+                const auto& clips = session.tracks[(size_t) track]->midiClips;
+                if (clip >= (int) clips.size() || (clip < 0 && a.hasProperty ("clip") && ! a["clip"].isVoid()))
+                { error = "No MIDI clip " + juce::String (clip) + " on track " + juce::String (track) + " (it has " + juce::String ((int) clips.size()) + ")."; return {}; }
+                juce::Array<juce::var> out;
+                for (int c = 0; c < (int) clips.size(); ++c)
+                    if (clip < 0 || c == clip)
+                        out.add (miditools::describeClip (session, c, clips[(size_t) c], miditools::select (clips[(size_t) c], sel), offset, limit));
+                return object ({ { "track", track }, { "units", object ({ { "start_beats", "beats from the clip's start" }, { "duration_beats", "beats" }, { "pitch", "MIDI note number, 60 is C4" } }) }, { "clips", out } });
+            }
+
+            // transform_notes
+            std::string opName = a["op"].toString().toStdString();
+            struct OpSpec { const char* name; miditools::Kind kind; std::vector<const char*> settings; };
+            static const std::vector<OpSpec> specs {
+                { "quantize", miditools::Kind::Quantize, { "grid", "strength", "swing" } },
+                { "transpose", miditools::Kind::Transpose, { "semitones" } },
+                { "move", miditools::Kind::Move, { "delta_beats", "delta_pitch" } },
+                { "resize", miditools::Kind::Resize, { "delta_beats" } },
+                { "humanize", miditools::Kind::Humanize, { "timing_beats", "velocity" } },
+                { "velocity", miditools::Kind::Velocity, { "set", "add", "scale" } },
+                { "legato", miditools::Kind::Legato, {} },
+                { "remove_overlaps", miditools::Kind::RemoveOverlaps, {} },
+                { "reverse", miditools::Kind::Reverse, {} },
+                { "invert", miditools::Kind::Invert, {} } };
+            const OpSpec* spec = nullptr;
+            for (const auto& sp : specs) if (opName == sp.name) spec = &sp;
+            if (spec == nullptr)
+            { error = "'op' must be one of: quantize, transpose, move, resize, humanize, velocity, legato, remove_overlaps, reverse, invert."; return {}; }
+            static const char* const allSettings[] = { "grid", "strength", "swing", "semitones", "delta_beats", "delta_pitch", "timing_beats", "velocity", "set", "add", "scale" };
+            for (const char* k : allSettings)
+            {
+                if (! a.hasProperty (k)) continue;
+                bool belongs = false;
+                for (const char* own : spec->settings) belongs = belongs || std::string (own) == k;
+                if (! belongs)
+                { error = "'" + juce::String (k) + "' does not belong to op '" + juce::String (opName) + "'." + (spec->settings.empty() ? juce::String (" It takes no settings.") : juce::String (" Settings for it: ") + [&] { juce::StringArray s2; for (const char* o : spec->settings) s2.add (o); return s2.joinIntoString (", "); }() + "."); return {}; }
+            }
+            miditools::Op op;
+            op.kind = spec->kind;
+            if (a.hasProperty ("grid"))
+            {
+                bool found = false;
+                for (const Grid g : { Grid::Bar, Grid::Half, Grid::Quarter, Grid::Eighth, Grid::Sixteenth, Grid::ThirtySecond })
+                    if (a["grid"].isString() && a["grid"].toString() == gridName (g)) { op.grid = g; found = true; }
+                if (! found) { error = "'grid' must be one of: \"1 bar\", \"1/2\", \"1/4\", \"1/8\", \"1/16\", \"1/32\"."; return {}; }
+            }
+            if (! numberArg (a, "strength", op.strength, error) || ! numberArg (a, "swing", op.swing, error)
+                || ! numberArg (a, "delta_beats", op.deltaBeats, error) || ! numberArg (a, "timing_beats", op.timingBeats, error)
+                || ! numberArg (a, "scale", op.velocityScale, error))
+                return {};
+            if (op.strength < 0.0 || op.strength > 1.0) { error = "'strength' must be a number from 0 to 1."; return {}; }
+            if (op.swing < 0.0 || op.swing > 1.0) { error = "'swing' must be a number from 0 to 1."; return {}; }
+            if (op.timingBeats < 0.0) { error = "'timing_beats' must be 0 or more."; return {}; }
+            if (a.hasProperty ("scale") && (op.velocityScale <= 0.0 || op.velocityScale > 10.0)) { error = "'scale' must be a number above 0 and up to 10."; return {}; }
+            if (a.hasProperty ("semitones") && (! wholeNumber (a["semitones"], op.semitones) || op.semitones < -127 || op.semitones > 127)) { error = "'semitones' must be a whole number from -127 to 127."; return {}; }
+            if (a.hasProperty ("delta_pitch") && (! wholeNumber (a["delta_pitch"], op.deltaPitch) || op.deltaPitch < -127 || op.deltaPitch > 127)) { error = "'delta_pitch' must be a whole number from -127 to 127."; return {}; }
+            if (a.hasProperty ("velocity") && (! wholeNumber (a["velocity"], op.velocityRange) || op.velocityRange < 0 || op.velocityRange > 127)) { error = "'velocity' must be a whole number from 0 to 127."; return {}; }
+            if (a.hasProperty ("set") && (! wholeNumber (a["set"], op.velocitySet) || op.velocitySet < 1 || op.velocitySet > 127)) { error = "'set' must be a whole number from 1 to 127."; return {}; }
+            if (a.hasProperty ("add") && (! wholeNumber (a["add"], op.velocityAdd) || op.velocityAdd < -127 || op.velocityAdd > 127)) { error = "'add' must be a whole number from -127 to 127."; return {}; }
+            op.scaleVelocity = a.hasProperty ("scale");
+            if (spec->kind == miditools::Kind::Velocity)
+            {
+                const int given = (int) a.hasProperty ("set") + (int) a.hasProperty ("add") + (int) a.hasProperty ("scale");
+                if (given != 1) { error = "op 'velocity' needs exactly one of 'set', 'add' or 'scale'."; return {}; }
+            }
+            if (spec->kind == miditools::Kind::Transpose && ! a.hasProperty ("semitones")) { error = "op 'transpose' needs 'semitones'."; return {}; }
+            if (spec->kind == miditools::Kind::Move && ! a.hasProperty ("delta_beats") && ! a.hasProperty ("delta_pitch")) { error = "op 'move' needs 'delta_beats' and/or 'delta_pitch'."; return {}; }
+            if (spec->kind == miditools::Kind::Resize && ! a.hasProperty ("delta_beats")) { error = "op 'resize' needs 'delta_beats'."; return {}; }
+            if (spec->kind == miditools::Kind::Humanize && ! a.hasProperty ("timing_beats") && ! a.hasProperty ("velocity")) { error = "op 'humanize' needs 'timing_beats' and/or 'velocity'."; return {}; }
+            bool dryRun = false;
+            if (! dryRunArg (a, dryRun, error)) return {};
+
+            std::vector<MidiNote> before;
+            std::vector<int> idx;
+            {
+                const juce::ScopedLock sl (session.lock);
+                if (! session.tracks[(size_t) track]->isMidi) { error = "Track " + juce::String (track) + " is not a MIDI track."; return {}; }
+                const auto& clips = session.tracks[(size_t) track]->midiClips;
+                if (! juce::isPositiveAndBelow (clip, (int) clips.size()))
+                { error = "No MIDI clip " + juce::String (clip) + " on track " + juce::String (track) + " (it has " + juce::String ((int) clips.size()) + "); describe_midi lists them."; return {}; }
+                before = clips[(size_t) clip].notes;
+                idx = miditools::select (clips[(size_t) clip], sel);
+            }
+            std::vector<MidiNote> after = before;
+            bool ok = true;
+            if (! idx.empty())
+            {
+                if (dryRun)
+                    ok = editor.previewMidi (track, clip, [&] (juce::String& e) { return miditools::apply (session, editor, track, clip, idx, op, e); }, after, error);
+                else
+                {
+                    ok = miditools::apply (session, editor, track, clip, idx, op, error);
+                    if (ok)
+                    {
+                        const juce::ScopedLock sl (session.lock);
+                        after = session.tracks[(size_t) track]->midiClips[(size_t) clip].notes;
+                    }
+                }
+            }
+            if (! ok) return {};
+            int changed = 0;
+            auto diff = miditools::changesVar (before, after, 200, changed);
+            auto* d = diff.getDynamicObject();
+            d->setProperty ("track", track);
+            d->setProperty ("clip", clip);
+            d->setProperty ("op", juce::String (opName));
+            d->setProperty ("dry_run", dryRun);
+            d->setProperty ("selected", (int) idx.size());
+            d->setProperty ("changed", changed);
+            if (idx.empty()) d->setProperty ("note", "No note matches 'select', so nothing was done. describe_midi lists the notes.");
+            return diff;
+        }
+
         if (name == "export_midi")
         {
             if (! a.hasProperty ("path") || ! a["path"].isString() || a["path"].toString().trim().isEmpty())
