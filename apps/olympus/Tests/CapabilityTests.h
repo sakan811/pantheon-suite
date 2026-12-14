@@ -15,7 +15,7 @@ inline void capabilityChecks()
     using olympus::Editor;
     using olympus::Session;
     std::printf ("[107] get_capabilities: the tools, profiles and MIDI ops are the server's own; each limit is the number the tool refuses past "
-                 "(ranges, tail, notes per call, mix length, chain and copy sizes, scenes, undo steps); the claims of 'not_available' hold; 73 tools\n");
+                 "(ranges, tail, notes per call, mix length, chain and copy sizes, scenes, undo steps); the claims of 'not_available' hold; 74 tools\n");
     juce::String err;
     Session s;
     insertcheck::prepare (s);
@@ -34,17 +34,18 @@ inline void capabilityChecks()
     juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":107,\"method\":\"tools/list\"}", req);
     const auto listed = server.handle (req)["result"]["tools"];
     bool sameNames = listed.getArray() != nullptr && cap["tools"].getArray() != nullptr && listed.getArray()->size() == cap["tools"].getArray()->size();
-    bool hasBatch = false;
+    bool hasBatch = false, hasBatchTool = false;
     for (int i = 0; sameNames && i < listed.getArray()->size(); ++i)
     {
         sameNames = listed[i]["name"].toString() == cap["tools"][i].toString();
         const auto n = listed[i]["name"].toString();
-        hasBatch = hasBatch || n == "batch" || n.contains ("journal") || n == "get_journal";
+        hasBatch = hasBatch || n.contains ("journal") || n == "get_journal";
+        hasBatchTool = hasBatchTool || n == "batch";
     }
-    test::check (sameNames && (int) cap["tool_count"] == 73 && (int) cap["tool_count"] == listed.getArray()->size(), "tool_count is 73 and the names are tools/list's, in order");
-    test::check (! hasBatch && cap["not_available"].toString().isNotEmpty() && cap["not_available"].size() >= 5
-                     && cap["not_available"][5].toString().contains ("batch calls, a session journal"),
-                 "it says batch calls and a journal are not available, and the server has no such tool");
+    test::check (sameNames && (int) cap["tool_count"] == 74 && (int) cap["tool_count"] == listed.getArray()->size(), "tool_count is 74 and the names are tools/list's, in order");
+    test::check (! hasBatch && hasBatchTool && cap["not_available"].size() >= 5 && cap["not_available"][5].toString().contains ("a session journal")
+                     && ! cap["not_available"].toString().contains ("batch calls"),
+                 "it says a journal is not available (and no longer batch calls: the server has batch)");
 
     // what the code has
     juce::StringArray profileNames, capProfiles;
@@ -92,6 +93,17 @@ inline void capabilityChecks()
         const int n = (int) num ("limits", "describe_midi_notes_per_call");
         test::check (n == 2000 && refuses ("describe_midi", "{\"track\":1,\"limit\":" + juce::String (n + 1) + "}", "from 1 to " + juce::String (n)) && accepts ("describe_midi", "{\"track\":1,\"limit\":" + juce::String (n) + "}"),
                      "describe_midi refuses a limit one past the reported 2000 and takes 2000");
+    }
+    {
+        const int n = (int) num ("limits", "batch_calls");
+        juce::String calls = "[";
+        for (int i = 0; i <= n; ++i) calls << (i > 0 ? "," : "") << "{\"tool\":\"project_info\"}";
+        calls << "]";
+        juce::String atLimit = "[";
+        for (int i = 0; i < n; ++i) atLimit << (i > 0 ? "," : "") << "{\"tool\":\"project_info\"}";
+        atLimit << "]";
+        test::check (n == 50 && refuses ("batch", "{\"calls\":" + calls + "}", "at most " + juce::String (n) + " calls") && accepts ("batch", "{\"calls\":" + atLimit + "}"),
+                     "batch refuses one call past the reported 50 and takes 50");
     }
     {
         const int n = (int) num ("limits", "plugins_per_chain");

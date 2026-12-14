@@ -2126,6 +2126,60 @@ public:
         return ok;
     }
 
+    // Runs `calls` (a batch of tool calls) as ONE edit that is all or nothing. When `calls` returns false (it has set `error`), when `dryRun`
+    // is set, or when the session cannot be put back by the end, the session, the undo and redo history and the dirty flag are exactly what they
+    // were. When it returns true and something changed, the calls' own steps are replaced by one structural step named `label`; `changed` says
+    // whether anything did. The calls run under the session lock, so no other edit comes between them.
+    bool runBatch (const juce::String& label, const std::function<bool (juce::String&)>& calls, bool dryRun, bool& changed, juce::String& error)
+    {
+        changed = false;
+        const juce::ScopedLock sl (session.lock);
+        if (gestureDepth > 0) { error = "A drag is in progress; try again when it ends."; return false; }
+        const auto before = captureStructuralXml();
+        const auto undoCopy = undoSteps;
+        const auto redoCopy = redoSteps;
+        const bool wasDirty = session.dirty;
+        const bool ok = calls (error);
+        const auto after = captureStructuralXml();
+        changed = ok && (before == nullptr || after == nullptr || ! after->isEquivalentTo (before.get(), true));
+        if (ok && ! dryRun)
+        {
+            undoSteps = undoCopy;
+            redoSteps = redoCopy;
+            if (changed)
+            {
+                Step step;
+                step.label = label;
+                step.structural = true;
+                step.beforeXml = before;
+                step.afterXml = after;
+                push (std::move (step));
+                session.dirty = true;
+            }
+            else
+                session.dirty = wasDirty;
+            return true;
+        }
+        // a refusal, or a dry run: put everything back
+        const bool same = before != nullptr && after != nullptr && after->isEquivalentTo (before.get(), true);
+        if (! same)
+        {
+            if (onBeforeStructureChange)
+                onBeforeStructureChange();
+            if (before == nullptr || ! session.restoreEditXml (*before))
+            {
+                error = (ok ? juce::String() : error + " ") + "The batch could not be rolled back: reopen the project from its file.";
+                return false;
+            }
+        }
+        undoSteps = undoCopy;
+        redoSteps = redoCopy;
+        session.dirty = wasDirty;
+        session.publishPlaybackSnapshotLocked();
+        session.bumpRevision();
+        return ok;
+    }
+
     bool quantizeMidiNotes (int track, int clip, const std::vector<int>& notes, Grid grid, double strength, double swing, juce::String& error)
     {
         if (! std::isfinite (strength)) { error = "Quantize strength must be a finite number."; return false; }
