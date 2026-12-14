@@ -31,6 +31,7 @@ struct Settings
     // The Export dialog's choice: a profile of Export.h ("plain" is the mix as it is), the file format and mono.
     juce::String exportProfile = "plain", exportFormat = "wav";
     bool exportMono = false;
+    double exportLufs = 0.0; // 0: no loudness target; otherwise -14, -16 or -23 LUFS (a gain, stopped by the -1 dBTP ceiling)
     // The count-in before a take (F5): 0, 1 or 2 bars of clicks before the take starts. A preference of the machine, saved beside the render's.
     int countInBars = 0;
     // Tracks rendered on helper threads (Session::setParallelTracks): off by default, never tried on a real device. The output is the same bytes.
@@ -89,6 +90,8 @@ struct Settings
             const auto format = xml->getStringAttribute ("exportFormat", "wav");
             s.exportFormat = (format == "flac" || format == "aiff") ? format : juce::String ("wav");
             s.exportMono = xml->getBoolAttribute ("exportMono", false);
+            const double lufs = xml->getDoubleAttribute ("exportLufs", 0.0);
+            s.exportLufs = (lufs == -14.0 || lufs == -16.0 || lufs == -23.0) ? lufs : 0.0;
             s.countInBars = juce::jlimit (0, 2, xml->getIntAttribute ("countInBars", 0));
             s.parallelTracks = xml->getBoolAttribute ("parallelTracks", false);
             if (auto* device = xml->getChildByName ("AudioDevice"); device != nullptr && device->getFirstChildElement() != nullptr)
@@ -119,6 +122,7 @@ struct Settings
         xml.setAttribute ("exportProfile", exportProfile);
         xml.setAttribute ("exportFormat", exportFormat);
         xml.setAttribute ("exportMono", exportMono ? 1 : 0);
+        xml.setAttribute ("exportLufs", exportLufs);
         xml.setAttribute ("countInBars", juce::jlimit (0, 2, countInBars));
         xml.setAttribute ("parallelTracks", parallelTracks ? 1 : 0);
         for (auto& f : pluginFolders)
