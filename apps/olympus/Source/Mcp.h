@@ -10,6 +10,7 @@
 #include "Limits.h"
 #include "MidiTools.h"
 #include "Session.h"
+#include "Snapshots.h"
 #include "Tempo.h"
 #include "UI/Diagnostics.h"
 
@@ -107,6 +108,7 @@ private:
     Session& session;
     Editor editor; // every timeline edit goes through it (the lock, the undo steps); the server never edits the timeline any other way
     juce::File windowReport;
+    snapshots::Store snapshotStore; // save_snapshot and the others: in memory, for the project file they were taken in
 
     // What one call is allowed to spin up: every entry of these arrays instantiates a plugin (or copies a chain onto a track),
     // so an unbounded array would make one tool call build thousands of instances.
@@ -334,11 +336,18 @@ private:
         juce::Array<juce::var> list;
         list.add (tool ("list_plugins", "The plugins that are installed (VST3, and Audio Units on macOS) and can be put on a track.", {}));
         list.add (tool ("get_capabilities", "What this build can do and where it stops, as numbers an agent can plan with: the tools, the project versions it reads and writes, every limit a tool enforces (chain and copy sizes, scenes, undo steps, render and export lengths, ranges, notes per call), the export profiles, the MIDI ops, the grids, the plugin formats this machine scans, and what is not available (so a limit is never discovered by failing). Changes nothing.", {}));
-        list.add (tool ("batch", "Applies a list of tool calls all or nothing, as ONE undo step. Each call is {tool, arguments}; they run in order and each sees what the one before it did (a track added by call 1 is there for call 2), and every call's own answer comes back in 'results'. If any call is refused the whole batch is rolled back: nothing is changed, no undo step is kept, and the refusal names the call ('failed_call', its index and tool) and says why and what would work. dry_run runs it and puts everything back, so 'results' shows what each call would answer. Only tools that edit the session belong in a batch; the ones that write files, open or save a project or move the history (new_project, open_project, save_project, render_stems, export_mix, export_midi, analyze_audio, get_engine_stats, set_clip_effects, undo, redo, batch) are refused before anything runs, and so is set_track with 'frozen' (it writes a file).",
+        list.add (tool ("batch", "Applies a list of tool calls all or nothing, as ONE undo step. Each call is {tool, arguments}; they run in order and each sees what the one before it did (a track added by call 1 is there for call 2), and every call's own answer comes back in 'results'. If any call is refused the whole batch is rolled back: nothing is changed, no undo step is kept, and the refusal names the call ('failed_call', its index and tool) and says why and what would work. dry_run runs it and puts everything back, so 'results' shows what each call would answer. Only tools that edit the session belong in a batch; the ones that write files, open or save a project or move the history (new_project, open_project, save_project, render_stems, export_mix, export_midi, analyze_audio, get_engine_stats, set_clip_effects, save_snapshot, restore_snapshot, delete_snapshot, undo, redo, batch) are refused before anything runs, and so is set_track with 'frozen' (it writes a file).",
                         { { "calls", object ({ { "type", "array" }, { "description", "[{tool, arguments?}], 1 to 50 calls, run in order" },
                                                { "items", object ({ { "type", "object" } }) } }) },
                           { "label", prop ("string", "The name of the undo step (default 'Batch of N calls'); at most 60 characters") },
                           { "dry_run", prop ("boolean", "Run the calls, report each answer, then put everything back; default false") } }, { "calls" }));
+        list.add (tool ("save_snapshot", "Keeps the project as it is now under a name, so you can come back to exactly this state after a risky change (cheaper and surer than counting undo steps). A snapshot is the project as save_project would write it, held in memory by this server: it is not a file, it does not touch the project on disk, and it goes when the server stops or a project is opened or created. At most 20; a name already used is refused unless 'replace' is true.",
+                        { { "name", prop ("string", "1 to 60 characters; case does not matter") }, { "note", prop ("string", "Why it was taken, up to 200 characters (shown by list_snapshots)") },
+                          { "replace", prop ("boolean", "Replace the snapshot of that name; default false") } }, { "name" }));
+        list.add (tool ("list_snapshots", "The snapshots, oldest first: name, note, when, the project file they belong to, what they hold (tracks, markers, tempo points, scenes, master dB), their size, and whether each is identical to the project now.", {}));
+        list.add (tool ("restore_snapshot", "Puts the project back to a snapshot as ONE undo step ('Restore snapshot NAME'), so undo brings back what it replaced. Refused when the snapshot was taken in another project file (save_project to another path changes where its audio paths point); nothing is changed then. dry_run reports what the snapshot holds against the project now and changes nothing.",
+                        { { "name", prop ("string", "The snapshot") }, { "dry_run", prop ("boolean", "Report only; default false") } }, { "name" }));
+        list.add (tool ("delete_snapshot", "Deletes a snapshot (it frees one of the 20 places). The project is not touched.", { { "name", prop ("string", "The snapshot") } }, { "name" }));
         list.add (tool ("project_info", "The whole session: tracks, faders, chains, latency.", {}));
         list.add (tool ("new_project", "Empties the session.", { { "name", prop ("string", "Project name") } }));
         list.add (tool ("open_project", "Opens a saved .olympus project.", { { "path", prop ("string", "Absolute path of the project file") } }, { "path" }));
@@ -614,12 +623,14 @@ private:
         {
             session.newProject (a["name"].toString());
             editor.clearUndo();
+            snapshotStore.clear();
             return session.describe();
         }
         if (name == "open_project")
         {
             if (! session.load (resolvePath (a["path"].toString()), error)) return {};
             editor.clearUndo();
+            snapshotStore.clear();
             auto d = session.describe();
             juce::Array<juce::var> w;
             for (auto& s : session.warnings) w.add (s);
@@ -1533,6 +1544,104 @@ private:
             return object ({ { "stems", stems }, { "mix", r.mixFile }, { "mix_peak_db", r.mixPeakDb }, { "seconds", r.seconds } });
         }
 
+        if (name == "save_snapshot" || name == "list_snapshots" || name == "restore_snapshot" || name == "delete_snapshot")
+        {
+            const auto fail = [&error] (const juce::String& why, const juce::String& fix)
+            {
+                error = why + " " + fix;
+                return object ({ { "why", why }, { "fix", fix } });
+            };
+            const auto summaryJson = [] (const juce::XmlElement& xml) { return snapshots::summaryOf (xml); };
+            if (name == "list_snapshots")
+            {
+                const auto now = editor.captureSnapshot();
+                juce::Array<juce::var> items;
+                for (const auto& sn : snapshotStore.all())
+                {
+                    auto d = summaryJson (*sn.xml);
+                    d.getDynamicObject()->setProperty ("name", sn.name);
+                    d.getDynamicObject()->setProperty ("note", sn.note);
+                    d.getDynamicObject()->setProperty ("created", sn.created);
+                    d.getDynamicObject()->setProperty ("project", sn.project.getFullPathName());
+                    d.getDynamicObject()->setProperty ("bytes", sn.bytes);
+                    d.getDynamicObject()->setProperty ("identical_to_now", now != nullptr && sn.project == session.projectFile && now->isEquivalentTo (sn.xml.get(), true));
+                    items.add (d);
+                }
+                return object ({ { "snapshots", items }, { "count", snapshotStore.size() }, { "max", snapshots::kMaxSnapshots } });
+            }
+            if (! a["name"].isString() || a["name"].toString().trim().isEmpty() || a["name"].toString().trim().length() > snapshots::kMaxNameChars)
+                return fail ("'name' must be text of 1 to " + juce::String (snapshots::kMaxNameChars) + " characters.", "Give e.g. {\"name\":\"before the mix\"}.");
+            const auto snapName = a["name"].toString().trim();
+            const int at = snapshotStore.find (snapName);
+            if (name == "save_snapshot")
+            {
+                bool replace = false;
+                if (a.hasProperty ("replace") && ! a["replace"].isVoid())
+                {
+                    if (! a["replace"].isBool()) return fail ("'replace' must be true or false.", "Give {\"replace\":true}, or leave it out.");
+                    replace = (bool) a["replace"];
+                }
+                juce::String note;
+                if (a.hasProperty ("note") && ! a["note"].isVoid())
+                {
+                    if (! a["note"].isString() || a["note"].toString().length() > snapshots::kMaxNoteChars)
+                        return fail ("'note' must be text of at most " + juce::String (snapshots::kMaxNoteChars) + " characters.", "Shorten it, or leave it out.");
+                    note = a["note"].toString();
+                }
+                if (at >= 0 && ! replace)
+                    return fail ("A snapshot called '" + snapshotStore.all()[(std::size_t) at].name + "' exists.", "Give {\"replace\":true} to replace it, or another name.");
+                if (at < 0 && snapshotStore.size() >= snapshots::kMaxSnapshots)
+                    return fail ("The server keeps at most " + juce::String (snapshots::kMaxSnapshots) + " snapshots and all are used (" + snapshotStore.names() + ").",
+                                 "Delete one with delete_snapshot, or replace one with {\"replace\":true}.");
+                snapshots::Snapshot sn;
+                sn.name = snapName;
+                sn.note = note;
+                sn.created = juce::Time::getCurrentTime().toISO8601 (true);
+                sn.project = session.projectFile;
+                sn.xml = editor.captureSnapshot();
+                if (sn.xml == nullptr) return fail ("The project could not be captured.", "Try again.");
+                sn.bytes = (int) sn.xml->toString().getNumBytesAsUTF8();
+                auto d = summaryJson (*sn.xml);
+                d.getDynamicObject()->setProperty ("saved", snapName);
+                d.getDynamicObject()->setProperty ("replaced", at >= 0);
+                d.getDynamicObject()->setProperty ("bytes", sn.bytes);
+                d.getDynamicObject()->setProperty ("project", sn.project.getFullPathName());
+                snapshotStore.put (std::move (sn));
+                d.getDynamicObject()->setProperty ("count", snapshotStore.size());
+                return d;
+            }
+            if (at < 0)
+                return fail ("No snapshot called '" + snapName + "' (" + snapshotStore.names() + ").", "Use a name from list_snapshots.");
+            if (name == "delete_snapshot")
+            {
+                const auto removed = snapshotStore.all()[(std::size_t) at].name;
+                snapshotStore.remove (at);
+                return object ({ { "deleted", removed }, { "count", snapshotStore.size() } });
+            }
+            // restore_snapshot
+            bool dryRun = false;
+            if (a.hasProperty ("dry_run") && ! a["dry_run"].isVoid())
+            {
+                if (! a["dry_run"].isBool()) return fail ("'dry_run' must be true or false.", "Give {\"dry_run\":true}, or leave it out.");
+                dryRun = (bool) a["dry_run"];
+            }
+            const auto sn = snapshotStore.all()[(std::size_t) at];   // a copy: the store is not touched while it restores
+            if (sn.project != session.projectFile)
+                return fail ("The snapshot '" + sn.name + "' was taken in " + (sn.project == juce::File() ? juce::String ("a project that was not saved yet") : sn.project.getFullPathName())
+                                 + ", and the project now is " + (session.projectFile == juce::File() ? juce::String ("not saved") : session.projectFile.getFullPathName()) + ": its audio paths would point to the wrong folder.",
+                             "Save the project to the path the snapshot was taken in (save_project) and restore again, or take a new snapshot here.");
+            const auto now = editor.captureSnapshot();
+            const bool identical = now != nullptr && now->isEquivalentTo (sn.xml.get(), true);
+            if (dryRun)
+                return object ({ { "dry_run", true }, { "restored", false }, { "would_change", ! identical }, { "snapshot", summaryJson (*sn.xml) }, { "now", now != nullptr ? summaryJson (*now) : juce::var() } });
+            if (! editor.restoreSnapshot (*sn.xml, "Restore snapshot '" + sn.name + "'", error))
+                return {};
+            auto d = session.describe();
+            d.getDynamicObject()->setProperty ("restored", sn.name);
+            d.getDynamicObject()->setProperty ("can_undo", editor.canUndo());
+            return d;
+        }
+
         if (name == "batch")
         {
             const auto fail = [&error] (const juce::String& why, const juce::String& fix)
@@ -1654,6 +1763,7 @@ private:
                                    "an export sample rate or channel layout other than the session's",
                                    "controllers, pitch bend and channel pressure inside a MIDI clip (notes only)",
                                    "adding MIDI notes one by one (import_midi, the piano roll and recording write notes)",
+                                   "snapshots that outlive the server (they are held in memory; save_project is the file)",
                                    "a session journal, and the structured 'why' and 'fix' fields on every refusal (only some tools give them; the error text of the rest says both)",
                                    "window controls for most of the newer tools (see the README)" })
                 missing.add (juce::String::fromUTF8 (m));
@@ -1676,7 +1786,8 @@ private:
                                        { "audio_file_hours", limits::kAudioFileHours }, { "tail_seconds", limits::kTailSeconds },
                                        { "export_ranges", limits::kExportRanges }, { "describe_midi_notes_per_call", limits::kNotesPerCall },
                                        { "transform_notes_changes_listed", limits::kChangesListed },
-                                       { "batch_calls", limits::kBatchCalls } }) },
+                                       { "batch_calls", limits::kBatchCalls }, { "snapshots", snapshots::kMaxSnapshots },
+                                       { "snapshot_name_chars", snapshots::kMaxNameChars } }) },
                 { "export", object ({ { "profiles", profileList }, { "bits", juce::Array<juce::var> { 16, 24, 32 } }, { "file_format", "WAV" } }) },
                 { "midi", object ({ { "ops", ops }, { "grids", grids } }) },
                 { "plugin_formats", formats },
@@ -2897,7 +3008,7 @@ private:
     static bool batchable (const juce::String& toolName, const juce::var& args)
     {
         static const char* const refused[] = { "new_project", "open_project", "save_project", "render_stems", "export_mix", "export_midi",
-                                               "analyze_audio", "get_engine_stats", "set_clip_effects", "undo", "redo", "batch" };
+                                               "analyze_audio", "get_engine_stats", "set_clip_effects", "save_snapshot", "restore_snapshot", "delete_snapshot", "undo", "redo", "batch" };
         for (const char* r : refused)
             if (toolName == r) return false;
         if (toolName == "set_track" && args.isObject() && args.hasProperty ("frozen")) return false; // freezing writes a file

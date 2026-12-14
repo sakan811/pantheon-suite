@@ -2126,6 +2126,28 @@ public:
         return ok;
     }
 
+    // The project as save_project would write it (a snapshot's content); see Snapshots.h.
+    std::shared_ptr<juce::XmlElement> captureSnapshot() const { return captureStructuralXml(); }
+
+    // Puts the project back to `xml` (a snapshot) as ONE undo step named `label`; the state it replaces is what undo brings back.
+    bool restoreSnapshot (const juce::XmlElement& xml, const juce::String& label, juce::String& error)
+    {
+        {
+            const juce::ScopedLock sl (session.lock);
+            if (gestureDepth > 0) { error = "A drag is in progress; try again when it ends."; return false; }
+        }
+        auto before = captureStructuralXml();
+        if (onBeforeStructureChange)
+            onBeforeStructureChange();
+        if (! session.restoreEditXml (xml))
+        {
+            error = "The snapshot could not be restored: it was written by a newer version of Olympus.";
+            return false;
+        }
+        recordStructural (std::move (before), label);
+        return true;
+    }
+
     // Runs `calls` (a batch of tool calls) as ONE edit that is all or nothing. When `calls` returns false (it has set `error`), when `dryRun`
     // is set, or when the session cannot be put back by the end, the session, the undo and redo history and the dirty flag are exactly what they
     // were. When it returns true and something changed, the calls' own steps are replaced by one structural step named `label`; `changed` says

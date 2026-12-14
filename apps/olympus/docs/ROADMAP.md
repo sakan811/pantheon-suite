@@ -141,6 +141,8 @@ Each phase lists **adopts**, **builds on top (agent side)**, **tests that must e
 - **Adopts:** session templates, named snapshots of a project, a recent list, and (gate permitting) an importer for a foreign session format.
 - **Builds on top:** `save_snapshot`, `list_snapshots`, `restore_snapshot` (an agent's checkpoint before a risky change, cheaper than undo across a long run), `new_from_template`.
 - **Tests:** a snapshot restores byte-identical `.olympus`; an import reports every item it could not carry over, by name.
+- **Snapshots, as built (slice 1):** `save_snapshot`, `list_snapshots`, `restore_snapshot` (one undo step, `dry_run`) and `delete_snapshot`: the project XML as `save_project` writes it, held in memory by the server (20 at most, `snapshots::kMaxSnapshots`), refused in another project file and cleared by `new_project` / `open_project`; the four are refused in a `batch`. A saved project after a restore is byte for byte the file saved before. Test [109].
+- **Open:** `new_from_template` and session templates (a project kept as a starting point, with a recent list), snapshots kept as files beside the project so they outlive the server (and a window control for them), and the importer for a foreign session format, which reports every item it could not carry over, by name.
 
 ## 6. Order and dependencies
 
@@ -189,6 +191,7 @@ P0 ──► P1 time ──► P2 engine ──► P3 stretch ──► P4 regio
 | **MIDI editing** (P7) | note operators (quantise with strength and swing, legato, transform) | `describe_midi`, `transform_notes` with a selection spec and `dry_run` | the operators were Olympus' own (the piano roll); the server's call is the same code, so the window and an agent get the same result; the dry run restores the session, the undo and redo lists and the dirty flag |
 | **Capabilities** (P8) | | `get_capabilities`: the tools, limits, profiles, ops and what is not available | one number per limit, used by the tool that enforces it and reported from the same constant; a test refuses one past each |
 | **Batch** (P8) | | `batch`: a list of tool calls, all or nothing, one undo step, one result per call, `dry_run` | a failing third call leaves the session byte for byte as it was; each tool that writes a file is refused up front |
+| **Snapshots** (P9) | named snapshots of a project, a recent list | `save_snapshot`, `list_snapshots`, `restore_snapshot`, `delete_snapshot`: an agent's checkpoint, one undo step to restore | a saved project after a restore is byte for byte the one saved before; a snapshot of another project file is refused |
 
 **Not from the reference at all:** the MCP server, which stands in for its scripting layer (§3); and everything Olympus had before this roadmap (tracks, clips, layers and crossfades, takes and comping, automation modes, punch, monitoring, groups and VCA faders, buses and sends, plugin hosting, the audio analysis).
 
