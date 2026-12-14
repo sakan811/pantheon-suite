@@ -457,6 +457,7 @@ public:
     // the master section, in row C left of the device line: the MASTER fader (one undo step a drag), a stereo meter, the peak read-out, CLIP and FX
     juce::Slider masterFader;
     juce::Label masterPeakLabel;
+    juce::TextButton loudnessButton { "LUFS" };      // the mix's integrated loudness and true peak, measured on demand (measureLoudness)
     ClipLamp masterClipLamp;
     LampButton masterFxButton { "FX" };
     // The master section's read-outs. updateMaster (the timer) reads the session's peaks, the only reader; the checks call it with their own times.
@@ -584,6 +585,9 @@ private:
                               std::function<void (const juce::File&)> run = {});
     // The Export button with a profile, a format or mono chosen: exportmix::run in a progress job, the measured numbers in the note.
     void runProfiledExport (const juce::File& folder, int bits);
+    // The LUFS button: the whole mix rendered offline as float into a temporary folder and measured there, then the folder is deleted. Nothing
+    // in the project changes (no undo step, not dirty); a cancel is quiet.
+    void measureLoudness();
     void runRenderJob (const juce::File& folder, RenderOptions choice, const juce::String& title);
     // The render dialog's default: bit depth and mix-only, as AlertWindow (modal). Returns false when cancelled.
     static bool askRenderDialog (RenderOptions& options);

@@ -977,6 +977,11 @@ MainComponent::MainComponent (Options options) : opts (options)
     masterPeakLabel.setColour (juce::Label::textColourId, colours::dim);
     masterPeakLabel.setJustificationType (juce::Justification::centred);
     masterPeakLabel.setTooltip ("The master's peak over the last 2 seconds, dBFS, read before the output ceiling of the device.");
+    addAndMakeVisible (loudnessButton);
+    loudnessButton.setClickingTogglesState (false);
+    loudnessButton.setWantsKeyboardFocus (false);
+    loudnessButton.setTooltip ("Measure the integrated loudness and true peak of the whole mix (renders it offline; nothing is written to your project)");
+    loudnessButton.onClick = [this] { measureLoudness(); };
     addAndMakeVisible (masterClipLamp);
     masterClipLamp.setTooltip ("CLIP: lit once the master reaches 0 dBFS (the device's output is held at full scale). Click to clear it.");
     masterClipLamp.onClick = [this] { clearMasterClip(); };
@@ -990,7 +995,7 @@ MainComponent::MainComponent (Options options) : opts (options)
     for (auto* c : std::initializer_list<juce::Component*> { &newButton, &openButton, &libraryButton, &saveButton, &saveAsButton, &addTrackButton, &addMidiButton, &addBusButton, &importButton, &pluginsButton,
                                                              &renderButton, &exportButton, &audioButton, &rewindButton, &undoButton, &redoButton, &zoomOutButton, &zoomInButton,
                                                              &zoomFitButton, &playButton, &recordButton, &loopButton, &metronomeButton, &snapButton, &mixerButton, &guideButton,
-                                                             &signatureBox, &gridBox, &punchButton, &countInButton })
+                                                             &signatureBox, &gridBox, &punchButton, &countInButton, &loudnessButton })
         c->setWantsKeyboardFocus (false);
 
     newButton.onClick = [this] { askToDiscard ("Start a new project and lose them?", [this] { newProject(); }); };
@@ -3199,6 +3204,62 @@ void MainComponent::runProfiledExport (const juce::File& folder, int bits)
         reveal (folder);
 }
 
+// The LUFS button: exportmix::run renders the whole mix as float into a temporary folder, measures it there, and the folder is deleted.
+// Nothing in the project is touched (no undo step, not dirty); a cancel is quiet, as a render's is.
+void MainComponent::measureLoudness()
+{
+    if (refuseWhileBusy()) return;
+    if (session.tracks.empty()) { showError ("There are no tracks to measure."); return; }
+    if (recorder.isRecording()) { showError ("Stop the recording before you measure the loudness."); return; }
+    source.halt();
+    automation.stop();
+    closeTrackEditors();
+    session.prepare (true);
+    struct RestoreRealtime { Session& s; ~RestoreRealtime() { s.prepare (false); } } restoreRealtime { session };
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("olympus-loudness-" + juce::Uuid().toString());
+    struct DeleteFolder { juce::File dir; ~DeleteFolder() { dir.deleteRecursively(); } } deleteFolder { folder };
+    exportmix::Options o;
+    o.folder = folder;
+    o.profile = "float";
+    exportmix::Result result;
+    juce::String error;
+    bool ok = false;
+    if (chooseRenderFolder) // the checks: no progress window
+        ok = exportmix::run (session, o, result, error);
+    else
+    {
+    struct Job : juce::ThreadWithProgressWindow
+    {
+        Job (MainComponent& m, exportmix::Options opts) : juce::ThreadWithProgressWindow ("Measuring the loudness", true, true), owner (m), options (std::move (opts)) {}
+        void run() override
+        {
+            ok = exportmix::run (owner.session, options, result, error, [this] (float p) { setProgress ((double) p); return ! threadShouldExit(); });
+        }
+        MainComponent& owner;
+        exportmix::Options options;
+        exportmix::Result result;
+        juce::String error;
+        bool ok = false;
+    } job (*this, o);
+    job.runThread();
+    result = job.result;
+    error = job.error;
+    ok = job.ok;
+    }
+    if (result.stopped)
+        return;
+    if (! ok)
+    {
+        showError (error);
+        return;
+    }
+    if (notify && ! result.items.empty())
+    {
+        const auto& m = result.items.front().measured;
+        notify (juce::String::formatted ("Mix loudness: %.1f LUFS integrated, true peak %.1f dBTP", m.integratedLufs, m.truePeakDb));
+    }
+}
+
 // Standard MIDI File export: the chooser names the file after the clip or track, then Editor::exportMidi writes it (not an undo step).
 void MainComponent::chooseAndExportMidi (int track, int clip)
 {
@@ -4717,15 +4778,16 @@ void MainComponent::resized()
 
     // row C: the device's summary, the take's time or the track count, and the position
     positionBox = { w - kMargin - 184, kRowC, 184, hc };
-    deviceLabel.setBounds (340, kRowC, juce::jmax (120, positionBox.getX() - 154 - 340), hc);
-    // the master section, in row C left of the device line (x 16 to 334): MASTER (painted), the fader, the stereo meter's two bars, the peak
-    // read-out, the CLIP lamp and the FX button
+    deviceLabel.setBounds (380, kRowC, juce::jmax (120, positionBox.getX() - 154 - 380), hc);
+    // the master section, in row C left of the device line (x 16 to 372): MASTER (painted), the fader, the stereo meter's two bars, the peak
+    // read-out, the LUFS button, the CLIP lamp and the FX button
     masterFader.setBounds (68, kRowC + 6, 80, 16);
     masterBarLeft = { 152.0f, (float) kRowC + 4.0f, 36.0f, 9.0f };
     masterBarRight = { 152.0f, (float) kRowC + 15.0f, 36.0f, 9.0f };
     masterPeakLabel.setBounds (192, kRowC, 46, hc);
-    masterClipLamp.setBounds (240, kRowC, 42, hc);
-    masterFxButton.setBounds (288, kRowC + 2, 46, hc - 4);
+    loudnessButton.setBounds (242, kRowC + 2, 36, hc - 4);
+    masterClipLamp.setBounds (282, kRowC, 42, hc);
+    masterFxButton.setBounds (326, kRowC + 2, 46, hc - 4);
 
     noteStrip = { kMargin, r.getHeight() - kMargin - ui::kNoteStripHeight, w - 2 * kMargin, ui::kNoteStripHeight };
     bodyArea = { kMargin, kBodyTop, w - 2 * kMargin, noteStrip.getY() - 10 - kBodyTop };

@@ -200,7 +200,7 @@ inline juce::File extract (const juce::File& zipFile, const juce::String& entryP
     const auto* entry = zip.getEntry (entryPath);
     if (entry == nullptr) { error = "The audio file '" + entryPath + "' is not in " + zipFile.getFileName() + "."; return {}; }
     const auto leaf = juce::File::createLegalFileName (juce::File (entryPath.replaceCharacter ('\\', '/')).getFileName());
-    if (leaf.isEmpty()) { error = "The audio file name '" + entryPath + "' is not usable."; return {}; }
+    if (leaf.isEmpty() || leaf == "." || leaf == ".." || leaf.containsOnly (".")) { error = "The audio file name '" + entryPath + "' is not usable."; return {}; }
     if (! folder.isDirectory() && ! folder.createDirectory()) { error = "The folder " + folder.getFullPathName() + " cannot be made."; return {}; }
     auto target = folder.getChildFile (leaf);
     for (int n = 2; target.exists(); ++n)

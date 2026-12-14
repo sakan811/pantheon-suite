@@ -15,6 +15,7 @@
 #include "UI/MainComponent.h"
 #include "UI/TrackColours.h"
 #include "UI/LampButton.h"
+#include "Analyze.h"
 #include <atomic>
 
 using namespace olympus;
@@ -270,7 +271,7 @@ void layoutCheck (MainComponent& w, const char* label)
     }
     ok = ok && w.positionBox.getRight() <= w.getWidth() - 16 && w.positionBox.getY() >= 0;
     // the master section (row C, left of the device line): its controls and its meter inside the window, over no other control
-    const std::vector<juce::Component*> master { &w.masterFader, &w.masterPeakLabel, &w.masterClipLamp, &w.masterFxButton };
+    const std::vector<juce::Component*> master { &w.masterFader, &w.masterPeakLabel, &w.loudnessButton, &w.masterClipLamp, &w.masterFxButton };
     for (size_t i = 0; i < master.size(); ++i)
     {
         auto* m = master[i];
@@ -2687,6 +2688,74 @@ int main()
         w->session.renderBusy = false;
         test::check (gErrors.size() == 1 && gErrors[0].contains ("A render is running"),
                      "Export button refuses while a render is running");
+    }
+
+    std::printf ("[39b] LUFS button: the master's loudness read-out measured offline; the project untouched; refused with no tracks and while a render runs\n");
+    {
+        const auto lufsRoot = tempFolder().getChildFile ("loudness-check");
+        lufsRoot.deleteRecursively();
+        lufsRoot.createDirectory();
+        auto w = makeWindow (true, lufsRoot.getChildFile ("settings.xml"));
+        w->setSize (MainComponent::kDesignWidth, MainComponent::kDesignHeight);
+        w->resized();
+        bool chooserAsked = false;
+        w->chooseRenderFolder = [&] (const juce::String&, const juce::File&, std::function<void (const juce::File&)>) { chooserAsked = true; };
+        layoutCheck (*w, "LUFS button at 1280x800");
+        test::check (w->loudnessButton.isVisible() && inside (w->loudnessButton, *w)
+                         && w->loudnessButton.getButtonText() == "LUFS"
+                         && w->masterPeakLabel.getRight() <= w->loudnessButton.getX()
+                         && w->loudnessButton.getRight() <= w->masterClipLamp.getX()
+                         && w->masterClipLamp.getRight() <= w->masterFxButton.getX(),
+                     "the LUFS button sits after the peak read-out and before CLIP and FX at 1280x800");
+
+        gErrors.clear();
+        gNotes.clear();
+        press (w->loudnessButton);
+        test::check (gErrors.size() == 1 && gErrors[0] == "There are no tracks to measure." && gNotes.empty(), "LUFS with no tracks is refused, and says so");
+
+        // a track of a 0.5 sine (a peak of -6 dBFS), and the same mix rendered and measured by the analysis itself
+        w->addTracks ({ makeLevelWav ("loudness-sine.wav", 0.5f).getFullPathName() });
+        test::check (w->session.tracks.size() == 1, "one track of a 0.5 sine is added");
+        const auto refDir = lufsRoot.getChildFile ("reference");
+        RenderOptions refOpts;
+        refOpts.writeStems = false;
+        refOpts.writeMix = true;
+        refOpts.bits = 32;
+        test::check (w->renderTo (refDir, {}, false, refOpts).isEmpty(), "the reference mix renders");
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> refReader (formats.createReaderFor (refDir.getChildFile ("mix.wav")));
+        juce::AudioBuffer<float> refAudio (refReader != nullptr ? (int) refReader->numChannels : 0, refReader != nullptr ? (int) refReader->lengthInSamples : 0);
+        test::check (refReader != nullptr && refReader->read (&refAudio, 0, (int) refReader->lengthInSamples, 0, true, true), "the reference mix.wav reads back");
+        const auto refM = olympus::analyze::detail::computeLoudnessAndPeaks (refAudio, refReader->sampleRate, true);
+        // a stereo sine peaking at -6.02 dBFS (its true peak reads -6.0 dBTP) sits near -6 LUFS; the range only guards against a gross error
+        test::check (refM.integratedLufs > -7.5 && refM.integratedLufs < -5.5 && std::abs (refM.truePeakDb + 6.0) < 0.1,
+                     "the 0.5 sine measures about -6 LUFS and -6 dBTP: " + juce::String (refM.integratedLufs, 2) + " LUFS, " + juce::String (refM.truePeakDb, 2) + " dBTP");
+
+        // the button: the note carries the same numbers, the project is not changed, and no folder is left in the temporary folder
+        const auto tempCount = [] { return juce::File::getSpecialLocation (juce::File::tempDirectory).findChildFiles (juce::File::findDirectories, false, "olympus-loudness-*").size(); };
+        const int tempBefore = tempCount();
+        w->session.dirty = false;
+        const bool undoBefore = w->editor.canUndo();
+        gErrors.clear();
+        gNotes.clear();
+        press (w->loudnessButton);
+        const auto expected = juce::String::formatted ("Mix loudness: %.1f LUFS integrated, true peak %.1f dBTP", refM.integratedLufs, refM.truePeakDb);
+        test::check (gErrors.empty() && gNotes.size() == 1 && gNotes.back() == expected && ! chooserAsked,
+                     "LUFS names the mix's loudness with no chooser and no error: " + (gNotes.empty() ? juce::String ("<nothing>") : gNotes.back()));
+        test::check (! w->session.dirty && w->editor.canUndo() == undoBefore && w->session.tracks.size() == 1,
+                     "LUFS changes nothing in the project: not dirty, no undo step, the same tracks");
+        test::check (tempCount() == tempBefore, "the temporary folder the measure rendered into is deleted");
+
+        // refused while a render runs, and nothing is measured
+        gErrors.clear();
+        gNotes.clear();
+        w->session.renderBusy = true;
+        press (w->loudnessButton);
+        w->session.renderBusy = false;
+        test::check (gErrors.size() == 1 && gErrors[0].contains ("A render is running") && gNotes.empty() && ! w->session.dirty,
+                     "the LUFS button refuses while a render runs, and says so");
+        layoutCheck (*w, "LUFS button after the measure");
     }
 
     std::printf ("[40] Batch 3 checks: 0-track dirty askToDiscard, wheel clamp / Shift+scroll, and trimStart fade preservation\n");
