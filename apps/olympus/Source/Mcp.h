@@ -6,6 +6,7 @@
 #include "Advice.h"
 #include "Analyze.h"
 #include "Edit.h"
+#include "Export.h"
 #include "Session.h"
 #include "Tempo.h"
 #include "UI/Diagnostics.h"
@@ -394,6 +395,17 @@ private:
         list.add (tool ("render_stems", "Writes one WAV per audible track (after its chain and fader, aligned to the audio) and mix.wav, into a folder.",
                         { { "folder", prop ("string", "Absolute path of the folder (made if needed)") }, { "tail_seconds", prop ("number", "Extra time at the end for tails; default 0") },
                           { "mix", prop ("boolean", "Also write mix.wav; default true") }, { "bits", prop ("integer", "16, 24 or 32 (float, default)") } }, { "folder" }));
+        list.add (tool ("export_mix", "Writes the mix as named, measured files: a profile (float, master_24, cd_16, streaming) sets the bit depth, dither and level target, and each can be overridden. The session is rendered once as float, cut into 'ranges' (one file each, named by the range; without ranges one file, mix.wav), set to 'normalise_to' (integrated loudness in LUFS, never past the true-peak ceiling, or a true peak), quantised (dither only when asked) and written; every file is measured again from disk and its 'analysis' (integrated and short-term loudness, range, true peak, sample peak, clipped samples) comes back with the 'gain_db' applied. Nothing is written unless every file can be: a refusal says why and what would work, and a failure leaves the folder as it was. dry_run lists the files and ranges without rendering.",
+                        { { "folder", prop ("string", "Absolute path of the folder (made if needed); a file of the same name is replaced") },
+                          { "profile", prop ("string", "float, master_24 (default), cd_16 or streaming") },
+                          { "bits", prop ("integer", "16, 24 or 32 (float): overrides the profile") },
+                          { "dither", prop ("boolean", "Triangular dither at 16 or 24 bits: overrides the profile; off is byte-identical to no dither") },
+                          { "normalise_to", object ({ { "type", "object" }, { "description", "One of {lufs: -14} (integrated loudness, BS.1770-4) or {true_peak_db: -1}; overrides the profile" } }) },
+                          { "ceiling_db", prop ("number", "True-peak ceiling in dBTP for a loudness target; default -1. A target that would pass it stops at it and 'limited_by_ceiling' says so") },
+                          { "tail_seconds", prop ("number", "Extra time at the end for tails, 0 to 60; default 0") },
+                          { "ranges", object ({ { "type", "array" }, { "description", "[{name?, start_seconds, end_seconds}], at most 64, each a file of its own; times are in the mix, with the tail" },
+                                                { "items", object ({ { "type", "object" } }) } }) },
+                          { "dry_run", prop ("boolean", "true: list the files and ranges, render and write nothing") } }, { "folder" }));
         list.add (tool ("analyze_audio",
                         "DSP mixing and mastering analysis (BS.1770-4 LUFS, true peak, LRA, crest/PLR, 1/6-oct tonal balance vs target curve, resonance rings, 4-10 kHz harshness, stereo correlation/mono loss, inter-track masking, and plugin recommendations). Analyzes the session mix and stems by default, or a specific 'track' or audio 'file'.",
                         { { "track", trackRef },
@@ -1335,6 +1347,85 @@ private:
             juce::Array<juce::var> stems;
             for (auto& s : r.stems) stems.add (object ({ { "track", s.track }, { "file", s.file }, { "peak_db", s.peakDb } }));
             return object ({ { "stems", stems }, { "mix", r.mixFile }, { "mix_peak_db", r.mixPeakDb }, { "seconds", r.seconds } });
+        }
+
+        if (name == "export_mix")
+        {
+            if (! a.hasProperty ("folder") || ! a["folder"].isString() || a["folder"].toString().trim().isEmpty())
+            { error = "Give 'folder': a non-empty folder path."; return {}; }
+            exportmix::Options o;
+            o.folder = resolvePath (a["folder"].toString().trim());
+            if (a.hasProperty ("profile"))
+            {
+                if (! a["profile"].isString() || exportmix::findProfile (a["profile"].toString()) == nullptr)
+                { error = "'profile' must be one of: " + exportmix::profileNames() + "."; return {}; }
+                o.profile = a["profile"].toString();
+            }
+            if (a.hasProperty ("bits"))
+            {
+                int bits = 0;
+                if (! wholeNumber (a["bits"], bits) || (bits != 16 && bits != 24 && bits != 32))
+                { error = "'bits' must be 16, 24 or 32."; return {}; }
+                o.bits = bits;
+            }
+            if (a.hasProperty ("dither"))
+            {
+                if (! a["dither"].isBool()) { error = "'dither' must be true or false."; return {}; }
+                o.dither = (bool) a["dither"] ? 1 : 0;
+            }
+            if (a.hasProperty ("normalise_to"))
+            {
+                const auto& n = a["normalise_to"];
+                const bool hasLufs = n.isObject() && n.hasProperty ("lufs");
+                const bool hasPeak = n.isObject() && n.hasProperty ("true_peak_db");
+                if (hasLufs == hasPeak)
+                { error = "'normalise_to' must be an object with exactly one of 'lufs' (integrated loudness, e.g. -14) or 'true_peak_db' (e.g. -1)."; return {}; }
+                double v = 0.0;
+                if (! finiteNumber (n[hasLufs ? "lufs" : "true_peak_db"], v) || v < -60.0 || v > 0.0)
+                { error = "The target in 'normalise_to' must be a number from -60 to 0."; return {}; }
+                o.normalise = (int) (hasLufs ? exportmix::Normalise::Loudness : exportmix::Normalise::TruePeak);
+                o.target = v;
+            }
+            if (a.hasProperty ("ceiling_db"))
+            {
+                double v = 0.0;
+                if (! finiteNumber (a["ceiling_db"], v) || v < -60.0 || v > 0.0)
+                { error = "'ceiling_db' must be a number from -60 to 0 (dBTP)."; return {}; }
+                o.ceilingSet = true;
+                o.ceilingDb = v;
+            }
+            if (a.hasProperty ("tail_seconds"))
+            {
+                double tail = 0.0;
+                if (! finiteNumber (a["tail_seconds"], tail) || tail < 0.0 || tail > 60.0)
+                { error = "'tail_seconds' must be a number from 0 to 60."; return {}; }
+                o.tailSeconds = tail;
+            }
+            if (a.hasProperty ("ranges"))
+            {
+                const auto* list = a["ranges"].getArray();
+                if (list == nullptr || list->isEmpty())
+                { error = "'ranges' must be a non-empty list of {name?, start_seconds, end_seconds}; leave it out for the whole mix."; return {}; }
+                if (list->size() > 64)
+                { error = "At most 64 ranges in one export; split the list across two calls."; return {}; }
+                for (int i = 0; i < list->size(); ++i)
+                {
+                    const auto& r = list->getReference (i);
+                    exportmix::Options::Range range;
+                    if (! r.isObject() || ! finiteNumber (r["start_seconds"], range.startSeconds) || ! finiteNumber (r["end_seconds"], range.endSeconds))
+                    { error = "Range " + juce::String (i + 1) + " must be an object with numbers 'start_seconds' and 'end_seconds' (and optionally a 'name')."; return {}; }
+                    if (r.hasProperty ("name"))
+                    {
+                        if (! r["name"].isString()) { error = "Range " + juce::String (i + 1) + ": 'name' must be text."; return {}; }
+                        range.name = r["name"].toString().trim();
+                    }
+                    o.ranges.push_back (range);
+                }
+            }
+            if (! dryRunArg (a, o.dryRun, error)) return {};
+            exportmix::Result r;
+            if (! exportmix::run (session, o, r, error)) return {};
+            return exportmix::toVar (r);
         }
 
         // groups: an index from 0 as describe() lists them; every value is checked before anything is applied
