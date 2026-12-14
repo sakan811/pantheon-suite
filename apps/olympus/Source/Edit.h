@@ -1764,7 +1764,7 @@ public:
                 applyMidiTimeInfo (session.tempo, time);
             const TempoMap& map = session.tempo;
 
-            const auto addClip = [&] (int track, const std::vector<MidiNote>& notes, const juce::String& name)
+            const auto addClip = [&] (int track, const std::vector<MidiNote>& notes, const std::vector<MidiController>& controllers, const juce::String& name)
             {
                 double lastEnd = 0.0;
                 for (const auto& n : notes) lastEnd = std::max (lastEnd, n.startBeat + n.durationBeats);
@@ -1776,23 +1776,29 @@ public:
                 mc.start = juce::jlimit ((juce::int64) 0, kMaxSafeSample, atSample);
                 mc.length = juce::jlimit ((juce::int64) 1, kMaxSafeSample, (juce::int64) std::llround (lengthSamples));
                 mc.notes = notes;
+                mc.controllers = controllers;
                 session.tracks[(size_t) track]->midiClips.push_back (std::move (mc));
             };
 
             if (intoTrack >= 0)
             {
                 std::vector<MidiNote> all;
+                std::vector<MidiController> allControllers;
                 for (const auto& it : imported)
+                {
                     all.insert (all.end(), it.notes.begin(), it.notes.end());
+                    allControllers.insert (allControllers.end(), it.controllers.begin(), it.controllers.end());
+                }
+                std::stable_sort (allControllers.begin(), allControllers.end(), [] (const MidiController& a, const MidiController& b) { return a.beat < b.beat; });
                 std::stable_sort (all.begin(), all.end(), [] (const MidiNote& a, const MidiNote& b) { return a.startBeat < b.startBeat; });
-                addClip (intoTrack, all, file.getFileNameWithoutExtension());
+                addClip (intoTrack, all, allControllers, file.getFileNameWithoutExtension());
                 touched.push_back (intoTrack);
             }
             else
             {
                 for (size_t i = 0; i < imported.size(); ++i)
                 {
-                    addClip (tracksForClips[i], imported[i].notes, imported[i].name);
+                    addClip (tracksForClips[i], imported[i].notes, imported[i].controllers, imported[i].name);
                     touched.push_back (tracksForClips[i]);
                 }
             }
@@ -1824,7 +1830,7 @@ public:
                     ExportMidiTrack e;
                     e.name = t->name;
                     for (const auto& mc : t->midiClips)
-                        if (! mc.mute) appendClipNotes (map, mc, true, e.notes);
+                        if (! mc.mute) appendClipNotes (map, mc, true, e.notes, &e.controllers);
                     out.push_back (std::move (e));
                 }
                 if (out.empty()) { error = "There are no MIDI tracks to export."; return false; }
@@ -1839,14 +1845,14 @@ public:
                 if (clip < 0)
                 {
                     for (const auto& mc : t.midiClips)
-                        if (! mc.mute) appendClipNotes (map, mc, true, e.notes);
+                        if (! mc.mute) appendClipNotes (map, mc, true, e.notes, &e.controllers);
                 }
                 else
                 {
                     const MidiClip* mc = midiClipAt (track, clip, error);
                     if (mc == nullptr) return false;
                     e.name = mc->name.isNotEmpty() ? mc->name : t.name;
-                    appendClipNotes (map, *mc, false, e.notes);
+                    appendClipNotes (map, *mc, false, e.notes, &e.controllers);
                 }
                 out.push_back (std::move (e));
             }
@@ -2569,6 +2575,29 @@ public:
         auto before = captureIfNeeded();
         for (const auto& n : notes) mc->notes.push_back (n);
         record (before, "Add MIDI notes");
+        return true;
+    }
+
+    // Controller events (control changes and pitch bends) into a MIDI clip, one undo step; `clear` removes the clip's own first.
+    bool addMidiControllers (int track, int clip, const std::vector<MidiController>& events, bool clear, int& added, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        MidiClip* mc = midiClipAt (track, clip, error);
+        if (mc == nullptr) return false;
+        for (const auto& c : events)
+        {
+            if (! std::isfinite (c.beat) || c.beat < 0.0 || c.beat > 1e7) { error = "A controller's beat must be between 0 and 1e7."; return false; }
+            if (c.channel < 1 || c.channel > 16) { error = "A controller's channel is 1-16."; return false; }
+            if (c.kind == MidiController::Kind::Cc && (c.number < 0 || c.number > 127 || c.value < 0 || c.value > 127)) { error = "A control change's number and value are 0-127."; return false; }
+            if (c.kind == MidiController::Kind::Bend && (c.value < -8192 || c.value > 8191)) { error = "A pitch bend is -8192 to 8191."; return false; }
+        }
+        added = (int) events.size();
+        if (events.empty() && (! clear || mc->controllers.empty())) return true;
+        auto before = captureIfNeeded();
+        if (clear) mc->controllers.clear();
+        for (const auto& c : events) mc->controllers.push_back (c);
+        std::stable_sort (mc->controllers.begin(), mc->controllers.end(), [] (const MidiController& a, const MidiController& b) { return a.beat < b.beat; });
+        record (before, "Add MIDI controllers");
         return true;
     }
 
@@ -4508,7 +4537,7 @@ private:
 
     // Appends a clip's notes in absolute beats (`absolute`: the clip's start is added, the clip's own beats are from its start),
     // cut at the clip's end. Called under the lock.
-    static void appendClipNotes (const TempoMap& map, const MidiClip& mc, bool absolute, std::vector<MidiNote>& out)
+    static void appendClipNotes (const TempoMap& map, const MidiClip& mc, bool absolute, std::vector<MidiNote>& out, std::vector<MidiController>* controllersOut = nullptr)
     {
         const double startBeat = absolute ? map.samplesToBeats ((double) mc.start) : 0.0;
         const double endBeat = absolute ? map.samplesToBeats ((double) mc.end())
@@ -4525,6 +4554,14 @@ private:
             copy.durationBeats = off - on;
             out.push_back (copy);
         }
+        if (controllersOut != nullptr)
+            for (const auto& c : mc.controllers)
+            {
+                if (! std::isfinite (c.beat) || startBeat + c.beat >= endBeat) continue;
+                MidiController copy = c;
+                copy.beat = startBeat + c.beat;
+                controllersOut->push_back (copy);
+            }
     }
 
     // No other clip of the track is above clip `clip` (it is on top), or below it (it is at the bottom), by Session::isUpperOf. Under the lock.

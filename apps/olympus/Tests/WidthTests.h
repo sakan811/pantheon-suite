@@ -81,7 +81,7 @@ inline void widthChecks()
     using olympus::Session;
     std::printf ("[103] Stereo width: 1 is as is and the same bytes; 0 is mono at the measured level; -1 swaps; 0.5 by the mid and side numbers; "
                  "the fader and pan follow it; pre-fader sends do not hear it, post-fader sends do; live, render, parallel and snapshot agree; undo; "
-                 "save and load (version 13, 14 refused, clamped); scenes; set_track and describe\n");
+                 "save and load (version 13, 15 refused, clamped); scenes; set_track and describe\n");
     tempFolder().getChildFile ("width").createDirectory();
     juce::String err;
 
@@ -228,7 +228,7 @@ inline void widthChecks()
         test::check ((bool) text["isError"] && s.tracks[0]->gainDb == 0.0f, "a width that is not a number refuses the whole call: the fader does not move");
     }
 
-    // 10. the file: a width of 0.5 is version 13 and loads back; a width of 1 is not written; version 14 is refused; out-of-range values are limited
+    // 10. the file: a width of 0.5 is version 13 and loads back; a width of 1 is not written; version 15 is refused; out-of-range values are limited
     {
         Session s;
         insertcheck::prepare (s);
@@ -244,13 +244,13 @@ inline void widthChecks()
         insertcheck::prepare (t);
         test::check (t.load (file, err) && t.warnings.isEmpty() && t.tracks[0]->width == 0.5f, "it loads as saved: " + err);
 
-        xml->setAttribute ("version", 14);
+        xml->setAttribute ("version", 15);
         const auto newer = tempFolder().getChildFile ("width/newer.olympus");
         xml->writeTo (newer);
         Session u;
         insertcheck::prepare (u);
         err = {};
-        test::check (! u.load (newer, err) && err.contains ("newer"), "version 14 is refused: " + err);
+        test::check (! u.load (newer, err) && err.contains ("newer"), "version 15 is refused: " + err);
 
         xml->setAttribute ("version", 13);
         xml->getChildByName ("Track")->setAttribute ("width", -5.0);
@@ -286,7 +286,7 @@ inline void widthChecks()
         test::check (t.load (file, err) && t.scenes.size() == 1 && t.scenes[0]->strips[0].width == 0.5f, "the scene's width is in the file: " + err);
     }
 
-    // 12. MCP: describe reports the width; the server still lists 87 tools
+    // 12. MCP: describe reports the width; the server still lists 88 tools
     {
         Session s;
         insertcheck::prepare (s);
@@ -299,6 +299,6 @@ inline void widthChecks()
         juce::var req;
         juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":103,\"method\":\"tools/list\"}", req);
         const auto tools = server.handle (req)["result"]["tools"];
-        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 87, "the server still lists 87 tools");
+        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 88, "the server still lists 88 tools");
     }
 }
