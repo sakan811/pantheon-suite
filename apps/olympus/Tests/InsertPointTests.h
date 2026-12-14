@@ -439,6 +439,6 @@ inline void insertPointChecks()
         juce::var req;
         juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":101,\"method\":\"tools/list\"}", req);
         const auto tools = server.handle (req)["result"]["tools"];
-        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 88, "the server lists 88 tools");
+        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 89, "the server lists 89 tools");
     }
 }
