@@ -4224,6 +4224,18 @@ public:
     }
 
     // ---- undo -----------------------------------------------------------------------------------------------------------------
+    // The checks' view of the history's memory bound: a step of two given snapshots, and how many steps are kept.
+    void pushStructuralForTest (std::shared_ptr<juce::XmlElement> before, std::shared_ptr<juce::XmlElement> after, const juce::String& label)
+    {
+        Step step;
+        step.label = label;
+        step.structural = true;
+        step.beforeXml = std::move (before);
+        step.afterXml = std::move (after);
+        push (std::move (step));
+    }
+    int undoDepthForTest() const { return (int) undoSteps.size(); }
+
     bool canUndo() const { return gestureDepth == 0 && ! undoSteps.empty(); }
     bool canRedo() const { return gestureDepth == 0 && ! redoSteps.empty(); }
 
@@ -4290,6 +4302,7 @@ public:
 
 private:
     static constexpr size_t kMaxSteps = 100;
+    static constexpr size_t kMaxUndoBytes = 256u * 1024u * 1024u; // per list (undo, redo)
 public:
     static constexpr int maxUndoSteps() { return (int) kMaxSteps; }
 private:
@@ -4301,7 +4314,21 @@ private:
         juce::String label;
         bool structural = false;
         std::shared_ptr<juce::XmlElement> beforeXml, afterXml;
+        size_t bytes = 0; // what the step's two XML snapshots hold (see trimSteps)
     };
+
+    // The text a snapshot holds, counted by its attributes (the plugins' states are base64 attributes, nearly all of it).
+    static size_t xmlBytes (const juce::XmlElement* e)
+    {
+        if (e == nullptr)
+            return 0;
+        size_t n = 64;
+        for (int i = 0; i < e->getNumAttributes(); ++i)
+            n += (size_t) e->getAttributeValue (i).length() + 16;
+        for (auto* c : e->getChildIterator())
+            n += xmlBytes (c);
+        return n;
+    }
 
     Session& session;
     std::vector<Step> undoSteps, redoSteps;
@@ -4466,10 +4493,24 @@ private:
         redoSteps.clear();
     }
 
+    // The history is bounded by count and by memory. A structural step keeps two whole project XMLs, plugin states included; a sampler's state
+    // is megabytes, so 100 steps could hold gigabytes and stall the window. The oldest steps go first; the newest always stays.
     static void trimSteps (std::vector<Step>& steps)
     {
         if (steps.size() > kMaxSteps)
             steps.erase (steps.begin(), steps.begin() + (std::ptrdiff_t) (steps.size() - kMaxSteps));
+        size_t total = 0;
+        for (auto& st : steps)
+        {
+            if (st.structural && st.bytes == 0)
+                st.bytes = xmlBytes (st.beforeXml.get()) + xmlBytes (st.afterXml.get());
+            total += st.bytes;
+        }
+        size_t drop = 0;
+        while (total > kMaxUndoBytes && drop + 1 < steps.size())
+            total -= steps[drop++].bytes;
+        if (drop > 0)
+            steps.erase (steps.begin(), steps.begin() + (std::ptrdiff_t) drop);
     }
 
     static std::vector<ClipRef> toClipRefs (const std::vector<std::pair<int, int>>& audioClips,

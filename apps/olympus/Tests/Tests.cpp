@@ -9695,6 +9695,7 @@ void parallelTrackChecks()
 #include "ControllerEditTests.h"
 #include "ImportSessionTests.h"
 #include "LiveLoudnessTests.h"
+#include "ProfileTests.h"
 #include "TakeControllerTests.h"
 #include "ReaperImportTests.h"
 
@@ -9823,6 +9824,7 @@ int main()
     controllerEditChecks();
     reaperImportChecks();
     liveLoudnessChecks();
+    profileChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }
