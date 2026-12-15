@@ -5,6 +5,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include "PluginProfiles.h"
 #include "Settings.h"
 
 #include <functional>
@@ -322,6 +323,24 @@ public:
             if (n.trim().equalsIgnoreCase (name.trim()))
                 return true;
         return false;
+    }
+
+    // The scan's description of the plugin `name` means (its maker, format and category); false if there is none.
+    bool describe (const juce::String& name, juce::PluginDescription& out) const
+    {
+        juce::String error;
+        const int at = indexOf (name, error);
+        if (at < 0)
+            return false;
+        out = all.getReference (at);
+        return true;
+    }
+
+    // How the plugin `name` means must be hosted (PluginProfiles.h): the default profile when it is unknown.
+    profiles::Profile profileOf (const juce::String& name) const
+    {
+        juce::PluginDescription d;
+        return describe (name, d) ? profiles::profileFor (d.name, d.manufacturerName) : profiles::Profile {};
     }
 
     bool has (const juce::String& name) const

@@ -4580,8 +4580,8 @@ public:
     {
         const auto nextName = file.getFileNameWithoutExtension(); // the project is named after its file
         std::unique_ptr<juce::XmlElement> xml;
+        const StatePrefetch states (*this); // the plugins' states are read before the lock is taken
         {
-            // every plugin's state is read here: not while processBlock runs beside it
             const juce::ScopedLock sl (lock);
             const auto previousName = name;
             name = nextName;
@@ -4608,6 +4608,7 @@ public:
     bool saveCopy (const juce::File& file, juce::String& error)
     {
         std::unique_ptr<juce::XmlElement> xml;
+        const StatePrefetch states (*this);
         {
             const juce::ScopedLock sl (lock);
             xml = toXml (file);
@@ -4754,8 +4755,39 @@ public:
     }
 
     // The settings of one plugin as it is now.
+    // Message thread. Reads every plugin's state BEFORE the caller takes `lock`, so a sampler's multi-megabyte state is not copied while the audio
+    // callback's try-lock fails (a dropped block). Only the message thread changes a chain, so the slots cannot move meanwhile. stateOf then
+    // answers from this map; the guard clears it, so a later edit never sees an old state.
+    struct StatePrefetch
+    {
+        explicit StatePrefetch (const Session& owner) : session (owner)
+        {
+            if (! juce::MessageManager::getInstance()->isThisTheMessageThread())
+                return; // another thread reads under the lock, as before
+            const auto take = [this] (const Slot& slot)
+            {
+                if (slot.instance != nullptr)
+                    slot.instance->getStateInformation (session.prefetched[&slot]);
+            };
+            for (const auto& t : session.tracks)
+            {
+                if (t->instrument != nullptr) take (*t->instrument);
+                for (const auto& sl : t->chain) take (*sl);
+            }
+            for (const auto& sl : session.masterChain) take (*sl);
+            for (const auto& sl : session.monitor) take (*sl);
+        }
+        ~StatePrefetch() { session.prefetched.clear(); }
+        StatePrefetch (const StatePrefetch&) = delete;
+        StatePrefetch& operator= (const StatePrefetch&) = delete;
+        const Session& session;
+    };
+    mutable std::unordered_map<const Slot*, juce::MemoryBlock> prefetched;
+
     juce::MemoryBlock stateOf (const Slot& s) const
     {
+        if (const auto it = prefetched.find (&s); it != prefetched.end())
+            return it->second;
         juce::MemoryBlock mb;
         if (s.instance != nullptr) s.instance->getStateInformation (mb);
         else mb = s.savedState;
@@ -5240,11 +5272,42 @@ public:
             return nullptr;
         }
         const double useRate = rate > 0.0 ? rate : (sampleRate > 0.0 ? sampleRate : 48000.0);
-        // the state goes on before the plugin is set up: a state that changes its buses must be there when the stereo check runs
-        if (state != nullptr && state->getSize() > 0)
-            instance->setStateInformation (state->getData(), (int) state->getSize());
-        const juce::String supports = layoutWords (*instance); // before configure: a refused layout leaves the buses empty
-        if (! configure (*instance, useRate, false, allowSidechain))
+        const auto profile = catalog.profileOf (pluginName);
+        const bool hasState = state != nullptr && state->getSize() > 0;
+        juce::String supports;
+        bool runs = false;
+        if (profile.prepareBeforeState)
+        {
+            // A sample player or modeller loads what its state names against the rate and block it was prepared with, so it is set up first;
+            // a state that then changes its buses is checked again by a second configure.
+            runs = configure (*instance, useRate, false, allowSidechain);
+            if (hasState)
+            {
+                instance->setStateInformation (state->getData(), (int) state->getSize());
+                if (! runsStereo (*instance))
+                {
+                    instance->releaseResources();
+                    runs = configure (*instance, useRate, false, allowSidechain);
+                }
+                // a library loads on the plugin's own thread: while a project opens the loop is pumped (the window keeps painting) until it had its time
+                if (profile.settleMs > 0 && onLoadProgress && juce::MessageManager::getInstance()->isThisTheMessageThread())
+                {
+                    const double until = juce::Time::getMillisecondCounterHiRes() + profile.settleMs;
+                    while (juce::Time::getMillisecondCounterHiRes() < until)
+                        juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+                }
+            }
+            supports = layoutWords (*instance);
+        }
+        else
+        {
+            // the state goes on before the plugin is set up: a state that changes its buses must be there when the stereo check runs
+            if (hasState)
+                instance->setStateInformation (state->getData(), (int) state->getSize());
+            supports = layoutWords (*instance); // before configure: a refused layout leaves the buses empty
+            runs = configure (*instance, useRate, false, allowSidechain);
+        }
+        if (! runs)
         {
             instance->releaseResources(); // configure set it up and this drops it: as everywhere else, a prepared instance goes released, not straight destroyed
             error = pluginName + " cannot run on a stereo track (it supports " + supports + ")";
@@ -7133,7 +7196,7 @@ private:
     // (plugins/iris/Source/DSP/Peers.h). Matched by the plugin's catalog name; a new plugin with the same kind of state is added here.
     static bool sharesPluginState (const Track& t)
     {
-        auto shares = [] (const Slot& s) { return s.plugin.containsIgnoreCase ("Hestia") || s.plugin.containsIgnoreCase ("Iris"); };
+        auto shares = [] (const Slot& s) { return s.plugin.containsIgnoreCase ("Hestia") || s.plugin.containsIgnoreCase ("Iris") || profiles::profileFor (s.plugin).serialOnly; };
         if (t.instrument != nullptr && shares (*t.instrument))
             return true;
         for (const auto& s : t.chain)

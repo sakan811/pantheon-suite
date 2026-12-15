@@ -596,7 +596,8 @@ private:
         const auto chainTargetRef = prop ("string", "Track number (from 0), track name, or 'master' for the master bus");
         const auto slotRef = prop ("string", "Position in the chain (from 0), the plugin's name, or -1 / 'instrument' for a MIDI track's instrument");
         juce::Array<juce::var> list;
-        list.add (tool ("list_plugins", "The plugins that are installed (VST3, and Audio Units on macOS) and can be put on a track.", {}));
+        list.add (tool ("list_plugins", "The plugins that are installed (VST3, and Audio Units on macOS) and can be put on a track. With 'query' (a name, a maker, or \"sampler\" / \"amp\") it lists only the matches, each with its maker, kind and how Olympus hosts it (sample players such as Kontakt and SampleTank, amp modellers such as AmpliTube and Helix Native).",
+                        { { "query", prop ("string", "Part of a name or maker, or a kind: sampler, amp") } }));
         list.add (tool ("get_capabilities", "What this build can do and where it stops, as numbers an agent can plan with: the tools, the project versions it reads and writes, every limit a tool enforces (chain and copy sizes, scenes, undo steps, render and export lengths, ranges, notes per call), the export profiles, the MIDI ops, the grids, the plugin formats this machine scans, and what is not available (so a limit is never discovered by failing). Changes nothing.", {}));
         list.add (tool ("batch", "Applies a list of tool calls all or nothing, as ONE undo step. Each call is {tool, arguments}; they run in order and each sees what the one before it did (a track added by call 1 is there for call 2), and every call's own answer comes back in 'results'. If any call is refused the whole batch is rolled back: nothing is changed, no undo step is kept, and the refusal names the call ('failed_call', its index and tool) and says why and what would work. dry_run runs it and puts everything back, so 'results' shows what each call would answer. Only tools that edit the session belong in a batch; the ones that write files, open or save a project or move the history (new_project, open_project, new_from_template, save_project, render_stems, export_mix, export_midi, analyze_audio, get_engine_stats, set_clip_effects, save_snapshot, restore_snapshot, delete_snapshot, set_template_folder, set_journal_file, replay_journal, undo, redo, batch) are refused before anything runs, and so is set_track with 'frozen' (it writes a file).",
                         { { "calls", object ({ { "type", "array" }, { "description", "[{tool, arguments?}], 1 to 50 calls, run in order" },
@@ -906,6 +907,24 @@ private:
     {
         if (name == "list_plugins")
         {
+            const auto query = a["query"].toString();
+            if (query.trim().isNotEmpty())
+            {
+                juce::Array<juce::var> found;
+                for (auto& n : session.catalog.names())
+                {
+                    juce::PluginDescription d;
+                    if (! session.catalog.describe (n, d))
+                        continue;
+                    const auto profile = session.catalog.profileOf (n);
+                    if (! profiles::matches (query, d.name, d.manufacturerName, profile))
+                        continue;
+                    found.add (object ({ { "plugin", n }, { "maker", d.manufacturerName }, { "format", d.pluginFormatName }, { "instrument", d.isInstrument },
+                                         { "kind", profiles::kindName (profile.kind) }, { "family", juce::String (profile.family) },
+                                         { "how_to_choose_a_sound", juce::String (profile.note) } }));
+                }
+                return object ({ { "matches", found }, { "note", found.isEmpty() ? "No installed plugin matches '" + query + "'. Call list_plugins without 'query', or rescan the plugin folders." : "" } });
+            }
             juce::Array<juce::var> names;
             for (auto& n : session.catalog.names()) names.add (n);
             return object ({ { "installed", names }, { "note", names.isEmpty() ? "None found: plugins are installed as VST3 bundles (or Audio Units on macOS); see the Olympus README for the folders searched." : "" } });
@@ -3647,7 +3666,13 @@ private:
             juce::Array<juce::var> list;
             for (int i = 0; i < instance->getNumPrograms(); ++i)
                 list.add (object ({ { "index", i }, { "name", instance->getProgramName (i) } }));
-            return object ({ { "current", instance->getCurrentProgram() }, { "presets", list } });
+            const auto profile = profiles::profileFor (instance->getName());
+            juce::Array<juce::var> buses;
+            for (int i = 0; i < instance->getBusCount (false); ++i)
+                buses.add (object ({ { "output", i }, { "channels", instance->getChannelCountOfBus (false, i) } }));
+            return object ({ { "current", instance->getCurrentProgram() }, { "presets", list }, { "kind", profiles::kindName (profile.kind) },
+                             { "output_buses", buses }, { "state_bytes_hint", "get_plugin_state gives the full state" },
+                             { "how_to_choose_a_sound", list.isEmpty() ? juce::String (profile.note).isEmpty() ? juce::String ("This plugin lists no presets to the host: choose in its own window, then get_plugin_state keeps the result.") : juce::String (profile.note) : juce::String() } });
         }
         if (name == "load_preset")
         {
