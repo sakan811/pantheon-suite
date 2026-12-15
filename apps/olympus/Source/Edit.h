@@ -4429,6 +4429,7 @@ private:
 
     std::shared_ptr<juce::XmlElement> captureStructuralXml() const
     {
+        const Session::StatePrefetch states (session); // plugin states are read before the lock, not under it
         const juce::ScopedLock sl (session.lock);
         return session.toXml (session.projectFile);
     }

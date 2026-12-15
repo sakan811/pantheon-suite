@@ -42,6 +42,26 @@ namespace profileTests
         test::check (s.addPlugin (0, "Kontakt Test", -1, err), "a plugin with a profile goes on a track: " + err);
         test::check (s.catalog.profileOf ("Kontakt Test").prepareBeforeState, "the catalog gives the profile of a plugin by name");
 
+        {
+            // the states are read before the lock: the file is the same, the map is empty again afterwards, and a state is read while another
+            // thread holds the lock (a read under it would wait for that thread)
+            const auto plain = s.toXml (juce::File())->toString();
+            bool readWhileLocked = false;
+            std::atomic<bool> held { false }, release { false };
+            std::thread other ([&] { const juce::ScopedLock sl (s.lock); held = true; while (! release) juce::Thread::sleep (1); });
+            while (! held) juce::Thread::sleep (1);
+            {
+                olympus::Session::StatePrefetch states (s);
+                readWhileLocked = ! s.prefetched.empty();
+            }
+            release = true;
+            other.join();
+            test::check (readWhileLocked, "the plugins' states are read without taking the session lock");
+            test::check (s.prefetched.empty(), "and the map is empty again once the guard ends");
+            const olympus::Session::StatePrefetch states (s);
+            test::check (s.toXml (juce::File())->toString() == plain, "a project made from the prefetched states is the same bytes");
+        }
+
         olympus::McpServer server (s);
         int id = 0;
         const auto call = [&] (const juce::String& tool, const juce::String& args) -> juce::var

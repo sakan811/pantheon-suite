@@ -4580,8 +4580,8 @@ public:
     {
         const auto nextName = file.getFileNameWithoutExtension(); // the project is named after its file
         std::unique_ptr<juce::XmlElement> xml;
+        const StatePrefetch states (*this); // the plugins' states are read before the lock is taken
         {
-            // every plugin's state is read here: not while processBlock runs beside it
             const juce::ScopedLock sl (lock);
             const auto previousName = name;
             name = nextName;
@@ -4608,6 +4608,7 @@ public:
     bool saveCopy (const juce::File& file, juce::String& error)
     {
         std::unique_ptr<juce::XmlElement> xml;
+        const StatePrefetch states (*this);
         {
             const juce::ScopedLock sl (lock);
             xml = toXml (file);
@@ -4754,8 +4755,39 @@ public:
     }
 
     // The settings of one plugin as it is now.
+    // Message thread. Reads every plugin's state BEFORE the caller takes `lock`, so a sampler's multi-megabyte state is not copied while the audio
+    // callback's try-lock fails (a dropped block). Only the message thread changes a chain, so the slots cannot move meanwhile. stateOf then
+    // answers from this map; the guard clears it, so a later edit never sees an old state.
+    struct StatePrefetch
+    {
+        explicit StatePrefetch (const Session& owner) : session (owner)
+        {
+            if (! juce::MessageManager::getInstance()->isThisTheMessageThread())
+                return; // another thread reads under the lock, as before
+            const auto take = [this] (const Slot& slot)
+            {
+                if (slot.instance != nullptr)
+                    slot.instance->getStateInformation (session.prefetched[&slot]);
+            };
+            for (const auto& t : session.tracks)
+            {
+                if (t->instrument != nullptr) take (*t->instrument);
+                for (const auto& sl : t->chain) take (*sl);
+            }
+            for (const auto& sl : session.masterChain) take (*sl);
+            for (const auto& sl : session.monitor) take (*sl);
+        }
+        ~StatePrefetch() { session.prefetched.clear(); }
+        StatePrefetch (const StatePrefetch&) = delete;
+        StatePrefetch& operator= (const StatePrefetch&) = delete;
+        const Session& session;
+    };
+    mutable std::unordered_map<const Slot*, juce::MemoryBlock> prefetched;
+
     juce::MemoryBlock stateOf (const Slot& s) const
     {
+        if (const auto it = prefetched.find (&s); it != prefetched.end())
+            return it->second;
         juce::MemoryBlock mb;
         if (s.instance != nullptr) s.instance->getStateInformation (mb);
         else mb = s.savedState;
