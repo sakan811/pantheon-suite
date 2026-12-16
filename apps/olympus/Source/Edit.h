@@ -4475,7 +4475,12 @@ private:
         auto currentXml = captureStructuralXml();
         const auto& targetXml = undoing ? step.beforeXml : step.afterXml;
         if (targetXml == nullptr || ! session.restoreEditXml (*targetXml))
+        {
+            // nothing changed: the step goes back, so a refused restore does not erase the history
+            const juce::ScopedLock sl (session.lock);
+            from.push_back (std::move (step));
             return false;
+        }
         Step opposite;
         opposite.label = step.label;
         opposite.structural = true;
