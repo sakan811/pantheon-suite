@@ -348,10 +348,15 @@ inline LoudnessAndPeaks computeLoudnessAndPeaks (const juce::AudioBuffer<float>&
         return out;
 
     // 1. Peaks, True Peak, Clipping, DC Offset, RMS & K-weighted squared sum
-    const int kWeightCh = std::min (numChannels, 2);
-    std::array<KWeightingFilter, 2> kFilters;
-    for (int c = 0; c < kWeightCh; ++c)
-        kFilters[static_cast<size_t> (c)].prepare (sampleRate);
+    // BS.1770-4 channel weights: 1.0 for the front channels, 1.41 (+1.5 dB) for the surrounds, the LFE of a 5.1 file (the fourth of six) left out.
+    // Mono and stereo are weighted 1.0 as before. The order is the usual one (L R C LFE Ls Rs); other counts weight every channel 1.0.
+    std::vector<double> kWeight (static_cast<size_t> (numChannels), 1.0);
+    if (numChannels == 4) { kWeight[2] = kWeight[3] = 1.41; }
+    else if (numChannels == 5) { kWeight[3] = kWeight[4] = 1.41; }
+    else if (numChannels == 6) { kWeight[3] = 0.0; kWeight[4] = kWeight[5] = 1.41; }
+    std::vector<KWeightingFilter> kFilters (static_cast<size_t> (numChannels));
+    for (auto& f : kFilters)
+        f.prepare (sampleRate);
 
     std::vector<const float*> chPtrs (static_cast<size_t> (numChannels), nullptr);
     for (int c = 0; c < numChannels; ++c)
@@ -389,10 +394,10 @@ inline LoudnessAndPeaks computeLoudnessAndPeaks (const juce::AudioBuffer<float>&
             dcSums[static_cast<size_t> (c)] += x;
             totalSumSq += x * x;
 
-            if (c < kWeightCh)
+            if (kWeight[static_cast<size_t> (c)] > 0.0)
             {
                 const double kx = kFilters[static_cast<size_t> (c)].process (x);
-                kSamplePower += kx * kx;
+                kSamplePower += kWeight[static_cast<size_t> (c)] * kx * kx;
             }
         }
         totalKWeightedPower += kSamplePower;

@@ -250,6 +250,30 @@ public:
         return true;
     }
 
+    // A plugin's wet/dry (a track's or the master's slot) as one undo step; the monitor chain (-1) is not part of the project and has none.
+    bool setPluginWet (int track, int slot, float wet, juce::String& error)
+    {
+        if (! std::isfinite (wet)) { error = "Wet must be a finite number (0..1)."; return false; }
+        if (track == -1)
+            return session.setPluginWet (track, slot, wet, error);
+        {
+            const juce::ScopedLock sl (session.lock);
+            const auto* s = track == -2 ? session.masterSlot (slot, error) : session.slotAt (track, slot, error);
+            if (s == nullptr) return false;
+            if (same (s->wet, juce::jlimit (0.0f, 1.0f, wet))) return true;
+        }
+        auto before = captureStructuralXml();
+        if (! session.setPluginWet (track, slot, wet, error))
+            return false;
+        recordStructural (std::move (before), "Plugin wet/dry");
+        return true;
+    }
+
+    // For a tool that changes a hosted plugin's own state (set_plugin_state, load_preset): the project as it is before, and the step once it changed.
+    // The state is read before the session lock is taken, and the step is recorded after it is let go (as every structural edit does).
+    std::shared_ptr<juce::XmlElement> capturePluginEdit() const { return captureStructuralXml(); }
+    void recordPluginEdit (std::shared_ptr<juce::XmlElement> before, const juce::String& label) { recordStructural (std::move (before), label); }
+
     bool setTrackInstrument (int track, const juce::String& pluginName, juce::String& error)
     {
         {

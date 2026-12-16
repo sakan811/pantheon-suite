@@ -106,6 +106,7 @@ private:
     void layoutStrips();
     void showOutputMenu (int track, juce::Component& anchor);
     void showSendsMenu (int track, juce::Component& anchor);
+    bool menuStale (juce::uint64 openedAt);
     void report (const juce::String& error) { if (reportError && error.isNotEmpty()) reportError (error); }
     void changed();
     void edited();
