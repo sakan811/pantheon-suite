@@ -92,6 +92,11 @@ for md in sys.stdin.read().split():
     if [ -x scripts/agents.sh ]; then
         if scripts/agents.sh check >/dev/null 2>&1; then say ok agents-generated "generated agent files match their source"; else say FAIL agents-generated "run scripts/agents.sh gen (scripts/agents.sh check says what differs)"; fi
     fi
+    # the module map and the split CLAUDE.md files: every module is listed, and a CLAUDE.md that moved detail out links it
+    bad=$(for m in $(modules); do n=$(basename "$m"); grep -q "($m/\|(\.\./$m/\|\.\./$m/" docs/MODULES.md 2>/dev/null || grep -q "$m/README.md" docs/MODULES.md 2>/dev/null || echo "$n"; done | tr '\n' ' ')
+    if [ -z "$bad" ]; then say ok module-map "docs/MODULES.md lists every plugin and app"; else say FAIL module-map "not in docs/MODULES.md: $bad"; fi
+    bad=$(for m in $(modules); do for f in "$m"/docs/*.md; do [ -f "$f" ] || continue; b=$(basename "$f"); [ "$b" = ROADMAP.md ] && continue; grep -q "docs/$b" "$m/CLAUDE.md" || echo "$m:$b"; done; done | tr '\n' ' ')
+    if [ -z "$bad" ]; then say ok module-detail "every module docs/*.md is linked from its CLAUDE.md"; else say FAIL module-detail "not linked: $bad"; fi
     bad=$(grep -oE '\.claude/skills/[a-z-]+' CLAUDE.md | sort -u | while read -r p; do [ -d "$p" ] || echo "$p"; done | tr '\n' ' ')
     if [ -z "$bad" ]; then say ok skills-exist "every skill the root CLAUDE.md names exists"; else say FAIL skills-exist "$bad"; fi
 }

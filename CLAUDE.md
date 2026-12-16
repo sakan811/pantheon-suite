@@ -6,13 +6,13 @@ The same rule as in the plugins applies here: every fact lives in one place, the
 
 ## Start here (the map, top-down)
 
-Other reference: [docs/STATUS.md](docs/STATUS.md) (what is not yet in line, CI coverage), [docs/agents.md](docs/agents.md) (agent roster and chains).
+Bigger picture: [docs/MODULES.md](docs/MODULES.md) (every plugin and app: role, chain stage, how they connect, where its detail is). Other reference: [docs/STATUS.md](docs/STATUS.md) (what is not yet in line, CI coverage), [docs/agents.md](docs/agents.md) (agent roster and chains).
 
 Read in this order and stop when you have what the task needs; each level owns only its own facts and links up, never copies.
 
 1. **This file**: rules that cross modules (below). The product list, the 11-stage chain and the build commands are in [README.md](README.md); it is the one index of the plugins and apps, so this file does not repeat it.
 2. **The suite's shared code**, read when the task touches it: [shared/ui/CLAUDE.md](shared/ui/CLAUDE.md) (interface kit), [shared/dsp/CLAUDE.md](shared/dsp/CLAUDE.md) (shared DSP). Build tooling: [scripts/build.sh](scripts/build.sh), [cmake/Juce.cmake](cmake/Juce.cmake). CI: [.github/](.github).
-3. **One plugin or app**: `plugins/<name>/CLAUDE.md` or `apps/<name>/CLAUDE.md` (layout, invariants, where each fact lives), then its `README.md` (what it does, what was measured, `## Build & develop`). Every one of them has `Source/`, `Tests/`, `docs/` and `CMakeLists.txt`; Themis alone splits `core/` + `plugin/` and `tests/`.
+3. **One plugin or app**: `plugins/<name>/CLAUDE.md` or `apps/<name>/CLAUDE.md` (short: layout, one line per rule, where each fact lives; the full rule text is in its `docs/RULES.md`, `ARCHITECTURE.md` or `INVARIANTS.md`: search the title there), then its `README.md` (what it does, what was measured, `## Build & develop`). Every one of them has `Source/`, `Tests/`, `docs/` and `CMakeLists.txt`; Themis alone splits `core/` + `plugin/` and `tests/`.
 
 | The task is | Start with | Then |
 |---|---|---|
