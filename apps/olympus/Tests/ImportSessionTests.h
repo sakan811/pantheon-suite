@@ -260,6 +260,27 @@ inline void importSessionChecks()
         test::check (! ed.pasteClips (0, 0, err).empty() && s.tracks[0]->clips.size() == 2, "the same paste on an audio track still works");
     }
 
+    // 3g. found by the bug hunt: edits that change nothing record no undo step, and a frozen track takes no new clip
+    {
+        Session s;
+        olympus::Editor ed (s);
+        juce::String err;
+        ed.addTrack (tone, "T", err);
+        ed.setClipLock (0, 0, true, err);
+        ed.moveClip (0, 0, 24000, err);
+        const auto depth = ed.undoDepthForTest();
+        ed.moveClip (0, 0, 24003, err); // snaps back to the tick it is on
+        test::check (s.tracks[0]->clips[0].start == 24000 && ed.undoDepthForTest() == depth, "moving a beat-locked clip within its own tick changes nothing and records no step");
+        ed.writeAutomationSegment (0, "volume", 100, 100, 0.5f);
+        const auto stepsFirst = ed.undoDepthForTest();
+        ed.writeAutomationSegment (0, "volume", 100, 100, 0.5f);
+        test::check (ed.undoDepthForTest() == stepsFirst, "writing the same automation point again records no step");
+        s.tracks[0]->frozen = true;
+        const auto added = ed.addClip (0, tone, 0, 0, 0, err);
+        test::check (! added.valid() && s.tracks[0]->clips.size() == 1, "a clip is not added to a frozen track: " + err);
+        s.tracks[0]->frozen = false;
+    }
+
     // 4. refusals change nothing
     {
         Session s;

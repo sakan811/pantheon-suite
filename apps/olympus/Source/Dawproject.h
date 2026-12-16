@@ -16,6 +16,10 @@
 // description, not tested against files from other programs: the tests read files this module's own writer shape makes.
 namespace olympus::dawproject
 {
+// What an import reads or writes from a zip, by the size the zip's own table declares.
+constexpr juce::int64 kMaxProjectXmlBytes = 64LL * 1024 * 1024;
+constexpr juce::int64 kMaxAudioBytes = 4LL * 1024 * 1024 * 1024;
+
 struct Clip
 {
     double time = 0.0, duration = 0.0, playStart = 0.0; // in `unit`; playStart in seconds, or in beats when `playStartInBeats` (the importer converts it with the tempo it uses for the length)
@@ -91,6 +95,11 @@ inline bool parse (const juce::File& file, Parsed& out, juce::String& error)
     if (zip.getNumEntries() == 0 || entry == nullptr)
     {
         error = file.getFileName() + " is not a DAWproject file (a zip with a project.xml).";
+        return false;
+    }
+    if (entry->uncompressedSize > kMaxProjectXmlBytes)
+    {
+        error = file.getFileName() + " holds a project.xml of " + juce::String (entry->uncompressedSize / (1024 * 1024)) + " MB, more than the " + juce::String (kMaxProjectXmlBytes / (1024 * 1024)) + " MB an import reads.";
         return false;
     }
     std::unique_ptr<juce::InputStream> in (zip.createStreamForEntry (*entry));
@@ -287,6 +296,7 @@ inline juce::File extract (const juce::File& zipFile, const juce::String& entryP
     juce::ZipFile zip (zipFile);
     const auto* entry = zip.getEntry (entryPath);
     if (entry == nullptr) { error = "The audio file '" + entryPath + "' is not in " + zipFile.getFileName() + "."; return {}; }
+    if (entry->uncompressedSize > kMaxAudioBytes) { error = "The audio file '" + entryPath + "' is larger than the " + juce::String (kMaxAudioBytes / (1024 * 1024 * 1024)) + " GB an import extracts."; return {}; }
     const auto leaf = juce::File::createLegalFileName (juce::File (entryPath.replaceCharacter ('\\', '/')).getFileName());
     if (leaf.isEmpty() || leaf == "." || leaf == ".." || leaf.containsOnly (".")) { error = "The audio file name '" + entryPath + "' is not usable."; return {}; }
     if (! folder.isDirectory() && ! folder.createDirectory()) { error = "The folder " + folder.getFullPathName() + " cannot be made."; return {}; }

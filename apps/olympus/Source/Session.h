@@ -5622,7 +5622,8 @@ private:
     juce::MidiBuffer liveMidiScratch;
     juce::MidiBuffer inputMidiScratch;   // the hardware input's events of the block: captured, then appended to liveMidiScratch
     std::array<std::atomic<int>, 2> snapshotReaders {};
-    std::array<BasicSynth, 64> fallbackSynths {};
+    // one per track, sized for 256 tracks: the missed-block fallback runs while another thread holds the lock, so the array cannot be resized there
+    std::array<BasicSynth, 256> fallbackSynths {};
     bool lastBlockWasFallback = false;
     size_t lastFallbackTrackCount = 0;
     juce::int64 lastProcessedEnd = -1;

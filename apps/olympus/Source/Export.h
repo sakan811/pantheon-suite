@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <vector>
@@ -186,6 +187,11 @@ inline bool readFloatWav (const juce::File& f, juce::AudioBuffer<float>& out, do
         return false;
     }
     rate = reader->sampleRate;
+    if (reader->lengthInSamples >= (juce::int64) std::numeric_limits<int>::max())
+    {
+        error = f.getFullPathName() + " is too long to hold in memory.";
+        return false;
+    }
     const int n = (int) reader->lengthInSamples;
     out.setSize (2, n);
     out.clear();
@@ -382,7 +388,7 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         const double tail = std::isfinite (in.tailSeconds) ? juce::jlimit (0.0, limits::kTailSeconds, in.tailSeconds) : 0.0;
         total = session.length() + (juce::int64) std::llround (tail * rate);
     }
-    if ((double) total > rate * 3600.0 * limits::kExportHours)
+    if ((double) total > rate * 3600.0 * limits::kExportHours || total >= (juce::int64) std::numeric_limits<int>::max() / 2)
     {
         error = "The mix is longer than two hours (" + juce::String ((double) total / rate / 60.0, 1) + " min), which an export holds in memory at most. "
                 "Split the session into parts under two hours, or use render_stems, which writes the whole mix to disk without holding it.";

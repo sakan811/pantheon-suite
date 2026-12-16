@@ -393,6 +393,7 @@ public:
         {
             const juce::ScopedLock sl (session.lock);
             if (! isTrack (track)) { error = "No track " + juce::String (track); return {}; }
+            if (session.tracks[(size_t) track]->frozen) { error = "Track " + juce::String (track) + " is frozen: it plays its frozen audio, so a clip added to it would never be heard. Unfreeze it first."; return {}; }
             before = captureIfNeeded();
         }
         // The file is decoded by the session with the lock free (the audio callback would be silent for the whole decode otherwise), and the
@@ -439,8 +440,12 @@ public:
         if (c == nullptr) return false;
         const juce::int64 start = juce::jmax ((juce::int64) 0, newStart);
         if (start == c->start) return true;
+        juce::int64 placed = c->start, ticks = c->beatTicks;
+        session.placeStart (placed, ticks, c->beatLocked, start); // a beat-locked start snaps to its tick, which may be where it is
+        if (placed == c->start && ticks == c->beatTicks) return true;
         auto before = captureIfNeeded();
-        session.placeStart (c->start, c->beatTicks, c->beatLocked, start);
+        c->start = placed;
+        c->beatTicks = ticks;
         record (before, "Move clip");
         return true;
     }
@@ -482,6 +487,8 @@ public:
         if (! isTrack (newTrack)) { error = "No track " + juce::String (newTrack); return {}; }
         if (newTrack == track)
             return moveClip (track, clip, newStart, error) ? ClipRef { track, clip } : ClipRef {};
+        if (session.tracks[(size_t) track]->frozen || session.tracks[(size_t) newTrack]->frozen) { error = "A frozen track plays its frozen audio: unfreeze the track before moving a clip off or onto it."; return {}; }
+        if (session.tracks[(size_t) newTrack]->isMidi || session.tracks[(size_t) newTrack]->isBus()) { error = "Track " + juce::String (newTrack) + " holds no audio clips (a MIDI track or a bus)."; return {}; }
         auto before = captureIfNeeded();
         auto& from = session.tracks[(size_t) track]->clips;
         Clip moved = from[(size_t) clip];
@@ -4126,8 +4133,11 @@ public:
         const juce::int64 b = juce::jlimit ((juce::int64) 0, kMaxSafeSample, to);
         if (b < a) return false;
         auto before = captureIfNeeded();
+        const auto laneCount = session.tracks[(size_t) track]->automation.size();
         auto& lane = findOrCreateLane (*session.tracks[(size_t) track], targetId, slotIdx, paramIdx);
+        const bool laneMade = session.tracks[(size_t) track]->automation.size() != laneCount;
         auto& pts = lane.points;
+        const auto ptsBefore = pts;
         if (b > a)
             pts.erase (std::remove_if (pts.begin(), pts.end(), [a, b] (const AutoPoint& p) { return p.sample > a && p.sample <= b; }), pts.end());
         const float v = juce::jlimit (0.0f, 1.0f, value);
@@ -4141,6 +4151,9 @@ public:
         {
             pts.insert (it, AutoPoint { b, v, AutoCurveType::Linear });
         }
+        const bool same = pts.size() == ptsBefore.size() && std::equal (pts.begin(), pts.end(), ptsBefore.begin(),
+                              [] (const AutoPoint& x, const AutoPoint& y) { return x.sample == y.sample && x.value == y.value && x.curve == y.curve; });
+        if (same && ! laneMade) return true; // nothing changed: no undo step
         record (before, "Write automation");
         return true;
     }
