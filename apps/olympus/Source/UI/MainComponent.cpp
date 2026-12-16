@@ -1441,8 +1441,10 @@ bool MainComponent::newFromTemplate (const juce::File& file)
 {
     const auto recentBefore = settings.recentProjects;
     const auto lastBefore = settings.lastProject;
+    const auto discarded = autosaveFile(); // the session this replaces, as OPEN does
     if (! openProject (file))
         return false;
+    discarded.deleteFile();
     // the template is read and let go: the new project has no file, and the recent list and the last project do not name the template
     settings.recentProjects = recentBefore;
     settings.lastProject = lastBefore;
@@ -1502,7 +1504,7 @@ bool MainComponent::deleteSnapshotNamed (const juce::String& name)
     const int at = snapshotList().find (name);
     if (at < 0) return false;
     if (snapshotStore.all()[(std::size_t) at].onDisk)
-        snapshots::Store::fileFor (session.projectFile, snapshotStore.all()[(std::size_t) at].name).deleteFile();
+        snapshots::Store::fileFor (snapshotStore.all()[(std::size_t) at].project, snapshotStore.all()[(std::size_t) at].name).deleteFile(); // beside the project it was taken in
     snapshotStore.remove (at);
     return true;
 }
@@ -2590,14 +2592,14 @@ void MainComponent::addBusTrack()
 
 void MainComponent::undoEdit()
 {
-    if (recorder.isRecording() || closingTake) return;   // a take being written is placed by track index
+    if (recorder.isRecording() || closingTake || session.renderRunning()) return;   // a take being written is placed by track index; a render holds the session lock
     editor.undo();
     refreshNow();
 }
 
 void MainComponent::redoEdit()
 {
-    if (recorder.isRecording() || closingTake) return;   // a take being written is placed by track index
+    if (recorder.isRecording() || closingTake || session.renderRunning()) return;   // a take being written is placed by track index; a render holds the session lock
     editor.redo();
     refreshNow();
 }
@@ -4697,7 +4699,10 @@ bool MainComponent::checkExternalProjectChange()
     const auto file = session.projectFile;
     const auto discarded = autosaveFile();
     if (! openProject (file))
+    {
+        loadedProjectMtime = mtime; // a file that cannot be opened is not retried on every tick (each try halts the transport)
         return false;
+    }
     loadedProjectMtime = mtime;
     discarded.deleteFile();
     return true;

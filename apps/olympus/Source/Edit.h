@@ -412,10 +412,12 @@ public:
         Clip* c = clipAt (track, clip, error);
         if (c == nullptr) return {};
         if (at <= c->start || at >= c->end()) { error = "The split point must be inside the clip (after " + juce::String (c->start) + ", before " + juce::String (c->end()) + ")."; return {}; }
-        auto before = captureIfNeeded();
-        const juce::int64 cut = at - c->start;
         Clip right = *c; // keeps the layer, the gain line and the mute: both halves are the same take
         session.placeStart (right.start, right.beatTicks, right.beatLocked, at); // the right half keeps the lock on its own beat
+        // a beat-locked half lands on its tick, which may differ from `at`: the cut is where the right half really starts, so the halves meet
+        const juce::int64 cut = right.start - c->start;
+        if (cut <= 0 || cut >= c->length) { error = "The split point snaps to a beat outside the clip: split nearer its middle."; return {}; }
+        auto before = captureIfNeeded();
         right.offset = c->offset + cut;
         right.length = c->length - cut;
         right.fadeIn = 0;
@@ -502,11 +504,20 @@ public:
         const juce::int64 low = juce::jmax ((juce::int64) 0, c->start - c->offset);
         const juce::int64 high = juce::jmax (low, c->end() - 1);
         const juce::int64 start = juce::jmax (low, juce::jmin (high, newStart));
-        if (start == c->start) return true;
+        juce::int64 placed = c->start, ticks = c->beatTicks;
+        session.placeStart (placed, ticks, c->beatLocked, start); // a beat-locked start lands on its tick
+        if (c->beatLocked)
+        {
+            // the tick may fall outside what the clip's audio allows: take the next tick inside
+            for (int i = 0; i < 4 && placed < low; ++i) placed = session.lockedSample (++ticks);
+            for (int i = 0; i < 4 && placed > high; ++i) placed = session.lockedSample (--ticks);
+            if (placed < low || placed > high) { error = "The start snaps to a beat outside the clip's audio."; return false; }
+        }
+        if (placed == c->start) return true;
         auto before = captureIfNeeded();
-        const juce::int64 oldStart = c->start;
-        session.placeStart (c->start, c->beatTicks, c->beatLocked, start); // a beat-locked start lands on its tick
-        const juce::int64 shift = c->start - oldStart;
+        const juce::int64 shift = placed - c->start;
+        c->start = placed;
+        c->beatTicks = ticks;
         const juce::int64 length = c->length - shift;
         c->offset += shift;
         c->length = length;
@@ -2797,13 +2808,21 @@ public:
         if (! isTrack (baseTrack)) { error = "No track " + juce::String (baseTrack); return {}; }
         if (at < 0) { error = "The paste position must be 0 or later."; return {}; }
         if (std::abs (clipboardRate - session.sampleRate) > 0.5) { error = "The clipboard holds audio at another sample rate: copy the clip again."; return {}; }
+        // every destination is checked before anything is placed: a clip does not land on another track than its own offset says, or on a track of the wrong kind
+        for (const auto& cc : clipboardClips)
+        {
+            const int dst = baseTrack + cc.trackOffset;
+            if (! isTrack (dst)) { error = "The clipboard's clips reach track " + juce::String (dst) + ", which does not exist: paste on an earlier track."; return {}; }
+            const auto& t = *session.tracks[(size_t) dst];
+            if (cc.isMidi != t.isMidi) { error = juce::String (cc.isMidi ? "A MIDI clip" : "An audio clip") + " cannot go on track " + juce::String (dst) + " ('" + t.name + "'): it is " + (t.isMidi ? "a MIDI track." : "an audio track."); return {}; }
+            if (! cc.isMidi && t.isBus()) { error = "Track " + juce::String (dst) + " ('" + t.name + "') is a bus: it holds no clips."; return {}; }
+        }
         auto before = captureIfNeeded();
         std::vector<ClipRef> pasted;
         pasted.reserve (clipboardClips.size());
-        const int maxTrack = (int) session.tracks.size() - 1;
         for (const auto& cc : clipboardClips)
         {
-            const int dstTrack = juce::jlimit (0, maxTrack, baseTrack + cc.trackOffset);
+            const int dstTrack = baseTrack + cc.trackOffset;
             const juce::int64 dstStart = juce::jlimit ((juce::int64) 0, kMaxSafeSample, at + cc.sampleOffset);
             if (cc.isMidi)
             {

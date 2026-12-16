@@ -57,7 +57,7 @@ inline juce::StringArray tokens (const juce::String& line)
 }
 
 // Reads the lines of `node` up to its closing '>' (or the end of the text), moving `i` past them. A block cut short sets `bad`.
-inline void readBlock (const juce::StringArray& text, int& i, Node& node, bool& bad)
+inline void readBlock (const juce::StringArray& text, int& i, Node& node, bool& bad, int depth = 0)
 {
     while (i < text.size())
     {
@@ -71,10 +71,11 @@ inline void readBlock (const juce::StringArray& text, int& i, Node& node, bool& 
         }
         if (t[0].startsWithChar ('<'))
         {
+            if (depth >= 64) { bad = true; i = text.size(); return; } // a file nested deeper than any real session is refused, not recursed into
             Node child;
             child.tag = t[0].substring (1);
             for (int k = 1; k < t.size(); ++k) child.head.add (t[k]);
-            readBlock (text, i, child, bad);
+            readBlock (text, i, child, bad, depth + 1);
             if (! child.closed) bad = true;
             node.children.push_back (std::move (child));
             continue;

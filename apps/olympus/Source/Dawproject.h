@@ -205,7 +205,7 @@ inline bool parse (const juce::File& file, Parsed& out, juce::String& error)
                                     note.beat = toBeats (numberAttr (*n, "time", 0.0));
                                     note.durationBeats = juce::jmax (1.0 / 64.0, toBeats (numberAttr (*n, "duration", 0.0)));
                                     note.key = key;
-                                    note.velocity = juce::jlimit (1, 127, (int) std::lround (numberAttr (*n, "vel", 0.8) * 127.0));
+                                    note.velocity = juce::jlimit (1, 127, (int) std::lround (juce::jlimit (0.0, 1.0, numberAttr (*n, "vel", 0.8)) * 127.0));
                                     note.channel = juce::jlimit (1, 16, n->getIntAttribute ("channel", 0) + 1);
                                     nc.notes.push_back (note);
                                 }

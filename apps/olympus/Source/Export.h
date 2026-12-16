@@ -286,7 +286,7 @@ inline bool rangesFor (Session& session, const juce::String& choice, std::vector
     for (size_t i = 0; i < session.markers.size(); ++i)
     {
         const auto start = session.markers[i].start;
-        const auto stop = i + 1 < session.markers.size() ? session.markers[i + 1].start : end;
+        const auto stop = juce::jmin (end, i + 1 < session.markers.size() ? session.markers[i + 1].start : end); // a section does not run past the audio
         if (stop <= start)
             continue;   // a marker on the next one, or past the audio, has no section of its own
         const auto name = sectionName (session.markers[i].name, (int) i + 1, names);
