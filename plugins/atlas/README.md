@@ -118,7 +118,7 @@ input ─► Split (1–6 bands, LR4 Zero Latency or 64 ms Linear)
 - **Sidechain & Finder:** Sidechain splits with band crossovers without its own filter or gain trim. **PEAK** / **JUMPS** require editor open and monitor input only (`12 dB` / `10 dB` rules of thumb).
 - **Crossovers & Linear floor:** Splitting/joining mid-compression can click and clears solos/deltas; unused Zero-Latency crossovers park above `16 kHz` (turning phase slightly); Linear FFT runs in single precision (`~-135 dB` floor) and stops at `40 Hz`.
 - **Mode switches:** Changing **Phase**, **Oversampling**, or **Look-ahead** while playing restarts bands from silence and changes host latency.
-- **Platform verification:** See [CI & platform status](../../CLAUDE.md#not-yet-in-line).
+- **Platform verification:** See [CI & platform status](../../docs/STATUS.md).
 
 ## Build & develop
 

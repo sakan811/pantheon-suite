@@ -114,7 +114,7 @@ input ─► Phase ───┤
 - **Gain Match is RMS-based:** Slow unweighted full-band RMS (~`0.6 s`, `±12 dB` cap) tracks sections rather than notes; verify by ear and **DELTA**.
 - **PASTE is not live match-EQ:** Imports Themis' bands and static reference curve rather than matching live audio (use [Iris Prism](../iris/README.md) for live match/dynamic EQ); L/R-only Iris bands and Hephaestus fill bands are skipped.
 - **Static EQ & visual analyser:** No dynamics; `8192`-pt FFT (`90 dB` scale, `4.5 dB/oct` tilt) is visual only (tilt shifts levels) and runs only while open (`ANALYZER` toggles it, saved in session).
-- **Platform verification:** See [CI & platform status](../../CLAUDE.md#not-yet-in-line).
+- **Platform verification:** See [CI & platform status](../../docs/STATUS.md).
 
 ## Build & develop
 

@@ -113,7 +113,7 @@ input ─► Gain ─┬─► 8x True-Peak Detector (64-tap sinc, 32-sample del
 - **Auto Gain:** Divides out active **Gain** over the 4 s listen—leave **Gain** untouched while listening.
 - **Listening aids & session state:** **Delta** and **Match** persist in sessions (presets switch off); **Match** uses plain RMS, not BS.1770 LUFS. A/B slot contents and undo history are not saved (active slot only saved; first switch to B copies loaded state).
 - **No loudness meter or clipper:** Put [Themis](../themis/README.md) after Aegis for LUFS and COPY/PASTE (shares `pdsp::TruePeakReader` so true peaks match **OUT PEAK**).
-- **Platform verification:** See [CI & platform status](../../CLAUDE.md#not-yet-in-line).
+- **Platform verification:** See [CI & platform status](../../docs/STATUS.md).
 
 ## Build & develop
 
