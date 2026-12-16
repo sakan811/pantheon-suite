@@ -3290,7 +3290,8 @@ void ArrangeView::nudgeSelected (int dx, int dy, bool bar)
         const auto target0 = editor.snap ((juce::int64) juce::jmax (0.0, (double) primaryStart + dx * stepSamples));
         juce::int64 delta = target0 - primaryStart;
         if (minStart + delta < 0) delta = -minStart;
-        beginGesture ("Move clips");
+        const bool ownGesture = gesture == nullptr; // a key pressed in the middle of a mouse drag joins the drag's step instead of ending it
+        if (ownGesture) beginGesture ("Move clips");
         for (const auto& item : items)
         {
             const juce::int64 target = juce::jmax ((juce::int64) 0, item.origStart + delta);
@@ -3303,7 +3304,7 @@ void ArrangeView::nudgeSelected (int dx, int dy, bool bar)
                 if (! editor.moveClip (item.ref.track, item.ref.clip, target, error)) report (error);
             }
         }
-        endGesture();
+        if (ownGesture) endGesture();
         edited();
     }
 }

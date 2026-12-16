@@ -2710,6 +2710,8 @@ void MainComponent::removeTrack (int index)
     }
     if (closingTake)
         return;   // the same while the take's files are being written: it is not placed yet
+    if (dialogOpen)
+        return;   // a chooser that holds a track's number (export as MIDI, locate audio) must find the same track when it answers
     closeTrackEditors();
     juce::String error;
     if (editor.removeTrack (index, error))
@@ -3798,7 +3800,7 @@ void MainComponent::showTrackMenu (int track)
                 safe->showError ("A render is running: wait for it or cancel it first.");
                 return;
             }
-            if (safe->recorder.isRecording())
+            if (safe->recorder.isRecording() || safe->closingTake)
             {
                 safe->showError ("Stop the recording before freezing or unfreezing a track.");
                 return;
