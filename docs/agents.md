@@ -3,7 +3,7 @@
 Moved out of the root `CLAUDE.md`. Read it before spawning any agent (the skill `agent-routing` is the short procedure).
 
 
-The agents in [.claude/agents/](.claude/agents) form a hierarchy by scope (mirrored for Antigravity in `.agents/plugins/pantheon/agents/`); `scripts/agents.sh gen` writes the module, repo and suite agents and the mirror, so edit `scripts/agents/`, not the generated files. The routing procedure, the agent roster and how to check an agent's answer are in the skill `agent-routing`: **invoke it before spawning any agent.**
+The agents in [.claude/agents/](../.claude/agents) form a hierarchy by scope (mirrored for Antigravity in `.agents/plugins/pantheon/agents/`); `scripts/agents.sh gen` writes the module, repo and suite agents and the mirror, so edit `scripts/agents/`, not the generated files. The routing procedure, the agent roster and how to check an agent's answer are in the skill `agent-routing`: **invoke it before spawning any agent.**
 
 - **Tier 1, the repository:** `repo-structure`, `repo-ci`, `repo-docs`, `repo-license`, `repo-agents` (read-only).
 - **Tier 2, the suite:** `suite-shared` (`shared/ui`, `shared/dsp`, their consumers), `suite-consistency` (the modules against each other), `visual-reviewer`, `usability-reviewer`.
