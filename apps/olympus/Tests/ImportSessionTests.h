@@ -158,6 +158,21 @@ inline void importSessionChecks()
         test::check (s.tracks.size() == 4 && s.tempo.points[0].bpm == before && said && ! (bool) r["tempo_taken"], "with tracks already there the tempo stays and the skip is named");
     }
 
+    // 3b. the offset into the audio uses the tempo the length uses (the session's, not the file's 90 bpm)
+    {
+        Session s;
+        olympus::Editor ed (s);
+        juce::String err;
+        ed.addTrack (tone, "Own", err);
+        const double bpm = s.tempo.points[0].bpm;
+        olympus::McpServer server (s);
+        toolCall (server, "import_session", "{\"path\":\"" + path (file) + "\",\"audio_folder\":\"" + path (root.getChildFile ("audio-out3")) + "\"}");
+        const auto* vocal = s.tracks.size() == 4 ? s.tracks[1].get() : nullptr;
+        const double want = 0.25 * 60.0 / bpm * s.sampleRate;
+        test::check (vocal != nullptr && vocal->clips.size() == 1 && std::abs ((double) vocal->clips[0].offset - want) < 2.0,
+                     "in a session that keeps its own tempo a clip's offset in beats is converted at that tempo, as its length is");
+    }
+
     // 4. refusals change nothing
     {
         Session s;

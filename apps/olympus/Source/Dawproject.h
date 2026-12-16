@@ -18,7 +18,8 @@ namespace olympus::dawproject
 {
 struct Clip
 {
-    double time = 0.0, duration = 0.0, playStart = 0.0; // in `unit` (playStart in seconds)
+    double time = 0.0, duration = 0.0, playStart = 0.0; // in `unit`; playStart in seconds, or in beats when `playStartInBeats` (the importer converts it with the tempo it uses for the length)
+    bool playStartInBeats = false;
     juce::String entry;                                  // the audio file's path inside the zip
 };
 
@@ -222,8 +223,7 @@ inline bool parse (const juce::File& file, Parsed& out, juce::String& error)
                             clip.duration = numberAttr (*c, "duration", 0.0);
                             clip.playStart = numberAttr (*c, "playStart", 0.0);
                             clip.entry = f->getStringAttribute ("path");
-                            if (c->getStringAttribute ("contentTimeUnit", thisUnit) == "beats" && out.bpm > 0.0)
-                                clip.playStart = clip.playStart * 60.0 / out.bpm;
+                            clip.playStartInBeats = c->getStringAttribute ("contentTimeUnit", thisUnit) == "beats";
                             if (c->getChildByName ("Warps") != nullptr || audio->getChildByName ("Warps") != nullptr)
                                 out.skipped.add ("warp markers of the clip on '" + tr.name + "'");
                             if (clip.duration <= 0.0 || clip.entry.isEmpty()) { out.skipped.add ("a clip on '" + tr.name + "' with no length or file"); continue; }

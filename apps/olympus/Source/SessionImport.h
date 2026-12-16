@@ -215,13 +215,14 @@ inline Result run (Session& session, Editor& editor, const juce::File& file, con
             const double toSeconds = parsed.timeInBeats ? 60.0 / bpm : 1.0;
             // a clip longer than its file (the other program may loop or stretch it) plays what the file holds, and the cut is said
             double length = c.duration * toSeconds;
+            const double playStart = c.playStartInBeats ? c.playStart * 60.0 / bpm : c.playStart; // the same tempo as the length
             {
                 juce::AudioFormatManager formats;
                 formats.registerBasicFormats();
                 std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (juce::File (pathOf (c.entry))));
                 if (reader != nullptr && reader->sampleRate > 0.0)
                 {
-                    const double held = (double) reader->lengthInSamples / reader->sampleRate - c.playStart;
+                    const double held = (double) reader->lengthInSamples / reader->sampleRate - playStart;
                     if (held <= 0.0) { notes.add ("clip on '" + t.name + "' starts after the end of its audio and was left out"); continue; }
                     if (length > held) { length = held; notes.add ("clip on '" + t.name + "' shortened to the audio's end (" + juce::String (held, 3) + " s)"); }
                 }
@@ -229,7 +230,7 @@ inline Result run (Session& session, Editor& editor, const juce::File& file, con
             auto clipArgs = object ({ { "track", next }, { "file", pathOf (c.entry) }, { "length_seconds", length } });
             if (parsed.timeInBeats) clipArgs.getDynamicObject()->setProperty ("start_beats", c.time);
             else clipArgs.getDynamicObject()->setProperty ("start_seconds", c.time);
-            if (c.playStart > 0.0) clipArgs.getDynamicObject()->setProperty ("offset_seconds", c.playStart);
+            if (playStart > 0.0) clipArgs.getDynamicObject()->setProperty ("offset_seconds", playStart);
             add ("add_clip", clipArgs);
         }
         ++next;
