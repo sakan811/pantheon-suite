@@ -54,7 +54,7 @@ inline void libraryChecks()
         test::check ((int) t["count"] == 1 && t["templates"][0]["template"].toString() == "podcast" && (int) t["templates"][0]["tracks"] == 1, "list_templates: podcast, 1 track");
         const auto n = toolCall (server, "new_from_template", "{\"template\":\"podcast\",\"name\":\"Ep 1\"}");
         test::check (! (bool) n["isError"] && s.name == "Ep 1" && s.tracks.size() == 1 && s.projectFile == juce::File(), "new_from_template takes a template by name");
-        const auto missing = toolCall (server, "new_from_template", "{\"template\":\"absent\"}");
+        const auto missing = toolCall (server, "new_from_template", "{\"template\":\"absent\",\"discard\":true}");
         test::check ((bool) missing["isError"] && toolText (missing).contains ("is not an Olympus project"), "a template that is not in the folder is refused");
         const auto none = toolCall (server, "new_from_template", "{}");
         test::check ((bool) none["isError"] && toolText (none).contains ("'template'"), "no path and no template is refused");

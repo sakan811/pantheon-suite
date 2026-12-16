@@ -281,6 +281,45 @@ inline void importSessionChecks()
         s.tracks[0]->frozen = false;
     }
 
+    // 3h. found by the bug hunt: set_track with several kinds of change is all or nothing (here the freeze is refused after the output was moved)
+    {
+        Session s;
+        olympus::Editor ed (s);
+        juce::String err;
+        ed.addTrack (tone, "T", err);
+        const int bus = ed.addBusTrack ("Bus", err);
+        olympus::McpServer server (s);
+        const auto frozen = toolCall (server, "set_track", "{\"track\":0,\"frozen\":true}");
+        const auto before = s.toXml (juce::File())->toString();
+        const auto r = toolCall (server, "set_track", "{\"track\":0,\"outputTrack\":" + juce::String (bus) + ",\"frozen\":true,\"gain_db\":-3}");
+        test::check (! (bool) frozen["isError"] && (bool) r["isError"] && s.tracks[0]->outputTrack == -1 && s.toXml (juce::File())->toString() == before,
+                     "set_track whose freeze is refused leaves the output, the gain and the history as they were: " + toolText (r).substring (0, 120));
+    }
+
+    // 3i. found by the bug hunt: a plugin's wet, a loaded preset and a set state are undo steps; a surround file's loudness counts its surround channels
+    {
+        Session s;
+        insertcheck::prepare (s);
+        olympus::Editor ed (s);
+        juce::String err;
+        ed.addTrack (tone, "T", err);
+        ed.addPlugin (0, "Test Gain", -1, err);
+        olympus::McpServer server (s);
+        const auto w = toolCall (server, "set_plugin_wet", "{\"track\":0,\"slot\":0,\"wet\":0.5}");
+        test::check (! (bool) w["isError"] && std::abs (s.tracks[0]->chain[0]->wet - 0.5f) < 1.0e-6f, "set_plugin_wet sets the wet");
+        test::check (! (bool) toolCall (server, "undo", "{}")["isError"] && std::abs (s.tracks[0]->chain[0]->wet - 1.0f) < 1.0e-6f, "and one undo puts it back");
+        const auto p = toolCall (server, "load_preset", "{\"track\":0,\"slot\":0,\"preset\":1}");
+        const auto u = toolCall (server, "undo", "{}");
+        test::check (! (bool) p["isError"] && ! (bool) u["isError"], "load_preset is an undo step: " + toolText (u).substring (0, 80));
+
+        juce::AudioBuffer<float> surround (3, 48000 * 4);
+        surround.clear();
+        for (int i = 0; i < surround.getNumSamples(); ++i)
+            surround.setSample (2, i, 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 1000.0 * i / 48000.0));
+        const auto lp = olympus::analyze::detail::computeLoudnessAndPeaks (surround, 48000.0, false);
+        test::check (lp.integratedLufs > -30.0, test::fmt ("a sound on the third channel of three counts in the loudness (%.1f LUFS)", lp.integratedLufs));
+    }
+
     // 4. refusals change nothing
     {
         Session s;

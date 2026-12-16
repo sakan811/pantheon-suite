@@ -624,11 +624,12 @@ private:
         list.add (tool ("list_templates", "The templates: the .olympus files in a folder (default: the template folder), with their track count, size and date. new_from_template takes one by 'template' (its file name without .olympus). Reads only.",
                         { { "folder", prop ("string", "A folder to list instead of the template folder") } }));
         list.add (tool ("project_info", "The whole session: tracks, faders, chains, latency.", {}));
-        list.add (tool ("new_project", "Empties the session.", { { "name", prop ("string", "Project name") } }));
-        list.add (tool ("open_project", "Opens a saved .olympus project.", { { "path", prop ("string", "Absolute path of the project file") } }, { "path" }));
+        list.add (tool ("new_project", "Empties the session. Refused while the open project has unsaved changes, unless 'discard' is true.", { { "name", prop ("string", "Project name") }, { "discard", prop ("boolean", "True to throw away unsaved changes") } }));
+        list.add (tool ("open_project", "Opens a saved .olympus project. Refused while the open project has unsaved changes, unless 'discard' is true.", { { "path", prop ("string", "Absolute path of the project file") }, { "discard", prop ("boolean", "True to throw away unsaved changes") } }, { "path" }));
         list.add (tool ("new_from_template", "Starts a new project from a saved .olympus project used as a template: its tracks, plugins and their settings, clips, markers, tempo, scenes and master come over, but the new project has no file (save_project needs a path, so the template can never be overwritten by mistake), is named 'name' (default: the template's file name) and has an empty undo history. The template file is only read. Anything it could not load (a plugin that is not installed, audio that is missing) comes back in 'warnings'. Like open_project it replaces the session, and the snapshots go.",
                         { { "path", prop ("string", "Absolute path of the template (.olympus)") }, { "template", prop ("string", "Instead of path: a template of the template folder, by file name") },
-                          { "name", prop ("string", "Name of the new project; 1 to 60 characters") } }));
+                          { "name", prop ("string", "Name of the new project; 1 to 60 characters") },
+                          { "discard", prop ("boolean", "True to throw away unsaved changes of the open project") } }));
         list.add (tool ("save_project", "Saves the project (to `path`, or where it was opened from).", { { "path", prop ("string", "Absolute path ending in .olympus") } }));
         list.add (tool ("add_track", "Adds an audio track (from 'file'), a MIDI track (kind='midi'), or a bus/group track (kind='bus').",
                         { { "file", prop ("string", "Absolute path of the audio file (required for kind='audio')") },
@@ -938,8 +939,20 @@ private:
                 list.add (object ({ { "severity", n.severity == ui::Severity::warning ? "warning" : "info" }, { "text", juce::String (n.text) } }));
             return object ({ { "guide", guideText() }, { "notes", list } });
         }
+        // the window asks Save / Don't save before it replaces a project; the server has nobody to ask, so a project with unsaved changes is refused
+        // unless the call says "discard": true
+        const auto refuseUnsaved = [&]
+        {
+            bool dirty = false;
+            { const juce::ScopedLock sl (session.lock); dirty = session.dirty && ! session.tracks.empty(); }
+            const bool discard = a.hasProperty ("discard") && a["discard"].isBool() && (bool) a["discard"];
+            if (! dirty || discard) return false;
+            error = "The open project has unsaved changes, and this call would replace it. Save it first (save_project), or give \"discard\": true to throw the changes away.";
+            return true;
+        };
         if (name == "new_project")
         {
+            if (refuseUnsaved()) return {};
             session.newProject (a["name"].toString());
             editor.clearUndo();
             snapshotStore.clear();
@@ -947,6 +960,7 @@ private:
         }
         if (name == "open_project")
         {
+            if (refuseUnsaved()) return {};
             if (! session.load (resolvePath (a["path"].toString()), error)) return {};
             editor.clearUndo();
             snapshotStore.clear();
@@ -1011,6 +1025,7 @@ private:
                 if (newName.isEmpty() || newName.length() > 60) { error = "'name' must be text of 1 to 60 characters."; return {}; }
             }
             const auto file = resolvePath (path);
+            if (refuseUnsaved()) return {};
             if (! session.load (file, error)) return {};
             {
                 // the template is read and let go: the new project has no file, so it cannot be saved over the template
@@ -2885,59 +2900,76 @@ private:
                 nextSends = std::move (parsed);
             }
 
-            if (nextOutputTrack && ! editor.setTrackOutput (track, *nextOutputTrack, error))
-                return {};
-            if (nextSends && ! editor.setTrackSends (track, *nextSends, error))
-                return {};
+            // the changes are applied in this order; a refusal at any step puts back what the earlier ones did when more than one kind of change is given
+            const auto applyChanges = [&] (juce::String& err) -> bool
+            {
+                if (nextOutputTrack && ! editor.setTrackOutput (track, *nextOutputTrack, err))
+                    return false;
+                if (nextSends && ! editor.setTrackSends (track, *nextSends, err))
+                    return false;
 
-            if (a.hasProperty ("frozen"))
-            {
-                if ((bool) a["frozen"])
+                if (a.hasProperty ("frozen"))
                 {
-                    juce::File folder;
-                    juce::String trackName;
+                    if ((bool) a["frozen"])
                     {
-                        const juce::ScopedLock sl (session.lock);
-                        const auto projName = juce::File::createLegalFileName (session.name.isNotEmpty() ? session.name : "Untitled");
-                        folder = session.projectFile != juce::File()
-                                     ? session.projectFile.getParentDirectory().getChildFile (projName + " Frozen")
-                                     : juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Olympus Frozen");
-                        if (juce::isPositiveAndBelow (track, (int) session.tracks.size()))
-                            trackName = session.tracks[(size_t) track]->name;
+                        juce::File folder;
+                        juce::String trackName;
+                        {
+                            const juce::ScopedLock sl (session.lock);
+                            const auto projName = juce::File::createLegalFileName (session.name.isNotEmpty() ? session.name : "Untitled");
+                            folder = session.projectFile != juce::File()
+                                         ? session.projectFile.getParentDirectory().getChildFile (projName + " Frozen")
+                                         : juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Olympus Frozen");
+                            if (juce::isPositiveAndBelow (track, (int) session.tracks.size()))
+                                trackName = session.tracks[(size_t) track]->name;
+                        }
+                        const auto trackLegal = juce::File::createLegalFileName (trackName.isNotEmpty() ? trackName : ("Track " + juce::String (track + 1)));
+                        const auto targetWav = folder.getNonexistentChildFile (juce::String (track + 1).paddedLeft ('0', 2) + "-" + trackLegal + "-frozen", ".wav", false);
+                        if (! editor.freezeTrack (track, targetWav, err))
+                            return false;
                     }
-                    const auto trackLegal = juce::File::createLegalFileName (trackName.isNotEmpty() ? trackName : ("Track " + juce::String (track + 1)));
-                    const auto targetWav = folder.getNonexistentChildFile (juce::String (track + 1).paddedLeft ('0', 2) + "-" + trackLegal + "-frozen", ".wav", false);
-                    if (! editor.freezeTrack (track, targetWav, error))
-                        return {};
+                    else
+                    {
+                        if (! editor.unfreezeTrack (track, err))
+                            return false;
+                    }
                 }
-                else
+                // each of these is an undo step of its own: a structure change inside the Gesture below would drop that gesture's step
+                if (a.hasProperty ("colour") && ! editor.setTrackColour (track, colour, err)) return false;
+                if (a.hasProperty ("polarity") && ! editor.setTrackPolarity (track, (bool) a["polarity"], err)) return false;
+                if (group != -2 && ! editor.setTrackGroup (track, group, err)) return false;
+                if (monitorGiven && ! editor.setTrackMonitor (track, monitor, err)) return false;
+                if (a.hasProperty ("gain_db") || a.hasProperty ("pan") || a.hasProperty ("width") || a.hasProperty ("mute") || a.hasProperty ("solo")
+                    || a.hasProperty ("mute_pre_sends") || a.hasProperty ("solo_isolate") || a.hasProperty ("solo_safe") || renaming)
                 {
-                    if (! editor.unfreezeTrack (track, error))
-                        return {};
+                    // one gesture: the settings given are one undo step
+                    Gesture g (editor, "Track settings");
+                    if (a.hasProperty ("gain_db") && ! editor.setTrackGain (track, (float) gainDb, err)) return false;
+                    if (a.hasProperty ("pan") && ! editor.setTrackPan (track, (float) pan, err)) return false;
+                    if (a.hasProperty ("width") && ! editor.setTrackWidth (track, (float) width, err)) return false;
+                    // the safe flag is cleared before the solo and set after it, so one call can do both
+                    if (clearingSafe && ! editor.setTrackSoloSafe (track, false, err)) return false;
+                    if (a.hasProperty ("solo_isolate") && ! editor.setTrackSoloIsolate (track, (bool) a["solo_isolate"], err)) return false;
+                    if (a.hasProperty ("mute_pre_sends") && ! editor.setTrackMutePreSends (track, (bool) a["mute_pre_sends"], err)) return false;
+                    if (a.hasProperty ("mute") && ! editor.setTrackMute (track, (bool) a["mute"], err)) return false;
+                    if (a.hasProperty ("solo") && ! editor.setTrackSolo (track, (bool) a["solo"], err)) return false;
+                    if (a.hasProperty ("solo_safe") && ! clearingSafe && ! editor.setTrackSoloSafe (track, true, err)) return false;
+                    if (renaming && ! editor.renameTrack (track, a["name"].toString(), err)) return false;
                 }
-            }
-            // each of these is an undo step of its own: a structure change inside the Gesture below would drop that gesture's step
-            if (a.hasProperty ("colour") && ! editor.setTrackColour (track, colour, error)) return {};
-            if (a.hasProperty ("polarity") && ! editor.setTrackPolarity (track, (bool) a["polarity"], error)) return {};
-            if (group != -2 && ! editor.setTrackGroup (track, group, error)) return {};
-            if (monitorGiven && ! editor.setTrackMonitor (track, monitor, error)) return {};
-            if (a.hasProperty ("gain_db") || a.hasProperty ("pan") || a.hasProperty ("width") || a.hasProperty ("mute") || a.hasProperty ("solo")
-                || a.hasProperty ("mute_pre_sends") || a.hasProperty ("solo_isolate") || a.hasProperty ("solo_safe") || renaming)
+
+                return true;
+            };
+            const int kinds = (nextOutputTrack ? 1 : 0) + (nextSends ? 1 : 0) + (a.hasProperty ("frozen") ? 1 : 0) + (a.hasProperty ("colour") ? 1 : 0)
+                              + (a.hasProperty ("polarity") ? 1 : 0) + (group != -2 ? 1 : 0) + (monitorGiven ? 1 : 0)
+                              + ((a.hasProperty ("gain_db") || a.hasProperty ("pan") || a.hasProperty ("width") || a.hasProperty ("mute") || a.hasProperty ("solo")
+                                  || a.hasProperty ("mute_pre_sends") || a.hasProperty ("solo_isolate") || a.hasProperty ("solo_safe") || renaming) ? 1 : 0);
+            if (kinds >= 2)
             {
-                // one gesture: the settings given are one undo step
-                Gesture g (editor, "Track settings");
-                if (a.hasProperty ("gain_db") && ! editor.setTrackGain (track, (float) gainDb, error)) return {};
-                if (a.hasProperty ("pan") && ! editor.setTrackPan (track, (float) pan, error)) return {};
-                if (a.hasProperty ("width") && ! editor.setTrackWidth (track, (float) width, error)) return {};
-                // the safe flag is cleared before the solo and set after it, so one call can do both
-                if (clearingSafe && ! editor.setTrackSoloSafe (track, false, error)) return {};
-                if (a.hasProperty ("solo_isolate") && ! editor.setTrackSoloIsolate (track, (bool) a["solo_isolate"], error)) return {};
-                if (a.hasProperty ("mute_pre_sends") && ! editor.setTrackMutePreSends (track, (bool) a["mute_pre_sends"], error)) return {};
-                if (a.hasProperty ("mute") && ! editor.setTrackMute (track, (bool) a["mute"], error)) return {};
-                if (a.hasProperty ("solo") && ! editor.setTrackSolo (track, (bool) a["solo"], error)) return {};
-                if (a.hasProperty ("solo_safe") && ! clearingSafe && ! editor.setTrackSoloSafe (track, true, error)) return {};
-                if (renaming && ! editor.renameTrack (track, a["name"].toString(), error)) return {};
+                bool changed = false;
+                if (! editor.runBatch ("Track settings", applyChanges, false, changed, error)) return {};
             }
+            else if (! applyChanges (error))
+                return {};
             return session.describe();
         }
 
@@ -3578,7 +3610,7 @@ private:
             // a refused sidechain is checked before the wet is set, so the call changes nothing
             if (scTrack && ! isMaster && ! session.checkSidechainRoute (track, slot, *scTrack, error))
                 return {};
-            if (hasWet && ! session.setPluginWet (isMaster ? -2 : track, slot, (float) wet, error))
+            if (hasWet && ! editor.setPluginWet (isMaster ? -2 : track, slot, (float) wet, error))
                 return {};
             if (scTrack && ! isMaster && ! editor.setSlotSidechain (track, slot, *scTrack, error))
                 return {};
@@ -3627,6 +3659,16 @@ private:
         // The instance belongs to the session: anything that reads or changes one, and the dirty flag, holds its lock, as every
         // other chain change does (one Session, three users). This is the message-thread path JUCE expects a plugin to be touched
         // from; the audio callback only tries the lock and goes silent for a block, so the hold here is a momentary one.
+        // set_plugin_state and load_preset are undo steps: the project is read before the lock and the step is recorded after the lock is let go
+        // (this object is made before `sl`, so it ends after it)
+        struct PluginEditStep
+        {
+            Editor& ed;
+            std::shared_ptr<juce::XmlElement> before;
+            juce::String label;
+            bool changed = false;
+            ~PluginEditStep() { if (changed && before != nullptr) ed.recordPluginEdit (std::move (before), label); }
+        } pluginStep { editor, (name == "set_plugin_state" || name == "load_preset") ? editor.capturePluginEdit() : nullptr, name == "load_preset" ? "Load preset" : "Set plugin state" };
         const juce::ScopedLock sl (session.lock);
         juce::AudioPluginInstance* instance = nullptr;
         if (isInstrumentSlot)
@@ -3659,6 +3701,7 @@ private:
         {
             session.dirty = true;
             instance->setStateInformation (stateFromArg.getData(), (int) stateFromArg.getSize());
+            pluginStep.changed = true;
             return parameters (*instance);
         }
         if (name == "list_presets")
@@ -3685,6 +3728,7 @@ private:
             if (! juce::isPositiveAndBelow (found, instance->getNumPrograms())) { error = "No preset '" + wantedPreset + "' (see list_presets)."; return {}; }
             session.dirty = true;
             instance->setCurrentProgram (found);
+            pluginStep.changed = true;
             return parameters (*instance);
         }
         error = "Unknown tool '" + name + "'.";

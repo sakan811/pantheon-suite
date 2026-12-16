@@ -40,7 +40,15 @@ inline void templateChecks()
     olympus::McpServer server (s);
     toolCall (server, "add_track", "{\"kind\":\"midi\",\"name\":\"Old\"}");
     toolCall (server, "save_snapshot", "{\"name\":\"x\"}");
-    const auto r = toolCall (server, "new_from_template", "{\"path\":\"" + tpl.getFullPathName() + "\",\"name\":\"Episode 12\"}");
+    // found by the bug hunt: a project with unsaved changes is not replaced unless the call says so
+    {
+        const auto refused = toolCall (server, "new_from_template", "{\"path\":\"" + tpl.getFullPathName() + "\"}");
+        const auto newer = toolCall (server, "new_project", "{}");
+        const auto opened = toolCall (server, "open_project", "{\"path\":\"" + tpl.getFullPathName() + "\"}");
+        test::check ((bool) refused["isError"] && (bool) newer["isError"] && (bool) opened["isError"] && s.tracks.size() == 1 && s.tracks[0]->name == "Old",
+                     "new_from_template, new_project and open_project refuse to replace unsaved changes, and nothing changes");
+    }
+    const auto r = toolCall (server, "new_from_template", "{\"path\":\"" + tpl.getFullPathName() + "\",\"name\":\"Episode 12\",\"discard\":true}");
     const auto j = toolJson (r);
     test::check (! (bool) r["isError"] && s.tracks.size() == 1 && s.tracks[0]->chain.size() == 1 && s.markers.size() == 1 && s.masterDb == -2.0f && s.tracks[0]->name == "Voice",
                  "the tracks, the plugin, the marker and the master come over; the old session is gone");
@@ -60,7 +68,7 @@ inline void templateChecks()
 
     const auto plain = s.toXml (juce::File())->toString();
     for (const auto& c : { std::pair<juce::String, juce::String> { "{}", "Give 'path'" },
-                           { "{\"path\":\"" + folder.getChildFile ("nope.olympus").getFullPathName() + "\"}", "is not an Olympus project" },
+                           { "{\"discard\":true,\"path\":\"" + folder.getChildFile ("nope.olympus").getFullPathName() + "\"}", "is not an Olympus project" },
                            { "{\"path\":\"" + tpl.getFullPathName() + "\",\"name\":\"\"}", "'name' must be text of 1 to 60" },
                            { "{\"path\":\"" + tpl.getFullPathName() + "\",\"name\":\"" + juce::String::repeatedString ("n", 61) + "\"}", "'name' must be text of 1 to 60" } })
     {

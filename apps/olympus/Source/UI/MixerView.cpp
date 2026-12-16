@@ -1071,6 +1071,16 @@ void MixerView::edited()
     changed();
 }
 
+// A popup menu holds track numbers: when the project changed while it was open (an outside edit, an undo), the item is not applied,
+// because the number may now name another track.
+bool MixerView::menuStale (juce::uint64 openedAt)
+{
+    if (session.revision.load (std::memory_order_acquire) == openedAt)
+        return false;
+    report ("The project changed while the menu was open: open it again.");
+    return true;
+}
+
 void MixerView::showOutputMenu (int track, juce::Component& anchor)
 {
     if (session.renderRunning())
@@ -1079,15 +1089,17 @@ void MixerView::showOutputMenu (int track, juce::Component& anchor)
         return;
     }
     const auto safe = juce::Component::SafePointer<MixerView> (this);
+    const auto openedAt = session.revision.load (std::memory_order_acquire); // an item is applied only if the project is as it was when the menu opened
     juce::PopupMenu menu;
     {
         const juce::ScopedTryLock sl (session.lock);
         if (! sl.isLocked() || ! juce::isPositiveAndBelow (track, (int) session.tracks.size()))
             return;
         const int curOut = session.tracks[(size_t) track]->outputTrack;
-        menu.addItem ("Master", true, curOut == -1, [safe, track]
+        menu.addItem ("Master", true, curOut == -1, [safe, openedAt, track]
         {
             if (safe == nullptr) return;
+            if (safe->menuStale (openedAt)) return;
             juce::String error;
             if (! safe->editor.setTrackOutput (track, -1, error))
                 safe->report (error);
@@ -1098,9 +1110,10 @@ void MixerView::showOutputMenu (int track, juce::Component& anchor)
             if (b == track || ! session.tracks[(size_t) b]->isBus())
                 continue;
             const auto label = "Track " + juce::String (b + 1) + ": " + session.tracks[(size_t) b]->name;
-            menu.addItem (label, true, curOut == b, [safe, track, b]
+            menu.addItem (label, true, curOut == b, [safe, openedAt, track, b]
             {
                 if (safe == nullptr) return;
+                if (safe->menuStale (openedAt)) return;
                 juce::String error;
                 if (! safe->editor.setTrackOutput (track, b, error))
                     safe->report (error);
@@ -1119,6 +1132,7 @@ void MixerView::showSendsMenu (int track, juce::Component& anchor)
         return;
     }
     const auto safe = juce::Component::SafePointer<MixerView> (this);
+    const auto openedAt = session.revision.load (std::memory_order_acquire); // an item is applied only if the project is as it was when the menu opened
     juce::PopupMenu menu;
     {
         const juce::ScopedTryLock sl (session.lock);
@@ -1147,9 +1161,10 @@ void MixerView::showSendsMenu (int track, juce::Component& anchor)
             {
                 for (float db : { 0.0f, -6.0f, -12.0f })
                 {
-                    busMenu.addItem ("Send at " + juce::String (juce::roundToInt (db)) + " dB", true, false, [safe, track, b, db]
+                    busMenu.addItem ("Send at " + juce::String (juce::roundToInt (db)) + " dB", true, false, [safe, openedAt, track, b, db]
                     {
                         if (safe == nullptr) return;
+                        if (safe->menuStale (openedAt)) return;
                         juce::String error;
                         if (! safe->editor.setTrackSend (track, b, db, false, false, error))
                             safe->report (error);
@@ -1162,9 +1177,10 @@ void MixerView::showSendsMenu (int track, juce::Component& anchor)
                 for (float db : { 0.0f, -6.0f, -12.0f })
                 {
                     const bool ticked = std::abs (cur.levelDb - db) < 0.05f;
-                    busMenu.addItem (juce::String (juce::roundToInt (db)) + " dB", true, ticked, [safe, track, b, db, pre = cur.preFader, mute = cur.mute]
+                    busMenu.addItem (juce::String (juce::roundToInt (db)) + " dB", true, ticked, [safe, openedAt, track, b, db, pre = cur.preFader, mute = cur.mute]
                     {
                         if (safe == nullptr) return;
+                        if (safe->menuStale (openedAt)) return;
                         juce::String error;
                         if (! safe->editor.setTrackSend (track, b, db, pre, mute, error))
                             safe->report (error);
@@ -1172,26 +1188,29 @@ void MixerView::showSendsMenu (int track, juce::Component& anchor)
                     });
                 }
                 busMenu.addSeparator();
-                busMenu.addItem ("Pre-fader", true, cur.preFader, [safe, track, b, lvl = cur.levelDb, pre = cur.preFader, mute = cur.mute]
+                busMenu.addItem ("Pre-fader", true, cur.preFader, [safe, openedAt, track, b, lvl = cur.levelDb, pre = cur.preFader, mute = cur.mute]
                 {
                     if (safe == nullptr) return;
+                    if (safe->menuStale (openedAt)) return;
                     juce::String error;
                     if (! safe->editor.setTrackSend (track, b, lvl, ! pre, mute, error))
                         safe->report (error);
                     safe->edited();
                 });
-                busMenu.addItem ("Mute", true, cur.mute, [safe, track, b, lvl = cur.levelDb, pre = cur.preFader, mute = cur.mute]
+                busMenu.addItem ("Mute", true, cur.mute, [safe, openedAt, track, b, lvl = cur.levelDb, pre = cur.preFader, mute = cur.mute]
                 {
                     if (safe == nullptr) return;
+                    if (safe->menuStale (openedAt)) return;
                     juce::String error;
                     if (! safe->editor.setTrackSend (track, b, lvl, pre, ! mute, error))
                         safe->report (error);
                     safe->edited();
                 });
                 busMenu.addSeparator();
-                busMenu.addItem ("Remove", true, false, [safe, track, sendIdx]
+                busMenu.addItem ("Remove", true, false, [safe, openedAt, track, sendIdx]
                 {
                     if (safe == nullptr) return;
+                    if (safe->menuStale (openedAt)) return;
                     juce::String error;
                     if (! safe->editor.removeTrackSend (track, sendIdx, error))
                         safe->report (error);
