@@ -217,6 +217,49 @@ inline void importSessionChecks()
                      "undoing the removal after Save As brings back the clip with the audio of folder A, not folder B's same-named file");
     }
 
+    // 3e. found by the bug hunt: a beat-locked clip's split and trim keep the audio in place when the start snaps to a tick (120 bpm, 48 kHz: a tick is 12.5 samples)
+    {
+        Session s;
+        olympus::Editor ed (s);
+        juce::String err;
+        ed.addTrack (tone, "T", err);
+        ed.setClipLock (0, 0, true, err);
+        ed.moveClip (0, 0, 24000, err);
+        const auto clipStart = s.tracks[0]->clips[0].start;
+        const auto tooNear = ed.splitClip (0, 0, clipStart + 3, err); // its tick is the clip's own start: nothing to cut
+        test::check (tooNear.track < 0 && s.tracks[0]->clips.size() == 1, "a split that snaps onto the clip's own start is refused and changes nothing");
+        const auto cut = ed.splitClip (0, 0, clipStart + 20, err); // snaps to the second tick, 25 samples in
+        test::check (s.tracks[0]->clips.size() == 2, "a beat-locked clip splits: " + err);
+        if (s.tracks[0]->clips.size() == 2)
+        {
+            const auto& l = s.tracks[0]->clips[0];
+            const auto& r = s.tracks[0]->clips[1];
+            test::check (r.start == l.end() && r.offset == l.offset + l.length && r.end() == clipStart + 48000,
+                         test::fmt ("the halves meet and the right one plays the audio from where the left one stops (left end %lld, right start %lld, offsets %lld + %lld vs %lld)",
+                                    (long long) l.end(), (long long) r.start, (long long) l.offset, (long long) l.length, (long long) r.offset));
+            s.tracks[0]->clips[1].offset = 20; // a clip whose audio starts 20 samples in: the start may not go before start - 20
+            const auto at = s.tracks[0]->clips[1].start;
+            ed.trimStart (0, 1, at - 20, err);
+            const auto& t = s.tracks[0]->clips[1];
+            test::check (t.offset >= 0 && t.start >= at - 20 && t.length >= 1, "trimming a beat-locked clip's start never leaves a negative offset");
+        }
+        (void) cut;
+    }
+
+    // 3f. found by the bug hunt: a paste is refused, with nothing placed, when a clip would land on a track of the other kind
+    {
+        Session s;
+        olympus::Editor ed (s);
+        juce::String err;
+        ed.addTrack (tone, "A", err);
+        ed.addMidiTrack ("M");
+        ed.copyClip ({ 0, 0, false }, err);
+        const auto refused = ed.pasteClips (1, 0, err);
+        test::check (refused.empty() && s.tracks[0]->clips.size() == 1 && s.tracks[1]->midiClips.empty() && s.tracks[1]->clips.empty() && ! err.isEmpty(),
+                     "an audio clip pasted on a MIDI track is refused and nothing is placed: " + err);
+        test::check (! ed.pasteClips (0, 0, err).empty() && s.tracks[0]->clips.size() == 2, "the same paste on an audio track still works");
+    }
+
     // 4. refusals change nothing
     {
         Session s;

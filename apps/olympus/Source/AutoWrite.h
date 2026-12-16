@@ -353,7 +353,7 @@ private:
         if (laneOf (track, targetId) == nullptr)
             return; // the lane went with its track
         const juce::int64 tail = st.last + samplesFor (50.0);
-        editor.writeAutomationSegment (track, targetId, tail, tail, st.tailValue);
+        editor.writeAutomationSegment (track, targetId, tail, tail, st.before.evaluateAt (tail)); // the old curve at the guard's own sample
         editor.thinAutomationRange (track, targetId, st.segStart, tail, 0.002f);
         editor.setAutomationOverriding (track, targetId, false);
     }
