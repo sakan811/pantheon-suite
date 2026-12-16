@@ -3703,6 +3703,7 @@ public:
     {
         const juce::ScopedLock sl (session.lock);
         if (! std::isfinite (beat) || ! std::isfinite (bpm)) { error = "The beat and the tempo must be numbers."; return false; }
+        if (beat > TempoMap::kMaxBeat) { error = "The beat is past the last one the tempo map allows (" + juce::String (TempoMap::kMaxBeat, 0) + " quarter notes)."; return false; }
         TempoMap probe = session.tempo;
         probe.setTempo (beat, bpm);
         if (sameTempo (probe, session.tempo)) return true;
@@ -4431,7 +4432,11 @@ private:
     {
         const Session::StatePrefetch states (session); // plugin states are read before the lock, not under it
         const juce::ScopedLock sl (session.lock);
-        return session.toXml (session.projectFile);
+        auto xml = session.toXml (session.projectFile);
+        // the folder the relative audio paths were written against: after a Save As elsewhere, an undo must still find these files there
+        if (xml != nullptr && session.projectFile != juce::File())
+            xml->setAttribute ("undoBase", session.projectFile.getParentDirectory().getFullPathName());
+        return xml;
     }
 
     void recordStructural (std::shared_ptr<juce::XmlElement> before, const juce::String& label)

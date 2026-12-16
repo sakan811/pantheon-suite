@@ -969,6 +969,10 @@ void MixerView::refresh()
     for (int j = 0; j < juce::jmin (groupCount, (int) vcaStrips.size()); ++j)
         vcaStrips[(size_t) j]->sync (j, session.groups[(size_t) j]);
 
+    // a strip not made while a drag ran must be made once it ends: keep refreshing until the counts agree
+    if ((int) trackStrips.size() != n || (int) vcaStrips.size() != groupCount)
+        hasRefreshed = false;
+
     masterStrip->sync (session);
 
     if (countChanged)

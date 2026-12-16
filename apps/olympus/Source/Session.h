@@ -4712,6 +4712,9 @@ public:
             baseDir = projectFile != juce::File() ? projectFile.getParentDirectory() : juce::File();
             currentRate = sampleRate;
         }
+        // an undo step names the folder its relative paths were written against (Editor::captureStructuralXml), which a Save As may have left
+        if (const auto undoBase = xml.getStringAttribute ("undoBase"); undoBase.isNotEmpty() && juce::File::isAbsolutePath (undoBase) && juce::File (undoBase).isDirectory())
+            baseDir = juce::File (undoBase);
         const double xmlRate = xml.getDoubleAttribute ("sampleRate", 0.0);
         const double usableXmlRate = (std::isfinite (xmlRate) && xmlRate >= kMinValidRate && xmlRate <= kMaxValidRate) ? xmlRate : 0.0;
         const double parseRate = currentRate > 0.0 ? currentRate : usableXmlRate;

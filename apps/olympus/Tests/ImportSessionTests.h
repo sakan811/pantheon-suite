@@ -173,6 +173,50 @@ inline void importSessionChecks()
                      "in a session that keeps its own tempo a clip's offset in beats is converted at that tempo, as its length is");
     }
 
+    // 3c. found by the bug hunt: a tempo point past the map's last beat and a wet outside 0..1 are refused, not stored or clamped
+    {
+        Session s;
+        insertcheck::prepare (s);
+        olympus::Editor ed (s);
+        juce::String err;
+        ed.addTrack (tone, "Own", err);
+        olympus::McpServer server (s);
+        const auto points = s.tempo.points.size();
+        const auto far = toolCall (server, "set_tempo", "{\"bpm\":120,\"beat\":1e300}");
+        test::check ((bool) far["isError"] && s.tempo.points.size() == points, "set_tempo past the map's last beat is refused and adds no point");
+        const auto added = toolCall (server, "add_plugin", "{\"track\":0,\"plugin\":\"Test Gain\"}");
+        const auto wet = toolCall (server, "set_plugin_wet", "{\"track\":0,\"slot\":0,\"wet\":5}");
+        test::check (! (bool) added["isError"] && (bool) wet["isError"], "set_plugin_wet with 5 is refused, as its text says 0.0 .. 1.0: ");
+    }
+
+    // 3d. found by the bug hunt: an undo after Save As to another folder finds the clip's audio where it was written, not a same-named file in the new folder
+    {
+        Session s;
+        olympus::Editor ed (s);
+        juce::String err;
+        const auto a = root.getChildFile ("saveas-a"), b = root.getChildFile ("saveas-b");
+        a.createDirectory();
+        b.createDirectory();
+        const auto inA = a.getChildFile ("take.wav");
+        tone.copyFileTo (inA);
+        // a different file of the same name in the other folder (shorter)
+        {
+            juce::AudioBuffer<float> sb (2, 4800);
+            sb.clear();
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::OutputStream> st (b.getChildFile ("take.wav").createOutputStream());
+            auto w = wav.createWriterFor (st, juce::AudioFormatWriter::Options {}.withSampleRate (48000.0).withNumChannels (2).withBitsPerSample (24));
+            w->writeFromAudioSampleBuffer (sb, 0, 4800);
+        }
+        ed.addTrack (inA, "T", err);
+        test::check (s.save (a.getChildFile ("song.olympus"), err), "the project is saved in folder A: " + err);
+        ed.setTrackPan (0, 0.5f, err);
+        ed.removeTrack (0, err);
+        test::check (s.save (b.getChildFile ("song.olympus"), err), "Save As in folder B: " + err);
+        test::check (ed.undo() && s.tracks.size() == 1 && ! s.tracks[0]->clips.empty() && s.tracks[0]->clips[0].length > 4800,
+                     "undoing the removal after Save As brings back the clip with the audio of folder A, not folder B's same-named file");
+    }
+
     // 4. refusals change nothing
     {
         Session s;

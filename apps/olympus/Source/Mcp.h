@@ -3546,7 +3546,7 @@ private:
                 return {};
             }
             double wet = 1.0;
-            if (hasWet && (! finiteNumber (a["wet"], wet) || ! std::isfinite ((float) wet)))
+            if (hasWet && (! finiteNumber (a["wet"], wet) || ! std::isfinite ((float) wet) || wet < 0.0 || wet > 1.0))
             {
                 error = "Give 'wet' (a finite number 0.0 .. 1.0).";
                 return {};

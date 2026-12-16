@@ -212,7 +212,7 @@ public:
 
     // Audio thread. The inputs of one device block: inputs[k] holds numSamples samples of the k-th ACTIVE device input (the callback's order,
     // see prepare); takes and meters name inputs by their absolute number. Blocks longer than the prepared maximum are cut. Meters are kept
-    // whether or not a take runs; takes are written only while one runs. Returns true when this is the take's first block.
+    // whether or not a take runs; takes are written only while one runs. Returns true while a take runs (no caller reads it; the take's start is latched inside).
     // `blockStart` is the playhead at this block's first frame, which the caller reads before the block plays (the recorder does not own the
     // transport); the first block of the take latches it in `takeStart` with one compare-exchange, even if the writers refuse its frames
     // (those are counted lost), inside the busy scope stop() waits for, so the take's start and its first block are one event that a stop
