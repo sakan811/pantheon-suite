@@ -111,7 +111,7 @@ in ─┬─► [Look-ahead delay (0–5 ms)] ───────────�
 - **Look-ahead & band-pass settling:** with Look-ahead `Off`, the first `0.3 ms` of a loud `s` escapes before the attack closes; with Look-ahead `On`, split-band's band-pass still takes `~70 µs` to settle on the first cycle; changing Look-ahead mid-play clears the ring (short gap).
 - **10 dB+ reduction & Wideband:** cutting `≥ 10 dB` creates a lisp; Wideband ducks the entire vocal alongside the `s`.
 - **Single band & non-phoneme detection:** cannot track sibilance that shifts widely in frequency (widen `Q` or stack two instances, or use **Iris Prism**); cymbals/hi-hats in the band trigger reduction on buses.
-- **Platform verification:** See [CI & platform status](../../CLAUDE.md#not-yet-in-line).
+- **Platform verification:** See [CI & platform status](../../docs/STATUS.md).
 
 ## Build & develop
 

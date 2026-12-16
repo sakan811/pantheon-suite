@@ -8,7 +8,7 @@ in places that are listed below as such: do not "fix" them in passing.
 
 Build, test and snapshot commands live in [README.md](README.md) (`## Build & develop`); shared defaults and `scripts/build.sh` live in [../../CLAUDE.md](../../CLAUDE.md) (`## Building and checking`, `## Module conventions & defaults`).
 
-- Harmonia has its own scripts (`scripts/build_tests.sh` for the JUCE-free offline DSP tools `dsp_test`, `tune_wav`, `pitch_track`, `stress_corrector` in `build-tools/`, and `scripts/build.sh` which builds, installs unconditionally via `COPY_PLUGIN_AFTER_BUILD TRUE` — see `## Not yet in line` in [../../CLAUDE.md](../../CLAUDE.md) — and ad-hoc signs); `scripts/build.sh` at the repo root also works on an existing build folder.
+- Harmonia has its own scripts (`scripts/build_tests.sh` for the JUCE-free offline DSP tools `dsp_test`, `tune_wav`, `pitch_track`, `stress_corrector` in `build-tools/`, and `scripts/build.sh` which builds, installs unconditionally via `COPY_PLUGIN_AFTER_BUILD TRUE` — see [docs/STATUS.md](../../docs/STATUS.md) — and ad-hoc signs); `scripts/build.sh` at the repo root also works on an existing build folder.
 - `HarmoniaDevTool` runs headless checks (`selftest`, `snapshot docs/screenshot.png`, `process`). There is no CI workflow and no `UiCheck`; `dsp_test` (sections 1 to 9) and `HarmoniaDevTool selftest` are run by hand.
 
 ## Layout

@@ -122,7 +122,7 @@ input ─┬─► [Wet] Low Cut (20–500 Hz) ─► Drive (+5 ms smooth) ─�
 - **Oversampling cost & switching:** Adds up to `44` samples latency and CPU; changing **Oversampling** while playing restarts the saturator (clicks).
 - **Wet-only Low Cut:** Filters only the saturated path (`2nd`-order phase shift relative to dry around cutoff).
 - **Unlinked stereo:** Channels saturate independently; harmonics are not stereo-linked.
-- **Platform verification:** See [CI & platform status](../../CLAUDE.md#not-yet-in-line).
+- **Platform verification:** See [CI & platform status](../../docs/STATUS.md).
 
 ## Build & develop
 

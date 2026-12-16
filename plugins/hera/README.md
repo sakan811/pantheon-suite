@@ -118,7 +118,7 @@ in ──► [Look-ahead delay] ──┬─────────────
 - **Level Match:** Slow (`~0.6 s`, `±12 dB`) unweighted RMS, not perceptual loudness.
 - **Unrouted KEY:** Listens to itself when no sidechain track is routed so saved sessions keep working.
 - **AUTO THRESH / AUTO SETUP:** Measure once over `4 s` (`NO AUDIO` after `20 s` stopped); **Thresh** is approximate on bursts (`+0.7 dB` 1st press, `-1.0 dB` 2nd press, synthetic bursts only), and crest-to-ratio/attack/release is a reasoned starting point, not programme-matched.
-- **Platform verification:** See [CI & platform status](../../CLAUDE.md#not-yet-in-line).
+- **Platform verification:** See [CI & platform status](../../docs/STATUS.md).
 
 ## Build & develop
 

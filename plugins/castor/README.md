@@ -103,7 +103,7 @@ input ─┬─► [widths != 100%] ─► 6-Band LR Splitter (pdsp::BandSplitte
 - **Crossover phase shift off 100%:** Any width off `100%` introduces symmetric all-pass phase rotation around band edges (image stays centred, edge transients smear slightly).
 - **Fixed bands:** Six `pdsp::bands` edges (`60`, `250`, `500`, `2k`, `6k Hz`) cannot move (unlike [Atlas Span](../atlas/README.md)).
 - **Saved Listen state & no limiter:** **Listen** persists in sessions (reset to **Stereo** before bounce); Castor has `0` delay and does not clip/limit widened peaks.
-- **Platform verification:** See [CI & platform status](../../CLAUDE.md#not-yet-in-line).
+- **Platform verification:** See [CI & platform status](../../docs/STATUS.md).
 
 ## Build & develop
 
