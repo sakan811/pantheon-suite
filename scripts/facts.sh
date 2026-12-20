@@ -99,6 +99,22 @@ for md in sys.stdin.read().split():
     if [ -z "$bad" ]; then say ok module-detail "every module docs/*.md is linked from its CLAUDE.md"; else say FAIL module-detail "not linked: $bad"; fi
     bad=$(grep -oE '\.claude/skills/[a-z-]+' CLAUDE.md | sort -u | while read -r p; do [ -d "$p" ] || echo "$p"; done | tr '\n' ' ')
     if [ -z "$bad" ]; then say ok skills-exist "every skill the root CLAUDE.md names exists"; else say FAIL skills-exist "$bad"; fi
+
+    # Antigravity skill pointer and CLAUDE.md context budget
+    if [ -f .agents/skills.json ]; then
+        bad=$(python3 -I -c '
+import json, os, sys
+data = json.load(open(".agents/skills.json"))
+missing = [e["path"] for e in data.get("entries", []) if not os.path.isdir(e.get("path", ""))]
+if missing: print(" ".join(missing))
+')
+        if [ -z "$bad" ]; then say ok agents-skills-json ".agents/skills.json resolves for Antigravity"; else say FAIL agents-skills-json "missing skill path: $bad"; fi
+    else
+        say FAIL agents-skills-json ".agents/skills.json is missing"
+    fi
+    local claude_lines
+    claude_lines=$(wc -l < CLAUDE.md | tr -d ' ')
+    if [ "$claude_lines" -le 160 ]; then say ok claude-md-size "CLAUDE.md is $claude_lines lines (<= 160)"; else say FAIL claude-md-size "CLAUDE.md is $claude_lines lines (> 160); move detail to docs/"; fi
 }
 
 cmd_suite()

@@ -4,6 +4,14 @@ Rules for the repository as a whole. Each plugin has its own CLAUDE.md in `plugi
 work in that folder); it owns that plugin's architecture, commands and invariants. This file owns only what crosses plugins.
 The same rule as in the plugins applies here: every fact lives in one place, the others link to it.
 
+## Quick commands (verify & prove a change works)
+
+```bash
+scripts/facts.sh repo && scripts/facts.sh suite   # single check for repo rules, links, licences, CI, agent mirror & shared deps
+scripts/build.sh <name> check                     # build & test one plugin or app (*Tests + *UiCheck)
+scripts/agents.sh check                           # verify .claude/agents and .agents/plugins/pantheon/agents match scripts/agents/
+```
+
 ## Start here (the map, top-down)
 
 Bigger picture: [docs/MODULES.md](docs/MODULES.md) (every plugin and app: role, chain stage, how they connect, where its detail is). Other reference: [docs/STATUS.md](docs/STATUS.md) (what is not yet in line, CI coverage), [docs/agents.md](docs/agents.md) (agent roster and chains).
@@ -25,7 +33,15 @@ Read in this order and stop when you have what the task needs; each level owns o
 | docs, counts, captions | `## Documentation shows the plugin` | `doc-checker` |
 | commit, push, PR | only when asked: `## Sub-agents` (ship chain) | |
 
-Where the tools look: Claude Code reads `CLAUDE.md` in the folder you work in and its parents; other tools read [AGENTS.md](AGENTS.md), a link to this file. Skills are in [.claude/skills/](.claude/skills) (`.agents/skills.json` points at them; see `## Skills`) and agents in [.claude/agents/](.claude/agents) (mirrored in `.agents/`; see `## Sub-agents`).
+Where the tools look: **Claude Code** reads `CLAUDE.md` in the folder you work in and its parents, `.claude/skills/`, and `.claude/agents/`; **Antigravity** (and other tools) read [AGENTS.md](AGENTS.md) (a symlink to this file), `.agents/skills.json` (points at `.claude/skills`), and `.agents/plugins/pantheon/agents/` (mirrored by `scripts/agents.sh gen`).
+
+## Harness & governance rules
+
+- **Approval gates:** require explicit user approval before adding or removing dependencies (including `cmake/Juce.cmake` or third-party code), altering the dependency direction or shared architecture, or changing/removing parameter IDs.
+- **Rules → scripts:** any convention corrected twice becomes a deterministic check in `scripts/facts.sh` or a test, not more prose.
+- **Context engineering:** read outlines and line ranges narrowly (progressive disclosure), pull live facts from `scripts/facts.sh` or MCP instead of dumping whole files, and summarize/prune state between major phases.
+- **Bounded retries:** cap autonomous fix and CI retry loops at **2 rounds** before escalating to the user.
+- **Separate write from review:** run an independent owner `check diff` (plus `scripts/facts.sh repo`) before commit or PR; never treat the writer's own summary as verification.
 
 ## Layout and dependency direction
 
