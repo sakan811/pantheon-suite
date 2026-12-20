@@ -216,7 +216,9 @@ private:
             { "olympus://project", "The session", "The whole session now: tracks, faders, chains, clips, latency (what project_info answers).", "project_info" },
             { "olympus://capabilities", "Capabilities and limits", "What this build can do and where it stops (what get_capabilities answers).", "get_capabilities" },
             { "olympus://snapshots", "Snapshots", "The named checkpoints of the project (what list_snapshots answers).", "list_snapshots" },
-            { "olympus://tempo_map", "The tempo map", "Tempo points and meters with ticks, samples and seconds (what get_tempo_map answers).", "get_tempo_map" } };
+            { "olympus://tempo_map", "The tempo map", "Tempo points and meters with ticks, samples and seconds (what get_tempo_map answers).", "get_tempo_map" },
+            { "olympus://plugins", "Installed plugins", "The plugins installed and available to host (what list_plugins answers).", "list_plugins" },
+            { "olympus://plugin_notes", "Guide and session notes", "What Olympus is for and the warnings/info notes about this session (what plugin_notes answers).", "plugin_notes" } };
         return list;
     }
 
@@ -474,7 +476,32 @@ private:
         return object ({ { "why", why }, { "fix", fix } });
     }
 
-    // The tools as listed: each one that changes the session and has no dry_run of its own gets the generic one (see genericDryRun).
+    // Standard MCP tool annotations (readOnlyHint, destructiveHint, idempotentHint, openWorldHint) so clients can apply
+    // permission and retry policies without guessing from the tool name.
+    static juce::var toolAnnotations (const juce::String& n)
+    {
+        const bool isRead = readOnlyTool (n);
+        const bool writesExternal = (n == "save_project" || n == "render_stems" || n == "export_mix" || n == "export_midi"
+                                     || n == "set_journal_file" || n == "import_session" || n == "import_midi"
+                                     || n == "open_project" || n == "new_from_template" || n == "set_template_folder");
+        const bool isDestructive = ! isRead && (n.startsWith ("remove_") || n.startsWith ("delete_")
+                                                || n == "new_project" || n == "open_project" || n == "new_from_template"
+                                                || n == "save_project" || n == "render_stems" || n == "export_mix"
+                                                || n == "export_midi" || n == "set_clip_effects" || n == "set_journal_file"
+                                                || n == "restore_snapshot" || n == "recall_scene" || n == "replay_journal"
+                                                || n == "set_chain");
+        const bool isIdempotent = isRead || n == "save_project" || n == "set_parameter" || n == "set_plugin_state"
+                                  || n == "set_plugin_wet" || n == "set_plugin_point" || n == "bypass_plugin"
+                                  || n == "load_preset" || n == "set_master" || n == "set_tempo" || n == "set_time_signature"
+                                  || n == "set_loop" || n == "set_punch" || n == "set_layering" || n == "set_automation_mode"
+                                  || n == "set_template_folder" || n == "set_journal_file";
+        return object ({ { "readOnlyHint", isRead },
+                         { "destructiveHint", isDestructive },
+                         { "idempotentHint", isIdempotent },
+                         { "openWorldHint", writesExternal } });
+    }
+
+    // The tools as listed: each one gets MCP annotations, and each one that changes the session and has no dry_run of its own gets the generic one (see genericDryRun).
     static juce::var tools()
     {
         auto list = baseTools();
@@ -482,6 +509,8 @@ private:
             for (auto& t : *arr)
             {
                 const auto n = t["name"].toString();
+                if (auto* obj = t.getDynamicObject())
+                    obj->setProperty ("annotations", toolAnnotations (n));
                 auto props = t["inputSchema"]["properties"];
                 if (props.getDynamicObject() == nullptr || props.hasProperty ("dry_run") || readOnlyTool (n) || ! batchable (n, juce::var()))
                     continue;
@@ -679,7 +708,10 @@ private:
                         { { "track", chainTargetRef }, { "plugins", object ({ { "type", "array" }, { "items", object ({ { "type", "string" } }) } }) } }, { "track", "plugins" }));
         list.add (tool ("copy_chain", "Gives other tracks the same chain, with the same settings, as one track.",
                         { { "from_track", trackRef }, { "to_tracks", object ({ { "type", "array" }, { "items", object ({ { "type", "string" } }) } }) } }, { "from_track", "to_tracks" }));
-        list.add (tool ("list_parameters", "The settings of a plugin: id, name, value (0..1) and the text the plugin shows.", { { "track", chainTargetRef }, { "slot", slotRef } }, { "track", "slot" }));
+        list.add (tool ("list_parameters", "The settings of a plugin: id, name, value (0..1), default (0..1) and the text the plugin shows. Use 'query' (substring of id or name) or 'changed_only' to keep context small on large plugins.",
+                        { { "track", chainTargetRef }, { "slot", slotRef },
+                          { "query", prop ("string", "Optional case-insensitive substring match against parameter id or name") },
+                          { "changed_only", prop ("boolean", "true: return only parameters whose value differs from default") } }, { "track", "slot" }));
         list.add (tool ("set_parameter", "Sets one setting, by its value (0..1) or by text.",
                         { { "track", chainTargetRef }, { "slot", slotRef }, { "parameter", prop ("string", "id, name or number from list_parameters") },
                           { "value", prop ("number", "0..1") }, { "text", prop ("string", "As the plugin shows it, e.g. '-3.0 dB'") } }, { "track", "slot", "parameter" }));
@@ -3688,7 +3720,11 @@ private:
         }
         if (instance == nullptr) { error = "That plugin is not installed on this machine, so it has no settings to read or change."; return {}; }
         if (name == "list_parameters")
-            return parameters (*instance);
+        {
+            const auto query = a["query"].toString();
+            const bool changedOnly = a.hasProperty ("changed_only") && a["changed_only"].isBool() && (bool) a["changed_only"];
+            return parameters (*instance, query, changedOnly);
+        }
         if (name == "set_parameter")
             return setParameter (*instance, a, error);
         if (name == "get_plugin_state")
@@ -4047,16 +4083,27 @@ private:
         return juce::String (p.getParameterIndex());
     }
 
-    static juce::var parameters (juce::AudioPluginInstance& instance)
+    static juce::var parameters (juce::AudioPluginInstance& instance, const juce::String& query = {}, bool changedOnly = false)
     {
+        const auto needle = query.trim().toLowerCase();
         juce::Array<juce::var> list;
         int i = 0;
         for (auto* p : instance.getParameters())
         {
-            list.add (object ({ { "index", i++ }, { "id", idOf (*p) }, { "name", p->getName (64) }, { "value", (double) p->getValue() },
-                                { "text", p->getCurrentValueAsText() }, { "label", p->getLabel() }, { "steps", p->getNumSteps() } }));
+            const int idx = i++;
+            const auto id = idOf (*p);
+            const auto pName = p->getName (64);
+            const float value = p->getValue();
+            const float def = p->getDefaultValue();
+            if (needle.isNotEmpty() && ! id.toLowerCase().contains (needle) && ! pName.toLowerCase().contains (needle))
+                continue;
+            if (changedOnly && std::abs (value - def) <= 1.0e-4f)
+                continue;
+            list.add (object ({ { "index", idx }, { "id", id }, { "name", pName }, { "value", (double) value },
+                                { "default", (double) def }, { "text", p->getCurrentValueAsText() },
+                                { "label", p->getLabel() }, { "steps", p->getNumSteps() } }));
         }
-        return object ({ { "plugin", instance.getName() }, { "parameters", list } });
+        return object ({ { "plugin", instance.getName() }, { "total", i }, { "returned", list.size() }, { "parameters", list } });
     }
 
     // Does the text the plugin shows say what the caller wrote? JUCE's default text-to-value converter reads what it cannot parse as

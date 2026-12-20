@@ -34,8 +34,8 @@ inline void resourceChecks()
     const auto list = rpc ("resources/list", "{}")["result"]["resources"];
     juce::StringArray uris;
     for (const auto& r : *list.getArray()) uris.add (r["uri"].toString());
-    test::check (uris.size() == 4 && uris.contains ("olympus://project") && uris.contains ("olympus://capabilities") && list[0]["mimeType"].toString() == "application/json", "four resources, as JSON");
-    for (const auto& pair : std::vector<std::pair<const char*, const char*>> { { "olympus://project", "project_info" }, { "olympus://capabilities", "get_capabilities" }, { "olympus://snapshots", "list_snapshots" }, { "olympus://tempo_map", "get_tempo_map" } })
+    test::check (uris.size() == 6 && uris.contains ("olympus://project") && uris.contains ("olympus://capabilities") && uris.contains ("olympus://plugins") && uris.contains ("olympus://plugin_notes") && list[0]["mimeType"].toString() == "application/json", "six resources, as JSON");
+    for (const auto& pair : std::vector<std::pair<const char*, const char*>> { { "olympus://project", "project_info" }, { "olympus://capabilities", "get_capabilities" }, { "olympus://snapshots", "list_snapshots" }, { "olympus://tempo_map", "get_tempo_map" }, { "olympus://plugins", "list_plugins" }, { "olympus://plugin_notes", "plugin_notes" } })
     {
         const auto read = rpc ("resources/read", "{\"uri\":\"" + juce::String (pair.first) + "\"}");
         juce::var doc;
