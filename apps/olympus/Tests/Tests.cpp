@@ -436,6 +436,17 @@ void mcpChecks()
     juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", list);
     const auto tools = server.handle (list)["result"]["tools"];
     test::check (tools.size() == 89 && tools[0]["inputSchema"]["type"].toString() == "object", test::fmt ("tools/list: %d tools, each with a schema", (int) tools.size()));
+    bool allAnnotated = true, listPluginsReadOnly = false;
+    for (const auto& t : *tools.getArray())
+    {
+        const auto ann = t["annotations"];
+        if (! ann.isObject() || ! ann.hasProperty ("readOnlyHint") || ! ann.hasProperty ("destructiveHint")
+            || ! ann.hasProperty ("idempotentHint") || ! ann.hasProperty ("openWorldHint"))
+            allAnnotated = false;
+        if (t["name"].toString() == "list_plugins")
+            listPluginsReadOnly = (bool) ann["readOnlyHint"] && ! (bool) ann["destructiveHint"];
+    }
+    test::check (allAnnotated && listPluginsReadOnly, "tools/list: every tool has MCP annotations and read-only tools are marked safe");
 
     juce::var note;
     juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", note);
@@ -461,8 +472,17 @@ void mcpChecks()
     test::check (! (bool) added["isError"] && parsed (added)["tracks"].size() == 1, "add_track");
     test::check (! (bool) call ("set_chain", "{\"track\":\"pad\",\"plugins\":[\"test gain\"]}")["isError"], "set_chain, the track by name");
     const auto params = parsed (call ("list_parameters", "{\"track\":0,\"slot\":\"Test Gain\"}"));
-    test::check (params["parameters"].size() == 1 && params["parameters"][0]["id"].toString() == "gain", "list_parameters");
+    test::check (params["parameters"].size() == 1 && params["parameters"][0]["id"].toString() == "gain"
+                     && (int) params["total"] == 1 && (int) params["returned"] == 1 && params["parameters"][0].hasProperty ("default"),
+                 "list_parameters");
+    const auto filteredMiss = parsed (call ("list_parameters", "{\"track\":0,\"slot\":\"Test Gain\",\"query\":\"zzz\"}"));
+    test::check ((int) filteredMiss["total"] == 1 && (int) filteredMiss["returned"] == 0 && filteredMiss["parameters"].size() == 0,
+                 "list_parameters query filter narrows results");
+    const auto filteredHit = parsed (call ("list_parameters", "{\"track\":0,\"slot\":\"Test Gain\",\"query\":\"GAI\"}"));
+    test::check ((int) filteredHit["returned"] == 1, "list_parameters query filter is case-insensitive");
     const auto set = parsed (call ("set_parameter", "{\"track\":0,\"slot\":0,\"parameter\":\"gain\",\"text\":\"-6\"}"));
+    const auto changedOnly = parsed (call ("list_parameters", "{\"track\":0,\"slot\":0,\"changed_only\":true}"));
+    test::check ((int) changedOnly["returned"] == 1, "list_parameters changed_only returns modified parameters");
     test::check (std::abs (gainOf (s, 0, 0) + 6.0) < 0.2, test::fmt ("set_parameter by text: %.2f dB, the plugin shows '%s'", gainOf (s, 0, 0), set["text"].toString().toRawUTF8()));
     call ("set_parameter", "{\"track\":0,\"slot\":0,\"parameter\":\"Gain\",\"value\":0.5}");
     test::check (std::abs (gainOf (s, 0, 0)) < 0.01, "set_parameter by value, the setting by name");
@@ -3460,42 +3480,44 @@ void projectBoundsChecks()
     juce::String err;
 
     // A: a saved rate outside the rates a device runs at is unknown, with a warning naming what was saved
+    // (heap-allocated so the 16 Sessions in this function do not blow the macOS main-thread stack limit in Release)
     {
+        const auto makeSession = [] { return std::make_unique<Session>(); };
         const auto write = [dir] (const char* name, const char* savedRate)
         {
             const auto file = dir.getChildFile (name);
             file.replaceWithText (juce::String ("<OlympusProject version=\"2\" sampleRate=\"") + savedRate + "\"/>");
             return file;
         };
-        Session hi;
-        test::check (hi.load (write ("rate-high.olympus", "1e20"), err) && hi.sampleRate == 0.0
-                         && hi.warnings.size() == 1 && hi.warnings[0].contains ("1e20"),
+        auto hi = makeSession();
+        test::check (hi->load (write ("rate-high.olympus", "1e20"), err) && hi->sampleRate == 0.0
+                         && hi->warnings.size() == 1 && hi->warnings[0].contains ("1e20"),
                      "a saved rate above the band is unknown, with a warning naming the value");
-        Session lo;
-        test::check (lo.load (write ("rate-low.olympus", "4000"), err) && lo.sampleRate == 0.0
-                         && lo.warnings.size() == 1 && lo.warnings[0].contains ("4000"),
+        auto lo = makeSession();
+        test::check (lo->load (write ("rate-low.olympus", "4000"), err) && lo->sampleRate == 0.0
+                         && lo->warnings.size() == 1 && lo->warnings[0].contains ("4000"),
                      "a saved rate below the band is unknown, with a warning naming the value");
-        Session neg;
-        test::check (neg.load (write ("rate-zero.olympus", "0"), err) && neg.sampleRate == 0.0 && neg.warnings.isEmpty(),
+        auto neg = makeSession();
+        test::check (neg->load (write ("rate-zero.olympus", "0"), err) && neg->sampleRate == 0.0 && neg->warnings.isEmpty(),
                      "the saved 0, the rate the app itself does not know yet, stays unknown in silence");
-        Session off;
-        test::check (off.load (write ("rate-minus.olympus", "-48000"), err) && off.sampleRate == 0.0
-                         && off.warnings.size() == 1 && off.warnings[0].contains ("-48000"),
+        auto off = makeSession();
+        test::check (off->load (write ("rate-minus.olympus", "-48000"), err) && off->sampleRate == 0.0
+                         && off->warnings.size() == 1 && off->warnings[0].contains ("-48000"),
                      "a saved rate below zero is unknown, with a warning naming the value");
-        Session junk;
-        test::check (junk.load (write ("rate-abc.olympus", "abc"), err) && junk.sampleRate == 0.0
-                         && junk.warnings.size() == 1 && junk.warnings[0].contains ("abc"),
+        auto junk = makeSession();
+        test::check (junk->load (write ("rate-abc.olympus", "abc"), err) && junk->sampleRate == 0.0
+                         && junk->warnings.size() == 1 && junk->warnings[0].contains ("abc"),
                      "saved text that is not a number at all is unknown, with a warning naming the text as it was saved");
         const auto noneFile = dir.getChildFile ("rate-none.olympus");
         noneFile.replaceWithText ("<OlympusProject version=\"2\"/>");
-        Session none;
-        test::check (none.load (noneFile, err) && none.sampleRate == 0.0 && none.warnings.isEmpty(),
+        auto none = makeSession();
+        test::check (none->load (noneFile, err) && none->sampleRate == 0.0 && none->warnings.isEmpty(),
                      "no saved rate attribute at all stays unknown in silence, like the saved 0");
-        Session edge;
-        test::check (edge.load (write ("rate-8k.olympus", "8000"), err) && std::abs (edge.sampleRate - 8000.0) < 0.5 && edge.warnings.isEmpty(),
+        auto edge = makeSession();
+        test::check (edge->load (write ("rate-8k.olympus", "8000"), err) && std::abs (edge->sampleRate - 8000.0) < 0.5 && edge->warnings.isEmpty(),
                      "the bottom of the band, 8 kHz, loads as the rate it is");
-        Session top;
-        test::check (top.load (write ("rate-768k.olympus", "768000"), err) && std::abs (top.sampleRate - 768000.0) < 0.5 && top.warnings.isEmpty(),
+        auto top = makeSession();
+        test::check (top->load (write ("rate-768k.olympus", "768000"), err) && std::abs (top->sampleRate - 768000.0) < 0.5 && top->warnings.isEmpty(),
                      "and the top, 768 kHz");
     }
 
@@ -3507,7 +3529,8 @@ void projectBoundsChecks()
                               "<Track name=\"Mid\" gainDb=\"6\"/>"
                               "<Track name=\"Gone\" gainDb=\"-500\"/>"
                               "</OlympusProject>");
-        Session s;
+        auto sp = std::make_unique<Session>();
+        auto& s = *sp;
         test::check (s.load (file, err) && s.tracks.size() == 3, "the project with three faders loads");
         test::check (close (s.tracks[0]->gainDb, 12.0) && s.warnings.size() == 1 && s.warnings[0].contains ("Loud")
                          && s.warnings[0].contains ("+12 dB"),
@@ -3522,7 +3545,8 @@ void projectBoundsChecks()
         file.replaceWithText ("<OlympusProject version=\"2\" sampleRate=\"96000\">"
                               "<Track name=\"T\"><Clip name=\"c\" file=\"gone.wav\" path=\"\" start=\"0\" offset=\"0\" length=\"6\" fadeIn=\"3\" fadeOut=\"3\"/></Track>"
                               "</OlympusProject>");
-        Session s;
+        auto sp = std::make_unique<Session>();
+        auto& s = *sp;
         test::check (s.load (file, err) && s.tracks[0]->clips[0].fadeIn == 3 && s.tracks[0]->clips[0].fadeOut == 3,
                      "the fades fill the clip exactly at 96 kHz");
         test::check (s.adoptRate (48000.0, err), "the session takes half the rate");
@@ -3539,7 +3563,8 @@ void projectBoundsChecks()
                               "<Marker name=\"End\" sample=\"" + tooBig + "\"/>"
                               "<Track name=\"T\"><Clip name=\"c\" file=\"gone.wav\" path=\"\" start=\"" + tooBig + "\" offset=\"0\" length=\"1000\"/></Track>"
                               "</OlympusProject>");
-        Session s;
+        auto sp = std::make_unique<Session>();
+        auto& s = *sp;
         test::check (s.load (file, err) && s.tracks[0]->clips[0].start == kMaxSafeSample && s.markers[0].start == kMaxSafeSample
                          && s.loopStart == kMaxSafeSample,
                      "a position past the limit is loaded at the limit");
@@ -3551,7 +3576,8 @@ void projectBoundsChecks()
 
     // E: a plugin the stereo check refuses when it is set up again is set up again all the same, and stays in its slot
     {
-        Session s;
+        auto sp = std::make_unique<Session>();
+        auto& s = *sp;
         test::addLayoutPlugin (s.catalog);
         s.addEmptyTrack ("T");
         test::check (s.addPlugin (0, "test layout", -1, err), "a plugin whose own state can change its buses is on a track");
@@ -3566,7 +3592,8 @@ void projectBoundsChecks()
     {
         const auto wav = makeWav ("bounds/tone.wav", 48000.0, 2, 4800, 0.5f, 440.0);
         const auto file = dir.getChildFile ("state.olympus");
-        Session p;
+        auto pp = std::make_unique<Session>();
+        auto& p = *pp;
         test::addLayoutPlugin (p.catalog);
         test::check (p.addTrack (wav, "L", err) && p.setChain (0, { "test layout" }, err), "a stereo track with the plugin");
         auto* live = dynamic_cast<test::StateLayoutPlugin*> (p.tracks[0]->chain[0]->instance.get());
@@ -3575,7 +3602,8 @@ void projectBoundsChecks()
             live->goMono (true);
         test::check (p.save (file, err), "the project is saved with the state that says the plugin is mono");
 
-        Session q;
+        auto qp = std::make_unique<Session>();
+        auto& q = *qp;
         test::addLayoutPlugin (q.catalog);
         test::check (q.load (file, err) && q.tracks[0]->chain.size() == 1, "the project loads");
         test::check (q.tracks[0]->chain[0]->instance == nullptr && q.tracks[0]->chain[0]->savedState.getSize() > 0

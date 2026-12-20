@@ -152,6 +152,10 @@ target_link_libraries(OlympusTests
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
 set_target_properties(OlympusTests PROPERTIES EXCLUDE_FROM_ALL TRUE OSX_ARCHITECTURES "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+if(APPLE)
+    # Test functions allocate many Session objects in sibling scopes, which can exceed macOS's 8 MB default main-thread stack in Release.
+    target_link_options(OlympusTests PRIVATE "-Wl,-stack_size,0x4000000")
+endif()
 
 # ---------------------------------------------------------------------------------------
 # UI check: the window driven without a screen (stems, chains, plugin windows, projects, render, notes, layout).
