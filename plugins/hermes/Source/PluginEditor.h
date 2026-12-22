@@ -42,6 +42,7 @@ public:
     void seekTo (juce::Point<int>);                                                 // a click on the reference's bar (the checks call it too)
     juce::Point<int> barPoint (float fraction) const { const auto b = referenceBar(); return { (int) (b.getX() + fraction * b.getWidth()), (int) b.getCentreY() }; }
     void tickDisplay() { timerCallback(); }                                         // one reading of the meters (a snapshot calls it as the timer would)
+    int sessionSeen = 0;
     juce::String status;                                                            // what the last LOAD said, if it failed
 
 private:

@@ -28,7 +28,7 @@ void HermesProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     setLatencySamples (0);
     // A reference made for another sample rate is made again for this one.
     if (referencePath.isNotEmpty() && std::fabs (referenceRate - sampleRate) > 0.5)
-        juce::MessageManager::callAsync ([weak = juce::WeakReference<HermesProcessor> (this), path = referencePath] { if (weak != nullptr) weak->loadReference (juce::File (path)); });
+        juce::MessageManager::callAsync ([weak = juce::WeakReference<HermesProcessor> (this), path = referencePath] { if (weak != nullptr && weak->referencePath == path) weak->loadSessionReference (path); });
 }
 
 void HermesProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -83,10 +83,23 @@ void HermesProcessor::setStateInformation (const void* data, int size)
             ab.loadFrom (tree); // a session from before A / B has no abSlot: it opens on slot 0
             apvts.replaceState (tree);
             programs.loadFrom (apvts.state);
-            if (path.isEmpty() || ! juce::File (path).existsAsFile())
-                clearReference(); // a session saved without a reference, or whose file has gone, opens without one (and not with the last session's)
-            else if (path != referencePath)
-                juce::MessageManager::callAsync ([weak = juce::WeakReference<HermesProcessor> (this), path] { if (weak != nullptr) weak->loadReference (juce::File (path)); });
+            ++sessionLoads;
+            if (path.isNotEmpty() && path == referencePath && reference.isNotEmpty() && juce::File (path).existsAsFile())
+                return; // it is the one that is loaded
+            // Never the last session's reference: one saved without a reference opens without one, and a path is the session's from now on, whether or not it can be read.
+            if (path.isEmpty())
+                clearReference();
+            else if (! juce::File (path).existsAsFile())
+                missReference (path, "file not found");
+            else
+            {
+                missReference (path, {});
+                juce::MessageManager::callAsync ([weak = juce::WeakReference<HermesProcessor> (this), path]
+                {
+                    if (weak != nullptr && weak->referencePath == path && weak->reference.isEmpty()) // else another was chosen in the meantime
+                        weak->loadSessionReference (path);
+                });
+            }
         }
 }
 
@@ -128,15 +141,33 @@ juce::String HermesProcessor::loadReference (const juce::File& file)
     while (loaded.size() > 2)
         loaded.erase (loaded.begin()); // the oldest: the audio thread has long moved on from it
     reference = file.getFileName();
+    referenceProblem = {};
     referencePath = file.getFullPathName();
     referenceRate = rate;
     return {};
+}
+
+// The file is named by the session, not chosen just now: when it cannot be read there is no reference (one at the old sample rate would play at the wrong speed), but its
+// path stays, so the next save does not drop it (it may be on a disk that is not plugged in today).
+void HermesProcessor::missReference (const juce::String& path, const juce::String& why)
+{
+    clearReference();
+    referencePath = path;
+    if (why.isNotEmpty())
+        referenceProblem = juce::File (path).getFileName() + ": " + why; // the name first: the line in the editor is short
+}
+
+void HermesProcessor::loadSessionReference (const juce::String& path)
+{
+    if (const auto problem = loadReference (juce::File (path)); problem.isNotEmpty())
+        missReference (path, problem);
 }
 
 void HermesProcessor::clearReference()
 {
     engine.setReference (nullptr);
     reference = {};
+    referenceProblem = {};
     referencePath = {};
 }
 

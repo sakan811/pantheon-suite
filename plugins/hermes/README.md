@@ -118,7 +118,7 @@ in ──► TRIM ──► [POLARITY] ─┬─► BS.1770 K-weighting (+4 dB @
 - **Polarity** inverts both channels: sounds identical alone, sums differently with other tracks.
 - **Quiet (`< -24 LUFS`) & flat (`< 3 LU`) notes** are rules of thumb for finished masters, not stems or works in progress.
 - **Reference RAM & resampling:** holds up to `10 min` whole in memory (`~230 MB` at `48 kHz`), resamples to the session rate on load, and rebuilds from file if the session rate changes.
-- **Reference path persistence:** reloads from its file path on session reopen; if moved or saved without one, the slot opens empty.
+- **Reference path persistence:** reloads from its file path on session reopen; if saved without one, the slot opens empty; if the file has moved or cannot be read, the slot opens empty, says which file is missing, and the path stays in the session.
 - **Platform verification:** See [CI & platform status](../../docs/STATUS.md).
 
 ## Build & develop
