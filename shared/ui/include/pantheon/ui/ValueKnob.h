@@ -42,6 +42,13 @@ public:
         slider.onDragEnd = [this] { if (onGestureEnd) onGestureEnd(); };
         addAndMakeVisible (slider);
 
+        slider.onReset = [this]
+        {
+            if (! mixed || ! slider.isEnabled())
+                return false;
+            set (slider.getDoubleClickReturnValue());
+            return true;
+        };
         entry.setMultiLine (false);
         entry.setReturnKeyStartsNewLine (false);
         entry.setSelectAllWhenFocused (true);
@@ -155,6 +162,55 @@ public:
 private:
     juce::String text() const { return format ? format (slider.getValue()) : juce::String (slider.getValue(), 2); }
 
+    // The user sets the value in one go (typed, or a mixed selection reset): a gesture of its own. An unchanged value is no edit (no undo step, no lost redo), unless
+    // the selection is mixed: the slider then holds the value of one of them and says nothing about being set to it, but the others still have to be told.
+    void set (double v)
+    {
+        const bool changed = std::abs (v - slider.getValue()) > 1.0e-9;
+        if (! changed && ! mixed)
+            return;
+        if (onGestureStart)
+            onGestureStart();
+        if (changed)
+            slider.setValue (v, juce::sendNotificationSync);
+        if (mixed) // still: the slider said nothing
+        {
+            mixed = false;
+            if (onChange)
+                onChange (slider.getValue());
+        }
+        if (onGestureEnd)
+            onGestureEnd();
+    }
+
+    // Asks the knob first when the user resets it (a double-click, or a click with Alt): the slider does nothing when it holds the reset value already.
+    struct KnobSlider : juce::Slider
+    {
+        void mouseDoubleClick (const juce::MouseEvent& e) override
+        {
+            if (! (onReset && onReset()))
+                juce::Slider::mouseDoubleClick (e);
+        }
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            wasReset = e.mods.withoutMouseButtons() == juce::ModifierKeys (juce::ModifierKeys::altModifier) && onReset && onReset();
+            if (! wasReset)
+                juce::Slider::mouseDown (e);
+        }
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (! wasReset) // the slider never saw this press
+                juce::Slider::mouseDrag (e);
+        }
+        void mouseUp (const juce::MouseEvent& e) override
+        {
+            if (! wasReset)
+                juce::Slider::mouseUp (e);
+        }
+        std::function<bool()> onReset; // true: it was dealt with
+        bool wasReset = false;
+    };
+
     void finishTyping (bool apply)
     {
         if (! typing)
@@ -167,20 +223,14 @@ private:
         {
             const double v = parse ? parse (typed) : typed.getDoubleValue();
             const double clamped = juce::jlimit (slider.getMinimum(), slider.getMaximum(), v);
-            if (std::isfinite (v) && std::abs (clamped - slider.getValue()) > 1.0e-9) // an unchanged value is no edit: no undo step, no lost redo
-            {
-                if (onGestureStart)
-                    onGestureStart();
-                slider.setValue (clamped, juce::sendNotificationSync);
-                if (onGestureEnd)
-                    onGestureEnd();
-            }
+            if (std::isfinite (v))
+                set (clamped);
         }
         repaint();
     }
 
     Layout layout;
-    juce::Slider slider;
+    KnobSlider slider;
     juce::TextEditor entry;
     bool typing = false, quiet = false, mixed = false;
     juce::String caption;

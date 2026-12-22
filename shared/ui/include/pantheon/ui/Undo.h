@@ -16,15 +16,46 @@ namespace ui
 // Opt-in: a plugin that does not hand the state an UndoManager has no undo and no buttons, and is drawn as before.
 //
 //   processor:  juce::UndoManager undo;   juce::AudioProcessorValueTreeState apvts { *this, &undo, "STATE", layout };   // undo before apvts
-//   editor:     ui::UndoButtons undoButtons { processor.undo, *this };   addAndMakeVisible (undoButtons);   undoButtons.setBounds (x, y, ui::UndoButtons::kWidth, h);
+//   editor:     ui::UndoButtons undoButtons { processor.apvts, *this };   addAndMakeVisible (undoButtons);   undoButtons.setBounds (x, y, ui::UndoButtons::kWidth, h);
 //
 // Cmd+Z undoes and Shift+Cmd+Z (Ctrl on other systems; also Ctrl+Y) redoes while the editor, or a control in it, has the keyboard focus; a text field being
 // typed in keeps its own undo. A host that takes the keys for itself never delivers them: the buttons are always there.
 // What it does not cover: state that is not a parameter (a window size, a stored analyser setting), and it is cleared when a session is loaded.
+// The state writes a changed parameter down (and so records it) on a timer that can be half a second late: `flushUndo` does it now, so that a change made just before
+// belongs to the step it was made in, not to the one that begins next. Nothing happens off the message thread (a host may set a program from another one): the history
+// belongs to the message thread, and the timer writes the values down as before.
+inline void flushUndo (juce::AudioProcessorValueTreeState& state)
+{
+    if (state.undoManager != nullptr && juce::MessageManager::existsAndIsCurrentThread())
+        juce::ignoreUnused (state.copyState()); // the one public call that writes the pending values
+}
+
 inline void beginUndoStep (juce::AudioProcessorValueTreeState& state, const juce::String& name = {})
 {
+    flushUndo (state);
     if (state.undoManager != nullptr)
         state.undoManager->beginNewTransaction (name);
+}
+
+// Sets a member of the processor that says which settings are loaded (the preset's number, the A/B slot) as part of the undo step that is open, so UNDO takes it back
+// together with the settings. Without it the name shown after UNDO is of settings that are gone. `target` must live as long as the UndoManager's steps are used.
+// The settings are written down at once, or a knob touched right after would begin its step before they were, and they would be split over two.
+template <class Value>
+void setWithUndo (juce::AudioProcessorValueTreeState& state, Value& target, const Value& value)
+{
+    struct Action : juce::UndoableAction
+    {
+        Action (Value& t, const Value& v) : target (t), from (t), to (v) {}
+        bool perform() override { target = to; return true; }
+        bool undo() override { target = from; return true; }
+        Value& target;
+        const Value from, to;
+    };
+    flushUndo (state);
+    if (target == value)
+        return;
+    if (state.undoManager == nullptr || ! juce::MessageManager::existsAndIsCurrentThread() || ! state.undoManager->perform (new Action (target, value)))
+        target = value;
 }
 
 class UndoButtons : public juce::Component, private juce::ChangeListener
@@ -32,7 +63,8 @@ class UndoButtons : public juce::Component, private juce::ChangeListener
 public:
     static constexpr int kWidth = 84;
 
-    UndoButtons (juce::UndoManager& manager, juce::Component& keyTarget) : um (manager), target (keyTarget), keys (*this)
+    // `apvts` must have an UndoManager.
+    UndoButtons (juce::AudioProcessorValueTreeState& apvts, juce::Component& keyTarget) : state (apvts), um (*apvts.undoManager), target (keyTarget), keys (*this)
     {
         undoButton.setButtonText ("UNDO");
         undoButton.setTooltip ("Undo the last change to a control (Cmd+Z, Ctrl+Z on Windows).");
@@ -57,9 +89,14 @@ public:
 
     bool undo()
     {
+        flushUndo (state);
         return um.undo();
     }
-    bool redo() { return um.redo(); }
+    bool redo()
+    {
+        flushUndo (state); // a change not yet written down ends the redo list, as any change does
+        return um.redo();
+    }
 
     // Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z and Ctrl+Y. True when the key was used.
     bool handleKey (const juce::KeyPress& key)
@@ -103,6 +140,7 @@ private:
         redoButton.setEnabled (um.canRedo());
     }
 
+    juce::AudioProcessorValueTreeState& state;
     juce::UndoManager& um;
     juce::Component& target;
     Keys keys;

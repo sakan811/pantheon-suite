@@ -43,7 +43,7 @@ IrisEditor::IrisEditor (IrisProcessor& p)
                                     "For tracking, live, and mixing.\nLINEAR: no phase shift at all, so a boost and a cut leave the waveform's shape alone and parallel or "
                                     "stem processing stays in phase; the whole sound is delayed (the host compensates) and a sharp boost can ring before the beat. For mastering.\n"
                                     "LINEAR HQ: the same with four times the resolution for narrow bass bands, at four times the delay. SAT works in Zero Latency only."),
-      undoButtons (p.undo, *this),
+      undoButtons (p.apvts, *this),
       abButtons (p.ab),
       matchButton (p.apvts, id::match, "GAIN MATCH", "Matches the output loudness to the input, so a boost that is merely louder doesn't sound better. Slow, and never more than 12 dB.")
 {

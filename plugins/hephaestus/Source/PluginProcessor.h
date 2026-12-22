@@ -44,13 +44,19 @@ public:
     void applyUserPreset (const juce::String& name)
     {
         if (userPresets.apply (apvts, name))
-            currentUserPreset = name;
+            ui::setWithUndo (apvts, currentUserPreset, name); // part of the step `apply` opened
     }
     bool saveUserPreset (const juce::String& name)
     {
         if (! userPresets.save (apvts, name))
             return false;
-        currentUserPreset = name.trim().substring (0, 40);
+        // Joins the last undo step, so UNDO of the settings takes their name back too. Not after an UNDO (it would end the redo list) nor with no step to join
+        // (UNDO would then change a name only).
+        const auto kept = name.trim().substring (0, hep::UserPresets::kMaxNameChars).trimEnd();
+        if (undo.canRedo() || ! undo.canUndo())
+            currentUserPreset = kept;
+        else
+            ui::setWithUndo (apvts, currentUserPreset, kept);
         return true;
     }
     void deleteUserPreset (const juce::String& name)

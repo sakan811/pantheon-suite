@@ -335,6 +335,37 @@ int main()
         w->correctKnob.onGestureStart();
         w->correctKnob.onChange (100.0);
         test::check (std::fabs (s.notes[2].target - std::round (s.notes[2].centre)) < 1e-4f && std::fabs (w->shiftKnob.getValue() - 100.0 * s.notes[2].shift()) <= 0.5, "CORRECT 100 % lands on the grid, and SHIFT follows (to the cent)");
+        {
+            // A knob that shows "mixed" holds one value: setting that very value, typed or by a double-click, still tells its owner.
+            ui::ValueKnob k;
+            k.setup ("K", 0.0, 10.0, 0.0, 4.0, [] (double v) { return juce::String (v, 1); }, [] (const juce::String& text) { return text.getDoubleValue(); });
+            k.setSize (100, 100);
+            juce::Slider* slider = nullptr;
+            juce::TextEditor* entry = nullptr;
+            for (auto* child : k.getChildren())
+            {
+                if (auto* found = dynamic_cast<juce::Slider*> (child)) slider = found;
+                if (auto* found = dynamic_cast<juce::TextEditor*> (child)) entry = found;
+            }
+            int changes = 0, gestures = 0;
+            double last = -1.0;
+            k.onGestureStart = [&] { ++gestures; };
+            k.onChange = [&] (double v) { ++changes; last = v; };
+            k.setValue (4.0, true);
+            k.beginTyping();
+            entry->setText ("4", false);
+            entry->onReturnKey();
+            test::check (changes == 1 && last == 4.0, "typing the value a mixed knob holds sets the whole selection to it");
+            k.beginTyping();
+            entry->setText ("4", false);
+            entry->onReturnKey();
+            test::check (changes == 1, "... and typing it again, no longer mixed, is no edit");
+            k.setValue (4.0, true);
+            const auto now = juce::Time::getCurrentTime();
+            slider->mouseDoubleClick (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { 10.0f, 10.0f }, {}, juce::MouseInputSource::defaultPressure, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                        slider, slider, now, { 10.0f, 10.0f }, now, 2, false));
+            test::check (changes == 2 && gestures == 2 && last == 4.0, "a double-click on a mixed knob resets the whole selection, even when it already holds the reset value, as one gesture");
+        }
         roll.select ({ 2, 3 });
         test::check (s.notes[3].drift == 0.0f && s.notes[2].drift == 1.0f, "(selecting two notes with different settings does not change them)");
         w->undo();
@@ -662,6 +693,15 @@ int main()
             w2->loadFile (oldFile);
             waitIdle (*w2);
             test::check (w2->session.isAnalysed() && w2->session.notes.size() > 0, "a project without a fingerprint (an older one) is still opened");
+
+            // One whose notes do not fit the recording is refused after the audio has opened: the window must not take its file for the one Save writes to.
+            old->setAttribute ("frames", old->getIntAttribute ("frames") + 1);
+            const auto misfit = moved.getChildFile ("misfit.orpheus");
+            old->writeTo (misfit);
+            gErrors.clear();
+            w2->loadFile (misfit);
+            waitIdle (*w2);
+            test::check (gErrors.size() == 1 && w2->session.isAnalysed() && w2->windowTitle() == "Orpheus - phrase.wav", "a project that does not fit its recording is refused, and Save has no project file to write over (the window is titled by the audio)");
         }
 
         // applyXml: what a hand-edited or damaged project can do

@@ -87,6 +87,8 @@ void AtlasProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juc
 
 void AtlasProcessor::setCurrentProgram (int index)
 {
+    if (! juce::isPositiveAndBelow (index, getNumPrograms()))
+        return;
     currentProgram = index;
     atlas::applyPreset (apvts, index);
 }
@@ -112,7 +114,7 @@ void AtlasProcessor::setStateInformation (const void* data, int size)
         {
             auto tree = juce::ValueTree::fromXml (*xml);
             restored = true;
-            currentProgram = (int) tree.getProperty ("program", 0);
+            currentProgram = juce::jlimit (0, (int) atlas::presets().size() - 1, (int) tree.getProperty ("program", 0));
             apvts.replaceState (tree);
         }
 }

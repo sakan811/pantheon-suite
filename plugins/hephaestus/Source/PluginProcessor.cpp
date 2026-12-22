@@ -72,9 +72,11 @@ void HephaestusProcessor::handleAsyncUpdate()
 
 void HephaestusProcessor::setCurrentProgram (int index)
 {
-    currentProgram = index;
-    currentUserPreset = {};
-    hep::applyPreset (apvts, index);
+    if (! juce::isPositiveAndBelow (index, getNumPrograms()))
+        return;
+    hep::applyPreset (apvts, index); // opens the undo step
+    ui::setWithUndo (apvts, currentProgram, index);
+    ui::setWithUndo (apvts, currentUserPreset, juce::String());
 }
 
 const juce::String HephaestusProcessor::getProgramName (int index)
@@ -101,7 +103,7 @@ void HephaestusProcessor::setStateInformation (const void* data, int size)
         {
             auto tree = juce::ValueTree::fromXml (*xml);
             hep::migrateLegacyState (tree);
-            currentProgram = (int) tree.getProperty ("program", 0);
+            currentProgram = juce::jlimit (0, (int) hep::presets().size() - 1, (int) tree.getProperty ("program", 0));
             currentUserPreset = tree.getProperty ("userPreset", "").toString();
             ab.loadFrom (tree);
             apvts.replaceState (tree);

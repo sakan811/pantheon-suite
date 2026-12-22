@@ -37,7 +37,7 @@ HermesEditor::HermesEditor (HermesProcessor& p)
       autoReset (p.apvts, id::resetOnPlay, "AUTO RESET", "Clears the integrated loudness, the range, the maxima and the peaks each time the host starts playing, so every pass is measured from its start. Off by default; it is kept with the session."),
       autoPeak (p.apvts, id::autoPeak, "-1 dBTP", "AUTO TRIM also stops at a true peak of -1 dBTP: when the peaks reach that first, it sets TRIM to the headroom and a note says the target was not reached. Off by default; it is kept with the session."),
       presetBox (p, presets(), "LISTEN and the reference are set; TRIM, POLARITY and REF TRIM are kept."),
-      undoButtons (p.undo, *this),
+      undoButtons (p.apvts, *this),
       abButtons (p.ab),
       proc (p)
 {

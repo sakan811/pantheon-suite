@@ -76,7 +76,7 @@ private:
     ui::Toggle bypassButton, autoKeyButton, leapButton;
     juce::TextButton detectButton { "Detect key" };
     juce::TextButton resetButton { "RESET" };
-    ui::UndoButtons undoButtons { proc.undo, *this };
+    ui::UndoButtons undoButtons { proc.apvts, *this };
     ui::AbButtons abButtons { proc.ab };
     ui::GuideButton guideButton { harmonia::guideTitle(), harmonia::guideText() };
     juce::TextButton presetButtons[3];

@@ -37,7 +37,7 @@ NemesisEditor::NemesisEditor (NemesisProcessor& p)
       presetBox (p, presets(), "Everything is set by a preset: what it does not list goes back to its default."),
       listen (p.apvts, id::listen, "LISTEN", "Hear only the band the detector hears, to find the s. Not saved as a sound: switch it off before you bounce."),
       delta (p.apvts, id::delta, "DELTA", "Hear only what is turned down (the sound minus the output): if it is the voice and not just the hiss of the s, THRESH is too low or RANGE too high. It takes the place of LISTEN while it is on. Switch it off before you bounce."),
-      undoButtons (p.undo, *this),
+      undoButtons (p.apvts, *this),
       proc (p)
 {
     setLookAndFeel (&look);

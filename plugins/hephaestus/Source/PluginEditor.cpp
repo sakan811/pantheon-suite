@@ -96,7 +96,7 @@ HephaestusEditor::HephaestusEditor (HephaestusProcessor& p)
                    "Listen to only what the plugin adds (wet minus dry). Use it to hear exactly what the harmonics are doing."),
       matchButton (p.apvts, id::match, "GAIN MATCH",
                    "Matches the processed loudness to the dry signal so 'louder' doesn't sound 'better'."),
-      undoButtons (p.undo, *this),
+      undoButtons (p.apvts, *this),
       abButtons (p.ab)
 {
     setLookAndFeel (&look);
@@ -388,6 +388,7 @@ void HephaestusEditor::askUserPresetName()
 {
     auto* window = new juce::AlertWindow ("Save preset", "Name for the preset. An existing name is replaced.", juce::MessageBoxIconType::NoIcon, this);
     window->addTextEditor ("name", proc.getCurrentUserPreset(), "");
+    window->getTextEditor ("name")->setInputRestrictions (hep::UserPresets::kMaxNameChars); // cut where it is seen, not when it is saved
     window->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
     window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<HephaestusEditor> (this), window] (int result)

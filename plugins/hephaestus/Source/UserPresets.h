@@ -14,6 +14,8 @@ namespace hep
 class UserPresets
 {
 public:
+    static constexpr int kMaxNameChars = 40;
+
     explicit UserPresets (juce::File folder) : dir (std::move (folder)) {}
 
     static juce::File defaultFolder()
@@ -27,9 +29,8 @@ public:
     {
         juce::StringArray list;
         for (auto& f : dir.findChildFiles (juce::File::findFiles, false, "*.xml"))
-            if (auto xml = juce::XmlDocument::parse (f))
-                if (xml->hasTagName ("HephaestusPreset") && xml->getStringAttribute ("name").isNotEmpty())
-                    list.add (xml->getStringAttribute ("name"));
+            if (const auto name = nameIn (f); name.isNotEmpty())
+                list.add (name);
         list.sortNatural();
         return list;
     }
@@ -37,7 +38,7 @@ public:
     // Writes (or replaces) the preset called `name` from the current parameters. False for an empty name or a folder that cannot be written.
     bool save (juce::AudioProcessorValueTreeState& s, const juce::String& rawName) const
     {
-        const auto name = rawName.trim().substring (0, 40);
+        const auto name = rawName.trim().substring (0, kMaxNameChars).trimEnd();
         if (name.isEmpty() || ! dir.createDirectory().wasOk())
             return false;
         juce::XmlElement xml ("HephaestusPreset");
@@ -50,15 +51,15 @@ public:
                     entry->setAttribute ("id", ranged->paramID);
                     entry->setAttribute ("v", (double) ranged->getValue());
                 }
-        return xml.writeTo (fileFor (name));
+        return xml.writeTo (fileToWrite (name));
     }
 
-    bool remove (const juce::String& name) const { return fileFor (name.trim()).deleteFile(); }
+    bool remove (const juce::String& name) const { const auto file = fileOf (name.trim()); return file != juce::File() && file.deleteFile(); }
 
     // Sets every parameter once, to its final value (see applyPreset). False when there is no such preset.
     bool apply (juce::AudioProcessorValueTreeState& s, const juce::String& name) const
     {
-        auto xml = juce::XmlDocument::parse (fileFor (name.trim()));
+        auto xml = juce::XmlDocument::parse (fileOf (name.trim()));
         if (xml == nullptr || ! xml->hasTagName ("HephaestusPreset"))
             return false;
         ui::beginUndoStep (s, "Preset");
@@ -79,9 +80,34 @@ public:
     }
 
 private:
-    juce::File fileFor (const juce::String& name) const
+    // The name a preset file holds; empty when it is not one.
+    static juce::String nameIn (const juce::File& file)
     {
-        return dir.getChildFile (juce::File::createLegalFileName (name).replaceCharacter (' ', '_') + ".xml");
+        const auto xml = juce::XmlDocument::parse (file);
+        return xml != nullptr && xml->hasTagName ("HephaestusPreset") ? xml->getStringAttribute ("name").trim() : juce::String(); // an old one may end in a space, where a long name was cut
+    }
+
+    // The file that holds the preset called `name`, whatever the file is called; none when there is no such preset.
+    juce::File fileOf (const juce::String& name) const
+    {
+        if (name.isNotEmpty())
+            for (auto& f : dir.findChildFiles (juce::File::findFiles, false, "*.xml"))
+                if (nameIn (f) == name)
+                    return f;
+        return {};
+    }
+
+    // Where to write it: its own file, or a new one. A file name holds less than a preset's name ("My bass" and "My_bass" give the same one, and so do "Bass" and "bass" on
+    // a disk that ignores case), so a file that is there already belongs to another preset and is left alone.
+    juce::File fileToWrite (const juce::String& name) const
+    {
+        if (const auto own = fileOf (name); own != juce::File())
+            return own;
+        const auto stem = juce::File::createLegalFileName (name).replaceCharacter (' ', '_');
+        auto file = dir.getChildFile (stem + ".xml");
+        for (int n = 2; file.exists(); ++n)
+            file = dir.getChildFile (stem + "-" + juce::String (n) + ".xml");
+        return file;
     }
 
     juce::File dir;

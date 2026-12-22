@@ -9,6 +9,7 @@
 #include "UI/SpectrumView.h"
 #include <pantheon/ui/AbCompare.h>
 #include <pantheon/ui/Advice.h>
+#include <pantheon/ui/Presets.h>
 #include <pantheon/ui/Undo.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -60,7 +61,7 @@ private:
     std::array<std::unique_ptr<ui::Knob>, hep::maxBands> bandKnobs; // re-attached to whichever band is selected
     int bandKnobCount = 0;
 
-    juce::ComboBox presetBox;
+    ui::RechooseBox presetBox;
     ui::Choice stereoBox, osBox, curveBox;
     ui::Toggle deltaButton, matchButton;
     juce::TextButton clearMetersButton { "CLEAR" };

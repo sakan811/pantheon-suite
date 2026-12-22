@@ -44,7 +44,7 @@ HeraEditor::HeraEditor (HeraProcessor& p)
       key (p.apvts, id::external, "KEY", "The detector listens to the sidechain input (another track routed in the host) instead of this one. With nothing connected it listens to itself."),
       levelMatch (p.apvts, id::match, "LEVEL MATCH", "Takes the level the compressor and MAKEUP add or take away off again, slowly (about 0.6 s, within 12 dB), so an A/B is not decided by loudness: "
                                                      "a louder sound is heard as better. Kept by presets; while it is on the gain it applies is read out in the display."),
-      undoButtons (p.undo, *this),
+      undoButtons (p.apvts, *this),
       abButtons (p.ab),
       proc (p)
 {
