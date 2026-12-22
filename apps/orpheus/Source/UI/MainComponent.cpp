@@ -438,7 +438,11 @@ void MainComponent::analysisDone (Session::Analysis&& result)
     if (pendingProject != nullptr)
     {
         if (! session.applyXml (*pendingProject))
+        {
+            projectFile = juce::File(); // Save must ask where: the refused project still holds the edits that could not be shown
+            updateTitle();
             showError ("This project does not belong to that recording. The audio was opened without it.");
+        }
         pendingProject.reset();
     }
     else if (reanalysing && projectFile != juce::File())
