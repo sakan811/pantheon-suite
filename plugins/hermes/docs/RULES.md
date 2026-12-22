@@ -21,7 +21,7 @@ and a seek (`seekReference`, a fraction) are flags the audio thread takes (`rest
 
 **Idle is the input.** Trim 1.0 exactly, no polarity, Stereo, A: `l = x x 1.0` and the output is the input, bit for bit (test [3]). The trim is smoothed per sample and starts at its target.
 
-**State.** The reference's path is a property of the state (`refPath`), not a parameter; a state with no `refPath`, or whose file is gone, clears the reference (`clearReference`); a processor given a state with a file loads it again with `callAsync` through a `WeakReference` (the processor may be gone by then), and
+**State.** The reference's path is a property of the state (`refPath`), not a parameter; a state with no `refPath`, or whose file is gone or cannot be read, clears the reference (`clearReference`, never the last session's); in the last two cases the path stays the session's, so the next save keeps it, and `whyNoReference()` tells the editor what is missing; a processor given a state with a file loads it again with `callAsync` through a `WeakReference` (the processor may be gone by then), and
 `prepareToPlay` loads it again if the sample rate changed.
 
 **Parameters.** `hermes::id`: all are `ParameterID` version 1 except `reset_play` (AUTO RESET, version 2, off: the processor clears the meters on the rising edge of the host's `isPlaying`; `keepsParameter` keeps it through presets) and `auto_target` and `auto_peak` (the AUTO TRIM target and peak ceiling; AUTO TRIM adds to the current TRIM, so TRIM 0 is where a fresh run starts, version 2, at the old behaviour: -14 and off, so an older session opens as it was). The order of `listenNames` is the order of `Listen`.

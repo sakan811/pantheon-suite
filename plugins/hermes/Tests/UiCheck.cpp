@@ -113,6 +113,43 @@ int main()
         other.setStateInformation (withGone.getData(), (int) withGone.getSize());
         juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
         check (other.referenceName().isEmpty(), "a session whose reference file has gone opens without a reference");
+        check (other.whyNoReference().startsWith (gone.getFileName()), "... and says which file it misses, its name first");
+        juce::MemoryBlock again;
+        other.getStateInformation (again);
+        const auto savedPath = [] (const juce::MemoryBlock& m) { auto xml = juce::AudioProcessor::getXmlFromBinary (m.getData(), (int) m.getSize()); return xml != nullptr ? xml->getStringAttribute ("refPath") : juce::String(); };
+        check (savedPath (again) == gone.getFullPathName(), "saving that session again keeps the path: the file may only be out of reach today");
+
+        // A file that is there but is no audio: not the last session's reference either.
+        other.loadReference (wav);
+        gone.replaceWithText ("not audio");
+        other.setStateInformation (withGone.getData(), (int) withGone.getSize());
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+        other.getStateInformation (again);
+        check (other.referenceName().isEmpty() && other.whyNoReference().isNotEmpty() && savedPath (again) == gone.getFullPathName(),
+               "a session whose reference cannot be read opens without one, says so, and keeps the path");
+        gone.deleteFile();
+        other.loadReference (wav);
+        check (other.referenceName() == wav.getFileName() && other.whyNoReference().isEmpty(), "loading another clears the message");
+
+        // A reference whose file goes while it is loaded, and then the sample rate changes: silence and a message, not the old copy at the wrong speed.
+        const auto passing = makeReference ("hermes_check_passing.wav", 48000.0, 2, -20.0, 0.5);
+        other.loadReference (passing);
+        passing.deleteFile();
+        other.prepareToPlay (44100.0, 512);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+        other.getStateInformation (again);
+        check (other.referenceName().isEmpty() && other.whyNoReference().startsWith (passing.getFileName()) && savedPath (again) == passing.getFullPathName(),
+               "a reference that cannot be read again at a new sample rate is taken off, says so, and keeps its path");
+        other.prepareToPlay (48000.0, 512);
+
+        // The message of a failed LOAD belongs to the session it was made in.
+        std::unique_ptr<juce::AudioProcessorEditor> holder (other.createEditor());
+        auto& editor = ui::innerOf<HermesEditor> (*holder);
+        editor.loadFile (juce::File ("/nonexistent/nothing.wav"));
+        check (editor.status.isNotEmpty(), "(a LOAD fails)");
+        other.setStateInformation (withGone.getData(), (int) withGone.getSize());
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+        check (editor.status.isEmpty() && other.whyNoReference().startsWith (gone.getFileName()), "a session loaded after a failed LOAD shows its own message");
     }
 
     // AUTO TRIM sets TRIM from the integrated loudness; AUTO RESET clears the meters when the transport starts.

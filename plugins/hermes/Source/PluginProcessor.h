@@ -48,13 +48,19 @@ public:
     juce::String loadReference (const juce::File& file);
     void clearReference();
     juce::String referenceName() const { return reference; }
+    juce::String whyNoReference() const { return referenceProblem; } // the session names a reference that could not be loaded; empty otherwise
+    int sessionsLoaded() const { return sessionLoads.load(); }                 // the editor drops the message of its last LOAD when this changes
     double referenceLufs() const { return loaded.empty() ? -200.0 : loaded.back()->integratedLufs; }
     static constexpr double kMaxReferenceMinutes = 10.0;
 
 private:
+    void missReference (const juce::String& path, const juce::String& why);
+    void loadSessionReference (const juce::String& path);
+    std::atomic<int> sessionLoads { 0 };
     juce::AudioFormatManager formats;
     bool wasPlaying = false; // the host's transport at the last block, for AUTO RESET
-    juce::String referencePath;
+    juce::String referencePath; // kept (and saved) even when the file could not be loaded
+    juce::String referenceProblem;
     std::vector<float> monoRight; // a mono host: the engine's second channel
     std::vector<std::unique_ptr<hermes::Reference>> loaded; // the references, newest last: the audio thread may still read the one before the newest for a block, never the one before that
     juce::String reference;                                 // the name of the file on the engine, for the editor

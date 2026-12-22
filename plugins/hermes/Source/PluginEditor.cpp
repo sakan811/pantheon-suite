@@ -207,9 +207,10 @@ void HermesEditor::paint (juce::Graphics& g)
     // The reference: its name, how long it has played, what it was brought by.
     {
         const auto name = proc.referenceName();
+        const auto problem = status.isNotEmpty() ? status : proc.whyNoReference();
         const juce::Rectangle<int> area { referenceArea.getX(), referenceArea.getY() + 28, referenceArea.getWidth(), 14 };
-        hw::drawLabel (g, name.isEmpty() ? juce::String (status.isNotEmpty() ? status : "No reference loaded") : name + "   " + juce::String (proc.referenceLufs(), 1) + " LUFS",
-                       area, juce::Justification::left, status.isNotEmpty() && name.isEmpty() ? colours::warn : colours::dim, 9.5f);
+        hw::drawLabel (g, name.isEmpty() ? (problem.isNotEmpty() ? problem : juce::String ("No reference loaded")) : name + "   " + juce::String (proc.referenceLufs(), 1) + " LUFS",
+                       area, juce::Justification::left, problem.isNotEmpty() && name.isEmpty() ? colours::warn : colours::dim, 9.5f);
         if (name.isNotEmpty())
         {
             const auto bar = referenceBar();
@@ -294,6 +295,11 @@ void HermesEditor::paint (juce::Graphics& g)
 
 void HermesEditor::timerCallback()
 {
+    if (const int now = proc.sessionsLoaded(); now != sessionSeen)
+    {
+        sessionSeen = now;
+        status = {}; // it was about a file of the session before
+    }
     momentary = proc.engine.momentary.load();
     shortTerm = proc.engine.shortTerm.load();
     maxMomentary = proc.engine.maxMomentary.load();
