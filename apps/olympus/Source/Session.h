@@ -33,6 +33,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <thread>
 
 // One session: a timeline of tracks, each with clips of audio, a chain of plugins and a fader, pan, mute and solo; the markers, the
@@ -364,6 +365,9 @@ struct MidiClip
     bool mute = false;
     bool beatLocked = false; // the lock of Clip::beatLocked; the notes already stay in beats
     juce::int64 beatTicks = 0;
+    // The length in beats that `length` was rounded from at the last tempo change (0: none yet). Only Session::midiClipBeats reads it, and
+    // only while it still gives `length`, so an edit of the length needs no reset. Not saved.
+    double lengthBeats = 0.0;
 
     juce::int64 end() const { return start + length; }
 };
@@ -787,6 +791,56 @@ struct Track
     bool pendingNoteFlush = false;
     EngineNode engine;                                   // this track's engine stats (Session::engineStats): with the track, so a removed one takes them
 };
+
+// `file` with `extension` added when it has none of `known` ("mid;midi"). It never takes the place of what follows a dot in the name
+// ("Song v1.2" is "Song v1.2.olympus").
+inline juce::File withAddedExtension (const juce::File& file, const juce::String& known, const juce::String& extension)
+{
+    return file.hasFileExtension (known) ? file : file.getSiblingFile (file.getFileName() + extension);
+}
+inline juce::File withProjectExtension (const juce::File& file) { return withAddedExtension (file, "olympus", ".olympus"); }
+inline juce::File withMidiExtension (const juce::File& file) { return withAddedExtension (file, "mid;midi", ".mid"); }
+
+// A finished file under its temporary name, and the name it gets.
+struct PendingFile { juce::File temp, target; };
+
+// Moves a run's finished files into place, all or none. Each file already there is moved aside first and put back if any move fails, so an
+// error leaves the earlier files as they were and deletes the temporary ones; one that cannot be put back is named, with where it is.
+// `move` is replaceable so the checks can make a move fail.
+inline bool moveIntoPlace (const std::vector<PendingFile>& files, juce::String& error,
+                           const std::function<bool (const juce::File&, const juce::File&)>& move = [] (const juce::File& from, const juce::File& to) { return from.moveFileTo (to); })
+{
+    std::vector<PendingFile> backups;   // temp: where the old file waits; target: its name
+    std::vector<juce::File> placed;
+    const auto fail = [&] (const juce::String& why)
+    {
+        juce::String lost;
+        for (auto& f : placed) f.deleteFile();
+        for (auto& b : backups)
+            if (! move (b.temp, b.target))
+                lost << " The earlier " << b.target.getFileName() << " could not be put back: it is now " << b.temp.getFullPathName() << ".";
+        for (auto& f : files) f.temp.deleteFile();
+        error = why + (lost.isEmpty() ? juce::String (" Nothing was changed.") : lost);
+        return false;
+    };
+    for (const auto& f : files)
+    {
+        if (f.target.existsAsFile())
+        {
+            const auto aside = f.target.getSiblingFile ("." + f.target.getFileNameWithoutExtension() + ".old" + f.target.getFileExtension())
+                                         .getNonexistentSibling();   // one already there may be the only copy of an earlier file
+            if (! move (f.target, aside))
+                return fail ("Cannot replace " + f.target.getFullPathName() + " (is it open elsewhere?).");
+            backups.push_back ({ aside, f.target });
+        }
+        if (! move (f.temp, f.target))
+            return fail ("Cannot move the export into place as " + f.target.getFullPathName() + ".");
+        placed.push_back (f.target);
+    }
+    for (auto& b : backups)
+        b.temp.deleteFile();
+    return true;
+}
 
 struct RenderOptions
 {
@@ -2002,19 +2056,46 @@ public:
         return juce::jlimit ((juce::int64) 0, kMaxSafeSample, (juce::int64) std::llround (s));
     }
 
-    // One beat-locked object whose start a tempo change moves: its kind ("clip", "midi_clip" or "marker"), its track (-1 for a marker), its
-    // index in that list before the change, and its start in samples before and after.
+    // The beat a MIDI clip starts on under `map`: a beat-locked one's own, else the beat of its sample.
+    static double midiClipStartBeat (const TempoMap& map, const MidiClip& mc)
+    {
+        return mc.beatLocked ? ticksToBeats (mc.beatTicks) : map.samplesToBeats ((double) mc.start);
+    }
+
+    // The length in samples, from the sample `start` on beat `startBeat`, of `beats` beats under `map`.
+    static juce::int64 midiLengthUnder (const TempoMap& map, juce::int64 start, double startBeat, double beats)
+    {
+        const double end = map.beatsToSamples (startBeat + beats);
+        return std::isfinite (end) ? juce::jlimit ((juce::int64) 1, kMaxSafeSample, (juce::int64) std::llround (end) - start) : (juce::int64) 1;
+    }
+
+    // The length of a MIDI clip in beats under `map`, the one its samples were made with. The samples are rounded, so of the beats that give
+    // exactly this length the remembered ones come first, then a whole tick: a tempo change there and back gives the same length again.
+    static double midiClipBeats (const TempoMap& map, const MidiClip& mc)
+    {
+        const double startBeat = midiClipStartBeat (map, mc);
+        const auto gives = [&] (double beats) { return beats > 0.0 && midiLengthUnder (map, mc.start, startBeat, beats) == mc.length; };
+        if (gives (mc.lengthBeats)) return mc.lengthBeats;
+        const double beats = map.samplesToBeats ((double) mc.end()) - startBeat;
+        const double onTick = ticksToBeats (beatsToTicks (beats));
+        return gives (onTick) ? onTick : beats;
+    }
+
+    // One object that a tempo change moves or resizes: its kind ("clip", "midi_clip" or "marker"), its track (-1 for a marker), its index in
+    // that list before the change, and its start in samples before and after. A MIDI clip has its length before and after too.
     struct BeatMove
     {
         juce::String kind;
         int track = -1;
         int index = 0;
         juce::int64 from = 0, to = 0;
-        juce::String playlist;   // the playlist the object is on, empty for the playing one (a frozen track refuses only those)
+        juce::String playlist {};   // the playlist the object is on, empty for the playing one (a frozen track refuses only those)
+        juce::int64 fromLength = 0, toLength = 0;
     };
 
-    // Moves every beat-locked start to where `map` puts its beat (every tempo edit calls this inside its undo step). With `apply` false
-    // it only lists the moves, so a dry run can report them. Markers are sorted again after they move.
+    // Moves every beat-locked start to where `map` puts its beat, and gives every MIDI clip, locked or not, the samples its length in beats
+    // has there. Every tempo edit calls this inside its undo step, before `tempo` becomes `map`: the lengths are read under the old one. With
+    // `apply` false it only lists the moves, so a dry run can report them. Markers are sorted again after they move.
     std::vector<BeatMove> relockBeats (const TempoMap& map, bool apply)
     {
         std::vector<BeatMove> moves;
@@ -2039,11 +2120,18 @@ public:
                 for (size_t i = 0; i < midiClips.size(); ++i)
                 {
                     auto& mc = midiClips[i];
-                    if (! mc.beatLocked) continue;
-                    const juce::int64 to = lockedSampleUnder (map, mc.beatTicks);
-                    if (to == mc.start) continue;
-                    moves.push_back ({ "midi_clip", (int) t, (int) i, mc.start, to, playlist });
-                    if (apply) mc.start = to;
+                    const juce::int64 to = mc.beatLocked ? lockedSampleUnder (map, mc.beatTicks) : mc.start;
+                    const double beats = mc.length > 0 ? midiClipBeats (tempo, mc) : 0.0;
+                    const double startBeat = mc.beatLocked ? ticksToBeats (mc.beatTicks) : map.samplesToBeats ((double) to);
+                    const juce::int64 length = mc.length > 0 ? midiLengthUnder (map, to, startBeat, beats) : mc.length;
+                    if (apply) mc.lengthBeats = beats;
+                    if (to == mc.start && length == mc.length) continue;
+                    moves.push_back ({ "midi_clip", (int) t, (int) i, mc.start, to, playlist, mc.length, length });
+                    if (apply)
+                    {
+                        mc.start = to;
+                        mc.length = length;
+                    }
                 }
             }
         }
@@ -3984,10 +4072,72 @@ public:
     }
 
     // ---- rendering ------------------------------------------------------------------------------------------------------
+    // Who else can bring audio files back into the project: each editor's undo and redo steps, and the named snapshots of the server and of the
+    // window. `collect` adds their paths and `where` says what they are; the owner puts itself here while it lives.
+    struct FileKeeper
+    {
+        const void* owner = nullptr;
+        juce::String where;
+        std::function<void (std::set<juce::String>&)> collect;
+    };
+    std::vector<FileKeeper> historyFiles;
+    void addFileKeeper (FileKeeper keeper)
+    {
+        const juce::ScopedLock sl (lock);
+        historyFiles.push_back (std::move (keeper));
+    }
+    void removeFileKeeper (const void* owner)
+    {
+        const juce::ScopedLock sl (lock);
+        historyFiles.erase (std::remove_if (historyFiles.begin(), historyFiles.end(), [owner] (const FileKeeper& k) { return k.owner == owner; }), historyFiles.end());
+    }
+
+    // False, with the reason, when one of `targets` is a file the session uses: the audio of a clip (in any playlist), the original a clip's
+    // effects were rendered from, or a frozen track's audio. Writing there would replace the recording with the render. The files of the edits
+    // in the undo history and of the named snapshots count too: an undo or a restore would bring the clip back over the render.
+    bool canWriteOver (const std::vector<juce::File>& targets, juce::String& error) const
+    {
+        // the same file under another path (a link to the folder) counts too
+        const auto same = [] (const juce::File& a, const juce::File& b)
+        {
+            return a == b || (a.existsAsFile() && b.existsAsFile() && a.getFileIdentifier() != 0 && a.getFileIdentifier() == b.getFileIdentifier()
+                              && a.getSize() == b.getSize() && a.getLastModificationTime() == b.getLastModificationTime());
+        };
+        const auto check = [&] (const juce::File& used, const juce::String& where)
+        {
+            if (used == juce::File()) return true;
+            for (const auto& target : targets)
+                if (same (used, target))
+                {
+                    error = target.getFullPathName() + " is audio this project uses (" + where + "), and it would be replaced. Choose another folder. Nothing was written.";
+                    return false;
+                }
+            return true;
+        };
+        const juce::ScopedLock sl (lock);
+        for (const auto& t : tracks)
+        {
+            if (! check (t->frozenFile, "the frozen audio of track '" + t->name + "'")) return false;
+            for (const auto* clips : std::as_const (*t).clipLists())
+                for (const auto& c : *clips)
+                    if (! check (c.file, "on track '" + t->name + "'") || ! check (c.fxOriginal, "the original of a clip with effects on track '" + t->name + "'"))
+                        return false;
+        }
+        for (const auto& keeper : historyFiles)
+        {
+            std::set<juce::String> paths;   // the steps repeat the same few files
+            keeper.collect (paths);
+            for (const auto& path : paths)
+                if (juce::File::isAbsolutePath (path) && ! check (juce::File (path), keeper.where)) return false;
+        }
+        return true;
+    }
+
     // Writes every audible track as a WAV of its own (named `NN-track.wav`, after its clips, chain, fader and pan, aligned to the audio:
     // the chain's latency is taken off the front; no master gain), and the mix (the stems summed, with the master gain). All tracks run
     // together, block by block, which is what a plugin that listens to the others (Hestia's bus) needs. `progress` gets 0..1 and returns
-    // false to stop. Covers [0, length() + tail).
+    // false to stop. Covers [0, length() + tail). The files are written under temporary names and take their own when the whole run
+    // succeeded, so a stop or an error leaves an earlier render as it was; a file the session uses is refused before anything is written.
     bool renderStems (const RenderOptions& options, RenderResult& result, juce::String& error, const std::function<bool (float)>& progress = {})
     {
         juce::ScopedNoDenormals noDenormals;   // the offline loop runs every block of the render in this scope
@@ -4001,22 +4151,45 @@ public:
         const double tail = std::isfinite (options.tailSeconds) ? juce::jlimit (0.0, limits::kTailSeconds, options.tailSeconds) : 0.0;
         const juce::int64 stemLength = length() + (juce::int64) std::llround (tail * sampleRate);
         if (stemLength > (juce::int64) (limits::kRenderHours * 3600.0 * sampleRate)) { error = "The render would be longer than three hours."; return false; }
+        const auto mixFile = options.folder.getChildFile ("mix.wav");
+        const auto stemFile = [&] (int ti)
+        {
+            return options.folder.getChildFile (juce::String (ti + 1).paddedLeft ('0', 2) + "-" + juce::File::createLegalFileName (tracks[(size_t) ti]->name) + ".wav");
+        };
+        std::vector<bool> trackAudible, trackPreOnly;
+        computeTrackAudibilityLocked (trackAudible, trackPreOnly);
+        {
+            std::vector<juce::File> targets;
+            if (options.writeMix) targets.push_back (mixFile);
+            if (options.writeStems)
+                for (int ti = 0; ti < (int) tracks.size(); ++ti)
+                    if (trackAudible[(size_t) ti]) targets.push_back (stemFile (ti));
+            if (! canWriteOver (targets, error)) return false;
+            for (const auto& f : targets)
+                if (f.isDirectory()) { error = "Cannot write " + f.getFullPathName() + ": a folder has that name."; return false; }
+        }
         if (! options.folder.createDirectory().wasOk()) { error = "Cannot make the folder " + options.folder.getFullPathName(); return false; }
         const OfflineScope offlineScope (*this); // plugins in render mode for this function; back to real time on every way out
 
         struct Out { int trackIndex = -1; Track* track = nullptr; std::unique_ptr<juce::AudioFormatWriter> writer; juce::File file; int latency = 0; float left = 1.0f, right = 1.0f; juce::int64 written = 0; float peak = 0.0f; };
         std::vector<Out> outs;
-        const auto mixFile = options.folder.getChildFile ("mix.wav");
         std::unique_ptr<juce::AudioFormatWriter> mixWriter;
-        // an error after files were made: this run's stems go, as a cancel's do, so no partial folder is left (the caller reports the error)
-        auto discardRun = [&outs, &options, &mixWriter, &mixFile]
+        std::vector<PendingFile> pending;   // what this run writes, under temporary names until it is complete
+        const auto openPending = [&] (const juce::File& target)
         {
-            for (auto& o : outs) { o.writer.reset(); if (options.writeStems) o.file.deleteFile(); }
-            mixWriter.reset();
-            if (options.writeMix) mixFile.deleteFile();
+            const auto temp = target.getSiblingFile ("." + target.getFileNameWithoutExtension() + ".part.wav");
+            pending.push_back ({ temp, target });
+            auto writer = makeWriter (temp, options.bits, error);
+            if (writer == nullptr) error = error.replace (temp.getFileName(), target.getFileName());   // the name the user knows
+            return writer;
         };
-        std::vector<bool> trackAudible, trackPreOnly;
-        computeTrackAudibilityLocked (trackAudible, trackPreOnly);
+        // a stop, or an error after files were made: this run's files go, and those of an earlier render stay as they were
+        const auto discardRun = [&]
+        {
+            for (auto& o : outs) o.writer.reset();
+            mixWriter.reset();
+            for (auto& p : pending) p.temp.deleteFile();
+        };
         std::vector<int> topoOrder, inLat, outLat;
         computeRoutingLocked (topoOrder, inLat, outLat);
         std::vector<int> trackToOut (tracks.size(), -1);
@@ -4029,11 +4202,11 @@ public:
             o.track = t.get();
             o.latency = outLat[(size_t) ti];
             trackGains (*o.track, vcaDbOfLocked (ti), o.left, o.right);
-            o.file = options.folder.getChildFile (juce::String (ti + 1).paddedLeft ('0', 2) + "-" + juce::File::createLegalFileName (t->name) + ".wav");
+            o.file = stemFile (ti);
             if (options.writeStems)
             {
-                o.writer = makeWriter (o.file, options.bits, error);
-                if (o.writer == nullptr) { o.file.deleteFile(); discardRun(); return false; }
+                o.writer = openPending (o.file);
+                if (o.writer == nullptr) { discardRun(); return false; }
             }
             trackToOut[(size_t) ti] = (int) outs.size();
             outs.push_back (std::move (o));
@@ -4042,11 +4215,10 @@ public:
 
         if (options.writeMix)
         {
-            mixWriter = makeWriter (mixFile, options.bits, error);
+            mixWriter = openPending (mixFile);
             if (mixWriter == nullptr)
             {
                 if (error.isEmpty()) error = "Writing mix.wav failed.";
-                mixFile.deleteFile();
                 discardRun();
                 return false;
             }
@@ -4314,28 +4486,22 @@ public:
             }
             if (progress && ! progress ((float) ((double) (start + n) / (double) end)))
             {
-                // a cancelled render leaves no stem of its run behind: the files it wrote are closed and deleted, and the caller says nothing
-                if (options.writeStems)
-                    for (auto& o : outs) { o.writer.reset(); o.file.deleteFile(); }
-                if (options.writeMix)
-                {
-                    mixWriter.reset();
-                    mixFile.deleteFile();
-                }
+                discardRun();   // the caller says nothing
                 result.stopped = true;
                 error = "Stopped.";
                 return false;
             }
         }
+        for (auto& o : outs) o.writer.reset();   // closed, so the files are complete before they are moved
+        mixWriter.reset();
+        if (! moveIntoPlace (pending, error)) return false;
         for (auto& o : outs)
         {
-            o.writer.reset();
             if (options.writeStems)
                 result.stems.push_back ({ o.track->name, o.file.getFullPathName(), o.peak > 0.0f ? (double) juce::Decibels::gainToDecibels (o.peak) : -200.0 });
         }
         if (options.writeMix)
         {
-            mixWriter.reset();
             result.mixFile = mixFile.getFullPathName();
             result.mixPeakDb = (double) juce::Decibels::gainToDecibels (mixPeak, -200.0f);
         }
@@ -5487,7 +5653,9 @@ public:
         updateLatenciesLocked();
     }
 
-    static void relinkClipLocked (Clip& clip, const juce::File& newFile, std::shared_ptr<const juce::AudioBuffer<float>> buf)
+    // Gives `clip` the audio of `newFile`. A stretched clip is rendered again from it with its own stretch; a stretch the new file cannot
+    // take is dropped with a line in `warnings`, as a project load does.
+    void relinkClipLocked (Clip& clip, const juce::File& newFile, std::shared_ptr<const juce::AudioBuffer<float>> buf)
     {
         // a chain belongs to its render: the same file found elsewhere keeps it, any other file is played as it is, with no effects claimed
         if (! clip.fx.empty() && newFile.getFileName() != clip.file.getFileName())
@@ -5497,8 +5665,26 @@ public:
         }
         if (buf == nullptr)
             return;
-        const juce::int64 source = (juce::int64) buf->getNumSamples();
         clip.file = newFile;
+        clip.source = nullptr;
+        if (clip.isStretched())
+        {
+            const auto why = stretchProblem (buf->getNumSamples(), sampleRate, clip.stretch, clip.pitch, clip.warp);
+            if (why.isEmpty())
+            {
+                clip.source = buf;
+                buf = stretchedAudioLocked (clip, sampleRate);
+            }
+            else
+            {
+                warnings.addIfNotAlreadyThere (clip.name + ": the stretch is not used (" + why + ")");
+                clip.stretch = 1.0;
+                clip.pitch = 0.0;
+                clip.stretchFast = false;
+                clip.warp.clear();
+            }
+        }
+        const juce::int64 source = (juce::int64) buf->getNumSamples();
         clip.audio = std::move (buf);
         clip.offset = juce::jlimit ((juce::int64) 0, source, clip.offset);
         clip.length = juce::jlimit ((juce::int64) 0, source - clip.offset, clip.length);

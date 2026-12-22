@@ -777,6 +777,7 @@ MainComponent::MainComponent (Options options) : opts (options)
 {
     setLookAndFeel (&look);
     setWantsKeyboardFocus (true);
+    session.addFileKeeper ({ this, "in a saved snapshot", [this] (std::set<juce::String>& paths) { snapshotStore.collectFiles (session.projectFile, paths); } });
     settings = Settings::load (opts.settingsFile);
     session.setParallelTracks (settings.parallelTracks);   // the scheduler's workers (Session::setParallelTracks), off unless the file says so
     lastAutosaveMs = juce::Time::getMillisecondCounterHiRes();
@@ -810,6 +811,10 @@ MainComponent::MainComponent (Options options) : opts (options)
     askReload = [] (const juce::String& message)
     {
         return juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Olympus", message, "Reload", "Keep mine");
+    };
+    askReplace = [] (const juce::String& message)
+    {
+        return juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Olympus", message, "Replace", "Cancel");
     };
     notify = [] (const juce::String& message) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Olympus", message); };
     reveal = [] (const juce::File& folder) { folder.revealToUser(); };
@@ -1415,13 +1420,15 @@ void MainComponent::showLibraryMenu()
             if (self.refuseWhileBusy() || self.dialogOpen) return;
             self.dialogOpen = true;
             auto* box = new juce::AlertWindow ("Save a snapshot", "A name for this state of the project:", juce::MessageBoxIconType::NoIcon);
-            box->addTextEditor ("name", self.session.name, {});
+            box->addTextEditor ("name", self.freeSnapshotName(), {});
             box->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
             box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
             box->enterModalState (true, juce::ModalCallbackFunction::create ([safe, box] (int result)
             {
                 if (safe != nullptr) safe->dialogOpen = false;
-                if (safe != nullptr && result == 1) safe->saveSnapshotNamed (box->getTextEditorContents ("name"));
+                if (safe == nullptr || result != 1) return;
+                // on the next message, when this box is gone: the save may ask a question of its own
+                juce::MessageManager::callAsync ([safe, name = box->getTextEditorContents ("name")] { if (safe != nullptr) safe->saveSnapshotNamed (name); });
             }), true);
         }
         else if (id >= restoreBase && id < deleteBase)
@@ -1461,6 +1468,20 @@ bool MainComponent::newFromTemplate (const juce::File& file)
     return true;
 }
 
+juce::String MainComponent::freeSnapshotName()
+{
+    const auto& store = snapshotList();
+    const auto own = session.name.trim();
+    const auto base = own.isEmpty() ? juce::String ("Snapshot") : own;
+    auto name = base.substring (0, snapshots::kMaxNameChars).trim();
+    for (int n = 2; store.find (name) >= 0; ++n)
+    {
+        const auto suffix = " " + juce::String (n);
+        name = base.substring (0, snapshots::kMaxNameChars - suffix.length()).trim() + suffix;
+    }
+    return name;
+}
+
 bool MainComponent::saveSnapshotNamed (const juce::String& rawName)
 {
     if (refuseWhileBusy()) return false;
@@ -1469,6 +1490,12 @@ bool MainComponent::saveSnapshotNamed (const juce::String& rawName)
     snapshotStore.syncFromDisk (session.projectFile);
     const int at = snapshotStore.find (name);
     if (at < 0 && snapshotStore.size() >= snapshots::kMaxSnapshots) { showError ("There are " + juce::String (snapshots::kMaxSnapshots) + " snapshots: delete one first."); return false; }
+    if (at >= 0)
+    {
+        const DialogBusy busy (dialogOpen);
+        if (! askReplace || ! askReplace ("There is already a snapshot called '" + snapshotStore.all()[(std::size_t) at].name + "'. Replace it with the project as it is now?"))
+            return false;
+    }
     snapshots::Snapshot sn;
     sn.name = name;
     sn.created = juce::Time::getCurrentTime().toISO8601 (true);
@@ -1504,7 +1531,7 @@ bool MainComponent::deleteSnapshotNamed (const juce::String& name)
     const int at = snapshotList().find (name);
     if (at < 0) return false;
     if (snapshotStore.all()[(std::size_t) at].onDisk)
-        snapshots::Store::fileFor (snapshotStore.all()[(std::size_t) at].project, snapshotStore.all()[(std::size_t) at].name).deleteFile(); // beside the project it was taken in
+        snapshots::Store::deleteFileOf (snapshotStore.all()[(std::size_t) at].project, snapshotStore.all()[(std::size_t) at].name); // beside the project it was taken in
     snapshotStore.remove (at);
     return true;
 }
@@ -2495,7 +2522,19 @@ void MainComponent::saveProjectAs (std::function<void (bool)> done)
     chooseSaveFile ("Save the project", start, [safe = juce::Component::SafePointer<MainComponent> (this), done] (const juce::File& file)
     {
         if (safe == nullptr) return;
-        const bool saved = file != juce::File() && safe->saveTo (file.withFileExtension ("olympus"));
+        bool saved = false;
+        if (file != juce::File())
+        {
+            const auto target = withProjectExtension (file);
+            bool go = true;
+            // the chooser asked about the name as it was typed, not about the one with the extension added
+            if (target != file && target != safe->session.projectFile && target.existsAsFile())
+            {
+                const DialogBusy busy (safe->dialogOpen);
+                go = safe->askReplace && safe->askReplace (target.getFileName() + " already exists. Replace it?");
+            }
+            saved = go && safe->saveTo (target);
+        }
         if (done) done (saved);
     });
 }
@@ -2953,6 +2992,7 @@ void MainComponent::locateMissingAudio (ClipRef ref)
                               const auto chosen = fc.getResult();
                               if (chosen == juce::File()) return;
                               juce::String error;
+                              const int warningsBefore = safe->session.warnings.size();
                               if (! safe->editor.relinkClipAudio (ref.track, ref.clip, chosen, error))
                               {
                                   safe->showError (error);
@@ -2960,7 +3000,15 @@ void MainComponent::locateMissingAudio (ClipRef ref)
                               }
                               safe->refreshNow();
                               safe->arrange.repaint();
+                              safe->showWarningsFrom (warningsBefore);
                           });
+}
+
+void MainComponent::showWarningsFrom (int index)
+{
+    juce::StringArray fresh;
+    for (int i = index; i < session.warnings.size(); ++i) fresh.add (session.warnings[i]);
+    if (! fresh.isEmpty()) showError (fresh.joinIntoString ("\n"));
 }
 
 void MainComponent::rescanMissingAudio()
@@ -2982,11 +3030,13 @@ void MainComponent::rescanMissingAudio()
                               const auto folder = fc.getResult();
                               if (folder == juce::File()) return;
                               juce::String error;
+                              const int warningsBefore = safe->session.warnings.size();
                               const int relinked = safe->editor.rescanMissingAudio (folder, error);
                               if (relinked > 0)
                               {
                                   safe->refreshNow();
                                   safe->arrange.repaint();
+                                  safe->showWarningsFrom (warningsBefore);
                               }
                               else
                               {
@@ -3403,13 +3453,23 @@ void MainComponent::chooseAndExportMidi (int track, int clip)
                           {
                               if (safe == nullptr) return;
                               safe->dialogOpen = false;
-                              auto file = fc.getResult();
-                              if (file == juce::File()) return;
-                              if (! file.hasFileExtension ("mid;midi")) file = file.withFileExtension ("mid");
-                              juce::String error;
-                              if (! safe->editor.exportMidi (file, track, clip, error))
-                                  safe->showError (error);
+                              if (fc.getResult() != juce::File()) safe->exportMidiTo (fc.getResult(), track, clip);
                           });
+}
+
+bool MainComponent::exportMidiTo (const juce::File& chosen, int track, int clip)
+{
+    const auto file = withMidiExtension (chosen);
+    // the chooser asked about the name as it was typed, not about the one with the extension added
+    if (file != chosen && file.existsAsFile())
+    {
+        const DialogBusy busy (dialogOpen);
+        if (! askReplace || ! askReplace (file.getFileName() + " already exists. Replace it?")) return false;
+    }
+    juce::String error;
+    if (editor.exportMidi (file, track, clip, error)) return true;
+    showError (error);
+    return false;
 }
 
 // After a render: a cancel is quiet (its files are gone); a failure is shown; a success names the folder and the files and reveals it.

@@ -5,6 +5,7 @@
 
 #include "MidiFiles.h"
 #include "Session.h"
+#include "Snapshots.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <utility>
+#include <set>
 #include <vector>
 
 // The one place where the timeline is edited and undone: tracks, plugins, clips, track mix, master, tempo, time signature, loop and markers.
@@ -46,7 +48,13 @@ struct MidiClipRef
 class Editor
 {
 public:
-    explicit Editor (Session& s) : session (s) {}
+    explicit Editor (Session& s) : session (s)
+    {
+        session.addFileKeeper ({ this, "in an edit that undo or redo brings back", [this] (std::set<juce::String>& paths) { collectHistoryFiles (paths); } });
+    }
+    ~Editor() { session.removeFileKeeper (this); }
+    Editor (const Editor&) = delete;
+    Editor& operator= (const Editor&) = delete;
     std::function<void()> onBeforeStructureChange;
 
     // ---- tracks and chains (structural undo) ---------------------------------------------------------------------------------
@@ -1788,6 +1796,13 @@ public:
                                             : "No track " + juce::String (intoTrack);
                 return false;
             }
+            if (useFileTempo)
+            {
+                TempoMap probe = session.tempo;
+                applyMidiTimeInfo (probe, time);
+                TempoMap::Refusal refusal;
+                if (frozenMoveRefused (session.relockBeats (probe, false), refusal)) { error = juce::String (refusal.why + " " + refusal.fix); return false; }
+            }
         }
 
         auto before = captureStructuralXml();
@@ -1803,7 +1818,12 @@ public:
                     tracksForClips.push_back (session.addMidiTrack (it.name));
 
             if (useFileTempo)
-                applyMidiTimeInfo (session.tempo, time);
+            {
+                TempoMap next = session.tempo;
+                applyMidiTimeInfo (next, time);
+                session.relockBeats (next, true);   // the clips already here follow, as in every tempo edit
+                session.tempo = next;
+            }
             const TempoMap& map = session.tempo;
 
             const auto addClip = [&] (int track, const std::vector<MidiNote>& notes, const std::vector<MidiController>& controllers, const juce::String& name)
@@ -3738,6 +3758,7 @@ public:
         for (const auto& mv : moves)
         {
             if (mv.track < 0 || mv.kind == "marker") continue;
+            if (mv.from == mv.to) continue; // only a MIDI clip's length follows the tempo: the clip stays where the frozen audio has it
             if (mv.playlist.isNotEmpty()) continue; // a playlist that does not play is silent: its clip is not what the frozen audio holds
             const auto& tr = *session.tracks[(size_t) mv.track];
             if (! tr.frozen) continue;
@@ -3760,8 +3781,8 @@ public:
         TempoMap::Refusal refusal;
         if (frozenMoveRefused (session.relockBeats (probe, false), refusal)) { error = juce::String (refusal.why + " " + refusal.fix); return false; }
         auto before = captureIfNeeded();
-        session.tempo.setTempo (beat, bpm);
-        session.relockBeats (session.tempo, true); // beat-locked items move with their beats, in this same step
+        session.relockBeats (probe, true); // beat-locked items move and MIDI clips keep their beats, in this same step
+        session.tempo = probe;
         record (before, "Tempo");
         return true;
     }
@@ -3779,8 +3800,8 @@ public:
         TempoMap::Refusal refusal;
         if (frozenMoveRefused (session.relockBeats (probe, false), refusal)) { error = juce::String (refusal.why + " " + refusal.fix); return false; }
         auto before = captureIfNeeded();
-        session.tempo.removeTempo (index);
-        session.relockBeats (session.tempo, true);
+        session.relockBeats (probe, true); // beat-locked items move and MIDI clips keep their beats, in this same step
+        session.tempo = probe;
         record (before, "Remove tempo");
         return true;
     }
@@ -3799,8 +3820,8 @@ public:
         TempoMap::Refusal refusal;
         if (frozenMoveRefused (session.relockBeats (probe, false), refusal)) { error = juce::String (refusal.why + " " + refusal.fix); return false; }
         auto before = captureIfNeeded();
-        session.tempo.setRamp (index, ramp);
-        session.relockBeats (session.tempo, true);
+        session.relockBeats (probe, true); // beat-locked items move and MIDI clips keep their beats, in this same step
+        session.tempo = probe;
         record (before, ramp ? "Tempo ramp" : "Tempo ramp off");
         return true;
     }
@@ -3820,7 +3841,7 @@ public:
     // Replaces the whole tempo map (points and meters) in one undo step. The lists are validated as a whole (TempoMap::validate):
     // a refusal names the reason and the fix, and nothing changes. An identical map is not a step. `changed` says whether the
     // map differs from the current one; dryRun checks and says that, and changes nothing.
-    // `moves` (optional) gets the beat-locked items that the map moves, listed before anything changes (dry run or not).
+    // `moves` (optional) gets the beat-locked items that the map moves and the MIDI clips whose length in samples it changes, listed before anything changes (dry run or not).
     bool setTempoMap (const std::vector<TempoPoint>& points, const std::vector<MeterPoint>& meters, TempoMap::Refusal& refusal,
                       bool dryRun, bool& changed, std::vector<Session::BeatMove>* moves = nullptr)
     {
@@ -3836,9 +3857,8 @@ public:
         if (frozenMoveRefused (found, refusal)) { changed = false; return false; }
         if (! changed || dryRun) return true;
         auto before = captureIfNeeded();
-        session.tempo.points = points;
-        session.tempo.meters = meters;
-        session.relockBeats (session.tempo, true);
+        session.relockBeats (probe, true);
+        session.tempo = probe;
         record (before, "Tempo map");
         return true;
     }
@@ -4374,6 +4394,25 @@ private:
         size_t bytes = 0; // what the step's two XML snapshots hold (see trimSteps)
     };
 
+    // The audio files of the clips and the frozen tracks in the undo and redo steps (Session::canWriteOver). Called with the lock held.
+    void collectHistoryFiles (std::set<juce::String>& paths) const
+    {
+        const auto fromClips = [&] (const std::vector<Clip>& clips)
+        {
+            for (const auto& c : clips)
+                for (const auto& f : { c.file, c.fxOriginal }) paths.insert (f.getFullPathName());
+        };
+        for (const auto* steps : { &undoSteps, &redoSteps })
+            for (const auto& step : *steps)
+            {
+                for (const auto& xml : { step.beforeXml, step.afterXml })
+                    if (xml != nullptr) snapshots::collectAudioPaths (*xml, {}, paths);
+                for (const auto& clips : step.state.clips) fromClips (clips);
+                for (const auto& lists : step.state.playlists)
+                    for (const auto& p : lists) fromClips (p.clips);
+            }
+    }
+
     // The text a snapshot holds, counted by its attributes (the plugins' states are base64 attributes, nearly all of it).
     static size_t xmlBytes (const juce::XmlElement* e)
     {
@@ -4438,7 +4477,7 @@ private:
             return false;
         auto applyRelink = [&] (Clip& c)
         {
-            Session::relinkClipLocked (c, newFile, buf);
+            session.relinkClipLocked (c, newFile, buf);
             ++relinkedCount;
         };
         if (oldFile != juce::File())

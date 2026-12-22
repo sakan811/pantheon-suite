@@ -35,6 +35,8 @@ bool gAnswer = false;                          // the answer the checks give to 
 juce::File gSaveTarget;                        // what the Save As chooser of a check returns (empty: cancelled)
 bool gRecoverAnswer = false;                   // "Open it" when true
 bool gReloadAnswer = false;                    // "Reload" when true
+bool gReplaceAnswer = false;                   // "Replace" when true
+std::vector<juce::String> gReplaceAsked;       // the questions askReplace got
 
 juce::File tempFolder()
 {
@@ -104,6 +106,7 @@ std::unique_ptr<MainComponent> makeWindow (bool withPlugins = true, const juce::
     w->chooseRenderOptions = [] (RenderOptions&) { return true; };   // the dialog is answered by the checks: the options as they are
     w->askRecover = [] (const juce::String&) { return gRecoverAnswer; };
     w->askReload = [] (const juce::String&) { return gReloadAnswer; };
+    w->askReplace = [] (const juce::String& message) { gReplaceAsked.push_back (message); return gReplaceAnswer; };
     w->notify = [] (const juce::String& message) { gNotes.push_back (message); };
     w->reveal = [] (const juce::File&) {};
     return w;
@@ -6238,6 +6241,83 @@ int main()
         w->editor.undo();
         test::check (w->session.tracks.size() == 2, "and one undo brings back what it replaced");
         test::check (! w->saveSnapshotNamed ("   ") && ! gErrors.empty(), "an empty name is refused with a message");
+
+        // a name in use is asked about, and a no leaves the snapshot and its file as they were
+        {
+            const auto file = project.getSiblingFile ("song.snapshots").getChildFile ("rough.snapshot.xml");
+            const auto before = file.loadFileAsString();
+            const auto keptXml = w->snapshotList().all()[0].xml;
+            gReplaceAsked.clear();
+            gReplaceAnswer = false;
+            test::check (! w->saveSnapshotNamed ("ROUGH") && gReplaceAsked.size() == 1 && gReplaceAsked[0].contains ("'Rough'") && w->snapshotList().size() == 1 && w->snapshotList().all()[0].xml == keptXml
+                             && before.isNotEmpty() && file.loadFileAsString() == before && ! w->isDialogOpen(),
+                         "saving under a name in use asks once; a no keeps the old snapshot and its file's bytes");
+            gReplaceAnswer = true;
+            test::check (w->saveSnapshotNamed ("Rough") && gReplaceAsked.size() == 2 && w->snapshotList().size() == 1 && w->snapshotList().all()[0].xml != keptXml && file.loadFileAsString() != before,
+                         "a yes replaces it, in memory and on disk");
+            gReplaceAnswer = false;
+            gReplaceAsked.clear();
+            test::check (w->freeSnapshotName() == "song", "the dialog offers the project's name while it is free");
+            test::check (w->saveSnapshotNamed (w->freeSnapshotName()) && w->freeSnapshotName() == "song 2" && w->saveSnapshotNamed (w->freeSnapshotName()) && w->freeSnapshotName() == "song 3" && gReplaceAsked.empty(),
+                         "then 'song 2' and 'song 3', and none of them asks");
+            test::check (w->deleteSnapshotNamed ("song") && w->deleteSnapshotNamed ("song 2") && w->snapshotList().size() == 1, "the two are deleted again");
+            const auto longName = juce::String::repeatedString ("n", 70);
+            const auto nameBefore = w->session.name;
+            w->session.name = longName;
+            test::check (w->freeSnapshotName().length() == 60 && w->saveSnapshotNamed (w->freeSnapshotName()) && w->freeSnapshotName().length() == 60 && w->freeSnapshotName().endsWith (" 2"),
+                         "a project name of 70 characters is offered at 60, and with its number still at 60");
+            w->deleteSnapshotNamed (longName.substring (0, 60));
+            w->session.name = nameBefore;
+        }
+
+        // Save As adds the extension and never takes ".2" for one; the file it then lands on is asked about
+        {
+            const auto dotted = dir.getChildFile ("Song v1.2.olympus");
+            gSaveTarget = dir.getChildFile ("Song v1.2");
+            gReplaceAsked.clear();
+            w->saveProjectAs();
+            test::check (dotted.existsAsFile() && ! dir.getChildFile ("Song v1.olympus").exists() && w->session.projectFile == dotted && gReplaceAsked.empty(), "Save As 'Song v1.2' writes 'Song v1.2.olympus'");
+            test::check (w->saveTo (project), "the project is saved back to its own file");
+            dotted.replaceWithText ("somebody's");
+            w->saveProjectAs();
+            test::check (gReplaceAsked.size() == 1 && gReplaceAsked[0].contains ("Song v1.2.olympus") && dotted.loadFileAsString() == "somebody's" && w->session.projectFile == project,
+                         "when the name with the extension exists it is asked about; a no writes nothing");
+            gSaveTarget = juce::File();
+        }
+
+        // MIDI export adds .mid, never takes ".2" for an extension, and asks about the name it then lands on
+        {
+            const auto midi = dir.getChildFile ("Song v1.2.mid");
+            juce::String midiErr;
+            w->editor.addMidiClip (0, 0, 48000, "Clip", midiErr);
+            w->editor.addMidiNote (0, 0, 0.0, 1.0, 60, 100, 1, midiErr);
+            gReplaceAsked.clear();
+            test::check (w->exportMidiTo (dir.getChildFile ("Song v1.2"), -1, -1) && midi.existsAsFile() && ! dir.getChildFile ("Song v1.mid").exists() && gReplaceAsked.empty(), "MIDI export to 'Song v1.2' writes 'Song v1.2.mid'");
+            midi.replaceWithText ("somebody's");
+            test::check (! w->exportMidiTo (dir.getChildFile ("Song v1.2"), -1, -1) && gReplaceAsked.size() == 1 && gReplaceAsked[0].contains ("Song v1.2.mid") && midi.loadFileAsString() == "somebody's",
+                         "when that file exists it asks, and a no leaves it");
+            test::check (w->exportMidiTo (midi, -1, -1) && gReplaceAsked.size() == 1 && midi.loadFileAsString() != "somebody's", "a name typed whole was asked about by the chooser, so it is not asked again");
+            w->editor.deleteMidiClip (0, 0, midiErr);
+        }
+
+        // the window's snapshots protect the files they play from a render
+        {
+            const auto shared = dir.getChildFile ("snap-render");
+            shared.createDirectory();
+            const auto source = shared.getChildFile ("mix.wav");
+            makeWav ("snap-render-src.wav").copyFileTo (source);
+            const auto sourceBytes = bytesOf (source);
+            juce::String e;
+            w->addTracks ({ makeWav ("snap-render-src.wav").getFullPathName(), source.getFullPathName() });
+            const int last = (int) w->session.tracks.size() - 1;
+            test::check (w->saveSnapshotNamed ("plays mix") && w->editor.removeTrack (last, e), "a snapshot holds a track that plays mix.wav, and the track is removed");
+            w->editor.clearUndo();
+            const auto refusal = w->renderTo (shared);
+            test::check (refusal.contains ("in a saved snapshot") && bytesOf (source) == sourceBytes, "a render over it is refused: " + refusal);
+            test::check (w->deleteSnapshotNamed ("plays mix") && w->renderTo (shared).isEmpty() && bytesOf (source) != sourceBytes, "with the snapshot deleted it renders");
+            test::check (w->editor.removeTrack (last - 1, e), "the track is removed again");
+            w->editor.clearUndo();
+        }
 
         // saveSnapshotNamed refuses while a render runs; restoreSnapshotNamed refuses while recording
         w->session.renderBusy = true;
