@@ -180,7 +180,7 @@ void AuditionKeyboard::mouseUp (const juce::MouseEvent&)
 
 SeleneEditor::SeleneEditor (SeleneProcessor& p)
     : AudioProcessorEditor (&p),
-      undoButtons (p.undo, *this),
+      undoButtons (p.apvts, *this),
       abButtons (p.ab),
       presetBox (p, presets(), "Every parameter is set by a preset; parameters not listed return to defaults."),
       voiceMode (p.apvts, id::voiceMode, "Poly: up to 16 voices.\nMono: single voice with last-note priority and legato glide.\nUnison: 4 detuned, panned voices per note (up to 4 notes)."),

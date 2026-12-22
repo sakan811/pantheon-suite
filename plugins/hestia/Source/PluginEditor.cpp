@@ -44,7 +44,7 @@ HestiaEditor::HestiaEditor (HestiaProcessor& p)
       holdButton (p.apvts, id::hold, "HOLD", "Freezes the cut where it is now: the bands keep the cut they have, whatever the other stems do, until you switch it off. This stem is still seen by the others."),
       presetBox (p, presets(), "The mix letter, the sidechain's role and importance, OUTPUT and HOLD are kept."),
       view (p),
-      undoButtons (p.undo, *this),
+      undoButtons (p.apvts, *this),
       abButtons (p.ab),
       proc (p)
 {

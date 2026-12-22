@@ -546,6 +546,35 @@ int main()
         check (other.getCurrentUserPreset().isEmpty(), "choosing a factory preset clears the user preset");
         host.deleteUserPreset ("My bass: warm/thick");
         check (host.userPresets.names().isEmpty() && host.getCurrentUserPreset().isEmpty(), "deleting removes the file and forgets the name");
+
+        // Names that make the same file name are still two presets.
+        const auto drive0 = bandIds (0).drive;
+        const auto saveWith = [&] (const char* name, float plain) { setParameterValue (host.apvts, drive0, plain); return host.saveUserPreset (name); };
+        const auto recall = [&] (const char* name) { host.applyUserPreset (name); return value (host, drive0); };
+        check (saveWith ("My bass", 3.0f) && saveWith ("My_bass", 9.0f) && saveWith ("My: bass", 5.0f) && host.userPresets.names().size() == 3, "three names that make one file name are three presets");
+        check (std::fabs (recall ("My bass") - 3.0f) < 0.05f && std::fabs (recall ("My_bass") - 9.0f) < 0.05f && std::fabs (recall ("My: bass") - 5.0f) < 0.05f, "... each with its own settings");
+        check (saveWith ("My_bass", 7.0f) && host.userPresets.names().size() == 3 && std::fabs (recall ("My_bass") - 7.0f) < 0.05f && std::fabs (recall ("My bass") - 3.0f) < 0.05f,
+               "saving under a name again replaces that preset and no other");
+        host.deleteUserPreset ("My_bass");
+        check (host.userPresets.names().size() == 2 && ! host.userPresets.names().contains ("My_bass") && std::fabs (recall ("My bass") - 3.0f) < 0.05f, "deleting one leaves the others");
+
+        // A name cut in the middle of a space is still found.
+        const juce::String longName = juce::String::repeatedString ("a", 39) + " and more";
+        check (host.saveUserPreset (longName) && host.userPresets.names().contains (juce::String::repeatedString ("a", 39)) && host.getCurrentUserPreset() == juce::String::repeatedString ("a", 39),
+               "a name is cut to 40 characters without a space at its end");
+        host.deleteUserPreset (host.getCurrentUserPreset());
+        check (host.userPresets.names().size() == 2, "... and that preset can be deleted");
+        recall ("My bass");
+
+        // UNDO of a factory preset brings back the user preset's name with its settings.
+        HephaestusEditor again (host);
+        host.setCurrentProgram (2);
+        again.undoControls().undo();
+        check (host.getCurrentUserPreset() == "My bass" && std::fabs (value (host, drive0) - 3.0f) < 0.05f, "UNDO of a factory preset brings back the user preset, name and settings");
+        host.setCurrentProgram (2);
+        host.saveUserPreset ("From the factory");
+        again.undoControls().undo();
+        check (host.getCurrentUserPreset() == "My bass", "... also when that was saved under a name of its own in between");
         folder.deleteRecursively();
     }
 

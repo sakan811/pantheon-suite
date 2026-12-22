@@ -33,7 +33,7 @@ CastorEditor::CastorEditor (CastorProcessor& p)
       mixKnob (p.apvts, id::mix, "MIX", "100%: the processed sound. Less: it is blended with the sound as it came in (before BALANCE and OUTPUT), so you can hear how much of the change you want. There is no delay in Castor, so the blend does not comb.", ui::Knob::Layout::below),
       listen (p.apvts, id::listen, "A check on what you hear (the goniometer and the correlation still show the sound):\nStereo: as it is.\nMono: the sum of both channels, what a mono speaker plays. What fades or changes here is a phase problem.\nSide: only what differs between the channels. Set it back to Stereo before you bounce."),
       presetBox (p, presets(), "BALANCE and OUTPUT are kept; the widths, MID, SIDE and MONO BELOW are set."),
-      undoButtons (p.undo, *this),
+      undoButtons (p.apvts, *this),
       proc (p)
 {
     setLookAndFeel (&look);

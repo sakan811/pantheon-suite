@@ -32,7 +32,7 @@ AegisEditor::AegisEditor (AegisProcessor& p)
       deltaButton (p.apvts, id::delta, "DELTA", "Listen to what the limiter takes away: the sound after GAIN minus the output, aligned by the delay. If it is the sound itself (not just the peaks), the limiter is working too hard. Not for the bounce: switch it off. Presets switch it off."),
       matchButton (p.apvts, id::matchLevel, "MATCH", "Turns the output down to the loudness of the input (read over about a second), so raising GAIN does not win the comparison just by being louder. It only ever turns down, so the ceiling holds. For comparing: switch it off before the bounce. Presets switch it off."),
       presetBox (p, presets(), "Everything is set by a preset, GAIN too (set it by ear or with AUTO GAIN afterwards); what it does not list goes back to its default."),
-      undoButtons (p.undo, *this),
+      undoButtons (p.apvts, *this),
       abButtons (p.ab),
       proc (p)
 {

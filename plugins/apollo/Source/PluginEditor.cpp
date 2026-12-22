@@ -48,7 +48,7 @@ ApolloEditor::ApolloEditor (ApolloProcessor& p)
       presetBox (p, presets(), "The bands it does not use go back to 0 dB. PHASE, OUTPUT and GAIN MATCH are kept."),
       matchButton (p.apvts, id::match, "GAIN MATCH", "Takes the level the bands add or take away off again, slowly (about 0.6 s, within 12 dB), so a boost that is merely louder is not mistaken for better. "
                                                       "OUTPUT is applied after it."),
-      undoButtons (p.undo, *this),
+      undoButtons (p.apvts, *this),
       abButtons (p.ab),
       proc (p)
 {

@@ -8,6 +8,7 @@
 #include "UI/AtlasUi.h"
 #include "UI/BandView.h"
 #include <pantheon/ui/Advice.h>
+#include <pantheon/ui/Presets.h>
 
 // The display (the spectrogram the bands are made on) and a strip for each band, with its compressor, its solo and its delta; the split's phase mode, the oversampling
 // and the output gain in the header. Everything drawn is the shared kit's (shared/ui).
@@ -62,7 +63,7 @@ private:
     HardwareLookAndFeel look;
     juce::TooltipWindow tooltips { this, 600 };
     ui::Choice phaseBox, oversamplingBox, lookaheadBox;
-    juce::ComboBox presetBox;
+    ui::RechooseBox presetBox;
     ui::Knob outKnob, mixKnob;
     juce::Rectangle<int> nameplate, phaseLabel, oversamplingLabel, lookaheadLabel, presetLabel, latencyLabel;
     int lastProgram = -1;

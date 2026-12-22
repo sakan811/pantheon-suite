@@ -4,6 +4,7 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <pantheon/ui/Undo.h>
 
 #include <functional>
 #include <utility>
@@ -62,8 +63,8 @@ public:
     {
         if (! juce::isPositiveAndBelow (index, count()))
             return;
-        currentIndex = index;
         applyPreset (state, list, index, keeps);
+        setWithUndo (state, currentIndex, index); // UNDO brings back the name with the settings
     }
     // The chosen preset is kept with the session, so the box shows it again when the session is opened (the settings themselves are parameters).
     void saveTo (juce::ValueTree& tree) const { tree.setProperty ("program", currentIndex, nullptr); }
@@ -76,8 +77,41 @@ private:
     int currentIndex = 0;
 };
 
+// A box whose menu acts on the item already shown too: a plain ComboBox says nothing when it is chosen again, so a preset could not be loaded afresh after a change.
+class RechooseBox : public juce::ComboBox
+{
+public:
+    // What choosing `itemId` in the menu does: `onChange` is called, whether or not it was the item shown.
+    void choose (int itemId)
+    {
+        if (itemId != getSelectedId())
+            setSelectedId (itemId, juce::sendNotificationSync);
+        else if (onChange)
+            onChange();
+    }
+
+    void showPopup() override
+    {
+        armShownItem();
+        juce::ComboBox::showPopup();
+    }
+
+    // Gives the menu item that is shown now something to do when it is chosen (public for the checks, which cannot open a menu without a display).
+    void armShownItem()
+    {
+        // An item's own action runs after the box has dealt with the choice, which for the item shown is to do nothing.
+        for (juce::PopupMenu::MenuItemIterator it (*getRootMenu(), true); it.next();)
+        {
+            auto& item = it.getItem();
+            item.action = nullptr;
+            if (item.itemID != 0 && item.itemID == getSelectedId())
+                item.action = [box = juce::Component::SafePointer<RechooseBox> (this), id = item.itemID] { if (box != nullptr) box->choose (id); };
+        }
+    }
+};
+
 // The box that chooses a preset. Its tooltip says what is kept and what the chosen one is for.
-class PresetBox : public juce::ComboBox
+class PresetBox : public RechooseBox
 {
 public:
     PresetBox (juce::AudioProcessor& p, const std::vector<Preset>& presetList, juce::String whatIsKept) : processor (p), list (presetList), kept (std::move (whatIsKept))

@@ -9,6 +9,7 @@
 #include "UI/IrisUi.h"
 #include <pantheon/ui/AbCompare.h>
 #include <pantheon/ui/Advice.h>
+#include <pantheon/ui/Presets.h>
 #include <pantheon/ui/Undo.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -63,7 +64,7 @@ private:
     ui::Knob pasteAmountKnob; // how much of a PASTE's gain comes in; in the band panel, under the knobs (see layoutBandPanel)
     ui::Choice styleBox, modeBox, phaseBox;
 
-    juce::ComboBox presetBox;
+    ui::RechooseBox presetBox;
     ui::UndoButtons undoButtons;
     ui::AbButtons abButtons;
     juce::TextButton deltaButton { "DELTA" }, clearMetersButton { "CLEAR" }, learnRefButton { "LEARN REF" }, matchEqButton { "MATCH EQ" };
