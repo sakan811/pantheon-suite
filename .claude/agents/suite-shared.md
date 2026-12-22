@@ -1,7 +1,7 @@
 ---
 name: suite-shared
 description: Read-only owner of shared/ui and shared/dsp (tier 2, the suite's common code): checks a change under shared/ against its own CLAUDE.md, lists every consumer that must be rebuilt, and finds code a second module now duplicates. Use for any edit under shared/ and to ask "who uses this header". Not for one module's own code.
-model: haiku
+model: opus
 tools: Read, Grep, Glob, Bash
 maxTurns: 14
 ---

@@ -1,6 +1,6 @@
 ---
 name: builder
-description: Cheap implementer of one briefed slice of a feature (code plus its tests) in one plugin or app, built and checked with scripts/build.sh. Give it the orchestrator's brief (goal, files, boundaries, numbers, definition of done). It never commits, never regenerates screenshots and never runs the repo's skills.
+description: Implementer of one briefed slice of a feature (code plus its tests) in one plugin or app, built and checked with scripts/build.sh. Give it the orchestrator's brief (goal, files, boundaries, numbers, definition of done). It never commits, never regenerates screenshots and never runs the repo's skills.
 subagent: true
 mainAgent: false
 tools: [read_file, edit_file, write_file, run_command, manage_task]

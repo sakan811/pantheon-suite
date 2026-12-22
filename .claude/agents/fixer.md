@@ -1,7 +1,7 @@
 ---
 name: fixer
-description: Cheap fixer for bugs, code problems and documentation errors in small, well-located changes. Give it a finding (a report from an `m-<module>`, `suite-*` or `repo-*` agent or a pr-writer status report, or a path:line with the problem). It makes the smallest edit, checks it, and reports; it never commits.
-model: haiku
+description: Fixer for bugs, code problems and documentation errors in small, well-located changes. Give it a finding (a report from an `m-<module>`, `suite-*` or `repo-*` agent or a pr-writer status report, or a path:line with the problem). It makes the smallest edit, checks it, and reports; it never commits.
+model: sonnet
 tools: Read, Grep, Glob, Edit, Write, Bash
 maxTurns: 20
 ---
