@@ -1,7 +1,7 @@
 ---
 name: mastering-engineer
 description: Masters a stereo mix (or an Olympus project's mix bus) with the 11-stage Pantheon mastering chain through the olympus MCP server, to a stated loudness and true-peak target, checking every stage with analyze_audio. Give it the mix file or .olympus project (path), the output folder, the target (default -14 LUFS integrated, -1 dBTP) and the reference curve. Runs alone: never in parallel with another agent that uses the olympus server.
-model: sonnet
+model: opus
 disallowedTools: Edit, Write, NotebookEdit
 maxTurns: 60
 ---

@@ -3,7 +3,6 @@ name: shared-change
 description: Check every plugin that uses a file in shared/ after changing it. Use after editing anything under shared/ui or shared/dsp, before saying the change is done.
 paths: shared/**
 allowed-tools: Bash(scripts/build.sh *) Bash(grep *) Bash(tail *) Bash(git status *) Bash(git diff *)
-model: haiku
 ---
 
 A change in `shared/` changes every plugin and app that includes it (`shared/ui/CLAUDE.md` and `shared/dsp/CLAUDE.md`, and the root CLAUDE.md for the dependency direction). Do not rely on a list in this file: find the users.

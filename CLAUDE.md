@@ -90,7 +90,7 @@ Long, rarely needed procedures live in [.claude/skills/](.claude/skills) (`.agen
 Full roster, standing rule, chains and briefs: [docs/agents.md](docs/agents.md); procedure: skill `agent-routing` (**invoke it before spawning any agent**). Agents live in [.claude/agents/](.claude/agents), mirrored in `.agents/plugins/pantheon/agents/`; `scripts/agents.sh gen` writes them, so edit `scripts/agents/`, not the generated files.
 
 Rules that always hold:
-- The main session plans, routes (`scripts/facts.sh route`), briefs, decides, re-runs the checks itself and is the only one that talks to the user. Agents never call each other. Work goes to Haiku agents except reviewers and engineers whose file sets another model.
+- The main session plans, routes (`scripts/facts.sh route`), briefs, decides, re-runs the checks itself and is the only one that talks to the user. Agents never call each other. Each agent runs on the model that fits its task, Opus included ([docs/agents.md](docs/agents.md#models)).
 - Counts, names and lists come from `scripts/facts.sh`, never memory; a finding carries `path:line` plus proof, opened by the orchestrator before it changes code.
 - Chains: fix = owner finds → `fixer` → owner `check diff` (max 2 rounds); feature = design → `builder` → owners in parallel → `fixer`; ship (only when asked) = checks → `commit-writer` → `pr-writer open`.
 - **Branches:** every change gets its own branch (plain `git switch -c`, never a worktree) from an up-to-date `main`, created before the first edit; never edit, commit or push on `main`. Commit and push only when asked. Never claim "done" on an agent's word or an unrun or background build.

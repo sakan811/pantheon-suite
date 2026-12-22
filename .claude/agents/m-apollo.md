@@ -1,7 +1,7 @@
 ---
 name: m-apollo
 description: Read-only owner of apollo (plugin in plugins/apollo): checks its code, tests and docs against its own CLAUDE.md, hunts a bug in it, or says what a feature still lacks. Use for any question or review that stays inside plugins/apollo; for several modules or shared/ use the suite agents. Give it a mode (`check diff`, `check full`, `hunt <symptom>`, `feature <what>`) and, if known, the paths.
-model: haiku
+model: sonnet
 tools: Read, Grep, Glob, Bash
 maxTurns: 16
 ---

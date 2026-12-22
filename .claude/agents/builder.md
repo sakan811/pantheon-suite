@@ -1,7 +1,7 @@
 ---
 name: builder
-description: Cheap implementer of one briefed slice of a feature (code plus its tests) in one plugin or app, built and checked with scripts/build.sh. Give it the orchestrator's brief (goal, files, boundaries, numbers, definition of done). It never commits, never regenerates screenshots and never runs the repo's skills.
-model: haiku
+description: Implementer of one briefed slice of a feature (code plus its tests) in one plugin or app, built and checked with scripts/build.sh. Give it the orchestrator's brief (goal, files, boundaries, numbers, definition of done). It never commits, never regenerates screenshots and never runs the repo's skills.
+model: opus
 tools: Read, Grep, Glob, Edit, Write, Bash
 maxTurns: 40
 ---
