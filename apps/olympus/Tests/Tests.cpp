@@ -19,6 +19,7 @@
 #include "../Source/Transport.h"
 #include "ProtocolOutTests.h"
 
+#include <array>
 #include <atomic>
 #include <cstdlib>
 #include <new>
@@ -3661,7 +3662,8 @@ void takeStartAndLimitChecks()
         std::vector<float> big (1 << 19, 0.25f);
         const float* one[1] = { big.data() };
         std::thread audio ([&] { rec.push (one, 1, (int) big.size (), 9000); });
-        std::this_thread::sleep_for (std::chrono::milliseconds (3));   // the long block is being written while the take is stopped
+        for (int waited = 0; rec.framesRecorded() == 0 && waited < 5000; ++waited)   // until the long block is being written: the take is stopped while it is
+            std::this_thread::sleep_for (std::chrono::milliseconds (1));
         const auto done = rec.stop();
         audio.join();
         test::check (rec.takeStartSample() == 9000, "the stop that came mid-write still gets the first block's start, not -1");
@@ -6507,6 +6509,9 @@ void midiFileChecks()
         test::check (bool (audioTrack["isError"]), "import_midi refuses a track that is not a MIDI track");
         const auto exportBad = toolCall (server, "export_midi", "{\"path\":\"" + dir.getChildFile ("bad.mid").getFullPathName().replace ("\\", "\\\\") + "\",\"track\":\"0\"}");
         test::check (bool (exportBad["isError"]), "export_midi refuses a non-MIDI track");
+        const auto dottedMidi = toolJson (toolCall (server, "export_midi", "{\"path\":\"" + dir.getChildFile ("Song v1.2").getFullPathName().replace ("\\", "\\\\") + "\"}"));
+        test::check (dottedMidi["exported"].toString() == dir.getChildFile ("Song v1.2.mid").getFullPathName() && dir.getChildFile ("Song v1.2.mid").existsAsFile() && ! dir.getChildFile ("Song v1.mid").exists(),
+                     "export_midi to 'Song v1.2' writes 'Song v1.2.mid', not 'Song v1.mid'");
         const auto exportOk = toolCall (server, "export_midi", "{\"path\":\"" + dir.getChildFile ("mcp.mid").getFullPathName().replace ("\\", "\\\\") + "\"}");
         test::check (! exportOk["isError"] && dir.getChildFile ("mcp.mid").existsAsFile(), "export_midi writes every MIDI track");
     }
@@ -8746,6 +8751,89 @@ void beatLockChecks()
                      "set_clip on a MIDI clip without lock is refused with the reason");
         test::check (failedM (callM ("set_clip", "{\"track\":1,\"clip\":0,\"lock\":\"bars\"}")) && ms.tracks[1]->midiClips[0].beatLocked,
                      "set_clip with a lock of bars on a MIDI clip is refused and changes nothing");
+    }
+
+    // MIDI clips keep their length in beats in every tempo edit, locked or not, on every playlist, in the same undo step; there and back is exact.
+    {
+        Session m;
+        Editor em (m);
+        m.addTrack (wav, "Audio", err);
+        m.addMidiTrack ("Keys");
+        test::check (em.addMidiClip (1, 0, 96000, "Free", err).valid() && em.addMidiClip (1, 96000, 50001, "Locked", err).valid() && em.setMidiClipLock (1, 1, true, err)
+                         && em.addMidiNote (1, 0, 3.5, 0.5, 60, 100, 1, err) >= 0,
+                     "a free MIDI clip of 4 beats (96000 samples at 120 bpm) and a locked one of 50001 samples at beat 4");
+        Playlist idle;
+        idle.name = "Idle";
+        idle.midiClips = { m.tracks[1]->midiClips[0] };
+        idle.midiClips[0].start = 24000;
+        Playlist playing;
+        playing.name = "Playing";
+        m.tracks[1]->playlists = { playing, idle };
+        const auto clip = [&m] (int i) -> const MidiClip& { return m.tracks[1]->midiClips[(size_t) i]; };
+        const auto idleClip = [&m]() -> const MidiClip& { return m.tracks[1]->playlists[1].midiClips[0]; };
+        const auto state = [&] { return std::array<juce::int64, 6> { clip (0).start, clip (0).length, clip (1).start, clip (1).length, idleClip().start, idleClip().length }; };
+        const auto original = state();
+
+        // the dry run says what the edit then does
+        McpServer ms (m);
+        const juce::String slow = "\"points\":[{\"beat\":0,\"bpm\":60}]}";
+        const auto dry = toolJson (toolCall (ms, "set_tempo_map", "{\"dry_run\":true," + slow))["moves"];
+        test::check (dry.size() == 3 && dry[0]["kind"].toString() == "midi_clip" && dry[0]["from_samples"].toString() == "0" && dry[0]["to_samples"].toString() == "0"
+                         && dry[0]["from_length_samples"].toString() == "96000" && dry[0]["to_length_samples"].toString() == "192000" && dry[1]["to_samples"].toString() == "192000"
+                         && dry[1]["to_length_samples"].toString() == "100002" && dry[2]["playlist"].toString() == "Idle" && dry[2]["to_length_samples"].toString() == "192000" && state() == original,
+                     "the dry run lists the three clips' new lengths (96000 -> 192000, 50001 -> 100002, the idle one) and changes nothing");
+        const auto real = toolJson (toolCall (ms, "set_tempo_map", "{" + slow))["moves"];
+        const std::array<juce::int64, 6> at60 { 0, 192000, 192000, 100002, 24000, 192000 };
+        test::check (juce::JSON::toString (real) == juce::JSON::toString (dry) && state() == at60, "the real edit lists the same and does it: 120 -> 60 bpm doubles the lengths; the free starts stay, the locked one is on beat 4");
+        test::check (m.tracks[0]->clips[0].start == 0 && m.tracks[0]->clips[0].length == 48000, "the audio clip does not change");
+        {
+            juce::MidiBuffer events;
+            Session::collectMidiEvents (m.tracks[1]->midiClips, m.tempo, 168000, 512, events);
+            bool sounds = false;
+            for (const auto e : events) sounds = sounds || (e.getMessage().isNoteOn() && e.samplePosition == 0);
+            test::check (sounds, "the note on beat 3.5 (sample 168000 at 60 bpm, past the old end) sounds");
+        }
+        toolCall (ms, "undo", "{}");
+        test::check (state() == original && m.tempo.points[0].bpm == 120.0, "one undo restores the map, the starts and the lengths");
+        toolCall (ms, "redo", "{}");
+        test::check (state() == at60 && m.tempo.points[0].bpm == 60.0, "one redo makes them again");
+        toolCall (ms, "undo", "{}");
+
+        // no drift: 200 changes through odd tempos and back to 120
+        for (int i = 0; i < 200; ++i)
+            em.setTempo (0.0, i % 2 == 0 ? 37.3 + i : 211.7 - i * 0.7, err);
+        test::check (em.setTempo (0.0, 120.0, err) && state() == original, "200 odd tempos and back to 120 bpm: the starts and the lengths (96000, 50001 and the idle 96000) are exactly as before");
+
+        // a point added inside a clip, ramped and removed
+        test::check (em.setTempo (2.0, 60.0, err) && clip (0).length == 144000 && idleClip().length == 168000, "60 bpm from beat 2: a clip of 2 + 2 beats is 144000 samples, the idle one of 1 + 3 beats 168000");
+        const double endBeat = m.tempo.samplesToBeats ((double) clip (0).end());
+        test::check (em.setTempoRamp (0, true, err) && clip (0).length != 144000 && std::abs (m.tempo.samplesToBeats ((double) clip (0).end()) - endBeat) < 1.0e-4, "with a ramp to it the clip still ends on beat 4");
+        test::check (em.setTempoRamp (0, false, err) && em.removeTempo (1, err) && state() == original, "the ramp off and the point removed: as before");
+
+        // a length changed by hand is the one kept from then on
+        test::check (em.resizeMidiClip (1, 0, 24000, err) && em.setTempo (0.0, 60.0, err) && clip (0).length == 48000 && em.setTempo (0.0, 120.0, err) && clip (0).length == 24000, "a clip resized to one beat keeps one beat");
+
+        // the tempo a MIDI file brings on import reaches the clips that were there
+        const auto fast = tempFolder().getChildFile ("beat/fast.mid");
+        {
+            Session f;
+            Editor ef (f);
+            f.addTrack (wav, "A", err);
+            f.addMidiTrack ("N");
+            ef.setTempo (0.0, 240.0, err);
+            ef.addMidiClip (1, 0, 48000, "N", err);
+            ef.addMidiNote (1, 0, 0.0, 1.0, 60, 100, 1, err);
+            test::check (ef.exportMidi (fast, 1, -1, err), "a MIDI file at 240 bpm is written: " + err);
+        }
+        test::check (em.importMidiFile (fast, 0, -1, true, err) && std::abs (m.tempo.points[0].bpm - 240.0) < 0.01 && clip (0).length == 12000 && clip (1).start == 48000 && idleClip().length == 48000,
+                     "importing it with its tempo keeps the beats: one beat is 12000 samples at 240 bpm, the locked clip on beat 4 is at 48000");
+        test::check (em.undo() && clip (0).length == 24000 && clip (1).start == 96000, "one undo puts them back");
+
+        // a frozen track refuses a clip that would move, not one whose length follows
+        test::check (em.freezeTrack (1, tempFolder().getChildFile ("beat/frozen-midi.wav"), err) && ! em.setTempo (0.0, 60.0, err) && err.contains ("frozen"),
+                     "a frozen track with a locked MIDI clip at beat 4 refuses the change");
+        test::check (em.unfreezeTrack (1, err) && em.setMidiClipLock (1, 1, false, err) && em.freezeTrack (1, tempFolder().getChildFile ("beat/frozen-midi2.wav"), err) && em.setTempo (0.0, 60.0, err) && clip (0).length == 48000,
+                     "with only sample locks it applies, and the length keeps its beats: " + err);
     }
 
     // A frozen track plays its baked audio: a tempo edit that would move one of its beat-locked clips is refused (why and fix, nothing

@@ -218,6 +218,66 @@ inline void clipStretchChecks()
         test::check (! te.stretchClip (0, 0, q, false, res, err) && err.contains ("no audio"), "a clip with no audio is refused, with the reason");
     }
 
+    // 9b. the missing file is found again: the clip is stretched as it was, at its positions, and plays the same samples; the folder rescan does
+    // the same; undo and redo keep both states
+    {
+        const auto away = tempFolder().getChildFile ("stretch/away");
+        away.createDirectory();
+        const auto lost = makeWav ("stretch/lost.wav", 48000.0, 2, 24000, 0.5f, 440.0);
+        const auto found = away.getChildFile ("lost.wav");
+        lost.copyFileTo (found);
+        Session s;
+        s.addTrack (lost, "L", err);
+        Editor ed (s);
+        StretchParams p;
+        p.ratio = 1.5;
+        p.pitch = 2.0;
+        p.warp = { StretchWarp { 12000, 20000 } };
+        StretchResult res;
+        test::check (ed.stretchClip (0, 0, p, false, res, err) && ed.trimStart (0, 0, 3000, err) && s.tracks[0]->clips[0].offset == 3000, "a stretched clip is trimmed by 3000 samples: " + err);
+        const auto before = mixOf (s, 0, 0, 36000);
+        const auto file = tempFolder().getChildFile ("stretch/lost.olympus");
+        s.save (file, err);
+        lost.deleteFile();
+        const auto whole = [&] (const Session& t, const char* how)
+        {
+            const auto& c = t.tracks[0]->clips[0];
+            test::check (c.file == found && c.audio != nullptr && c.audio->getNumSamples() == 36000 && c.source != nullptr && c.source->getNumSamples() == 24000 && c.start == 3000 && c.offset == 3000
+                             && c.length == 33000 && c.stretch == 1.5 && c.pitch == 2.0 && c.warp.size() == 1 && c.warp[0].out == 20000,
+                         std::string (how) + test::fmt (": 33000 samples from 3000, ratio 1.5, pitch 2 and the anchor are kept (length %lld)", (long long) c.length));
+        };
+        {
+            Session t;
+            t.load (file, err);
+            Editor te (t);
+            const int warned = t.warnings.size();
+            test::check (te.relinkClipAudio (0, 0, found, err) && t.warnings.size() == warned, "the file is located, with no new warning: " + err);
+            whole (t, "located");
+            test::check (sameSamples (before, mixOf (t, 0, 0, 36000), 0, 36000), "the relinked clip plays what it played before the file was lost");
+            test::check (te.undo() && t.tracks[0]->clips[0].audio == nullptr && t.tracks[0]->clips[0].stretch == 1.5 && te.redo(), "undo loses the audio again and keeps the stretch");
+            whole (t, "after a redo");
+        }
+        {
+            Session t;
+            t.load (file, err);
+            test::check (t.rescanMissingAudio (away, err) == 1, "the folder rescan finds it");
+            whole (t, "found by the rescan");
+            test::check (sameSamples (before, mixOf (t, 0, 0, 36000), 0, 36000), "and plays the same samples");
+        }
+        // a file too short for the anchor cannot take the stretch: it plays as it is, and a warning says so
+        {
+            const auto brief = makeWav ("stretch/brief.wav", 48000.0, 2, 10000, 0.5f, 440.0);
+            Session t;
+            t.load (file, err);
+            Editor te (t);
+            test::check (te.relinkClipAudio (0, 0, brief, err), "another, shorter file is chosen: " + err);
+            const auto& c = t.tracks[0]->clips[0];
+            test::check (! c.isStretched() && c.source == nullptr && c.warp.empty() && c.audio != nullptr && c.audio->getNumSamples() == 10000 && c.offset == 3000 && c.length == 7000,
+                         test::fmt ("the stretch it cannot take is dropped: offset 3000, length %lld of 10000 samples", (long long) c.length));
+            test::check (t.warnings.joinIntoString ("\n").contains ("the stretch is not used (the warp anchors must be inside the clip"), "and a warning gives the reason: " + t.warnings.joinIntoString (" / "));
+        }
+    }
+
     // 10. dryRun gives the result and changes nothing: no clip, no revision, no undo step
     {
         Session s;

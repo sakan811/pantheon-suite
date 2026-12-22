@@ -357,7 +357,11 @@ public:
     // Starts a new project from `file` (a saved project used as a template): it has no file, so Save asks for one and the template is never overwritten.
     bool newFromTemplate (const juce::File& file);
     // Keeps the project as it is under `name` (also as a file beside the project when it has one); false and an error shown when it cannot.
+    // A name in use is replaced only when askReplace says so.
     bool saveSnapshotNamed (const juce::String& name);
+    // Writes the MIDI into the file a chooser returned, ".mid" added when it is missing; asks when that name exists. False: nothing was written.
+    bool exportMidiTo (const juce::File& chosen, int track, int clip);
+    juce::String freeSnapshotName();   // what the dialog offers: the project's name, or "Song 2", "Song 3" when that is in use
     bool restoreSnapshotNamed (const juce::String& name);   // one undo step
     bool deleteSnapshotNamed (const juce::String& name);
     const snapshots::Store& snapshotList() { snapshotStore.syncFromDisk (session.projectFile); return snapshotStore; }
@@ -385,6 +389,8 @@ public:
     std::function<bool (const juce::String&)> askRecover;
     // "The project file was changed on disk (for example by the MCP server). Reload it and lose the unsaved changes in this window?": true to reload.
     std::function<bool (const juce::String&)> askReload;
+    // "There is already a snapshot called ... Replace it?": true to replace.
+    std::function<bool (const juce::String&)> askReplace;
     // A message that is not a problem (the render's result): a box by default.
     std::function<void (const juce::String&)> notify;
     std::function<void (const juce::File&)> reveal;   // the render's folder, shown in the file manager (replaceable: the checks show nothing)
@@ -585,6 +591,7 @@ private:
     void chooseAndImport();
     void locateMissingAudio (ClipRef ref);
     void rescanMissingAudio();
+    void showWarningsFrom (int index);   // the session's warnings from `index` on, in one box; nothing when there are none
     void chooseFolder();
     void chooseAndRender();
     void chooseAndExport();

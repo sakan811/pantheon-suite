@@ -259,6 +259,197 @@ inline void exportChecks()
         test::check (ok && ! r.stopped && fileCount (out) == 1 && out.getChildFile ("mix.wav").getSize() > 1000, "without a cancel it replaces mix.wav with the export");
     }
 
+    // 7b. a render never writes over a file the session uses: refused by name before anything is written, for a clip in any playlist, the original
+    // of a clip with effects and a frozen track's audio, as mix.wav, as a stem and as a range
+    {
+        Session s;
+        insertcheck::prepare (s);
+        const auto out = root.getChildFile ("in-use");
+        out.createDirectory();
+        const auto source = out.getChildFile ("mix.wav"), stem = out.getChildFile ("01-Voice.wav");
+        tone ("in-use", 0.2f).copyFileTo (source);
+        olympus::Editor ed (s);
+        test::check (ed.addTrack (source, "Voice", err), "a track plays mix.wav of the folder it will be rendered into");
+        const auto before = bytesOf (source);
+        olympus::RenderOptions o;
+        o.folder = out;
+        const auto refusedFor = [&] (const juce::File& used, const char* what)
+        {
+            olympus::RenderResult rr;
+            juce::String e;
+            const bool ok = s.renderStems (o, rr, e);
+            test::check (! ok && e.contains (used.getFullPathName()) && e.contains ("Choose another folder") && fileCount (out) == 1 && bytesOf (source) == before,
+                         std::string (what) + ": refused, the source is byte-identical and nothing else is in the folder: " + e.toStdString());
+        };
+        refusedFor (source, "a clip whose source is mix.wav");
+        ex::Options eo;
+        eo.folder = out;
+        ex::Result er;
+        juce::String e;
+        const bool exported = ex::run (s, eo, er, e);
+        test::check (! exported && e.contains (source.getFullPathName()) && fileCount (out) == 1 && bytesOf (source) == before, "export_mix refuses it too: " + e.toStdString());
+        eo.ranges = { { "verse", 0.0, 1.0 } };
+        test::check (ex::run (s, eo, er, e) && fileCount (out) == 2 && bytesOf (source) == before, "a range under another name is written beside it");
+        out.getChildFile ("verse.wav").deleteFile();
+
+        auto& t = *s.tracks[0];
+        const auto elsewhere = tone ("in-use", 0.2f);
+        t.clips[0].file = elsewhere;
+        t.clips[0].fxOriginal = source;
+        refusedFor (source, "the original of a clip with effects");
+        t.clips[0].fxOriginal = juce::File();
+        t.frozenFile = source;
+        refusedFor (source, "a frozen track's audio");
+        t.frozenFile = juce::File();
+        olympus::Playlist other;
+        other.name = "Playlist 2";
+        other.clips.push_back (t.clips[0]);
+        other.clips[0].file = source;
+        t.playlists.push_back (other);
+        refusedFor (source, "a clip in a playlist that does not play");
+        t.playlists.clear();
+        t.clips[0].file = stem;
+        refusedFor (stem, "a clip whose file has a stem's name");
+        t.clips[0].file = elsewhere;
+        t.gainDb = -1.0f;   // so the render's bytes are not the source's
+        ed.clearUndo();     // the step that added the track names mix.wav too (7d)
+        olympus::RenderResult rr;
+        test::check (s.renderStems (o, rr, e) && fileCount (out) == 2 && bytesOf (source) != before && stem.existsAsFile(), "a mix.wav no clip uses is replaced, and two files are in the folder");
+
+        // 7c. a stop, or a file that cannot be put in place, leaves the earlier render as it was and no temporary file
+        const auto mixBefore = bytesOf (source), stemBefore = bytesOf (stem);
+        s.masterDb = -6.0f;
+        s.tracks[0]->gainDb = -6.0f;
+        int partsSeen = 0;
+        test::check (! s.renderStems (o, rr, e, [&] (float) { partsSeen = fileCount (out); return false; }) && rr.stopped && partsSeen == 4 && fileCount (out) == 2
+                         && bytesOf (source) == mixBefore && bytesOf (stem) == stemBefore,
+                     "a cancel over an existing mix.wav and stem: 4 files while it runs, 2 after it, both byte-identical");
+        const auto blocker = out.getChildFile ("blocked.wav");
+        blocker.getChildFile ("inside").create();
+        const auto part = out.getChildFile (".a.part.wav"), part2 = out.getChildFile (".b.part.wav");
+        part.replaceWithText ("new a");
+        part2.replaceWithText ("new b");
+        const bool moved = olympus::moveIntoPlace ({ { part, source }, { part2, blocker } }, e);
+        test::check (! moved && e.contains ("blocked.wav") && bytesOf (source) == mixBefore && fileCount (out) == 2,
+                     "when the second file cannot be moved the first is put back, and no temporary file is left: " + e.toStdString());
+        olympus::RenderResult again;
+        test::check (s.renderStems (o, again, e) && fileCount (out) == 2 && bytesOf (source) != mixBefore && bytesOf (stem) != stemBefore, "a run that succeeds replaces both");
+    }
+
+    // 7d. a file that only the undo or the redo history holds is not replaced either, until the history is cleared
+    {
+        Session s;
+        insertcheck::prepare (s);
+        const auto out = root.getChildFile ("in-history");
+        out.createDirectory();
+        const auto source = out.getChildFile ("mix.wav");
+        tone ("in-history", 0.2f).copyFileTo (source);
+        olympus::Editor ed (s);
+        ed.addTrack (tone ("in-history", 0.2f), "Voice", err);
+        const auto before = bytesOf (source);
+        olympus::RenderOptions o;
+        o.folder = out;
+        olympus::RenderResult rr;
+        juce::String e;
+        const auto refused = [&] { return ! s.renderStems (o, rr, e) && e.contains ("undo or redo") && fileCount (out) == 1 && bytesOf (source) == before; };
+        test::check (ed.addClip (0, source, 96000, 0, 0, err).valid() && ed.deleteClip (0, 1, err) && s.tracks[0]->clips.size() == 1 && refused(), "a deleted clip's mix.wav is refused while undo can bring it back");
+        test::check (ed.undo() && ed.undo() && s.tracks[0]->clips.size() == 1 && refused(), "and while only redo can");
+        ed.clearUndo();
+        ed.addTrack (source, "Mix", err);
+        juce::String ignored;
+        test::check (ed.removeTrack (1, ignored) && s.tracks.size() == 1 && refused(), "a removed track's mix.wav is refused too (a structural step)");
+        ed.clearUndo();
+        test::check (s.renderStems (o, rr, e) && fileCount (out) == 2, "with the history cleared the render replaces it");
+    }
+
+    // 7e. nor is a file that only a named snapshot plays: on disk after the project is opened again (moved or not), or in the server's memory
+    {
+        const auto out = root.getChildFile ("in-snapshot");
+        out.createDirectory();
+        const auto source = out.getChildFile ("mix.wav"), project = out.getChildFile ("song.olympus");
+        tone ("in-snapshot", 0.2f).copyFileTo (source);
+        const auto before = bytesOf (source);
+        const auto path = [] (const juce::File& f) { return "{\"path\":\"" + f.getFullPathName() + "\"}"; };
+        const auto render = [] (olympus::McpServer& server, const juce::File& folder) { return toolCall (server, "render_stems", "{\"folder\":\"" + folder.getFullPathName() + "\"}"); };
+        {
+            Session s;
+            insertcheck::prepare (s);
+            olympus::Editor ed (s);
+            olympus::McpServer server (s, ed);
+            ed.addTrack (tone ("in-snapshot", 0.2f), "Voice", err);
+            ed.addClip (0, source, 96000, 0, 0, err);
+            toolCall (server, "save_project", path (project));
+            toolCall (server, "save_snapshot", "{\"name\":\"take\",\"to_disk\":true}");
+            ed.deleteClip (0, 1, err);
+            toolCall (server, "save_project", "{}");
+        }
+        const auto moved = root.getChildFile ("in-snapshot-moved");
+        moved.deleteRecursively();
+        out.copyDirectoryTo (moved);
+        for (const auto& folder : { out, moved })
+        {
+            Session s;
+            insertcheck::prepare (s);
+            olympus::McpServer server (s);
+            toolCall (server, "open_project", path (folder.getChildFile ("song.olympus")));
+            s.masterDb = -3.0f;   // so the render's bytes are not the source's
+            const auto r = render (server, folder);
+            test::check ((bool) r["isError"] && toolText (r).contains ("in a saved snapshot") && bytesOf (folder.getChildFile ("mix.wav")) == before && s.tracks[0]->clips.size() == 1,
+                         folder.getFileName().toStdString() + ": a snapshot on disk plays mix.wav, so the render is refused: " + toolText (r).toStdString());
+            test::check (! (bool) toolCall (server, "delete_snapshot", "{\"name\":\"take\"}")["isError"] && ! (bool) render (server, folder)["isError"] && bytesOf (folder.getChildFile ("mix.wav")) != before,
+                         "with the snapshot deleted the render replaces it");
+        }
+        {
+            Session s;
+            insertcheck::prepare (s);
+            olympus::Editor ed (s);
+            const auto memory = root.getChildFile ("in-memory");
+            memory.createDirectory();
+            const auto kept = memory.getChildFile ("mix.wav");
+            tone ("in-snapshot", 0.2f).copyFileTo (kept);
+            {
+                olympus::McpServer server (s, ed);
+                ed.addTrack (tone ("in-snapshot", 0.2f), "Voice", err);
+                ed.addClip (0, kept, 96000, 0, 0, err);
+                toolCall (server, "save_snapshot", "{\"name\":\"m\"}");
+                ed.deleteClip (0, 1, err);
+                ed.clearUndo();
+                test::check ((bool) render (server, memory)["isError"] && bytesOf (kept) == before, "a snapshot in memory protects its file too");
+            }
+            olympus::RenderOptions o;
+            o.folder = memory;
+            olympus::RenderResult rr;
+            test::check (s.renderStems (o, rr, err), "when the server is gone, so are its snapshots, and the render runs: " + err);
+        }
+    }
+
+    // 7f. a put-back that fails is said, with where the earlier file is; an .old file already there is left alone
+    {
+        const auto out = root.getChildFile ("put-back");
+        out.createDirectory();
+        const auto mix = out.getChildFile ("mix.wav"), stem = out.getChildFile ("stem.wav"), old = out.getChildFile (".mix.old.wav");
+        const auto partA = out.getChildFile (".mix.part.wav"), partB = out.getChildFile (".stem.part.wav");
+        mix.replaceWithText ("earlier");
+        old.replaceWithText ("kept from a crash");
+        partA.replaceWithText ("a");
+        partB.replaceWithText ("b");
+        juce::String e;
+        bool ok = olympus::moveIntoPlace ({ { partA, mix }, { partB, stem } }, e, [&] (const juce::File& from, const juce::File& to) { return to != stem && from.moveFileTo (to); });
+        test::check (! ok && e.endsWith ("Nothing was changed.") && mix.loadFileAsString() == "earlier" && old.loadFileAsString() == "kept from a crash" && fileCount (out) == 2,
+                     "a failed move puts mix.wav back, leaves the .old file that was there, and says nothing was changed");
+        partA.replaceWithText ("a");
+        partB.replaceWithText ("b");
+        juce::File aside;
+        ok = olympus::moveIntoPlace ({ { partA, mix }, { partB, stem } }, e, [&] (const juce::File& from, const juce::File& to)
+        {
+            if (from == mix) aside = to;
+            return to != stem && from != aside && from.moveFileTo (to);
+        });
+        test::check (! ok && ! e.contains ("Nothing was changed") && e.contains ("could not be put back") && e.contains (aside.getFullPathName()) && aside != old && aside.loadFileAsString() == "earlier"
+                         && old.loadFileAsString() == "kept from a crash",
+                     "when the put-back fails too, the error names the file that holds the earlier mix.wav");
+    }
+
     // 8. dry_run: the plan, rendering nothing, writing nothing, and which files it would replace
     {
         Session s;

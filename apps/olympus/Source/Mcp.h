@@ -35,9 +35,22 @@ namespace olympus
 class McpServer
 {
 public:
-    explicit McpServer (Session& s) : session (s), ownEditor (std::make_unique<Editor> (s)), editor (*ownEditor) {}
+    explicit McpServer (Session& s) : session (s), ownEditor (std::make_unique<Editor> (s)), editor (*ownEditor) { keepSnapshotFiles(); }
     // A server whose tools edit the caller's editor: the window's Lib menu runs its import this way, so the undo steps are the window's.
-    McpServer (Session& s, Editor& e) : session (s), editor (e) {}
+    McpServer (Session& s, Editor& e) : session (s), editor (e) { keepSnapshotFiles(); }
+    ~McpServer() { session.removeFileKeeper (this); }
+    McpServer (const McpServer&) = delete;
+    McpServer& operator= (const McpServer&) = delete;
+
+    // Loads a project and remembers its file as it was before the read, so save_project sees a change made since (open_project, and the server's
+    // main for --project: a load past the server would leave that out).
+    bool loadProject (const juce::File& file, juce::String& error)
+    {
+        const auto stamp = FileStamp::of (file);   // before the read: a change during it counts as one
+        if (! session.load (file, error)) return false;
+        projectStamp = stamp;
+        return true;
+    }
 
     // One tool, as the server runs it for a call (the window's import calls its tools through this).
     juce::var callTool (const juce::String& name, const juce::var& a, juce::String& error) { return call (name, a, error); }
@@ -201,6 +214,22 @@ private:
     bool journalTruncated = false;
     juce::File journalFile;             // set_journal_file: every entry is also appended here, one JSON object a line
     int journalSeq = 0;
+    // The open project's file as this server last read or wrote it: save_project does not replace what somebody else (the window) wrote since.
+    struct FileStamp
+    {
+        juce::File file;
+        juce::Time modified;
+        juce::int64 size = 0;
+        static FileStamp of (const juce::File& f) { return { f, f.getLastModificationTime(), f.getSize() }; }
+        bool changedSince() const { return file.existsAsFile() && (file.getLastModificationTime() != modified || file.getSize() != size); }
+    };
+    FileStamp projectStamp;
+
+    // A render must not replace a file that only a snapshot still plays (Session::canWriteOver).
+    void keepSnapshotFiles()
+    {
+        session.addFileKeeper ({ this, "in a saved snapshot", [this] (std::set<juce::String>& paths) { snapshotStore.collectFiles (session.projectFile, paths); } });
+    }
     snapshots::Store snapshotStore; // save_snapshot and the others: in memory, for the project file they were taken in
 
     // What one call is allowed to spin up: every entry of these arrays instantiates a plugin (or copies a chain onto a track),
@@ -659,7 +688,9 @@ private:
                         { { "path", prop ("string", "Absolute path of the template (.olympus)") }, { "template", prop ("string", "Instead of path: a template of the template folder, by file name") },
                           { "name", prop ("string", "Name of the new project; 1 to 60 characters") },
                           { "discard", prop ("boolean", "True to throw away unsaved changes of the open project") } }));
-        list.add (tool ("save_project", "Saves the project (to `path`, or where it was opened from).", { { "path", prop ("string", "Absolute path ending in .olympus") } }));
+        list.add (tool ("save_project", "Saves the project (to `path`, or where it was opened from). Refused, with nothing written, unless 'overwrite' is true: when `path` names an existing file that is not the open project, and when the open project's file was changed on disk (for example in the Olympus window) since this server last opened or saved it.",
+                        { { "path", prop ("string", "Absolute path; .olympus is added when it is missing") },
+                          { "overwrite", prop ("boolean", "True to replace the existing or changed file; default false") } }));
         list.add (tool ("add_track", "Adds an audio track (from 'file'), a MIDI track (kind='midi'), or a bus/group track (kind='bus').",
                         { { "file", prop ("string", "Absolute path of the audio file (required for kind='audio')") },
                           { "name", prop ("string", "Track name (default: the file's name or track kind)") },
@@ -721,11 +752,11 @@ private:
         list.add (tool ("set_plugin_state", "Restores a state from get_plugin_state into a plugin of the same kind (it replaces all the plugin's settings).",
                         { { "track", chainTargetRef }, { "slot", slotRef }, { "state", prop ("string", "Base64 text from get_plugin_state") } }, { "track", "slot", "state" }));
         list.add (tool ("plugin_notes", "What Olympus is for and not for (the GUIDE text), and the notes it gives about this session (warnings first).", {}));
-        list.add (tool ("render_stems", "Writes one WAV per audible track (after its chain and fader, aligned to the audio) and mix.wav, into a folder.",
+        list.add (tool ("render_stems", "Writes one WAV per audible track (after its chain and fader, aligned to the audio) and mix.wav, into a folder. Earlier files of the same names are replaced when the whole render succeeded; a file the session uses (a clip, a frozen track, the undo history or a snapshot) is refused, not replaced, and nothing is written.",
                         { { "folder", prop ("string", "Absolute path of the folder (made if needed)") }, { "tail_seconds", prop ("number", "Extra time at the end for tails; default 0") },
                           { "mix", prop ("boolean", "Also write mix.wav; default true") }, { "bits", prop ("integer", "16, 24 or 32 (float, default)") } }, { "folder" }));
         list.add (tool ("export_mix", "Writes the mix as named, measured files: a profile (float, master_24, cd_16, streaming) sets the bit depth, dither and level target, and each can be overridden. The session is rendered once as float, cut into 'ranges' (one file each, named by the range; without ranges one file, mix.wav), set to 'normalise_to' (integrated loudness in LUFS, never past the true-peak ceiling, or a true peak), quantised (dither only when asked) and written; every file is measured again from disk and its 'analysis' (integrated and short-term loudness, range, true peak, sample peak, clipped samples) comes back with the 'gain_db' applied. Nothing is written unless every file can be: a refusal says why and what would work, and a failure leaves the folder as it was. dry_run lists the files and ranges without rendering.",
-                        { { "folder", prop ("string", "Absolute path of the folder (made if needed); a file of the same name is replaced") },
+                        { { "folder", prop ("string", "Absolute path of the folder (made if needed); a file of the same name is replaced, but one the session uses (a clip, a frozen track, the undo history or a snapshot) is refused and nothing is written") },
                           { "profile", prop ("string", "float, master_24 (default), cd_16 or streaming") },
                           { "bits", prop ("integer", "16, 24 or 32 (float): overrides the profile") },
                           { "format", prop ("string", "\"wav\" (default), \"flac\" or \"aiff\"; FLAC and AIFF hold 16 or 24 bits") },
@@ -838,10 +869,10 @@ private:
         list.add (tool ("set_layering", "Layered clips: on, an upper clip covers the clips under it with equal-power crossfades at its edges; off, the clips are summed as in version 3 and older projects. Also the crossfade length.",
                         { { "layered", prop ("boolean", "true: layers and crossfades; false: the clips are summed") },
                           { "crossfade_ms", prop ("integer", "Crossfade length at an upper clip's edges, 0 to 2000 ms (default 10)") } }, {}));
-        list.add (tool ("set_tempo", "Sets the tempo from a beat on (a tempo change takes effect at its beat; audio does not follow it, the grid does).",
+        list.add (tool ("set_tempo", "Sets the tempo from a beat on (a tempo change takes effect at its beat; audio does not follow it, the grid does; a MIDI clip keeps its length in beats).",
                         { { "bpm", prop ("number", "20 to 300") }, { "beat", prop ("number", "Quarter note from the start where it takes effect (default 0: the whole project)") } }, { "bpm" }));
         list.add (tool ("get_tempo_map", "The tempo map: the tempo points (beat, bpm, ramp, and where each sits in ticks, samples and seconds), the meters (bar, beat, sample, time signature), the sample rate and the ticks per beat (1920).", {}));
-        list.add (tool ("set_tempo_map", "Replaces the tempo points and/or the meters in one undo step. A value out of range is refused, never clamped, with the reason and the fix, and nothing changes: points strictly increasing in beat, the first at beat 0, bpm 20 to 300; meters strictly increasing in bar, the first at bar 1, numerator 1 to 32, denominator 1, 2, 4, 8, 16 or 32; at most 1000 of each. An omitted list is kept. Beat-locked clips, MIDI clips and markers move with their beats in the same step; 'moves' lists each one that moves (kind clip, midi_clip or marker; track; clip or marker index; from_samples, to_samples). dry_run checks and reports before and after, and the moves, without changing anything.",
+        list.add (tool ("set_tempo_map", "Replaces the tempo points and/or the meters in one undo step. A value out of range is refused, never clamped, with the reason and the fix, and nothing changes: points strictly increasing in beat, the first at beat 0, bpm 20 to 300; meters strictly increasing in bar, the first at bar 1, numerator 1 to 32, denominator 1, 2, 4, 8, 16 or 32; at most 1000 of each. An omitted list is kept. Beat-locked clips, MIDI clips and markers move with their beats in the same step, and every MIDI clip, locked or not, keeps its length in beats; 'moves' lists each one that moves or changes length (kind clip, midi_clip or marker; track; clip or marker index; from_samples, to_samples; for a MIDI clip whose length changes from_length_samples, to_length_samples). dry_run checks and reports before and after, and the moves, without changing anything.",
                         { { "points", object ({ { "type", "array" }, { "description", "The whole tempo list: [{beat, bpm, ramp?}]; ramp glides linearly to the next point's bpm" },
                                                 { "items", object ({ { "type", "object" } }) } }) },
                           { "meters", object ({ { "type", "array" }, { "description", "The whole meter list: [{bar, numerator, denominator}]" },
@@ -993,7 +1024,7 @@ private:
         if (name == "open_project")
         {
             if (refuseUnsaved()) return {};
-            if (! session.load (resolvePath (a["path"].toString()), error)) return {};
+            if (! loadProject (resolvePath (a["path"].toString()), error)) return {};
             editor.clearUndo();
             snapshotStore.clear();
             auto d = session.describe();
@@ -1080,9 +1111,28 @@ private:
             const auto path = a["path"].toString().trim();
             if (a.hasProperty ("path") && ! a["path"].isVoid() && (! a["path"].isString() || path.isEmpty()))
             { error = "Give 'path': a non-empty project path (or omit 'path' to save to the current file)."; return {}; }
-            const auto file = path.isNotEmpty() ? resolvePath (path) : session.projectFile;
-            if (file == juce::File()) { error = "No path: this project has not been saved yet."; return {}; }
-            if (! session.save (file.hasFileExtension ("olympus") ? file : file.withFileExtension ("olympus"), error)) return {};
+            bool overwrite = false;
+            if (a.hasProperty ("overwrite") && ! a["overwrite"].isVoid())
+            {
+                if (! a["overwrite"].isBool()) { error = "'overwrite' must be true or false."; return {}; }
+                overwrite = (bool) a["overwrite"];
+            }
+            const auto asked = path.isNotEmpty() ? resolvePath (path) : session.projectFile;
+            if (asked == juce::File()) { error = "No path: this project has not been saved yet."; return {}; }
+            const auto file = withProjectExtension (asked);
+            if (! overwrite && file.exists() && file != session.projectFile)
+            {
+                error = file.getFullPathName() + " exists and is not the open project. Give another path, or \"overwrite\": true to replace it.";
+                return {};
+            }
+            if (! overwrite && file == projectStamp.file && projectStamp.changedSince())
+            {
+                error = file.getFullPathName() + " was changed on disk (for example in the Olympus window) since this server last read or saved it, and saving would replace that. "
+                        "Save to another path, open_project it again, or give \"overwrite\": true to replace it.";
+                return {};
+            }
+            if (! session.save (file, error)) return {};
+            projectStamp = FileStamp::of (file);
             return object ({ { "saved", session.projectFile.getFullPathName() } });
         }
         if (name == "add_track")
@@ -1498,8 +1548,7 @@ private:
         {
             if (! a.hasProperty ("path") || ! a["path"].isString() || a["path"].toString().trim().isEmpty())
             { error = "Give 'path': the absolute path of the .mid file to write."; return {}; }
-            auto file = resolvePath (a["path"].toString().trim());
-            if (! file.hasFileExtension ("mid;midi")) file = file.withFileExtension ("mid");
+            const auto file = withMidiExtension (resolvePath (a["path"].toString().trim()));
             int track = -1, clip = -1;
             if (a.hasProperty ("track") && ! a["track"].isVoid())
             {
@@ -1603,6 +1652,11 @@ private:
                 o->setProperty (mv.kind == "marker" ? "marker" : "clip", mv.index);
                 o->setProperty ("from_samples", juce::String (mv.from));
                 o->setProperty ("to_samples", juce::String (mv.to));
+                if (mv.fromLength != mv.toLength)
+                {
+                    o->setProperty ("from_length_samples", juce::String (mv.fromLength));
+                    o->setProperty ("to_length_samples", juce::String (mv.toLength));
+                }
                 if (mv.playlist.isNotEmpty()) o->setProperty ("playlist", mv.playlist); // a clip on a playlist that does not play
                 moveList.add (juce::var (o));
             }
@@ -2237,7 +2291,9 @@ private:
                 sn.bytes = (int) sn.xml->toString().getNumBytesAsUTF8();
                 sn.onDisk = toDisk;
                 if (toDisk && ! snapshots::Store::writeFile (sn, session.projectFile, error)) return {};
-                if (! toDisk && at >= 0 && snapshotStore.all()[(std::size_t) at].onDisk) snapshots::Store::fileFor (session.projectFile, snapName).deleteFile();
+                // the file goes only when it is this project's: after a Save As the other project keeps its own snapshot
+                if (! toDisk && at >= 0 && snapshotStore.all()[(std::size_t) at].onDisk && snapshotStore.all()[(std::size_t) at].project == session.projectFile)
+                    snapshots::Store::deleteFileOf (session.projectFile, snapName);
                 auto d = summaryJson (*sn.xml);
                 d.getDynamicObject()->setProperty ("on_disk", toDisk);
                 d.getDynamicObject()->setProperty ("saved", snapName);
@@ -2253,7 +2309,8 @@ private:
             if (name == "delete_snapshot")
             {
                 const auto removed = snapshotStore.all()[(std::size_t) at].name;
-                if (snapshotStore.all()[(std::size_t) at].onDisk) snapshots::Store::fileFor (session.projectFile, removed).deleteFile();
+                if (snapshotStore.all()[(std::size_t) at].onDisk)
+                    snapshots::Store::deleteFileOf (snapshotStore.all()[(std::size_t) at].project, removed);   // beside the project it was taken in
                 snapshotStore.remove (at);
                 return object ({ { "deleted", removed }, { "count", snapshotStore.size() } });
             }
