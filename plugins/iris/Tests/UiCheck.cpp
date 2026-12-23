@@ -488,6 +488,31 @@ int main()
         c.setStateInformation (cleared.getData(), (int) cleared.getSize());
         gui::EqView none (c.engine, c.apvts, c.currentSampleRate);
         check (! none.hasReference(), "... also from the saved state");
+        b.setStateInformation (cleared.getData(), (int) cleared.getSize());
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (150);
+        check (! restored.hasReference(), "a session without a reference, loaded while the window is open, takes the old one off the display (and away from MATCH)");
+        b.setStateInformation (saved.getData(), (int) saved.getSize());
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (150);
+        check (restored.hasReference(), "... and one with a reference brings it");
+
+        // The display settings follow the session too, and one without them opens with the standard ones. LEARN does not go on into another session.
+        const auto loadWithMarkers = [&] (bool stored)
+        {
+            auto state = b.apvts.copyState();
+            state.removeProperty ("resonanceMarkers", nullptr);
+            if (stored)
+                state.setProperty ("resonanceMarkers", 0.0f, nullptr);
+            juce::MemoryBlock block;
+            juce::AudioProcessor::copyXmlToBinary (*state.createXml(), block);
+            b.setStateInformation (block.getData(), (int) block.getSize());
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (150);
+            return (float) b.apvts.state.getProperty ("resonanceMarkers", -1.0f); // the display writes what it uses
+        };
+        restored.toggleLearning();
+        check (restored.isLearning(), "(LEARN is running)");
+        check (loadWithMarkers (true) == 0.0f, "markers off in a session loaded into the open window: they stay off");
+        check (! restored.isLearning(), "... and LEARN has ended");
+        check (loadWithMarkers (false) == 1.0f, "a session that says nothing about the markers opens with them on, not with the last session's choice");
 
         // Masking says what it is waiting for instead of showing nothing, but only once a sidechain is there (or help is asked for).
         {
