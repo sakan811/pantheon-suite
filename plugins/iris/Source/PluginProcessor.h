@@ -45,7 +45,7 @@ public:
     juce::UndoManager undo; // UNDO / REDO of the parameters (shared/ui Undo.h); declared before the state that records into it
     juce::AudioProcessorValueTreeState apvts;
     ui::UserPresets userPresets { apvts, iris::isGlobalParameter }; // the user's own presets (shared/ui UserPresets.h); after apvts
-    ui::AbCompare ab { apvts }; // A/B compare (shared/ui AbCompare.h): two settings, one live
+    ui::AbCompare ab { apvts, {}, { &currentProgram, &userPresets } }; // A/B compare (shared/ui AbCompare.h): two settings, one live
     // What arrives at the sidechain input (another track), for the masking view only: it never reaches the audio.
     pdsp::StereoTap sidechainTap;
     // Whether the host handed the last block a sidechain: the editor says so next to a band set to listen to it.

@@ -41,7 +41,7 @@ public:
     juce::UndoManager undo; // UNDO / REDO of the parameters (shared/ui Undo.h); declared before the state that records into it
     juce::AudioProcessorValueTreeState apvts;
     ui::Programs programs { apvts, hermes::presets(), hermes::keepsParameter }; // after apvts
-    ui::AbCompare ab { apvts, hermes::keepsParameter };                       // A / B (shared/ui AbCompare.h): two settings, one live; after apvts
+    ui::AbCompare ab { apvts, hermes::keepsParameter, programs.shown() }; // A / B (shared/ui AbCompare.h): two settings, one live; after apvts
 
     // On the message thread. Decodes the whole file (at most kMaxReferenceMinutes), brings it to the session's sample rate, measures its loudness and hands it to the engine.
     // Returns an empty string on success, else why not.

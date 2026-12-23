@@ -43,7 +43,7 @@ public:
     juce::UndoManager undo; // UNDO / REDO of the parameters (shared/ui Undo.h); declared before the state that records into it
     juce::AudioProcessorValueTreeState apvts;
     ui::Programs programs { apvts, dionysus::presets() }; // after apvts
-    ui::AbCompare ab { apvts }; // A / B (shared/ui AbCompare.h): two settings, one live; after apvts
+    ui::AbCompare ab { apvts, {}, programs.shown() }; // A / B (shared/ui AbCompare.h): two settings, one live; after apvts
 
 private:
     // The latency can move with a setting; setLatencySamples belongs to the message thread, so the audio thread only asks for it.

@@ -235,6 +235,35 @@ void userPresets (const Check& check, const std::function<UserPresets& (Processo
     check (mine.current() == "Two", "UNDO goes back to the renamed preset, not to the one that has its old name now");
     saveAs ("One");
 
+    // A / B: the user's own preset is shown in the slot it was chosen in, and Rename and Delete then act on that one.
+    q.ab.select (1);
+    q.setCurrentProgram (0);
+    q.ab.select (0);
+    box.sync();
+    check (mine.current() == "One" && box.getText() == "One", "A shows the user's own preset again after a factory one in B");
+    q.ab.select (1);
+    box.sync();
+    check (mine.current().isEmpty() && box.getSelectedId() == 1, "... and B the factory one");
+
+    // What happens in B to the preset that A holds: A follows it, also when its old name is used again.
+    box.choose (PresetBox::kSaveId); // reads the list again, as opening the menu does
+    box.choose (idOf ("One"));
+    typed = "Moved";
+    box.choose (PresetBox::kRenameId);
+    beginUndoStep (q.apvts);
+    move (q.apvts, set, 0.83f);
+    saveAs ("One");
+    q.ab.select (0);
+    check (mine.current() == "Moved", "a preset renamed in B, and its old name used again: A shows the renamed one (" + mine.current() + ")");
+    q.apvts.undoManager->undo();
+    check (mine.current() == "One" && q.ab.active() == 1, "... UNDO of the switch shows B's");
+    q.apvts.undoManager->redo();
+    check (mine.current() == "Moved" && q.ab.active() == 0, "... and REDO A's");
+    q.ab.select (1);
+    check (mine.remove ("Moved") && mine.save ("Moved"), "(deleted in B, and another saved under its name)");
+    q.ab.select (0);
+    check (mine.current().isEmpty(), "a preset deleted in B is not what A is called, though another has its name");
+
     // The settings for listening only are not part of it.
     if (mine.listening)
         for (auto* param : q.getParameters())
@@ -311,5 +340,17 @@ void undoAndAb (const Check& check, const juce::String& set)
     check (other.ab.active() == 1 && near (other.apvts.getParameter (set)->getValue(), b), "a session keeps the active slot and its settings");
     undo.undo();
     check (near (at(), a) && q.ab.active() == 0, "UNDO takes back the switch, the slot with it");
+
+    // The preset's name goes with its slot: a preset chosen in B is not what A is called.
+    const int last = q.getNumPrograms() - 1;
+    q.setCurrentProgram (0);
+    ab.button (1).onClick();
+    q.setCurrentProgram (last);
+    ab.button (0).onClick();
+    const int inA = q.getCurrentProgram();
+    ab.button (1).onClick();
+    check (last > 0 && inA == 0 && q.getCurrentProgram() == last, "A and B each show the preset chosen in them (" + juce::String (inA) + ", " + juce::String (q.getCurrentProgram()) + ")");
+    undo.undo();
+    check (q.getCurrentProgram() == 0 && q.ab.active() == 0, "... and UNDO of the switch brings the name back with the settings");
 }
 } // namespace ui::checks

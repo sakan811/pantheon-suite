@@ -59,6 +59,7 @@ public:
 
     int count() const { return (int) list.size(); }
     int current() const { return currentIndex; }
+    PresetNames shown() { return { &currentIndex, &user }; } // for AbCompare
     juce::String name (int index) const { return juce::isPositiveAndBelow (index, count()) ? juce::String (list[(size_t) index].name) : juce::String(); }
     void set (int index)
     {

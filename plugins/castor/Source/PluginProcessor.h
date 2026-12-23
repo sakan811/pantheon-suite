@@ -41,7 +41,7 @@ public:
     juce::UndoManager undo; // UNDO / REDO of the parameters (shared/ui Undo.h); declared before the state that records into it
     juce::AudioProcessorValueTreeState apvts;
     ui::Programs programs { apvts, castor::presets(), castor::keepsParameter }; // after apvts
-    ui::AbCompare ab { apvts, castor::keepsParameter }; // A / B (shared/ui AbCompare.h): two settings, one live; after apvts
+    ui::AbCompare ab { apvts, castor::keepsParameter, programs.shown() }; // A / B (shared/ui AbCompare.h): two settings, one live; after apvts
     pdsp::StereoTap tapOut; // the output, for the goniometer
 
 private:
