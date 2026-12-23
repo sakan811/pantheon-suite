@@ -542,6 +542,17 @@ int main()
             hasSave = hasSave || editor.presetSelector().getItemText (i).startsWith ("Save current");
         check (hasSave, "the preset box offers 'Save current settings as...'");
 
+        {
+            // The same session where that file is not there (another computer, or it was deleted).
+            HephaestusProcessor away;
+            away.userPresets = hep::UserPresets (folder.getChildFile ("empty"));
+            away.setStateInformation (state.getData(), (int) state.getSize());
+            HephaestusEditor there (away);
+            check (there.presetSelector().getText() == "(file gone) My bass: warm/thick" && there.presetSelector().getSelectedId() == 0, "a user preset whose file has gone is named as that, not shown as a factory preset");
+            there.presetSelector().setSelectedId (1, juce::sendNotificationSync);
+            check (away.getCurrentUserPreset().isEmpty() && there.presetSelector().getSelectedId() == 1, "... and a factory preset can be chosen from there");
+        }
+
         other.setCurrentProgram (2);
         check (other.getCurrentUserPreset().isEmpty(), "choosing a factory preset clears the user preset");
         host.deleteUserPreset ("My bass: warm/thick");

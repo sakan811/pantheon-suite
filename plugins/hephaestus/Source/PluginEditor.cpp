@@ -363,7 +363,10 @@ void HephaestusEditor::fillPresetBox()
     if (chosen >= 0)
         presetBox.addItem ("Delete \"" + users[chosen] + "\"", kDeletePresetId);
 
-    presetBox.setSelectedId (chosen >= 0 ? kUserPresetBase + chosen + 1 : proc.getCurrentProgram() + 1, juce::dontSendNotification);
+    if (const auto user = proc.getCurrentUserPreset(); chosen < 0 && user.isNotEmpty())
+        presetBox.setText ("(file gone) " + user, juce::dontSendNotification); // the settings are still its own: no factory preset is what is loaded
+    else
+        presetBox.setSelectedId (chosen >= 0 ? kUserPresetBase + chosen + 1 : proc.getCurrentProgram() + 1, juce::dontSendNotification);
     lastPresetKey = juce::String (proc.getCurrentProgram()) + "|" + proc.getCurrentUserPreset();
     setPresetTooltip();
 }
@@ -412,6 +415,8 @@ void HephaestusEditor::setPresetTooltip()
         text << "\n\n" << list[(size_t) index].name << ": " << list[(size_t) index].purpose;
     else if (presetBox.getSelectedId() > kUserPresetBase && presetBox.getSelectedId() < kSavePresetId)
         text << "\n\n" << presetBox.getText() << ": your own preset.";
+    else if (proc.getCurrentUserPreset().isNotEmpty())
+        text << "\n\nThe file of your preset \"" << proc.getCurrentUserPreset() << "\" is gone. Its settings are still loaded: save them again to keep them.";
     presetBox.setTooltip (text);
 }
 
