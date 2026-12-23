@@ -3545,6 +3545,26 @@ void MainComponent::markDirty()
     updateTitle();
 }
 
+void MainComponent::chooseWet (int track, int slotIndex, float wet)
+{
+    juce::String error;
+    if (! editor.setPluginWet (track, slotIndex, wet, error))
+    {
+        showError (error);
+        return;
+    }
+    if (track == -1)
+    {
+        saveMonitorChain();
+        refreshMonitorStrip();
+    }
+    else
+    {
+        updateTitle();
+        requestRefresh();
+    }
+}
+
 void MainComponent::addWetDryMenu (juce::PopupMenu& menu, int track, int slotIndex, float currentWet)
 {
     juce::PopupMenu wetMenu;
@@ -3556,24 +3576,8 @@ void MainComponent::addWetDryMenu (juce::PopupMenu& menu, int track, int slotInd
         const bool ticked = std::abs (currentWet - w) <= 0.01f;
         wetMenu.addItem (juce::String (pct) + "%", true, ticked, [safe, track, slotIndex, w]
         {
-            if (safe == nullptr)
-                return;
-            juce::String error;
-            if (! safe->session.setPluginWet (track, slotIndex, w, error))
-            {
-                safe->showError (error);
-                return;
-            }
-            if (track == -1)
-            {
-                safe->saveMonitorChain();
-                safe->refreshMonitorStrip();
-            }
-            else
-            {
-                safe->markDirty();
-                safe->requestRefresh();
-            }
+            if (safe != nullptr)
+                safe->chooseWet (track, slotIndex, w);
         });
     }
     menu.addSubMenu ("Wet / Dry", wetMenu);

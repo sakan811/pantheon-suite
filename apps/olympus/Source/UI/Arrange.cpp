@@ -656,7 +656,7 @@ public:
     ArrangeLamp autoButton { "AUTO" };
     juce::TextButton autoTargetButton { "VOL" };
     LampButton autoModeButton { "READ" };
-    ArrangeLamp takesButton { "TAKES" };   // shown only for a track with a take group of two or more takes (F8)
+    ArrangeLamp takesButton { "TAKES" };   // shown for a track with a take group of two or more takes, and while the lanes are open (F8)
     juce::Slider& fader() { return faderSlider; }
     juce::Button& solo() { return soloButton; }
     // The TAKES switch and the take sub-lanes under the main lane: `laneHeight` is their height in pixels, which moves the automation controls.
@@ -1419,7 +1419,8 @@ void ArrangeView::syncHeaders (const ArrangeSnapshot& s, bool readMeters)
                     t.showAutomation, targetLabel, laneEnabled, t.kind == TrackKind::Bus,
                     t.isMidi, t.hasInstrument, t.instrumentBypassed, t.instrumentName);
         h.setMonitor (t.monitor, t.kind == TrackKind::Audio);
-        h.setTakes (hasTakeGroupWith2Clips (t), t.showTakes, takeLanesHeight (s, i));
+        const int takesHeight = takeLanesHeight (s, i);
+        h.setTakes (hasTakeGroupWith2Clips (t) || takesHeight > 0, t.showTakes, takesHeight);   // open lanes can always be closed
         if (! readMeters) continue;
         if (t.armed && showInputLevels && inputLevel)
         {
@@ -4038,8 +4039,7 @@ void ArrangeView::trackMenuAction (int track, int id)
         {
             if (safe == nullptr) return;
             juce::String err;
-            const int g = safe->editor.addGroup (text, err);
-            if (g >= 0) safe->editor.setTrackGroup (track, g, err);
+            safe->editor.addGroup (text, err, {}, track);
             safe->report (err);
             safe->edited();
         });
