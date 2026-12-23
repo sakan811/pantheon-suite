@@ -4,6 +4,8 @@
 // Builds the editor on the real processor and checks what a host and a user would meet: the parameters, the name, the controls, loading a reference file
 // (and what happens with a bad one), the audio path, the state, and the notes.
 
+#include <atomic>
+#include <thread>
 #include "Advice.h"
 #include "Check.h"
 #include "PluginEditor.h"
@@ -150,6 +152,50 @@ int main()
         other.setStateInformation (withGone.getData(), (int) withGone.getSize());
         juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
         check (editor.status.isEmpty() && other.whyNoReference().startsWith (gone.getFileName()), "a session loaded after a failed LOAD shows its own message");
+    }
+
+    // A host may load sessions on a thread of its own while the window reads the reference's name. The last session wins.
+    {
+        const auto second = makeReference ("hermes_check_second.wav", 48000.0, 2, -20.0, 0.5);
+        const auto gone = makeReference ("hermes_check_gone.wav", 48000.0, 2, -20.0, 0.5);
+        const auto sessionWith = [] (const juce::File& f)
+        {
+            HermesProcessor p;
+            p.setPlayConfigDetails (2, 2, 48000.0, 512);
+            p.prepareToPlay (48000.0, 512);
+            p.loadReference (f);
+            juce::MemoryBlock m;
+            p.getStateInformation (m);
+            return m;
+        };
+        const auto a = sessionWith (wav), b = sessionWith (second), c = sessionWith (gone);
+        gone.deleteFile();
+        HermesProcessor busy;
+        busy.setPlayConfigDetails (2, 2, 48000.0, 512);
+        busy.prepareToPlay (48000.0, 512);
+        std::atomic<bool> done { false };
+        std::thread host ([&]
+        {
+            for (int i = 0; i < 300; ++i)
+                for (const auto* m : { &a, &c, &b })
+                {
+                    busy.setStateInformation (m->getData(), (int) m->getSize());
+                    juce::MemoryBlock out;
+                    busy.getStateInformation (out);
+                }
+            done = true;
+        });
+        bool known = true;
+        while (! done)
+        {
+            const auto name = busy.referenceName(), why = busy.whyNoReference();
+            known = known && (name.isEmpty() || name == wav.getFileName() || name == second.getFileName()) && (why.isEmpty() || why.startsWith (gone.getFileName()));
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (1);
+        }
+        host.join();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (800);
+        check (known && busy.referenceName() == second.getFileName() && busy.whyNoReference().isEmpty(), "sessions loaded on another thread: the name is always one of theirs, and the last session's reference is the one that stays");
+        second.deleteFile();
     }
 
     // AUTO TRIM sets TRIM from the integrated loudness; AUTO RESET clears the meters when the transport starts.
