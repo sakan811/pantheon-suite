@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 #include <functional>
+#include <optional>
 
 // One recording and everything done to it. No interface in here: the editor, the tests and the player all talk to this.
 //
@@ -271,6 +272,9 @@ public:
                 return false;
         return true;
     }
+
+    // The amount of the last Correct all while it is live (above).
+    std::optional<float> liveAmount() const { return correctLive() ? std::optional<float> (correction->amount) : std::nullopt; }
 
     // Call before changing anything: what undo returns to. A change in several steps (a drag) calls it once, at the start.
     void pushUndo() { recordUndo (state()); }

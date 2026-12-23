@@ -179,9 +179,7 @@ MainComponent::MainComponent (bool withAudioDevice)
     };
     amountKnob.onGestureEnd = [this]
     {
-        if (amountUndo.has_value() && ! (session.state() == *amountUndo))
-            session.recordUndo (*amountUndo);
-        amountUndo.reset();
+        endAmountMove();
         refreshInspector();
         roll.repaint();
     };
@@ -683,10 +681,28 @@ void MainComponent::updateLoop()
     roll.repaint();
 }
 
+// The whole move is one undo step: at the end of the gesture, or before an undo or redo that comes while the knob is still held.
+void MainComponent::endAmountMove()
+{
+    if (amountUndo.has_value() && ! (session.state() == *amountUndo))
+        session.recordUndo (*amountUndo);
+    amountUndo.reset();
+}
+
+// The knob shows the amount the notes on screen were corrected by, when they still are what Correct all made.
+void MainComponent::followAmount()
+{
+    if (const auto amount = session.liveAmount())
+        correctAmount = std::round (100.0 * (double) *amount);
+}
+
 void MainComponent::undo()
 {
+    roll.endDrag();
+    endAmountMove();
     if (session.undo())
     {
+        followAmount();
         roll.pruneSelection();
         refreshInspector();
         refreshScalePanel();
@@ -696,8 +712,11 @@ void MainComponent::undo()
 
 void MainComponent::redo()
 {
+    roll.endDrag();
+    endAmountMove();
     if (session.redo())
     {
+        followAmount();
         roll.pruneSelection();
         refreshInspector();
         refreshScalePanel();

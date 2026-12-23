@@ -473,11 +473,21 @@ int main()
 
         w->undo();
         test::check (sameTargets (s.notes, at100) && s.correctLive(), "the whole drag is one undo step: undo goes back to the CORRECT ALL result");
+        test::check (std::fabs (w->amountKnob.getValue() - 50.0) < 1e-6, test::fmt ("and the AMOUNT knob goes back with it, to the 50 %% it was corrected at (%.0f %%)", w->amountKnob.getValue()));
         w->undo();
         test::check (sameTargets (s.notes, sung), "the next undo takes CORRECT ALL back");
         w->redo();
         w->redo();
         test::check (sameTargets (s.notes, at30) && sameAudio (s.output, ref30->session.output), "redo brings the drag back");
+        test::check (std::fabs (w->amountKnob.getValue() - 30.0) < 1e-6, "with its amount on the knob");
+
+        // undo while the knob is still held takes back the move so far, and only that
+        w->amountKnob.onGestureStart();
+        w->amountKnob.onChange (70.0);
+        w->undo();
+        test::check (sameTargets (s.notes, at30) && std::fabs (w->amountKnob.getValue() - 30.0) < 1e-6, "undo during a move of AMOUNT takes back that move only");
+        w->amountKnob.onGestureEnd();
+        test::check (sameTargets (s.notes, at30) && s.canRedo(), "... and letting go afterwards adds no step");
 
         w->correctAllButton.onClick();
         auto ref50 = freshAt (0.5f);
@@ -503,6 +513,55 @@ int main()
         test::check (! s.correctLive(), "a change of key ends it too");
         s.key.root = 0;
         w->refreshScalePanel();
+    }
+
+    {
+        // The notes change under a drag that is still held: what it holds is let go, and it touches nothing that is there now.
+        auto w = makeWindow();
+        w->setSize (MainComponent::kDesignWidth, MainComponent::kDesignHeight);
+        auto& roll = w->roll;
+        auto& s = w->session;
+        const auto same = [] (const std::vector<Note>& a, const std::vector<Note>& b)
+        {
+            bool all = a.size() == b.size();
+            for (size_t i = 0; all && i < a.size(); ++i)
+                all = a[i].identicalTo (b[i]);
+            return all;
+        };
+        const auto sung = s.notes;
+        const auto hold = [&] (size_t note)
+        {
+            const auto at = roll.noteRect (s.notes[note]).getCentre();
+            roll.mouseDown (mouse (roll, at, at, false));
+            roll.mouseDrag (mouse (roll, at.translated (0.0f, -40.0f), at, true));
+            return at;
+        };
+        const auto finish = [&] (juce::Point<float> at)
+        {
+            roll.mouseDrag (mouse (roll, at.translated (0.0f, -80.0f), at, true));
+            roll.mouseUp (mouse (roll, at.translated (0.0f, -80.0f), at, true));
+        };
+        auto at = hold (3);
+        test::check (std::fabs (s.notes[3].target - sung[3].target) > 0.1f, "(a note is held in a drag)");
+        w->undo();
+        finish (at);
+        test::check (same (s.notes, sung) && sameAudio (s.output, s.source), "undo during a drag takes it back, and the rest of the drag does nothing");
+        test::check (! s.canUndo(), "... and leaves no undo step");
+
+        at = hold (sung.size() - 1);
+        s.notes.erase (s.notes.begin() + 1, s.notes.end()); // what a new analysis can do
+        s.changedAll();
+        const auto fewer = s.notes;
+        finish (at);
+        test::check (same (s.notes, fewer), "fewer notes than the drag holds: it is dropped");
+
+        w->analyseNow();
+        const auto again = s.notes;
+        at = hold (2);
+        s.notes.erase (s.notes.begin()); // note 2 is another note now
+        const auto shifted = s.notes;
+        finish (at);
+        test::check (same (s.notes, shifted) && again.size() == shifted.size() + 1, "another note under the number it holds is not moved");
     }
 
     {

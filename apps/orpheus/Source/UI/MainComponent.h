@@ -124,6 +124,8 @@ private:
     juce::String lastTitle;
     juce::String infoLine, audioError, notice;
     juce::uint32 noticeUntil = 0;
+    void endAmountMove();
+    void followAmount();
     double correctAmount = 100.0;
     std::optional<EditState> amountUndo; // the state before the AMOUNT drag in progress, taken on its first change
     bool glidePending = false, audioOn = false, reanalysing = false;
