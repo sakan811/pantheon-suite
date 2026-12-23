@@ -64,6 +64,7 @@ public:
     const std::vector<ClipRef>& selectedList() const { return selectedClips; }
     void clearSelection();
     void selectAll();
+    void trackMoved (int from, int to);   // the window moved a track: the selection stays on the clips it was on
 
     // The automation writer (AutoWrite.h), set by the window: a fader or pan drag tells it the control is held, and the lanes' lamps read it.
     AutomationWriter* automation = nullptr;
@@ -71,13 +72,15 @@ public:
     // ---- callbacks ------------------------------------------------------------------------------------------------------------
     std::function<void (juce::int64)> onSeek;                                  // the ruler, the marker lane or a drag there moved the playhead
     std::function<void()> onStructure;                                         // after every change made here (an edit, the mix, markers, loop, tempo)
-    // The track menu, opened by a right-click on the track's name: Colour, Polarity (Ø) and Group. trackMenuAction applies one choice (the
+    // The track menu, opened by a right-click on the track's name: Move up and down, Colour, Polarity (Ø) and Group. trackMenuAction applies one choice (the
     // window calls it from the menu; the checks call it directly).
     enum TrackMenuItem
     {
         menuColourAuto = 1000,
         menuColourFirst = 1001,     // + the palette entry (0..11)
         menuPolarity = 1100,
+        menuMoveUp = 1110,          // the window moves the track (onMoveTrack)
+        menuMoveDown = 1111,
         menuGroupNone = 1200,
         menuGroupNew = 1201,
         menuGroupRemove = 1202,
@@ -91,12 +94,14 @@ public:
     };
     void trackNameMenu (int track);
     void trackMenuAction (int track, int id);
+    juce::PopupMenu trackNameMenuItems (int track) const;   // what the menu shows (the checks read it; trackNameMenu opens it)
     // The clip menu and the lane menu: each choice applies the same way the menu applies it (the checks call these too).
     void clipMenuAction (ClipRef ref, int action) { clipAction (ref, action); }
     void laneMenuAction (int track, juce::int64 at, int action) { laneAction (track, at, action); }
 
     std::function<void (int)> onTrackMenu;                                     // the FX button of a track, or right-click on its header
     std::function<void (int)> onRemoveTrack;                                   // the X of a track: the window removes it (closes its plugin windows first)
+    std::function<void (int from, int to)> onMoveTrack;                        // a header dropped elsewhere, or Move up and Move down: the window moves the track
     std::function<void (MidiClipRef)> onOpenMidiClip;                          // double-click or menu "Edit in Piano Roll" on a MIDI clip
     std::function<void (const juce::String&)> reportError;                     // an edit the Editor refused, with its reason
     // Audio files dropped on the lanes: the track under the drop, or -1 when it is below the last track, and the sample it lands on.
@@ -160,6 +165,10 @@ public:
     juce::Rectangle<int> takeLaneBoundsForTest (int track, int lane) const;
     int trackRowHeightForTest (int track) const;
     int sampleXForTest (juce::int64 sample) const;
+    // Checks only: a track's header (the component the mouse presses), its name, and the y of the line a header drag shows (-1 when none).
+    juce::Component* trackHeaderForTest (int track);
+    juce::Component* trackNameForTest (int track);
+    int headerDropLineForTest() const;
     bool isInteracting() const;
 
     // Checks only: drive an open askText box (clip gain, rename clip, rename marker) without clicking its native modal buttons.
@@ -186,6 +195,7 @@ public:
 
     // ---- juce::Component ------------------------------------------------------------------------------------------------------
     void paint (juce::Graphics& g) override;
+    void paintOverChildren (juce::Graphics& g) override;   // the line of a header drag, over the headers too
     void resized() override;
     void mouseMove (const juce::MouseEvent& e) override;
     void mouseExit (const juce::MouseEvent& e) override;
@@ -343,6 +353,16 @@ private:
     juce::Point<int> hoverPos { -1, -1 };
     bool draggingFiles = false;
     int dragHoverTrack = -1;
+
+    // A drag of a track's header: the track pressed (-1 for none), where, and the gap the pointer is at (0 above the first track, n under the
+    // last; -1 until the pointer has moved kHeaderDragStart pixels, so a click never moves a track). Points are the view's.
+    static constexpr int kHeaderDragStart = 5;
+    int headerDragTrack = -1, headerDragPressY = 0, headerDropGap = -1;
+    void headerPressed (int track, juce::Point<int> p);
+    void headerDragged (juce::Point<int> p);
+    void headerReleased();
+    int headerDropTarget() const;   // the index the dragged track would take, -1 when it would not move
+    int headerDropLineY (const ArrangeSnapshot& s) const;
     double dragScrollStart = 0.0, dragTotalSamples = 1.0;
     int dragSourceIndex = -1; // the mouse source that began the current drag: other pointers' events do not move or end it
 };

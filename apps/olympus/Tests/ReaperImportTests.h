@@ -29,7 +29,7 @@ inline juce::File writeTone (const juce::File& f, int frames)
 inline void reaperImportChecks()
 {
     using olympus::Session;
-    std::printf ("[120] import_session of an .rpp text session: tracks with volume, pan and mute, the item's place and offset, the tempo, a missing file and an FX chain named, one undo step, refusals change nothing; 89 tools\n");
+    std::printf ("[120] import_session of an .rpp text session: tracks with volume, pan and mute, the item's place and offset, the tempo, a missing file and an FX chain named, one undo step, refusals change nothing; 90 tools\n");
     const auto root = tempFolder().getChildFile ("reaper-import");
     root.deleteRecursively();
     root.createDirectory();

@@ -32,6 +32,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <thread>
@@ -51,7 +52,7 @@
 // back to the lock-free playback snapshot when `lock` is held. Offline rendering holds it throughout. The audio pool is touched on the message thread only.
 namespace olympus
 {
-inline constexpr int kProjectVersion = 14; // 14: controllers in a MIDI clip (Controller children of a MidiClip); 13: a track's stereo width (a width attribute on a Track or a scene's Strip); 12: a muted track that keeps its pre-fader sends (a track's mutePreSends attribute); 11: post-fader plugins (a slot's postFader attribute); 10: solo-isolate or solo-safe (a track's soloIsolate and soloSafe attributes); 9: mixer scenes (a Scenes child of the project); 8: clip effects (a clip's fxOriginal and its Effect children; its file is the rendered WAV); 7: playlists (Playlist children of a Track, the alternatives of its clips); 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
+inline constexpr int kProjectVersion = 15; // 15: a mixer scene with a strip that records nothing (a Strip with only an absent attribute: a track added after the save and moved before a recorded one); 14: controllers in a MIDI clip (Controller children of a MidiClip); 13: a track's stereo width (a width attribute on a Track or a scene's Strip); 12: a muted track that keeps its pre-fader sends (a track's mutePreSends attribute); 11: post-fader plugins (a slot's postFader attribute); 10: solo-isolate or solo-safe (a track's soloIsolate and soloSafe attributes); 9: mixer scenes (a Scenes child of the project); 8: clip effects (a clip's fxOriginal and its Effect children; its file is the rendered WAV); 7: playlists (Playlist children of a Track, the alternatives of its clips); 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
 // A project with no ramp, one meter and no beat-locked item is written as version 4 exactly as before, so an older Olympus still opens it.
 // A project with no playlist is written as the version it always was (6 when a clip is stretched), so its bytes do not change.
 // A project with no clip effect is written as version 7 or lower, as before; only one with an effect is version 8.
@@ -60,6 +61,9 @@ inline constexpr int kProjectVersion = 14; // 14: controllers in a MIDI clip (Co
 // A project with no post-fader plugin is written as version 10 or lower, as before; only one with a post-fader slot is version 11.
 // A project where every mute silences the pre-fader sends is written as version 11 or lower, as before; only one with a track that keeps them is 12.
 // A project whose tracks and scenes all have width 1 is written as version 12 or lower, as before; only one with another width is 13.
+// A project where every scene strip is recorded is written as version 14 or lower, as before; only one with an absent strip is version 15 (a
+// version 14 reader would recall such a track to 0 dB).
+inline constexpr int kProjectVersionControllers = 14;
 inline constexpr int kProjectVersionWidth = 13;
 inline constexpr int kProjectVersionMute = 12;
 inline constexpr int kProjectVersionPost = 11;
@@ -589,8 +593,9 @@ struct TrackGroup
     float vcaDb = 0.0f;                // -100..+12
 };
 
-// A mixer scene: a named snapshot of the mix (no plugin settings, no clips). Its strips are by track index: removing a track removes its
-// strip and renumbers the send targets (Session::removeTrack), and a track added after the save has no strip, so a recall leaves it alone.
+// A mixer scene: a named snapshot of the mix (no plugin settings, no clips). Its strips are by track index: removing or moving a track
+// removes or moves its strip and renumbers the send targets (Session::removeTrack, moveTrack), and a track added after the save has no
+// strip, so a recall leaves it alone. Where such a track is moved before a recorded one, a strip that is not `recorded` holds its place.
 // A slot is named with its plugin so a recall never switches the bypass of a different one.
 struct SceneInsert
 {
@@ -599,6 +604,7 @@ struct SceneInsert
 };
 struct SceneStrip
 {
+    bool recorded = true;               // false: the scene knows nothing of this track; the rest of the strip means nothing
     float gainDb = 0.0f, pan = 0.0f;
     float width = 1.0f;                 // the stereo width (Track::width)
     bool mute = false, solo = false;
@@ -618,6 +624,11 @@ struct Scene
     std::vector<SceneInsert> masterInserts;
     std::vector<SceneStrip> strips;
     std::vector<SceneVca> vcas;
+
+    bool records (int track) const { return track >= 0 && track < (int) strips.size() && strips[(size_t) track].recorded; }
+    int recordedCount() const { return (int) std::count_if (strips.begin(), strips.end(), [] (const SceneStrip& s) { return s.recorded; }); }
+    // A place held at the end says nothing that a missing strip does not.
+    void trimStrips() { while (! strips.empty() && ! strips.back().recorded) strips.pop_back(); }
 };
 
 // The engine stats of one node (a track, a bus, the master): its share of each timed block as a fraction of the block's time (1 = the whole
@@ -656,6 +667,10 @@ struct Track
     int group = -1;                                      // index into Session::groups, -1 = none
     TrackKind kind = TrackKind::Audio;
     bool isBus() const { return kind == TrackKind::Bus; }
+    // The track's place in the order the tracks are processed and summed, once a track has been moved (Session::moveTrack); kNoMixOrder: its
+    // place in the list. Floating-point sums depend on their order, so a move must not change it.
+    static constexpr int kNoMixOrder = std::numeric_limits<int>::max();
+    int mixOrder = kNoMixOrder;
     int outputTrack = -1;                                // -1 = Master, >= 0 = target Bus track index
     std::vector<AuxSend> sends;
     std::vector<Clip> clips;                             // may be empty: an empty track is valid; the playing playlist's clips
@@ -918,6 +933,7 @@ struct PlaybackSnapshot
         std::shared_ptr<const juce::AudioBuffer<float>> frozenAudio;
     };
     std::vector<Track> tracks;
+    juce::uint32 trackOrder = 0;             // Session::trackOrder when it was published
     std::vector<int> topoOrder;
     std::vector<juce::AudioBuffer<float>> busInputs;
     std::vector<juce::AudioBuffer<float>> postScratches;
@@ -1009,6 +1025,7 @@ public:
         while (snapshotReaders[(size_t) next].load (std::memory_order_acquire) != 0)
             std::this_thread::yield();
         auto& dst = snapshots[(size_t) next];
+        dst.trackOrder = trackOrder;
         dst.tracks.resize (tracks.size());
         for (size_t i = 0; i < tracks.size(); ++i)
         {
@@ -1621,6 +1638,7 @@ public:
             auto scene = std::make_shared<Scene> (*shared);
             if (index < (int) scene->strips.size())
                 scene->strips.erase (scene->strips.begin() + index);
+            scene->trimStrips();
             for (auto& strip : scene->strips)
             {
                 strip.sends.erase (std::remove_if (strip.sends.begin(), strip.sends.end(),
@@ -1631,6 +1649,83 @@ public:
             }
             shared = std::move (scene);
         }
+    }
+
+    // The index a track has after the track at `from` was moved to `to`; -1 (none, the master) stays -1.
+    static int movedIndex (int index, int from, int to)
+    {
+        if (index == from) return to;
+        if (from < to && index > from && index <= to) return index - 1;
+        if (to < from && index >= to && index < from) return index + 1;
+        return index;
+    }
+
+    // Moves a track to another place in the list. Every index that names a track (outputs, sends, sidechains, the scenes) is renumbered, and the
+    // tracks keep the order they are processed and summed in (Track::mixOrder), so nothing that is heard changes. A frozen track moves too.
+    bool moveTrack (int from, int to, juce::String& error)
+    {
+        const juce::ScopedLock sl (lock);
+        const int n = (int) tracks.size();
+        for (int index : { from, to })
+            if (! juce::isPositiveAndBelow (index, n)) { error = "No track " + juce::String (index); return false; }
+        if (from == to)
+            return true;
+        const auto order = mixOrderLocked();
+        for (int place = 0; place < n; ++place)
+            tracks[(size_t) order[(size_t) place]]->mixOrder = place;
+        if (from < to) std::rotate (tracks.begin() + from, tracks.begin() + from + 1, tracks.begin() + to + 1);
+        else std::rotate (tracks.begin() + to, tracks.begin() + from, tracks.begin() + from + 1);
+        bool asListed = true;
+        for (int i = 0; i < n; ++i)
+            asListed = asListed && tracks[(size_t) i]->mixOrder == i;
+        for (auto& t : tracks)
+        {
+            if (asListed) t->mixOrder = Track::kNoMixOrder;   // moved back: the project is as it was
+            t->outputTrack = movedIndex (t->outputTrack, from, to);
+            for (auto& snd : t->sends)
+                snd.targetTrack = movedIndex (snd.targetTrack, from, to);
+            for (auto& slot : t->chain)
+                slot->sidechainTrack = movedIndex (slot->sidechainTrack, from, to);
+        }
+        moveTrackInScenesLocked (from, to);
+        ++trackOrder;
+        updateLatenciesLocked();
+        publishPlaybackSnapshotLocked();
+        dirty = true;
+        bumpRevision();
+        return true;
+    }
+
+    // The scenes follow a moved track: its strip goes with it. A track with no strip (added after the save) that lands before a recorded one
+    // gets a strip that records nothing, so every other strip still names its own track.
+    void moveTrackInScenesLocked (int from, int to)
+    {
+        for (auto& shared : scenes)
+        {
+            auto scene = std::make_shared<Scene> (*shared);
+            auto& strips = scene->strips;
+            SceneStrip none;
+            none.recorded = false;
+            while ((int) strips.size() <= juce::jmax (from, to))
+                strips.push_back (none);
+            auto moved = std::move (strips[(size_t) from]);
+            strips.erase (strips.begin() + from);
+            strips.insert (strips.begin() + to, std::move (moved));
+            scene->trimStrips();
+            for (auto& strip : strips)
+                for (auto& snd : strip.sends)
+                    snd.targetTrack = movedIndex (snd.targetTrack, from, to);
+            shared = std::move (scene);
+        }
+    }
+
+    // The tracks' indices in the order they are processed and summed: by mixOrder, and by index where that is not set or repeated.
+    std::vector<int> mixOrderLocked() const
+    {
+        std::vector<int> order (tracks.size());
+        std::iota (order.begin(), order.end(), 0);
+        std::stable_sort (order.begin(), order.end(), [this] (int a, int b) { return tracks[(size_t) a]->mixOrder < tracks[(size_t) b]->mixOrder; });
+        return order;
     }
 
     // Clears the engine stats of every node and of the session (the message thread; the audio thread writes them under the same lock).
@@ -2206,6 +2301,14 @@ public:
         for (const auto& s : scenes)
             for (const auto& strip : s->strips)
                 if (strip.width != 1.0f) return true;
+        return false;
+    }
+
+    // Whether any scene holds the place of a track it does not record: such a project is written as version 15.
+    bool anyAbsentStrip() const
+    {
+        for (const auto& s : scenes)
+            if (s->recordedCount() != (int) s->strips.size()) return true;
         return false;
     }
 
@@ -4641,7 +4744,7 @@ public:
     std::unique_ptr<juce::XmlElement> toXml (const juce::File& relativeTo) const
     {
         auto xml = std::make_unique<juce::XmlElement> ("OlympusProject");
-        xml->setAttribute ("version", anyControllers() ? kProjectVersion : anyWidth() ? kProjectVersionWidth : anyMuteKeepsPreSends() ? kProjectVersionMute : anyPostFader() ? kProjectVersionPost : anySoloFlags() ? kProjectVersionSolo : ! scenes.empty() ? kProjectVersionScenes : anyEffects() ? kProjectVersionEffects
+        xml->setAttribute ("version", anyAbsentStrip() ? kProjectVersion : anyControllers() ? kProjectVersionControllers : anyWidth() ? kProjectVersionWidth : anyMuteKeepsPreSends() ? kProjectVersionMute : anyPostFader() ? kProjectVersionPost : anySoloFlags() ? kProjectVersionSolo : ! scenes.empty() ? kProjectVersionScenes : anyEffects() ? kProjectVersionEffects
                                       : anyPlaylists() ? kProjectVersionPlaylists : anyStretched() ? kProjectVersionStretched
                                       : (tempo.needsVersion5() || anyBeatLocked()) ? kProjectVersionBeats : kProjectVersionPlain);
         xml->setAttribute ("name", name);
@@ -4707,6 +4810,8 @@ public:
             e->setAttribute ("group", t->group);
             e->setAttribute ("kind", t->isBus() ? "bus" : (t->kind == TrackKind::Midi ? "midi" : "audio"));
             e->setAttribute ("outputTrack", t->outputTrack);
+            if (t->mixOrder != Track::kNoMixOrder)
+                e->setAttribute ("mixOrder", t->mixOrder);
             e->setAttribute ("pan", (double) t->pan);
             if (t->width != 1.0f)
                 e->setAttribute ("width", (double) t->width);
@@ -4940,6 +5045,7 @@ public:
         const juce::ScopedLock sl (lock);
         clearProjectPlayheadsLocked();
         tracks = std::move (parsed.tracks);
+        ++trackOrder;
         refreshMonitoringLocked();
         groups = std::move (parsed.groups);
         masterChain = std::move (parsed.masterChain);
@@ -5872,6 +5978,7 @@ private:
     std::array<BasicSynth, 256> fallbackSynths {};
     bool lastBlockWasFallback = false;
     size_t lastFallbackTrackCount = 0;
+    juce::uint32 trackOrder = 0, lastFallbackTrackOrder = 0;   // raised when a track number may have become another track's (fallbackSynths go by number)
     juce::int64 lastProcessedEnd = -1;
     // false only inside processMonitoringOnly (the stopped pass). Atomic because renderStems and freezeTrack run on the message thread and read
     // it too; they never monitor, because monitoringInput checks rendering() and the frozen flag first, so the value they read does not matter.
@@ -6331,6 +6438,11 @@ private:
             for (const auto& strip : scene->strips)
             {
                 auto* te = se->createNewChildElement ("Strip");
+                if (! strip.recorded)
+                {
+                    te->setAttribute ("absent", true);
+                    continue;
+                }
                 te->setAttribute ("gainDb", (double) strip.gainDb);
                 te->setAttribute ("pan", (double) strip.pan);
                 if (strip.width != 1.0f)
@@ -6500,6 +6612,12 @@ private:
                 const int index = (int) scene->strips.size();
                 if (index >= numTracks) { out.problems.add (who + ": it has more tracks than the project, and the extra ones are dropped."); break; }
                 SceneStrip strip;
+                if (te->getBoolAttribute ("absent"))
+                {
+                    strip.recorded = false;
+                    scene->strips.push_back (std::move (strip));
+                    continue;
+                }
                 strip.gainDb = readSceneValue (*te, "gainDb", -100.0, 12.0, who, out.problems);
                 strip.pan = readSceneValue (*te, "pan", -1.0, 1.0, who, out.problems);
                 strip.width = readWidth (*te, who, out.problems);
@@ -6716,6 +6834,7 @@ private:
                 t->kind = t->isMidi ? TrackKind::Midi : TrackKind::Audio;
             }
             t->outputTrack = juce::jmax (-1, e->getIntAttribute ("outputTrack", -1));
+            t->mixOrder = e->getIntAttribute ("mixOrder", Track::kNoMixOrder);
             for (auto* se : e->getChildWithTagNameIterator ("Send"))
             {
                 AuxSend snd;
@@ -7058,7 +7177,9 @@ private:
                 ++inDegree[(size_t) v];
             }
         };
-        for (int i = 0; i < n; ++i)
+        // enumerated in the mix order, not the list's, so that moving a track in the list leaves the order of the sums as it was
+        const auto listed = mixOrderLocked();
+        for (int i : listed)
         {
             const auto& t = *tracks[(size_t) i];
             if (t.outputTrack >= 0)
@@ -7072,7 +7193,7 @@ private:
         }
         std::vector<int> queue;
         queue.reserve ((size_t) n);
-        for (int i = 0; i < n; ++i)
+        for (int i : listed)
             if (inDegree[(size_t) i] == 0)
                 queue.push_back (i);
         for (size_t headIdx = 0; headIdx < queue.size(); ++headIdx)
@@ -7087,7 +7208,7 @@ private:
         {
             std::vector<bool> seen ((size_t) n, false);
             for (int u : order) seen[(size_t) u] = true;
-            for (int i = 0; i < n; ++i)
+            for (int i : listed)
                 if (! seen[(size_t) i])
                     order.push_back (i);
         }
@@ -7732,9 +7853,10 @@ private:
         } guard { snapshotReaders[(size_t) snapIdx] };
 
         auto& snap = snapshots[(size_t) snapIdx];
-        const bool continuing = lastBlockWasFallback && snap.tracks.size() == lastFallbackTrackCount;
+        const bool continuing = lastBlockWasFallback && snap.tracks.size() == lastFallbackTrackCount && snap.trackOrder == lastFallbackTrackOrder;
         lastBlockWasFallback = true;
         lastFallbackTrackCount = snap.tracks.size();
+        lastFallbackTrackOrder = snap.trackOrder;
         if (! continuing)
             for (auto& fs : fallbackSynths)
                 fs.reset();

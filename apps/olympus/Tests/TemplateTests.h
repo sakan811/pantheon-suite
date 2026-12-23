@@ -14,7 +14,7 @@ inline void templateChecks()
     using olympus::Editor;
     using olympus::Session;
     std::printf ("[110] new_from_template: tracks, plugins, markers and master come over; no file, own name, the template untouched, "
-                 "empty history, snapshots cleared; refusals change nothing; 89 tools\n");
+                 "empty history, snapshots cleared; refusals change nothing; 90 tools\n");
     juce::String err;
     const auto folder = tempFolder().getChildFile ("templates");
     folder.deleteRecursively();
