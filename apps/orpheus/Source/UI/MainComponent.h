@@ -47,6 +47,8 @@ public:
     std::function<void (const juce::String&, const juce::String&, std::function<void()>)> ask;
     // How a refusal or a failure is told to the user (a message box by default); replaceable for the checks.
     std::function<void (const juce::String&)> reportError;
+    // Asks where the audio of a project is now that it is not at `missing`, and calls `found` with the answer, or not at all (the checks replace it).
+    std::function<void (const juce::File& missing, std::function<void (const juce::File&)> found)> locateAudio;
     // The window title: the file, and a star while there are edits that are not saved. `onTitleChanged` is called when it changes.
     juce::String windowTitle() const;
     std::function<void()> onTitleChanged;
@@ -96,7 +98,8 @@ private:
     void analysisDone (Session::Analysis&& result);
     void applyToSelection (const std::function<void (Note&)>& change);
     void updateLoop();
-    void openNow (const juce::File& f);
+    void chooseAudioOf (const juce::File& missing, std::function<void (const juce::File&)> found);
+    void openNow (const juce::File& f, const juce::File& located = {}); // `located`: where the user says the project's audio is now
     void showOpenMenu();
     void chooseAndOpen();
     void chooseAndExport();
@@ -127,7 +130,7 @@ private:
     void endKnobMove();
     void followAmount();
     double correctAmount = 100.0;
-    bool glidePending = false, audioOn = false, reanalysing = false;
+    bool glidePending = false, audioOn = false, reanalysing = false, relocated = false;
     int lastVersion = -1, analysisSerial = 0;
     juce::Rectangle<int> headerArea, scalePanel, notePanel, timeBox, nameplate, noteStrip, offLabelArea, peakBox;
 };

@@ -810,6 +810,75 @@ int main()
                          "a project whose folder has moved is found by its relative path and brings its edits");
             test::check (! w2->session.dirty() && w2->windowTitle() == "Orpheus - phrase.orpheus", "a loaded project is clean, and titled by the project");
 
+            // the audio alone has moved: the window asks where it is, and the project opens on it with its edits
+            {
+                const auto elsewhere = dir.getChildFile ("elsewhere");
+                const auto movedProject = moved.getChildFile ("phrase.orpheus"), movedWav = moved.getChildFile ("phrase.wav"), newWav = elsewhere.getChildFile ("renamed take.wav");
+                elsewhere.createDirectory();
+                test::check (movedWav.moveFileTo (newWav), "(the audio alone is moved, and renamed)");
+                auto w5 = makeBare();
+                juce::File asked;
+                juce::File answer;
+                w5->locateAudio = [&] (const juce::File& missing, std::function<void (const juce::File&)> found) { asked = missing; if (answer != juce::File()) found (answer); };
+                gErrors.clear();
+                w5->loadFile (movedProject);
+                test::check (asked.getFileName() == "phrase.wav" && ! w5->isBusy() && ! w5->session.isLoaded() && gErrors.empty(), "a project whose audio is gone asks where it is; no answer opens nothing");
+                answer = dir.getChildFile ("another.wav");
+                {
+                    auto other = makeWindow (false, 0.3);
+                    test::check (other->session.exportWav (answer, error), "(another take)");
+                }
+                w5->loadFile (movedProject);
+                test::check (gErrors.size() == 1 && gErrors[0].contains ("different recording") && ! w5->session.isLoaded(), "another recording is refused as the project's audio");
+                gErrors.clear();
+                answer = newWav;
+                // an older project has no fingerprint: a file of another length is refused before it takes the open recording's place
+                {
+                    const auto older = moved.getChildFile ("older.orpheus");
+                    auto text = juce::XmlDocument::parse (movedProject);
+                    text->removeAttribute ("fingerprint");
+                    text->writeTo (older);
+                    const auto shorter = dir.getChildFile ("shorter.wav");
+                    juce::AudioBuffer<float> samples;
+                    double rate = 0.0;
+                    juce::WavAudioFormat format;
+                    test::check (Session::read (newWav, samples, rate, error), "(read)");
+                    std::unique_ptr<juce::OutputStream> out (shorter.createOutputStream());
+                    if (auto writer = format.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (samples.getNumChannels()).withBitsPerSample (24)))
+                        writer->writeFromAudioSampleBuffer (samples, 0, samples.getNumSamples() / 2);
+                    answer = shorter;
+                    w5->loadFile (older);
+                    test::check (gErrors.size() == 1 && ! w5->session.isLoaded(), "an older project refuses a file of another length, and nothing is opened");
+                    gErrors.clear();
+                    answer = newWav;
+                }
+                // an answer that comes after something else was opened is too late
+                {
+                    std::function<void (const juce::File&)> late;
+                    auto w6 = makeBare();
+                    w6->locateAudio = [&] (const juce::File&, std::function<void (const juce::File&)> found) { late = std::move (found); };
+                    w6->loadFile (movedProject);
+                    w6->loadFile (newWav);
+                    waitIdle (*w6);
+                    late (newWav);
+                    test::check (! w6->isBusy() && w6->windowTitle() == "Orpheus - renamed take.wav", "a late answer does not replace what was opened since");
+                }
+                w5->loadFile (movedProject);
+                waitIdle (*w5);
+                test::check (gErrors.empty() && w5->session.isAnalysed() && w5->session.notes.size() == 9 && std::fabs (w5->session.notes[3].gainDb + 4.0f) < 1e-5f, "the file that is pointed out opens with every edit");
+                test::check (w5->session.dirty(), "... and counts as unsaved, since the project still names the old place");
+                test::check (w5->saveTo (movedProject) && ! w5->session.dirty(), "(saved)");
+                asked = juce::File();
+                w5->loadFile (movedProject);
+                waitIdle (*w5);
+                test::check (asked == juce::File() && w5->session.file == newWav && ! w5->session.dirty(), "saved, the project knows the new place");
+                test::check (newWav.copyFileTo (movedWav), "(the audio is back for the checks below)");
+                const auto xmlBack = juce::XmlDocument::parse (movedProject);
+                xmlBack->setAttribute ("source", movedWav.getFullPathName());
+                xmlBack->setAttribute ("sourceRelative", "phrase.wav");
+                xmlBack->writeTo (movedProject);
+            }
+
             // same name, other audio: refused by the fingerprint, with the open recording left as it was
             {
                 auto other = makeWindow (false, 0.3);

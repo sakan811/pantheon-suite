@@ -34,17 +34,26 @@ struct AnalysisSettings
 class PitchAnalyzer
 {
 public:
+    // Samples between frames: a whole number of decimated samples. framesIn: how many frames a recording has (what a project knows its recording by).
+    static int hopFor (double sampleRate, const AnalysisSettings& settings = {})
+    {
+        const int D = decimationFor (sampleRate);
+        return std::max (1, (int) std::lround (sampleRate * settings.frameMs * 0.001 / D)) * D;
+    }
+    static int framesIn (int samples, double sampleRate, const AnalysisSettings& settings = {}) { return samples / hopFor (sampleRate, settings) + 1; }
+    static int decimationFor (double sampleRate) { return std::max (1, (int) std::lround (sampleRate / 16000.0)); }
+
     using Progress = std::function<bool (float)>; // 0..1; return false to cancel (the result is then empty)
 
     static Contour analyse (const float* x, int n, double sampleRate, const AnalysisSettings& settings = {}, const Progress& progress = {})
     {
         Contour out;
         out.sampleRate = sampleRate;
-        const int D = std::max (1, (int) std::lround (sampleRate / 16000.0));
+        const int D = decimationFor (sampleRate);
         const double dsr = sampleRate / D;
-        const int hopD = std::max (1, (int) std::lround (sampleRate * settings.frameMs * 0.001 / D));
-        out.hop = hopD * D;
-        const int numFrames = n / out.hop + 1;
+        out.hop = hopFor (sampleRate, settings);
+        const int hopD = out.hop / D;
+        const int numFrames = framesIn (n, sampleRate, settings);
         out.midi.assign ((size_t) numFrames, 69.0f);
         out.confidence.assign ((size_t) numFrames, 0.0f);
         out.levelDb.assign ((size_t) numFrames, -120.0f);
