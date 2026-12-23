@@ -42,7 +42,7 @@ curve's +-18 dB. A change to `SpectrumAnalyzer.h` is checked here by `ApolloUiCh
 
 **Setup.** Everything is sized in `prepare()` (the FFT tables, the rings, the kernels). A change of phase mode restarts the equaliser (`configure()`).
 
-**Undo.** A gesture that moves several parameters opens its step first with `ui::beginUndoStep`: a preset (`setCurrentProgram`), PASTE, `clearBands`, a node drag (`CurveView::mouseDown`), a double-click on empty glass (`addBandAt`), a wheel step, Delete. A new gesture that changes more than one parameter needs one too, or it merges into the step before it.
+**Undo.** A gesture that moves several parameters opens its step first with `ui::beginUndoStep`: a preset (`setCurrentProgram`), PASTE, `clearBands`, a node drag (`CurveView::mouseDown`), a double-click on empty glass (`addBandAt`), a wheel step, Delete. The reference is a property of the state and is set and cleared through the UndoManager too (PASTE puts it in the step of its bands); the display reads it again when the property is no longer the one it shows. A new gesture that changes more than one parameter needs one too, or it merges into the step before it.
 
 **A / B and presets.** `ab` (`ui::AbCompare`) and `Programs` use `apollo::keepsParameter`, so PHASE, OUTPUT, GAIN MATCH and PASTE AMOUNT stay as they are across a switch and across a preset. `ui::AbButtons` sit in the row above the display, after CLEAR ALL.
 

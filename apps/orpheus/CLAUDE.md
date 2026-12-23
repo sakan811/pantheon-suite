@@ -21,6 +21,7 @@ Source/Dsp/          no JUCE; everything here is covered by Tests/Tests.cpp
   Scales.h            scales, Key (snap, grid offset), detectKey, detectTuning, detectKeyAuto
   Edits.h             snap / split / merge on a list of notes
   Plan.h              notes -> numbers per frame (planned pitch, formant, gain, "needs resynthesis"): the only thing the renderer reads of the notes
+  Missed.h            the second, laxer look for a note the detector missed, and laying what it finds over the contour
   Psola.h             findMarks (once per file), render (the stretches an edit touches), matchLoudness, applyGain
 Source/Session.h     the recording and everything done to it: audio, contour, marks, notes, key, plan, output, undo, "unsaved" (dirty), project XML, fingerprint, WAV export, output peak, the voice ranges
 Source/Playback.h    the audio-thread reader of the session (corrected / original, loop, reference tone)
@@ -33,6 +34,7 @@ Tests/               TestSignals.h (the synthetic singer)
 
 - One direction of data
 - The fields of Note, and where each one lives
+- A missed note is a span, not a pitch
 - Untouched is bit-exact
 - The pitch out is the pitch planned, by construction
 - A stretch is rebuilt whole

@@ -47,19 +47,31 @@ public:
     // Returns an empty string on success, else why not.
     juce::String loadReference (const juce::File& file);
     void clearReference();
-    juce::String referenceName() const { return reference; }
+    juce::String referenceName() const { const juce::ScopedLock sl (referenceLock); return reference; }
+    juce::String whyNoReference() const { const juce::ScopedLock sl (referenceLock); return referenceProblem; } // the session names a reference that could not be loaded; empty otherwise
+    int sessionsLoaded() const { return sessionLoads.load(); }                 // the editor drops the message of its last LOAD when this changes
     double referenceLufs() const { return loaded.empty() ? -200.0 : loaded.back()->integratedLufs; }
     static constexpr double kMaxReferenceMinutes = 10.0;
 
 private:
+    juce::String makeReference (const juce::File& file, bool forSession, int session);
+    void missReference (const juce::String& path, const juce::String& why);
+    // A host may call setStateInformation and prepareToPlay on a thread of its own: what the reference is called, and which one is on the engine, change together
+    // under this lock. The audio thread never takes it.
+    juce::CriticalSection referenceLock;
+    std::atomic<double> preparedRate { 0.0 }; // of the last prepareToPlay
+    void loadSessionReference (const juce::String& path);
+    std::atomic<int> sessionLoads { 0 };
     juce::AudioFormatManager formats;
     bool wasPlaying = false; // the host's transport at the last block, for AUTO RESET
-    juce::String referencePath;
+    juce::String referencePath; // kept (and saved) even when the file could not be loaded
+    juce::String referenceProblem;
     std::vector<float> monoRight; // a mono host: the engine's second channel
     std::vector<std::unique_ptr<hermes::Reference>> loaded; // the references, newest last: the audio thread may still read the one before the newest for a block, never the one before that
     juce::String reference;                                 // the name of the file on the engine, for the editor
-    double referenceRate = 0.0;                             // the sample rate it was brought to
+    std::atomic<double> referenceRate { 0.0 };             // the sample rate it was brought to
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (HermesProcessor)
+    juce::WeakReference<HermesProcessor> self { this }; // made here, on one thread: the first reference to an object is not safe to make on two at once
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HermesProcessor)
 };

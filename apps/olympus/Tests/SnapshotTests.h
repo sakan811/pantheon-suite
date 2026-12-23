@@ -15,7 +15,7 @@ inline void snapshotChecks()
     using olympus::Editor;
     using olympus::Session;
     std::printf ("[109] snapshots: save, list, restore (one undo step, the saved file byte for byte as before), delete; dry_run changes nothing; "
-                 "20 at most; a snapshot of another project file is refused; a new project clears them; batches refuse them; 89 tools\n");
+                 "20 at most; a snapshot of another project file is refused; a new project clears them; batches refuse them; 99 tools\n");
     juce::String err;
     const auto folder = tempFolder().getChildFile ("snapshots");
     folder.deleteRecursively();
@@ -150,7 +150,7 @@ inline void snapshotChecks()
         test::check ((int) toolJson (toolCall (server, "list_snapshots", "{}"))["count"] == 0, "new_project clears the snapshots");
     }
 
-    // 4. the server lists 89 tools, the four among them
+    // 4. the server lists 99 tools, the four among them
     {
         Session s;
         olympus::McpServer server (s);
@@ -162,6 +162,6 @@ inline void snapshotChecks()
             for (const auto& t : *tools.getArray())
                 for (const char* n : { "save_snapshot", "list_snapshots", "restore_snapshot", "delete_snapshot" })
                     named += t["name"].toString() == n;
-        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 89 && named == 4, "the server lists 89 tools, the four snapshot tools among them");
+        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 99 && named == 4, "the server lists 99 tools, the four snapshot tools among them");
     }
 }

@@ -50,7 +50,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 |---|---|---|
 | **Judge a whole master** | Place last after limiter; `Deliver for = Streaming -14`, `Ceiling = −1.0 dBTP`, `Averaging = Infinite`, `Auto reset = On`; play `≥ 20 s` | **MASTER PLAN** fills worst-first (`FIX`/`CHECK`/`OK`); `−1.0 dBTP` leaves `~1 dB` room before MP3/AAC encoding. |
 | **Audition & hand off fixes** | Click `HEAR` on a plan item, then `COPY` (`COPY ALL` for one-shot paste, `TEXT` / `Shift-TEXT` for report) | Solos `SIDE`/band in `AUDITION`; pastes EQ/fill to Iris, Apollo, Hephaestus, width to Castor, ceiling/gain to Aegis. |
-| **Compare before/after & refs** | Click `HOLD CURVE` → `Reset` → play; or `SNAP`; or `STREAM ON` / `LOAD` + `REF` (`≤ 6 min` file) | Ghost `#eae3d0` trace stays behind live curve; `SNAP` diffs faults; `COMPARE` matches loudness without altering meters. |
+| **Compare before/after & refs** | Click `HOLD CURVE` → `Reset` → play; or `SNAP`; or `STREAM ON` / `LOAD` + `REF` (`≤ 6 min` file) | Ghost `#eae3d0` trace stays behind live curve; `SNAP` diffs faults (kept when the window closes, not saved); `COMPARE` matches loudness without altering meters. |
 | **Custom target & device preview** | `Learn from tracks…` (`wav/aiff/flac/ogg`, + `mp3/m4a` on macOS), `Closest` (`≥ 20 s`), or `Translate to` | Builds `.themiscurve` average/tolerance; `Closest` picks nearest built-in; `Translate to` shows `DEVICE LOSS: NOT IN PLAN`. |
 
 > [!IMPORTANT]
@@ -71,15 +71,16 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Group | Control / Readout | Range / Options | Default | Purpose |
 |---|---|---|---|---|
-| **TARGET** | **Target curve** + **Learn…** / **Closest** | 7 built-ins + `Custom` (`.themiscurve`) | `Modern Pop / Streaming` | Reference tonal band; `Closest` picks nearest built-in after `20 s` |
+| **TARGET** | **Target curve** + **Learn…** / **Closest** | 7 built-ins + `Custom` (`.themiscurve`) | `Modern Pop / Streaming` | Reference tonal band; `Closest` picks nearest built-in after `20 s`; **Learn** and **Load curve** ask before they replace the one custom curve |
 | **TARGET** | **Copy EQ** / **HOLD CURVE** | Actions | — | Copy fitted EQ + target curve (`pdsp::link`) + fill band; freeze ghost curve |
 | **JUDGE** | **Averaging** / **Tolerance** | `10 s`, `30 s`, `2 min`, `Infinite` · scale | `Infinite` · `1.00×` | Analysis window; target band width scale |
 | **JUDGE** | **True-Peak Ceiling** | `-6.0 – 0.0 dBTP` | `-1.0 dBTP` | Ceiling for clipping/peak verdicts & Aegis `COPY` |
 | **JUDGE** | **Deliver for** | `Streaming -14`, `Loud release -9`, `Dynamic -18`, `Quiet streaming -16`, `Broadcast -23` LUFS | `Streaming -14 LUFS` | Target integrated loudness for Plan, `LOUDNESS` tab, `STREAM ON` |
 | **JUDGE** | **Translate to** | `Off`, `Phone speaker`, `Laptop`, `Earbuds`, `Bluetooth speaker`, `Car`, `Small monitors` | `Off` | Generic device tonal preview (`DEVICE LOSS: NOT IN PLAN`) |
+| **JUDGE** | **UNDO / REDO** / **A B** | `Cmd+Z` / `Shift+Cmd+Z` · two settings | `A` | Every setting, one step per gesture; a custom curve replaced by **Learn** or **Load curve** comes back too. `A` / `B` hold two settings (the active one is saved), not two custom curves |
 | **SESSION** | **RESET** / **AUTO RESET** | Action / Toggle | `On` | Clears meters/event log (64-entry cap); auto-resets at timeline start (`≤ 0.05 s`) |
 | **AUDITION** | **S / M** (`MID`, `SIDE`, `L`, `R`, 6 bands) | `SUB 20–60`, `BASS 60–250`, `LOW-MID 250–500`, `MIDRANGE 500–2k`, `UPPER-MID 2k–6k`, `HIGH 6k–20k` | Off | LR4-crossed monitoring (`10 ms` fade; never saved; ignored offline) |
-| **COMPARE** | **STREAM ON** / **LOAD** / **REF** | Level-down preview / 6-min reference file | Off | Hear streaming loudness normalisation or loudness-matched reference |
+| **COMPARE** | **STREAM ON** / **LOAD** / **REF** | Level-down preview / 6-min reference file | Off | Hear streaming loudness normalisation or loudness-matched reference; with one loaded, **LOAD** is a menu that also removes it |
 
 - **Readouts:** `TONE AND DYNAMICS` (`LOW`, `LOW-MID`, `HIGH-MID`, `HIGH`, `LOW CREST` `20–250 Hz` `6–10 dB` typical, `FUNDAMENTAL` `30–250 Hz`), `TRANSLATION, STEREO AND PEAKS` (`DEVICE LOSS`, `MONO FOLD`, `LOW-END MONO` `< 150 Hz`, `WORST BAND`, `PHASE CHECK`, `CLIPPING` + DC offset hover `≥ −60 dBFS` warn / `≥ −40 dBFS` bad), `CREST PER BAND (READOUT ONLY)` (6 `MusicBands.h` bands), `MASTER PLAN & LOUDNESS` (Integrated, Momentary `400 ms`, Short-term `3 s`, `PLR` `< 6 dB` warn / `< 4 dB` bad, `LRA` EBU Tech 3342, Mono-sum loudness, Block dynamics `3 s` loudest `20%`: `≤ 8 dB` limited / `≥ 12 dB` dynamic, Silence edges, `SNAP`, `COPY ALL`, `TEXT` / `Shift-TEXT`).
 - **History Graphs (`60 s`):** `LEVEL` (`BANDS`, `MID / SIDE`, `LEFT / RIGHT`, `PEAKS`, `LOUDNESS` `±1 LU` band / `> 50%` or `> 6 LU` warn, `CREST` `~85 ms` `< 8 / > 12 dB`, `SPECTROGRAM` 16384-pt FFT `85 ms` hop `1/6`-oct `4.5 dB/oct` tilt `60 dB` range); `FUNDAMENTAL` (`BALANCE` `> +15 dB` sub-heavy / `< −6 dB` harmonic-rich, `LEVELS`, `PITCH` `< 40 Hz` floor).
@@ -96,7 +97,7 @@ in ─┬─► [Lock-free ring] ──► (Background FFT thread: 16384-pt @ 48
 
 - **Core DSP (`make test`):** K-weighting vs ITU table; `−20 LUFS` sine at `44.1 / 48 / 96 kHz`; EBU Tech 3342 `10 LU` & `5 LU` LRA (`20 LU` gate); `8×` true-peak reader (`≤ 0.11 dB` low across `64/80` phases at `0.02–0.5 fs` vs `0.69 dB` on `4×`); core limiter on Nyquist white noise (`−0.5` to `−0.8 dBTP` vs `+0.3 dBTP` on `4×`, against `256`-tap sinc); per-band crest (`3.01 dB` sine, `15.0 dB` on `122.5 Hz` burst, `8.3, 10.2, 10.7, 11.6, 11.9, 11.2 dB` pink noise in `ThemisSmoke`); mono fold (`0 dB` mono, `−3 dB` uncorrelated); phase coherence (`~0.99` clean delay, `~0.92` over `−20 dB` noise, `0.0–0.65` multi-source → `"other"`); DC offset (`20 Hz` FS = none, `1%` FS = `−40 dBFS`); block dynamics, silence edges, event log (`64`-entry cap), `COPY ALL`, `Copy EQ`, rings, harshness, usage notes, and level words.
 - **Audio thread cost:** `processBlock` copies in a few µs; `8×` true-peak meter benchmarked at `1.75%` of one core (`48 kHz` stereo, vs `1.3%` for `4×`).
-- **Plugin & UI (`ThemisSmoke` + `auval`):** Universal `arm64 + x86_64` VST3 + AU builds with zero warnings; `auval -v aufx Thms Thmi` passes; `ThemisSmoke` verifies bit-exact pass-through, Solo/Mute (`BASS` solo `−6 dB @ 250 Hz`, `−25 dB @ 500 Hz`, `−48 dB @ 1 kHz`; `LOW-MID` `354 Hz` `−3.9 dB`, `1 kHz` `~1 dB` down), `STREAM ON`, `CLOSEST`, state/custom-curve round-trip, `65` controls (`≥ 20 × 12 px`, `47` under `24 × 24 px`), and contrast (`≥ 3:1`, lowest `4.72:1`, dim captions `4.87:1` faceplate / `6.65:1` glass).
+- **Plugin & UI (`ThemisSmoke` + `auval`):** Universal `arm64 + x86_64` VST3 + AU builds with zero warnings; `auval -v aufx Thms Thmi` passes; `ThemisSmoke` verifies bit-exact pass-through, Solo/Mute (`BASS` solo `−6 dB @ 250 Hz`, `−25 dB @ 500 Hz`, `−48 dB @ 1 kHz`; `LOW-MID` `354 Hz` `−3.9 dB`, `1 kHz` `~1 dB` down), `STREAM ON`, `CLOSEST`, state/custom-curve round-trip, `UNDO` / `REDO` / `A` / `B`, `68` controls (`≥ 20 × 12 px`, `50` under `24 × 24 px`), and contrast (`≥ 3:1`, lowest `4.72:1`, dim captions `4.87:1` faceplate / `6.65:1` glass).
 
 ### Limits
 

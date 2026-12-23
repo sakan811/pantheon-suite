@@ -17,5 +17,10 @@ inline constexpr int kNotesDefaultPerCall = 500;  // describe_midi: the default
 inline constexpr int kChangesListed = 200;        // transform_notes: changed notes listed (all are counted)
 inline constexpr int kControllersPerCall = 500;  // add_controllers: controller events one call may add
 inline constexpr int kNotesAddedPerCall = 500;    // add_notes and step_sequence: notes one call may add
+inline constexpr int kControllersListed = 2000;   // describe_midi: most controller events per clip per call (500 by default)
+inline constexpr int kNotesDeletedPerCall = 2000; // delete_notes: indices in one call
+inline constexpr int kAutomationPointsSet = 5000; // set_automation: points in one call
+inline constexpr int kAutomationPointsListed = 2000; // get_automation: most points per call (500 by default)
+inline constexpr int kAutomationLanesListed = 200; // get_automation: lanes per call
 inline constexpr int kBatchCalls = 50;            // batch: tool calls in one batch
 } // namespace olympus::limits

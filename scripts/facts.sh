@@ -19,7 +19,7 @@ cd "$root"
 
 modules() { for d in plugins/* apps/*; do [ -f "$d/CMakeLists.txt" ] && echo "$d"; done; }
 say() { printf '%s %s - %s\n' "$1" "$2" "$3"; }          # status check detail
-src_files() { git ls-files -- '*.h' '*.cpp' '*.mm' '*.sh' '*.cmake' '*.yml' 2>/dev/null | grep -vE '^(third_party/|\.github/dependabot\.yml)'; }
+src_files() { git ls-files -- '*.h' '*.cpp' '*.mm' '*.sh' '*.py' '*.cmake' '*.yml' 2>/dev/null | grep -vE '^(third_party/|\.github/dependabot\.yml)'; }
 
 cmd_repo()
 {
@@ -99,6 +99,26 @@ for md in sys.stdin.read().split():
     if [ -z "$bad" ]; then say ok module-detail "every module docs/*.md is linked from its CLAUDE.md"; else say FAIL module-detail "not linked: $bad"; fi
     bad=$(grep -oE '\.claude/skills/[a-z-]+' CLAUDE.md | sort -u | while read -r p; do [ -d "$p" ] || echo "$p"; done | tr '\n' ' ')
     if [ -z "$bad" ]; then say ok skills-exist "every skill the root CLAUDE.md names exists"; else say FAIL skills-exist "$bad"; fi
+
+    # Antigravity skill pointer and CLAUDE.md context budget
+    if [ -f .agents/skills.json ]; then
+        bad=$(python3 -I -c '
+import json, os, sys
+data = json.load(open(".agents/skills.json"))
+missing = [e["path"] for e in data.get("entries", []) if not os.path.isdir(e.get("path", ""))]
+if missing: print(" ".join(missing))
+')
+        if [ -z "$bad" ]; then say ok agents-skills-json ".agents/skills.json resolves for Antigravity"; else say FAIL agents-skills-json "missing skill path: $bad"; fi
+    else
+        say FAIL agents-skills-json ".agents/skills.json is missing"
+    fi
+    local claude_bytes
+    claude_bytes=$(wc -c < CLAUDE.md | tr -d ' ')
+    if [ "$claude_bytes" -le 15000 ]; then say ok claude-md-size "CLAUDE.md is $claude_bytes bytes (<= 15000)"; else say FAIL claude-md-size "CLAUDE.md is $claude_bytes bytes (> 15000): every session loads it, so move detail to docs/"; fi
+
+    # every agent `route` can name is one that exists
+    bad=$(sed -n '/^cmd_route/,/^}/p' scripts/facts.sh | grep -oE '"(repo|suite)-[a-z]+"' | tr -d '"' | sort -u | while read -r a; do [ -f ".claude/agents/$a.md" ] || echo "$a"; done | tr '\n' ' ')
+    if [ -z "$bad" ]; then say ok route-agents "route names agents that exist"; else say FAIL route-agents "no such agent: $bad"; fi
 }
 
 cmd_suite()
@@ -108,19 +128,19 @@ cmd_suite()
     bad=$(grep -rnE '#include\s+["<][^">]*(plugins|apps)/' shared 2>/dev/null | head -5)
     if [ -z "$bad" ]; then say ok shared-independent "shared/ includes nothing from plugins/ or apps/"; else say FAIL shared-independent "$bad"; fi
     for m in $(modules); do
-        bad=$(grep -rnE '#include\s+"[^"]*\.\./(\.\./)*(plugins|apps)/' "$m/Source" "$m/Tests" 2>/dev/null | grep -v "$m" | head -3)
+        bad=$(grep -rnE '#include\s+"[^"]*\.\./(\.\./)*(plugins|apps)/' "$m/Source" "$m/Tests" "$m/core" "$m/plugin" "$m/tests" 2>/dev/null | grep -v "$m" | head -3)
         [ -z "$bad" ] || say FAIL cross-module "$m: $(echo "$bad" | tr '\n' ' ')"
         bad=$(grep -rnE 'add_subdirectory\s*\([^)]*(plugins|apps)/' "$m/CMakeLists.txt" | head -2)
         [ -z "$bad" ] || say FAIL cross-module-cmake "$m: $bad"
     done
     say ok dependency "checked: shared/ -> plugins|apps includes, module -> module includes and add_subdirectory"
 
-    # who uses each shared header (by file name, in its Source and Tests)
+    # who uses each shared header (by file name, in its Source and Tests; Themis' are core, plugin and tests)
     echo "-- shared users (header: modules)"
     for f in $(git ls-files shared | grep -E '\.h$'); do
         local h users=""
         h=$(basename "$f")
-        for m in $(modules); do grep -rqF "$h" "$m/Source" "$m/Tests" 2>/dev/null && users="$users $(basename "$m")"; done
+        for m in $(modules); do grep -rqF "$h" "$m/Source" "$m/Tests" "$m/core" "$m/plugin" "$m/tests" 2>/dev/null && users="$users $(basename "$m")"; done
         echo "${f#shared/}:${users:- (none)}"
     done
 
@@ -132,7 +152,7 @@ cmd_suite()
         grep -q 'showcase.gif' "$m/README.md" || say FAIL readme-showcase "$m/README.md does not embed docs/showcase.gif"
         [ "$embedded" = "$total" ] || say FAIL docs-images "$m: $embedded of $total images embedded in README"
         grep -q '^## Build & develop' "$m/README.md" || say FAIL readme-build "$m/README.md has no '## Build & develop'"
-        tests=$(ls "$m"/Tests/*.cpp 2>/dev/null | wc -l | tr -d ' ')
+        tests=$(git ls-files "$m/Tests/*.cpp" "$m/tests/*.cpp" 2>/dev/null | wc -l | tr -d ' ')
         echo "$(basename "$m"): $tests test files, $total images, CLAUDE.md $(wc -l < "$m/CLAUDE.md" | tr -d ' ') lines"
     done
 }
@@ -153,7 +173,7 @@ cmd_module()
     last=$(grep -hoE '(// \[[0-9]{1,3}\]|printf \("\[[0-9]{1,3}\])' "$m"/Tests/*.cpp "$m"/tests/*.cpp 2>/dev/null | grep -oE '[0-9]+' | sort -n | tail -1)
     echo "highest test group number: ${last:-none found}"
     echo "docs: $(ls "$m"/docs 2>/dev/null | tr '\n' ' ')"
-    echo "shared used:$(for h in $(git ls-files shared | grep -E '\.h$'); do grep -rqF "$(basename "$h")" "$m/Source" 2>/dev/null && printf ' %s' "${h#shared/}"; done)"
+    echo "shared used:$(for h in $(git ls-files shared | grep -E '\.h$'); do grep -rqF "$(basename "$h")" $srcd 2>/dev/null && printf ' %s' "${h#shared/}"; done)"
     echo "recent: $(git log -3 --format='%h %s' -- "$m" | tr '\n' '|')"
     echo "-- $m/CLAUDE.md outline (line: heading) - read only the range you need"
     grep -nE '^#{1,3} ' "$m/CLAUDE.md" | head -30
@@ -178,7 +198,7 @@ for f in sys.stdin.read().split("\n"):
     elif p[0] == ".github": add("repo-ci", f)
     elif p[0] in (".claude", ".agents") or f == "scripts/agents.sh" or f.startswith("scripts/agents/"): add("repo-agents", f)
     elif f in ("LICENSE", "NOTICE.md", "SECURITY.md", "CONTRIBUTING.md"): add("repo-license", f)
-    elif p[0] in ("cmake", "scripts"): add("repo-build", f)
+    elif p[0] in ("cmake", "scripts"): add("repo-structure", f)
     else: add("repo-docs", f)
 for a, fs in owners.items(): print(a + ": " + " ".join(fs[:6]) + (" (+%d)" % (len(fs) - 6) if len(fs) > 6 else ""))
 if any(a.startswith("m-") for a in owners) and len([a for a in owners if a.startswith("m-")]) > 1: print("also: suite-consistency (more than one module changed)")

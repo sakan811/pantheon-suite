@@ -27,8 +27,8 @@ class ScaledEditor : public juce::AudioProcessorEditor
 {
 public:
     template <class... Args>
-    ScaledEditor (juce::AudioProcessor& processor, juce::ValueTree stateToKeepScaleIn, Args&&... args)
-        : juce::AudioProcessorEditor (&processor), state (std::move (stateToKeepScaleIn)), inner (std::forward<Args> (args)...)
+    ScaledEditor (juce::AudioProcessor& processor, juce::ValueTree& stateToKeepScaleIn, Args&&... args)
+        : juce::AudioProcessorEditor (&processor), state (stateToKeepScaleIn), inner (std::forward<Args> (args)...)
     {
         addAndMakeVisible (inner);
         designWidth = inner.getWidth();
@@ -54,7 +54,7 @@ public:
 
 private:
     inline static const juce::Identifier scaleProperty { "uiScale" };
-    juce::ValueTree state;
+    juce::ValueTree& state; // the processor's own handle, not a copy: loading a session points it at another tree
     int designWidth = 1, designHeight = 1;
     std::unique_ptr<ResizeGrips> grips;
 

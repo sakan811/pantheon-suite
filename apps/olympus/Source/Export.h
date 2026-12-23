@@ -451,6 +451,10 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         }
         addItem (name, a, b);
     }
+    std::vector<juce::File> targets;
+    for (const auto& it : result.items) targets.push_back (juce::File (it.file));
+    if (! session.canWriteOver (targets, error))
+        return false;
     if (in.dryRun)
         return true;
 
@@ -575,46 +579,11 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         }
         result.items[i].measured = analyze::detail::computeLoudnessAndPeaks (back, r2, true);
     }
-    // Each file already there is moved aside first and put back if any move fails, so an error leaves the folder as it was.
-    std::vector<std::pair<juce::File, juce::File>> backups;   // the old file, where it waits
-    const auto restore = [&backups]
-    {
-        for (auto& [old, aside] : backups)
-        {
-            old.deleteFile();
-            aside.moveFileTo (old);
-        }
-    };
-    std::vector<juce::File> placed;
+    std::vector<PendingFile> pending;
     for (size_t i = 0; i < result.items.size(); ++i)
-    {
-        const juce::File target (result.items[i].file);
-        if (target.existsAsFile())
-        {
-            const auto aside = in.folder.getChildFile ("." + target.getFileNameWithoutExtension() + ".old." + in.format);
-            aside.deleteFile();
-            if (! target.moveFileTo (aside))
-            {
-                for (auto& f : placed) f.deleteFile();
-                restore();
-                discard();
-                error = "Cannot replace " + target.getFullPathName() + " (is it open elsewhere?). Nothing was changed.";
-                return false;
-            }
-            backups.emplace_back (target, aside);
-        }
-        if (! temps[i].moveFileTo (target))
-        {
-            for (auto& f : placed) f.deleteFile();
-            restore();
-            discard();
-            error = "Cannot move the export into place as " + target.getFullPathName() + ". Nothing was changed.";
-            return false;
-        }
-        placed.push_back (target);
-    }
-    for (auto& b : backups)
-        b.second.deleteFile();
+        pending.push_back ({ temps[i], juce::File (result.items[i].file) });
+    if (! moveIntoPlace (pending, error))
+        return false;
     if (progress)
         progress (1.0f);
     return true;

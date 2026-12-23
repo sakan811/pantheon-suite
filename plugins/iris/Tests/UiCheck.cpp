@@ -13,6 +13,7 @@
 #include <pantheon/ui/Scaled.h>
 #include "PluginProcessor.h"
 #include "TestSignals.h"
+#include "../../../shared/ui/Tests/PresetChecks.h"
 
 #include <functional>
 
@@ -130,6 +131,7 @@ __attribute__ ((noinline)) void peerMaskingCheck()
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    const ui::checks::PresetSandbox presetSandbox; // the user's own presets are never read or written here
     IrisProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
     proc.prepareToPlay (48000.0, 512);
@@ -488,6 +490,63 @@ int main()
         c.setStateInformation (cleared.getData(), (int) cleared.getSize());
         gui::EqView none (c.engine, c.apvts, c.currentSampleRate);
         check (! none.hasReference(), "... also from the saved state");
+        b.setStateInformation (cleared.getData(), (int) cleared.getSize());
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (150);
+        check (! restored.hasReference(), "a session without a reference, loaded while the window is open, takes the old one off the display (and away from MATCH)");
+        b.setStateInformation (saved.getData(), (int) saved.getSize());
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (150);
+        check (restored.hasReference(), "... and one with a reference brings it");
+
+        // Clearing and pasting a reference are undo steps.
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (150); };
+        const auto was = b.apvts.state.getProperty ("referenceCurve").toString();
+        restored.clearReference();
+        settle();
+        const bool gone = ! restored.hasReference();
+        b.undo.undo();
+        settle();
+        check (gone && restored.hasReference() && b.apvts.state.getProperty ("referenceCurve").toString() == was, "UNDO brings a cleared reference back, on the display too");
+        b.undo.redo();
+        settle();
+        check (! restored.hasReference() && ! b.apvts.state.hasProperty ("referenceCurve"), "REDO clears it again");
+        b.undo.undo();
+        settle();
+
+        {
+            // As the PASTE button does it: the bands open the step, and the curve joins it.
+            IrisProcessor u;
+            gui::EqView uv (u.engine, u.apvts, u.currentSampleRate);
+            u.undo.clearUndoHistory();
+            std::string both = "pantheon-bands 1\nbell freq=270 gain=-2.5 q=1.40 place=mid\ncurve f0=20 oct=6 name=One db=";
+            for (int i = 0; i < 61; ++i)
+                both += (i ? "," : "") + std::to_string (3.0 - 0.1 * i).substr (0, 5);
+            int left = 0;
+            const auto slots = pasteBands (u.apvts, both, left);
+            const bool there = slots.size() == 1 && uv.pasteReference (both, slots.empty());
+            ui::flushUndo (u.apvts);
+            u.undo.undo();
+            settle();
+            check (there && ! uv.hasReference() && ! u.undo.canUndo() && u.undo.canRedo(), "one UNDO takes PASTE's bands and its curve back");
+        }
+
+        // The display settings follow the session too, and one without them opens with the standard ones. LEARN does not go on into another session.
+        const auto loadWithMarkers = [&] (bool stored)
+        {
+            auto state = b.apvts.copyState();
+            state.removeProperty ("resonanceMarkers", nullptr);
+            if (stored)
+                state.setProperty ("resonanceMarkers", 0.0f, nullptr);
+            juce::MemoryBlock block;
+            juce::AudioProcessor::copyXmlToBinary (*state.createXml(), block);
+            b.setStateInformation (block.getData(), (int) block.getSize());
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (150);
+            return (float) b.apvts.state.getProperty ("resonanceMarkers", -1.0f); // the display writes what it uses
+        };
+        restored.toggleLearning();
+        check (restored.isLearning(), "(LEARN is running)");
+        check (loadWithMarkers (true) == 0.0f, "markers off in a session loaded into the open window: they stay off");
+        check (! restored.isLearning(), "... and LEARN has ended");
+        check (loadWithMarkers (false) == 1.0f, "a session that says nothing about the markers opens with them on, not with the last session's choice");
 
         // Masking says what it is waiting for instead of showing nothing, but only once a sidechain is there (or help is asked for).
         {
@@ -802,6 +861,13 @@ int main()
         um.undo();
         pump (150);
         check (onCount() == 1, "one UNDO takes back the whole match");
+    }
+
+    std::printf ("\nThe user's own presets\n");
+    {
+        const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
+        ui::checks::userPresets<IrisProcessor, IrisEditor> (say, [] (IrisProcessor& p) -> ui::UserPresets& { return p.userPresets; },
+            [] (IrisEditor& e) -> ui::PresetBox& { return e.presetSelector(); }, bandIds (0).gain, id::out);
     }
 
     return finish ("UI CHECK");

@@ -38,13 +38,13 @@ HeraEditor::HeraEditor (HeraProcessor& p)
       topology (p.apvts, id::topology, "Feed-forward: the detector hears the input, so the gain is what the input asks for (the law as written).\n"
                                        "Feedback: it hears the sound after the gain, as many classic compressors do, so the same settings reduce less (4:1 gives 0.43 dB per dB over THRESH, not 0.75) "
                                        "and LOOK-AHEAD is not used. Changing it while playing restarts the compressor (a short gap)."),
-      presetBox (p, presets(), "Everything is set by a preset: what it does not list goes back to its default. LEVEL MATCH is kept."),
+      presetBox (p, p.programs.user, presets(), "Everything is set by a preset: what it does not list goes back to its default. LEVEL MATCH is kept."),
       autoRelease (p.apvts, id::autoRelease, "AUTO REL", "Program-dependent release: a short peak lets go quickly (50 ms), a long loud passage slowly (600 ms). RELEASE is not used."),
       autoMakeup (p.apvts, id::autoMakeup, "AUTO MAKEUP", "Adds what the compression takes from a signal at 0 dBFS, so a full-scale input is full scale out. MAKEUP adds to it."),
       key (p.apvts, id::external, "KEY", "The detector listens to the sidechain input (another track routed in the host) instead of this one. With nothing connected it listens to itself."),
       levelMatch (p.apvts, id::match, "LEVEL MATCH", "Takes the level the compressor and MAKEUP add or take away off again, slowly (about 0.6 s, within 12 dB), so an A/B is not decided by loudness: "
                                                      "a louder sound is heard as better. Kept by presets; while it is on the gain it applies is read out in the display."),
-      undoButtons (p.undo, *this),
+      undoButtons (p.apvts, *this),
       abButtons (p.ab),
       proc (p)
 {

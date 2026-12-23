@@ -11,6 +11,11 @@ Each is read by `Plan::build` (the only use), set by a knob in `MainComponent`, 
 the attribute opens at the default), compared by `Note::identicalTo` (undo and "unsaved"), reset by `Note::reset()` and carried by COPY / PASTE (`NoteSettings`).
 A field added later is in all of these, or undo, saved state or paste will miss it. The default of every field must plan exactly as before the field existed.
 
+**A missed note is a span, not a pitch.** `Session::addMissedNote` keeps only which frames were found (`EditState::found`, `<Found>` in the project). `setFound` is the
+one place that changes the contour after the analysis: it starts from `detected` / `detectedMarks` and lays each span over them with `missed::overlay`; `missed::measure` reads its pitch
+once, from the span's own frames only, so undo, redo and a reopened project give the same samples. Frames that had a pitch keep it, and the marks of other notes stay where they were.
+The limits of `missed::laxer` and `kMinConfidence` were set by measurement (test [11]: found with the breath 3 dB over the voice, nothing found in noise); do not loosen one without the other half of the test.
+
 **Untouched is bit-exact.** A frame is `active` (resynthesised) only if its planned shift is above `Plan::activeCents` or its formant moved; everything else is copied
 from the source. Do not "simplify" this to running the PSOLA everywhere with a ratio of 1: it would change every sample of the take and the tests [3] and the UiCheck
 would (rightly) fail. Gain is a separate multiplication (`applyGain`), not a reason to resynthesise.
@@ -38,14 +43,14 @@ replaces or writes them (`adoptAudio`, `renderRange`) takes the same lock for th
 `juce::Thread` (`MainComponent::Job`); its result is adopted on the message thread, and a result is accepted only if its serial number is the current job's (a pointer compare
 once let a stale result through when a new job was allocated at the old one's address).
 
-**Undo is whole-state.** `pushUndo()` copies notes, key and glide; call it once before a change (at `onGestureStart` for a knob, at the first move of a drag), then change, then
-`session.changed (firstFrame, lastFrame)`, which rebuilds the plan and the stretches in range. `undo` re-renders only the frames where the two note lists differ.
+**Undo is whole-state.** `pushUndo()` copies notes, key and glide; call it once before a change (at the first move of a drag on the roll), then change, then
+`session.changed (firstFrame, lastFrame)`, which rebuilds the plan and the stretches in range. `undo` re-renders only the frames where the two note lists differ. A knob calls `holdUndo()` before every change and `endHold()` at the end of its gesture instead, so a click or a move back to where it was adds no step; `pushUndo`, undo and redo end a held move first.
 
 **A project file is notes plus where the audio is.** The audio is named by an absolute path, a path relative to the project (`Session::sourceOf` tries it first) and a fingerprint
 (`Session::fingerprintOf`). `loadFile` reads the audio and checks the fingerprint *before* it touches the open session (a refused or unreadable file changes nothing, a running analysis
 included); `applyXml` also refuses another fingerprint or frame count (an older project has no fingerprint), recomputes each note's centre from the contour so a target that was an exact pitch
 stays one, sorts the notes, drops overlaps and holds every value to what the editor can make. A key written into the file keeps its old meaning (add attributes, never change one). Analysis is
-deterministic: do not make it depend on anything that can differ between runs. The voice range (`Session::voiceRange`, saved as `range`) is part of what the notes are.
+deterministic: do not make it depend on anything that can differ between runs. Audio that is not where the project says is asked for (`locateAudio`) and passes the same checks; the project then counts as unsaved. The voice range (`Session::voiceRange`, saved as `range`) is part of what the notes are.
 
 **"Unsaved" is a comparison, not a flag.** `Session::dirty()` compares notes, key and glide with the state at the last `markSaved()` (called by load, analysis, applyXml and every save), so undoing
 back to the saved state is clean. Everything that would lose edits (Open, drop, Re-analyse, Quit) goes through `MainComponent::askToDiscard`, and the questions and errors go through the

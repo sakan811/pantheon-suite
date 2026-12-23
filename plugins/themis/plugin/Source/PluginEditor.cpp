@@ -28,7 +28,9 @@ ThemisEditor::ThemisEditor (ThemisProcessor& p)
       resetOnPlayButton (p.apvts, params::resetOnPlay, "Auto reset",
                          "On by default: each time the host starts playing from the beginning of its timeline, the measurement restarts (as Reset does), "
                          "so a fresh pass of the track is measured on its own. Turn it off to let the measurement run on across stops and starts until you "
-                         "press Reset. Playing on from a stop part-way never resets.")
+                         "press Reset. Playing on from a stop part-way never resets."),
+      undoButtons (p.apvts, *this),
+      abButtons (p.ab)
 {
     setLookAndFeel (&laf);
 
@@ -39,7 +41,7 @@ ThemisEditor::ThemisEditor (ThemisProcessor& p)
     addAndMakeVisible (advicePanel);
     addAndMakeVisible (auditionPanel);
     for (auto* c : std::initializer_list<juce::Component*> { &targetBox, &avgKnob, &deviceBox, &deviceLabel, &loudnessBox, &loudnessLabel, &learnButton, &closestButton, &saveButton, &loadButton,
-                                                              &copyEqButton, &holdButton, &resetButton, &statusLabel, &toleranceKnob, &ceilingKnob, &resetOnPlayButton, &guideButton })
+                                                              &copyEqButton, &holdButton, &resetButton, &statusLabel, &toleranceKnob, &ceilingKnob, &resetOnPlayButton, &guideButton, &undoButtons, &abButtons })
         addAndMakeVisible (c);
 
     deviceBox.setTooltip ("Preview how the balance would translate to a typical playback device (approximate response; "
@@ -61,7 +63,11 @@ ThemisEditor::ThemisEditor (ThemisProcessor& p)
     statusLabel.setFont (ui::lcdFont (11.5f));
     statusLabel.setMinimumHorizontalScale (0.8f);
 
-    learnButton.onClick = [this] { chooseReferenceTracks(); };
+    confirm = [this] (const juce::String& question, std::function<void (bool)> answer) {
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Themis", question, "Replace", "Cancel", this,
+                                            juce::ModalCallbackFunction::create ([answer = std::move (answer)] (int chosen) { answer (chosen != 0); }));
+    };
+    learnButton.onClick = [this] { beforeReplacingCurve ([this] { chooseReferenceTracks(); }); };
     closestButton.setTooltip ("Pick the built-in target curve whose shape is nearest the measured curve (the RMS difference over the bands your sample rate "
                               "carries, after removing the level offset). Needs " + juce::String (static_cast<int> (themis::master::kMinSeconds)) + " s of audio. "
                               "A shape match, not a genre detection: it only tells you which starting point is closest.");
@@ -79,7 +85,7 @@ ThemisEditor::ThemisEditor (ThemisProcessor& p)
     holdButton.onClick = [this] { toggleHeldCurve(); };
     shownCeilingDb = proc.paramReader.truePeakCeilingDb();
     advicePanel.onCopied = [this] (const juce::String& text) { setStatus (text, false); };
-    loadButton.onClick = [this] { loadCurve(); };
+    loadButton.onClick = [this] { beforeReplacingCurve ([this] { loadCurve(); }); };
     resetButton.onClick = [this] {
         proc.resetAnalyzer();
         advicePanel.refresh();
@@ -228,6 +234,31 @@ void ThemisEditor::launchChooser (const juce::String& title, const juce::File& s
     });
 }
 
+void ThemisEditor::beforeReplacingCurve (std::function<void()> proceed)
+{
+    curveSeen = proc.curveChanges();
+    if (!proc.hasCustomCurve())
+    {
+        proceed();
+        return;
+    }
+    confirm ("There is one custom curve, and a new one takes its place. To keep it in a file, cancel, choose Custom as the target and press Save curve.",
+             [safe = juce::Component::SafePointer<ThemisEditor> (this), proceed = std::move (proceed)] (bool yes) {
+                 if (yes && safe != nullptr)
+                     proceed();
+             });
+}
+
+void ThemisEditor::installingCurve (std::function<void()> install)
+{
+    if (proc.isLearning())
+        setStatus ("Still analysing reference tracks: try again when their curve is there.", true);
+    else if (proc.curveChanges() != curveSeen)
+        beforeReplacingCurve (std::move (install));
+    else
+        install();
+}
+
 void ThemisEditor::chooseReferenceTracks()
 {
     launchChooser ("Choose one or more reference tracks (final masters work best)",
@@ -237,14 +268,16 @@ void ThemisEditor::chooseReferenceTracks()
                        const auto results = fc.getResults();
                        if (results.isEmpty())
                            return;
-                       self.setStatus ("Analysing " + juce::String (results.size()) + " track(s)...", false);
-                       self.proc.learnFromFiles (results, [safe = juce::Component::SafePointer<ThemisEditor> (&self)] (const juce::String& error) {
-                           if (safe == nullptr)
-                               return;
-                           if (error.isEmpty())
-                               safe->setStatus ("Learned a new target curve and selected it (\"Custom\").", false);
-                           else
-                               safe->setStatus (error, true);
+                       self.installingCurve ([&self, results] {
+                           self.setStatus ("Analysing " + juce::String (results.size()) + " track(s)...", false);
+                           self.proc.learnFromFiles (results, [safe = juce::Component::SafePointer<ThemisEditor> (&self)] (const juce::String& error) {
+                               if (safe == nullptr)
+                                   return;
+                               if (error.isEmpty())
+                                   safe->setStatus ("Learned a new target curve and selected it (\"Custom\").", false);
+                               else
+                                   safe->setStatus (error, true);
+                           });
                        });
                    });
 }
@@ -280,8 +313,10 @@ void ThemisEditor::loadCurve()
                        themis::TargetCurve curve;
                        if (themis::TargetCurve::fromJson (file.loadFileAsString().toStdString(), curve))
                        {
-                           self.proc.setCustomCurve (curve, true);
-                           self.setStatus ("Loaded \"" + juce::String (curve.name) + "\".", false);
+                           self.installingCurve ([&self, curve] { // run at once, or by the question's box, which checks that the window is there
+                               self.proc.setCustomCurve (curve, true);
+                               self.setStatus ("Loaded \"" + juce::String (curve.name) + "\".", false);
+                           });
                        }
                        else
                            self.setStatus (file.getFileName() + " is not a valid Themis curve.", true);
@@ -377,6 +412,12 @@ void ThemisEditor::resized()
 
     auto judge = rowB.removeFromLeft (kJudgeWidth);
     captionJudge = captionRowB.removeFromLeft (kJudgeWidth);
+    // UNDO / REDO and A / B at the right end of the group's caption line, which is free there: they act on the settings of both groups of selectors and knobs.
+    auto steps = captionJudge.withTop (captionJudge.getY() - 2);
+    steps.removeFromRight (24); // clear of the SESSION caption
+    abButtons.setBounds (steps.removeFromRight (ui::AbButtons::kWidth));
+    steps.removeFromRight (10);
+    undoButtons.setBounds (steps.removeFromRight (ui::UndoButtons::kWidth));
     avgKnob.setBounds (judge.removeFromLeft (kKnobWidth));
     judge.removeFromLeft (8);
     toleranceKnob.setBounds (judge.removeFromLeft (kKnobWidth));

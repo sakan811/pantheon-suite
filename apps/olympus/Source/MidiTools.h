@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Edit.h"
+#include "OlympusLimits.h"
 #include "Session.h"
 
 #include <algorithm>
@@ -86,8 +87,10 @@ inline juce::var noteVar (const MidiNote& n)
     return juce::var (o);
 }
 
-// One clip: where it is, and its notes as rows under `columns` (units in the column names), from `offset`, at most `limit`.
-inline juce::var describeClip (const Session& session, int clipIndex, const MidiClip& mc, const std::vector<int>& indices, int offset, int limit)
+// One clip: where it is, and its notes as rows under `columns` (units in the column names), from `offset`, at most `limit`; its
+// controllers from `controllerOffset`, at most `controllerLimit`.
+inline juce::var describeClip (const Session& session, int clipIndex, const MidiClip& mc, const std::vector<int>& indices, int offset, int limit,
+                               int controllerOffset = 0, int controllerLimit = 500)
 {
     auto* o = new juce::DynamicObject();
     const double rate = session.sampleRate > 0.0 ? session.sampleRate : 1.0;
@@ -104,9 +107,12 @@ inline juce::var describeClip (const Session& session, int clipIndex, const Midi
     o->setProperty ("controller_count", (int) mc.controllers.size());
     {
         juce::Array<juce::var> ctl;
-        for (const auto& c : mc.controllers)
+        const int total = (int) mc.controllers.size();
+        const int first = juce::jlimit (0, total, controllerOffset);
+        const int last = first + juce::jmin (controllerLimit, total - first);
+        for (int k = first; k < last; ++k)
         {
-            if (ctl.size() >= 500) break;
+            const auto& c = mc.controllers[(size_t) k];
             auto* co = new juce::DynamicObject();
             co->setProperty ("beat", c.beat);
             if (c.kind == MidiController::Kind::Bend) co->setProperty ("bend", c.value);
@@ -115,6 +121,7 @@ inline juce::var describeClip (const Session& session, int clipIndex, const Midi
             ctl.add (juce::var (co));
         }
         o->setProperty ("controllers", juce::var (ctl));
+        o->setProperty ("controllers_truncated", last < total);
     }
     o->setProperty ("matching_count", (int) indices.size());
     juce::Array<juce::var> columns;

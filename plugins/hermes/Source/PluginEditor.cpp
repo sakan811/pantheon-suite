@@ -36,24 +36,35 @@ HermesEditor::HermesEditor (HermesProcessor& p)
       levelMatch (p.apvts, id::levelMatch, "LEVEL MATCH", "Brings the reference to the integrated loudness of your sound, so you compare the tone and not the level. Let the meter run first: until it has read a few seconds there is nothing to match."),
       autoReset (p.apvts, id::resetOnPlay, "AUTO RESET", "Clears the integrated loudness, the range, the maxima and the peaks each time the host starts playing, so every pass is measured from its start. Off by default; it is kept with the session."),
       autoPeak (p.apvts, id::autoPeak, "-1 dBTP", "AUTO TRIM also stops at a true peak of -1 dBTP: when the peaks reach that first, it sets TRIM to the headroom and a note says the target was not reached. Off by default; it is kept with the session."),
-      presetBox (p, presets(), "LISTEN and the reference are set; TRIM, POLARITY and REF TRIM are kept."),
-      undoButtons (p.undo, *this),
+      presetBox (p, p.programs.user, presets(), "LISTEN and the reference are set; TRIM, POLARITY and REF TRIM are kept."),
+      undoButtons (p.apvts, *this),
       abButtons (p.ab),
       proc (p)
 {
     setLookAndFeel (&look);
     momentaryHistory.fill (gui::kNothing - 1.0f);
     shortTermHistory.fill (gui::kNothing - 1.0f);
-    loadButton.setTooltip ("Choose a track to compare with (WAV, AIFF, FLAC, OGG or MP3 where the system can read it; at most 10 minutes). It is kept in the session.");
+    loadButton.setTooltip ("Choose a track to compare with (WAV, AIFF, FLAC, OGG or MP3 where the system can read it; at most 10 minutes). It is kept in the session. With one loaded, a menu: another track, or remove it.");
     restartButton.setTooltip ("Takes the reference back to its start. It loops, and plays on whether it is heard or not. Click or drag on the bar below to play from there.");
     resetButton.setTooltip ("Clears the integrated loudness, the loudness range, the maxima and the peaks, and starts again.");
     loadButton.onClick = [this]
     {
-        chooser = std::make_unique<juce::FileChooser> ("Choose a reference track", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
-        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& c)
+        if (! loadOpensMenu())
         {
-            if (c.getResult().existsAsFile())
-                loadFile (c.getResult());
+            chooseFile();
+            return;
+        }
+        juce::PopupMenu menu;
+        menu.addItem (1, "Choose another track...");
+        menu.addItem (2, "Remove the reference");
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&loadButton), [safe = juce::Component::SafePointer<HermesEditor> (this)] (int chosen)
+        {
+            if (safe == nullptr)
+                return;
+            if (chosen == 1)
+                safe->chooseFile();
+            else if (chosen == 2)
+                safe->removeReference();
         });
     };
     autoTrimButton.setTooltip ("Sets TRIM so the integrated loudness reads the target above (-14 LUFS by default): play the whole passage first (RESET starts it again). It changes TRIM once, it does not follow the sound.");
@@ -84,6 +95,23 @@ HermesEditor::HermesEditor (HermesProcessor& p)
 }
 
 HermesEditor::~HermesEditor() { setLookAndFeel (nullptr); }
+
+void HermesEditor::chooseFile()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Choose a reference track", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& c)
+    {
+        if (c.getResult().existsAsFile())
+            loadFile (c.getResult());
+    });
+}
+
+void HermesEditor::removeReference()
+{
+    proc.clearReference();
+    status = {};
+    repaint();
+}
 
 void HermesEditor::loadFile (const juce::File& file)
 {
@@ -207,9 +235,10 @@ void HermesEditor::paint (juce::Graphics& g)
     // The reference: its name, how long it has played, what it was brought by.
     {
         const auto name = proc.referenceName();
+        const auto problem = status.isNotEmpty() ? status : proc.whyNoReference();
         const juce::Rectangle<int> area { referenceArea.getX(), referenceArea.getY() + 28, referenceArea.getWidth(), 14 };
-        hw::drawLabel (g, name.isEmpty() ? juce::String (status.isNotEmpty() ? status : "No reference loaded") : name + "   " + juce::String (proc.referenceLufs(), 1) + " LUFS",
-                       area, juce::Justification::left, status.isNotEmpty() && name.isEmpty() ? colours::warn : colours::dim, 9.5f);
+        hw::drawLabel (g, name.isEmpty() ? (problem.isNotEmpty() ? problem : juce::String ("No reference loaded")) : name + "   " + juce::String (proc.referenceLufs(), 1) + " LUFS",
+                       area, juce::Justification::left, problem.isNotEmpty() && name.isEmpty() ? colours::warn : colours::dim, 9.5f);
         if (name.isNotEmpty())
         {
             const auto bar = referenceBar();
@@ -294,6 +323,11 @@ void HermesEditor::paint (juce::Graphics& g)
 
 void HermesEditor::timerCallback()
 {
+    if (const int now = proc.sessionsLoaded(); now != sessionSeen)
+    {
+        sessionSeen = now;
+        status = {}; // it was about a file of the session before
+    }
     momentary = proc.engine.momentary.load();
     shortTerm = proc.engine.shortTerm.load();
     maxMomentary = proc.engine.maxMomentary.load();

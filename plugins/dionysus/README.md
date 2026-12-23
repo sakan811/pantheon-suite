@@ -81,7 +81,8 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 | **ADAA** | `On` / `Off` (`Off`) | `1x`-only antiderivative anti-aliasing (Parker, Zavalishin, Le Bivic, DAFx 2016) with `0` reported latency; ignored at `2x–8x`. |
 | **Output / Delta** | `-24.0` to `+12.0 dB` / `0.0 dB`; **Delta** `Off` | Final trim; **DELTA** outputs `output - delayed_input` (unsaved, not automatable, off when editor closes). |
 | **Drive Level / Clip** | Peak meter + `0 dBFS` hold (`1 s`) | Peak reaching curve (`0 dB` turnover, red above) and `CLIP` lamp at `0 dBFS` output. |
-| **Presets** | 8 presets (`Init`) | *Init*, *Tape Warmth*, *Tube Glow*, *Transformer Thick*, *Parallel Grit* (`120 Hz` Low Cut), *Bass Harmonics*, *Fold Fuzz*, *Hard Clip Edge*. |
+| **Undo / Redo & A/B** | Header (`Cmd+Z` / `Shift+Cmd+Z`) | One step per drag, preset or **SET DRIVE**; `A` / `B` hold two complete settings (active one saved). |
+| **Presets** | 8 presets (`Init`) · [your own](../../README.md#your-own-presets-undo-and-ab) | *Init*, *Tape Warmth*, *Tube Glow*, *Transformer Thick*, *Parallel Grit* (`120 Hz` Low Cut), *Bass Harmonics*, *Fold Fuzz*, *Hard Clip Edge*. |
 
 ### Signal flow
 

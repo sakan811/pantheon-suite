@@ -16,6 +16,7 @@
 #include "UI/TrackColours.h"
 #include "UI/LampButton.h"
 #include "Analyze.h"
+#include "Mcp.h"
 #include <atomic>
 
 using namespace olympus;
@@ -35,6 +36,8 @@ bool gAnswer = false;                          // the answer the checks give to 
 juce::File gSaveTarget;                        // what the Save As chooser of a check returns (empty: cancelled)
 bool gRecoverAnswer = false;                   // "Open it" when true
 bool gReloadAnswer = false;                    // "Reload" when true
+bool gReplaceAnswer = false;                   // "Replace" when true
+std::vector<juce::String> gReplaceAsked;       // the questions askReplace got
 
 juce::File tempFolder()
 {
@@ -104,6 +107,7 @@ std::unique_ptr<MainComponent> makeWindow (bool withPlugins = true, const juce::
     w->chooseRenderOptions = [] (RenderOptions&) { return true; };   // the dialog is answered by the checks: the options as they are
     w->askRecover = [] (const juce::String&) { return gRecoverAnswer; };
     w->askReload = [] (const juce::String&) { return gReloadAnswer; };
+    w->askReplace = [] (const juce::String& message) { gReplaceAsked.push_back (message); return gReplaceAnswer; };
     w->notify = [] (const juce::String& message) { gNotes.push_back (message); };
     w->reveal = [] (const juce::File&) {};
     return w;
@@ -747,6 +751,12 @@ int main()
             view.duplicateSelected();
             test::check (clipCount (0) == 3 && session.tracks[0]->clips.back().start == 24000, "duplicateSelected: the copy starts where the original ends");
             editor.undo();
+            const int onOne = clipCount (1);
+            session.tracks[1]->frozen = true;
+            view.selectedClips = { ClipRef { 0, 0 }, ClipRef { 1, 0 } };
+            view.duplicateSelected();
+            session.tracks[1]->frozen = false;
+            test::check (clipCount (0) == 2 && clipCount (1) == onOne, "duplicateSelected with a frozen track in the selection copies nothing");
             view.refresh();
         }
 
@@ -3308,6 +3318,30 @@ int main()
         test::check (w->arrange.markerAtForTest ({ ArrangeView::kHeaderWidth + 10, markerY }) == 0
                          && w->arrange.markerAtForTest ({ ArrangeView::kHeaderWidth + 200, markerY }) == -1,
                      "a marker is grabbable where its name is drawn, not over the blank lane past it");
+
+        // a beat-locked marker dragged past another of the same name stays the one held, step after step
+        {
+            juce::String markerError;
+            w->editor.removeMarker (0, markerError);
+            w->editor.setSnap (false);
+            const double rate = w->session.sampleRate;
+            const auto beatAt = [&] (double beat) { return (juce::int64) std::llround (w->session.tempo.beatsToSamples (beat)); };
+            w->editor.addMarker ("M", beatAt (1.0), true);
+            w->editor.addMarker ("M", beatAt (2.0), true);
+            w->refreshNow();
+            const int laneY = ArrangeView::kRulerHeight + ArrangeView::kLoopHeight + ArrangeView::kPunchHeight + 10;
+            const auto xAt = [&] (double beat) { return ArrangeView::kHeaderWidth + juce::roundToInt ((double) beatAt (beat) * w->arrange.zoom / rate); };
+            const juce::Point<int> grab (xAt (1.0) + 1, laneY);
+            w->arrange.mouseDown (mouseAt (w->arrange, grab));
+            for (double beat : { 1.6, 2.2, 2.7, 3.0 })
+                w->arrange.mouseDrag (mouseAt (w->arrange, { xAt (beat) + 1, laneY }));
+            w->arrange.mouseUp (mouseAt (w->arrange, { xAt (3.0) + 1, laneY }));
+            const auto& m = w->session.markers;
+            test::check (m.size() == 2 && m[0].start == beatAt (2.0) && std::abs ((double) (m[1].start - beatAt (3.0))) < rate / 50.0,
+                         "a marker dragged from beat 1 past the one on beat 2 to beat 3: the one on beat 2 has not moved ("
+                             + juce::String (m[0].start) + ", " + juce::String (m[1].start) + ")");
+            w->editor.setSnap (true);
+        }
     }
 
     // [44] The click with no audio: an empty track plays while the metronome is on (the transport's copy follows the switch), the click is
@@ -4013,6 +4047,10 @@ int main()
 
         juce::String err;
         test::check (w->session.addMasterPlugin ("Test Gain", -1, err), "add Test Gain to masterChain");
+        w->chooseWet (-2, 0, 0.25f);
+        const bool wetSet = w->session.masterChain[0]->wet == 0.25f && w->editor.undoLabel() == "Plugin wet/dry";
+        w->editor.undo();
+        test::check (wetSet && w->session.masterChain.size() == 1 && w->session.masterChain[0]->wet == 1.0f, "a choice in the Wet / Dry menu is one undo step");
         w->refreshNow();
         test::check (w->masterFxButton.getButtonText() == "FX (1)"
                      && w->masterFxButton.getToggleState()
@@ -4956,6 +4994,10 @@ int main()
         w->arrange.finishOpenDialogForTest (true, "Drums");
         test::check (w->session.groups.size() == 1 && w->session.groups[0].name == "Drums" && w->session.tracks[0]->group == 0,
                      "the menu's New group names a group and puts the track in it");
+        w->editor.undo();
+        test::check (w->session.groups.empty() && w->session.tracks[0]->group == -1, "one undo takes the new group and the track's place in it back");
+        w->editor.redo();
+        test::check (w->session.groups.size() == 1 && w->session.tracks[0]->group == 0, "and one redo brings both");
         w->arrange.trackMenuAction (1, ArrangeView::menuGroupFirst + 0);
         test::check (w->session.tracks[1]->group == 0, "the menu's group entry puts another track in that group");
 
@@ -5688,6 +5730,17 @@ int main()
 
             const auto img = view.createComponentSnapshot (view.getLocalBounds());
             test::check (img.isValid(), "the arrangement with the take lanes paints");
+
+            // one take left: its lane is still open, so the switch that closes it is still there
+            while (w->session.tracks[0]->clips.size() > 1)
+                if (! w->editor.deleteClip (0, (int) w->session.tracks[0]->clips.size() - 1, error))
+                    break;
+            view.refresh();
+            test::check (w->session.tracks[0]->clips.size() == 1 && view.trackRowHeightForTest (0) == rowBefore + ArrangeView::kTakeLaneHeight && view.takesButton (0)->isVisible(),
+                         "with one take left the lane is open and the TAKES switch is still shown");
+            press (*view.takesButton (0));
+            view.refresh();
+            test::check (view.trackRowHeightForTest (0) == rowBefore && ! view.takesButton (0)->isVisible(), "TAKES closes it, and then there is nothing to switch");
         }
         {
             // layered clips off: REC with the loop on is refused with the reason, and the playhead is where it was
@@ -6224,7 +6277,26 @@ int main()
         templateFolder.createDirectory();
         test::check (w->saveTo (project) && w->saveTo (templateFolder.getChildFile ("podcast.olympus")) && w->saveTo (project), "the project and a template are saved");
         test::check (Settings::load (settingsFile).recentProjects.size() == 2 && Settings::load (settingsFile).recentProjects[0] == project.getFullPathName(), "saving puts the project first in the settings' recent list");
-        w->settings.templateFolder = templateFolder.getFullPathName();
+        w->settings.saveShared (settingsFile, [&] (Settings& s) { s.templateFolder = templateFolder.getFullPathName(); });
+        {
+            // the MCP server, running beside the window, saves a project of its own
+            const auto other = dir.getChildFile ("from-the-server.olympus");
+            project.copyFileTo (other);
+            Settings server;
+            server.updateShared (settingsFile, [&] (Settings& s) { s.addRecent (other.getFullPathName()); });
+            auto shared = w->buildLibraryMenu();
+            bool listed = false;
+            for (const auto& t : menuTexts (shared)) listed = listed || t.startsWith ("from-the-server");
+            test::check (listed, "the menu lists the project the server saved while the window was open");
+            const auto later = dir.getChildFile ("later.olympus");
+            project.copyFileTo (later);
+            server.updateShared (settingsFile, [&] (Settings& s) { s.addRecent (later.getFullPathName()); });
+            const bool saved = w->saveTo (project);
+            const auto disk = Settings::load (settingsFile);
+            test::check (saved && disk.recentProjects.size() == 4 && disk.recentProjects[0] == project.getFullPathName() && disk.recentProjects[1] == later.getFullPathName() && disk.recentProjects[2] == other.getFullPathName()
+                             && disk.templateFolder == templateFolder.getFullPathName(),
+                         "and the window's next save keeps it, and one the server saved since the menu was built, in the settings file");
+        }
         auto menu = w->buildLibraryMenu();
         const auto texts = menuTexts (menu);
         bool hasRecent = false;
@@ -6238,6 +6310,83 @@ int main()
         w->editor.undo();
         test::check (w->session.tracks.size() == 2, "and one undo brings back what it replaced");
         test::check (! w->saveSnapshotNamed ("   ") && ! gErrors.empty(), "an empty name is refused with a message");
+
+        // a name in use is asked about, and a no leaves the snapshot and its file as they were
+        {
+            const auto file = project.getSiblingFile ("song.snapshots").getChildFile ("rough.snapshot.xml");
+            const auto before = file.loadFileAsString();
+            const auto keptXml = w->snapshotList().all()[0].xml;
+            gReplaceAsked.clear();
+            gReplaceAnswer = false;
+            test::check (! w->saveSnapshotNamed ("ROUGH") && gReplaceAsked.size() == 1 && gReplaceAsked[0].contains ("'Rough'") && w->snapshotList().size() == 1 && w->snapshotList().all()[0].xml == keptXml
+                             && before.isNotEmpty() && file.loadFileAsString() == before && ! w->isDialogOpen(),
+                         "saving under a name in use asks once; a no keeps the old snapshot and its file's bytes");
+            gReplaceAnswer = true;
+            test::check (w->saveSnapshotNamed ("Rough") && gReplaceAsked.size() == 2 && w->snapshotList().size() == 1 && w->snapshotList().all()[0].xml != keptXml && file.loadFileAsString() != before,
+                         "a yes replaces it, in memory and on disk");
+            gReplaceAnswer = false;
+            gReplaceAsked.clear();
+            test::check (w->freeSnapshotName() == "song", "the dialog offers the project's name while it is free");
+            test::check (w->saveSnapshotNamed (w->freeSnapshotName()) && w->freeSnapshotName() == "song 2" && w->saveSnapshotNamed (w->freeSnapshotName()) && w->freeSnapshotName() == "song 3" && gReplaceAsked.empty(),
+                         "then 'song 2' and 'song 3', and none of them asks");
+            test::check (w->deleteSnapshotNamed ("song") && w->deleteSnapshotNamed ("song 2") && w->snapshotList().size() == 1, "the two are deleted again");
+            const auto longName = juce::String::repeatedString ("n", 70);
+            const auto nameBefore = w->session.name;
+            w->session.name = longName;
+            test::check (w->freeSnapshotName().length() == 60 && w->saveSnapshotNamed (w->freeSnapshotName()) && w->freeSnapshotName().length() == 60 && w->freeSnapshotName().endsWith (" 2"),
+                         "a project name of 70 characters is offered at 60, and with its number still at 60");
+            w->deleteSnapshotNamed (longName.substring (0, 60));
+            w->session.name = nameBefore;
+        }
+
+        // Save As adds the extension and never takes ".2" for one; the file it then lands on is asked about
+        {
+            const auto dotted = dir.getChildFile ("Song v1.2.olympus");
+            gSaveTarget = dir.getChildFile ("Song v1.2");
+            gReplaceAsked.clear();
+            w->saveProjectAs();
+            test::check (dotted.existsAsFile() && ! dir.getChildFile ("Song v1.olympus").exists() && w->session.projectFile == dotted && gReplaceAsked.empty(), "Save As 'Song v1.2' writes 'Song v1.2.olympus'");
+            test::check (w->saveTo (project), "the project is saved back to its own file");
+            dotted.replaceWithText ("somebody's");
+            w->saveProjectAs();
+            test::check (gReplaceAsked.size() == 1 && gReplaceAsked[0].contains ("Song v1.2.olympus") && dotted.loadFileAsString() == "somebody's" && w->session.projectFile == project,
+                         "when the name with the extension exists it is asked about; a no writes nothing");
+            gSaveTarget = juce::File();
+        }
+
+        // MIDI export adds .mid, never takes ".2" for an extension, and asks about the name it then lands on
+        {
+            const auto midi = dir.getChildFile ("Song v1.2.mid");
+            juce::String midiErr;
+            w->editor.addMidiClip (0, 0, 48000, "Clip", midiErr);
+            w->editor.addMidiNote (0, 0, 0.0, 1.0, 60, 100, 1, midiErr);
+            gReplaceAsked.clear();
+            test::check (w->exportMidiTo (dir.getChildFile ("Song v1.2"), -1, -1) && midi.existsAsFile() && ! dir.getChildFile ("Song v1.mid").exists() && gReplaceAsked.empty(), "MIDI export to 'Song v1.2' writes 'Song v1.2.mid'");
+            midi.replaceWithText ("somebody's");
+            test::check (! w->exportMidiTo (dir.getChildFile ("Song v1.2"), -1, -1) && gReplaceAsked.size() == 1 && gReplaceAsked[0].contains ("Song v1.2.mid") && midi.loadFileAsString() == "somebody's",
+                         "when that file exists it asks, and a no leaves it");
+            test::check (w->exportMidiTo (midi, -1, -1) && gReplaceAsked.size() == 1 && midi.loadFileAsString() != "somebody's", "a name typed whole was asked about by the chooser, so it is not asked again");
+            w->editor.deleteMidiClip (0, 0, midiErr);
+        }
+
+        // the window's snapshots protect the files they play from a render
+        {
+            const auto shared = dir.getChildFile ("snap-render");
+            shared.createDirectory();
+            const auto source = shared.getChildFile ("mix.wav");
+            makeWav ("snap-render-src.wav").copyFileTo (source);
+            const auto sourceBytes = bytesOf (source);
+            juce::String e;
+            w->addTracks ({ makeWav ("snap-render-src.wav").getFullPathName(), source.getFullPathName() });
+            const int last = (int) w->session.tracks.size() - 1;
+            test::check (w->saveSnapshotNamed ("plays mix") && w->editor.removeTrack (last, e), "a snapshot holds a track that plays mix.wav, and the track is removed");
+            w->editor.clearUndo();
+            const auto refusal = w->renderTo (shared);
+            test::check (refusal.contains ("in a saved snapshot") && bytesOf (source) == sourceBytes, "a render over it is refused: " + refusal);
+            test::check (w->deleteSnapshotNamed ("plays mix") && w->renderTo (shared).isEmpty() && bytesOf (source) != sourceBytes, "with the snapshot deleted it renders");
+            test::check (w->editor.removeTrack (last - 1, e), "the track is removed again");
+            w->editor.clearUndo();
+        }
 
         // saveSnapshotNamed refuses while a render runs; restoreSnapshotNamed refuses while recording
         w->session.renderBusy = true;
@@ -6599,6 +6748,554 @@ int main()
         press (pr.ctrlButton);
         test::check (! pr.controllerLaneShownForTest() && pr.controllerLaneBoundsForTest().getHeight() == 0 && ! pr.controllerBox.isVisible(),
                      "CTRL off hides the lane and its combo box, and the grid takes the height back");
+    }
+
+    // [71] A track moved in the window: a drag of its header (by the name or the empty area) with a line where it lands, Move up and Move down in
+    // the name's menu, the refusals during a recording, a closing take, a dialog and a render, and what holds a track's number after it.
+    std::printf ("[71] Moving a track: a header drag moves it and shows a line where it lands, a click does not; Move up and Move down, disabled at the ends; refused during a recording or a render, "
+                 "ignored while a take closes or a dialog is open; the selection and the piano roll follow, the clipboard and the plugin windows let go\n");
+    {
+        juce::String error;
+        auto w = makeCleanWindow();
+        auto& view = w->arrange;
+        w->addTracks ({ makeWav ("move-a.wav").getFullPathName(), makeWav ("move-b.wav").getFullPathName() });
+        press (w->addMidiButton);
+        view.openLaneActionForTest (2, 0, 2);
+        w->editor.renameTrack (2, "midi", error);
+        w->refreshNow();
+        const auto order = [&w]
+        {
+            juce::StringArray list;
+            for (const auto& t : w->session.tracks) list.add (t->name);
+            return list.joinIntoString (" ");
+        };
+        // the header drag, as the mouse makes it: a press on `on`, a move to `y` of the view, the release
+        const auto dragTo = [&] (juce::Component& on, juce::Point<int> press, int y, bool release = true)
+        {
+            on.mouseDown (mouseAtComp (on, press));
+            on.mouseDrag (mouseAtComp (on, { press.x, on.getLocalPoint (&view, juce::Point<int> (0, y)).y }));
+            if (release) on.mouseUp (mouseAtComp (on, press));
+        };
+        const auto top = [&] (int track) { return view.getLocalPoint (view.trackHeaderForTest (track), juce::Point<int>()).y; };
+        const juce::Point<int> empty (200, 88);   // under the fader: no control there
+        test::check (order() == "move-a move-b midi" && view.trackHeaderForTest (0)->getComponentAt (empty) == view.trackHeaderForTest (0) && top (1) - top (0) == 92,
+                     "three tracks, 92 px each, and a header has an empty area: " + order());
+
+        // a click, and a move of less than 5 px, move nothing
+        const auto label = w->editor.undoLabel();
+        dragTo (*view.trackHeaderForTest (0), empty, top (0) + empty.y);
+        dragTo (*view.trackHeaderForTest (0), empty, top (0) + empty.y + 4);
+        dragTo (*view.trackHeaderForTest (0), empty, top (0) + empty.y + 4, false);
+        const bool dragging = view.isInteracting();
+        view.trackHeaderForTest (0)->mouseUp (mouseAtComp (*view.trackHeaderForTest (0), empty));
+        w->refreshNow();
+        test::check (! dragging && order() == "move-a move-b midi" && w->editor.undoLabel() == label && ! view.isInteracting(), "a click on a header, and a 4 px wobble, change nothing");
+
+        // a drag shows the line where the track lands, and none where it would stay
+        dragTo (*view.trackHeaderForTest (0), empty, top (1) + 20, false);
+        test::check (view.headerDropLineForTest() == -1 && view.isInteracting(), "over the upper half of the next track there is no line: it would stay");
+        view.trackHeaderForTest (0)->mouseDrag (mouseAtComp (*view.trackHeaderForTest (0), { empty.x, top (1) + 60 - top (0) }));
+        const int line = view.headerDropLineForTest();
+        const auto picture = view.createComponentSnapshot (view.getLocalBounds());
+        test::check (line == top (2) && order() == "move-a move-b midi" && picture.getPixelAt (130, line) == colours::amber && picture.getPixelAt (700, line) == colours::amber,
+                     "over its lower half the line is under it, across the headers and the lanes (y " + juce::String (line) + ")");
+        view.trackHeaderForTest (0)->mouseUp (mouseAtComp (*view.trackHeaderForTest (0), empty));
+        w->refreshNow();
+        test::check (order() == "move-b move-a midi" && w->editor.undoLabel() == "Move track" && view.headerDropLineForTest() == -1 && ! view.isInteracting(), "the release moves it: " + order());
+        test::check (dynamic_cast<juce::Label*> (view.trackNameForTest (0))->getText() == "move-b", "the headers show the new order");
+        w->undoEdit();
+        test::check (order() == "move-a move-b midi", "one undo puts it back");
+
+        // the name: a drag past the last track lands last. The label tells its listeners, so the header is what gets the event
+        {
+            auto* header = view.trackHeaderForTest (0);
+            auto* name = view.trackNameForTest (0);
+            header->mouseDown (mouseAtComp (*name, { 10, 10 }));
+            header->mouseDrag (mouseAtComp (*name, { 10, name->getLocalPoint (&view, juce::Point<int> (0, top (2) + 200)).y }));
+            header->mouseUp (mouseAtComp (*name, { 10, 10 }));
+            w->refreshNow();
+            test::check (order() == "move-b midi move-a", "a drag by the name to under the last track: " + order());
+            w->undoEdit();
+            // a right-click is the menu's, not a drag's (a dialog flag keeps the native menu shut)
+            *view.dialogOpen = true;
+            header->mouseDown (mouseAtComp (*name, { 10, 10 }, juce::ModifierKeys::rightButtonModifier));
+            header->mouseDrag (mouseAtComp (*name, { 10, 250 }));
+            test::check (view.headerDropLineForTest() == -1, "a right-click on the name starts no drag");
+            *view.dialogOpen = false;
+        }
+
+        // an undo while a header is held ends the drag: the number it holds may be another track's by then
+        {
+            auto& header = *view.trackHeaderForTest (0);
+            w->moveTrack (0, 1);
+            w->refreshNow();
+            dragTo (header, empty, top (1) + 60, false);
+            w->undoEdit();
+            header.mouseUp (mouseAtComp (header, empty));
+            w->refreshNow();
+            test::check (order() == "move-a move-b midi", "an undo during a header drag ends it, and the release moves nothing: " + order());
+        }
+
+        // the menu: Move up and Move down, disabled at the ends
+        const auto enabled = [&view] (int track, int id)
+        {
+            const auto menu = view.trackNameMenuItems (track);
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+                if (it.getItem().itemID == id) return it.getItem().isEnabled ? 1 : 0;
+            return -1;
+        };
+        const int up = ArrangeView::menuMoveUp, down = ArrangeView::menuMoveDown;
+        test::check (enabled (0, up) == 0 && enabled (0, down) == 1 && enabled (1, up) == 1 && enabled (1, down) == 1 && enabled (2, up) == 1 && enabled (2, down) == 0,
+                     "Move up is disabled on the first track and Move down on the last");
+        view.trackMenuAction (0, up);
+        view.trackMenuAction (2, down);
+        test::check (order() == "move-a move-b midi", "and neither does anything there");
+        view.trackMenuAction (0, down);
+        test::check (order() == "move-b move-a midi" && w->editor.undoLabel() == "Move track", "Move down: " + order());
+        view.trackMenuAction (1, up);
+        test::check (order() == "move-a move-b midi", "Move up: " + order());
+
+        // what holds a track's number: the selection and the piano roll follow, the clipboard and the plugin windows let go
+        w->editor.addPlugin (0, "Test Gain", -1, error);
+        w->refreshNow();
+        w->openEditor (0, 0);
+        view.selected = { 0, 0 };
+        view.copySelected();
+        view.onOpenMidiClip ({ 2, 0 });
+        test::check (w->openEditors() == 1 && w->editor.hasClipboard() && w->pianoRoll.isVisible(), "a plugin window, a copied clip and the piano roll are open");
+        w->moveTrack (2, 0);
+        w->refreshNow();
+        test::check (order() == "midi move-a move-b" && w->pianoRoll.isVisible() && w->pianoRoll.target().track == 0 && w->pianoRoll.target().clip == 0, "the piano roll follows its track to place 0");
+        test::check (view.selected.track == 1 && view.selected.clip == 0 && view.selectedCount() == 1, "the selection stays on move-a's clip");
+        test::check (! w->editor.hasClipboard() && w->openEditors() == 0, "the clipboard is empty and the plugin window closed");
+        w->undoEdit();
+        test::check (order() == "move-a move-b midi" && ! w->pianoRoll.isVisible() && ! w->pianoRoll.target().valid() && view.selectedCount() == 0, "an undo of the move closes the piano roll and drops the selection");
+        // a snapshot taken before a move puts the old order back: the same holds for it, its undo and its redo
+        {
+            test::check (w->saveSnapshotNamed ("order"), "(a snapshot)");
+            w->moveTrack (2, 0);
+            w->refreshNow();
+            const auto hold = [&] (int midiTrack)
+            {
+                view.onOpenMidiClip ({ midiTrack, 0 });
+                view.selected = { midiTrack == 0 ? 1 : 0, 0 };
+                view.copySelected();
+                return w->pianoRoll.isVisible() && w->editor.hasClipboard();
+            };
+            const auto letGo = [&] { return ! w->pianoRoll.isVisible() && ! w->pianoRoll.target().valid() && ! w->editor.hasClipboard(); };
+            test::check (hold (0) && w->restoreSnapshotNamed ("order") && order() == "move-a move-b midi" && letGo(), "a restored snapshot with another track order closes the piano roll and empties the clipboard");
+            test::check (hold (2), "(open again)");
+            w->undoEdit();
+            test::check (order() == "midi move-a move-b" && letGo(), "so does its undo");
+            test::check (hold (0), "(and again)");
+            w->redoEdit();
+            test::check (order() == "move-a move-b midi" && letGo(), "and its redo");
+            w->undoEdit();
+            w->undoEdit();
+        }
+        w->redoEdit();
+        test::check (order() == "midi move-a move-b", "redo moves it again");
+        w->undoEdit();
+
+        // the refusals: silent with a dialog open, a message during a render and a recording, silent while a take closes
+        gErrors.clear();
+        *view.dialogOpen = true;
+        w->moveTrack (0, 1);
+        test::check (order() == "move-a move-b midi" && gErrors.empty(), "ignored while a dialog is open");
+        *view.dialogOpen = false;
+        w->session.renderBusy = true;
+        w->moveTrack (0, 1);
+        w->session.renderBusy = false;
+        test::check (order() == "move-a move-b midi" && gErrors.size() == 1 && gErrors.back().contains ("render is running"), "refused with a message during a render");
+        w->setDeviceForTest (fakeDevice (48000.0, 0, 0));
+        w->session.setTrackArm (0, true, error);
+        w->session.setTrackInput (0, 0, -1, error);
+        gErrors.clear();
+        test::check (w->startRecording() && w->isRecording(), "a take starts");
+        dragTo (*view.trackHeaderForTest (0), empty, top (1) + 60);
+        test::check (order() == "move-a move-b midi" && gErrors.size() == 1 && gErrors.back() == "Stop the recording before you move a track.", "refused with a message during a recording");
+        juce::int64 fed = 0;
+        feedDevice (*w, fed, 48000.0, 4800);
+        gErrors.clear();
+        w->closeDelayForTest (600);
+        bool ran = false, ignored = false;
+        juce::MessageManager::callAsync ([&]
+        {
+            ran = w->closingTakeForChecks();
+            w->moveTrack (0, 1);
+            ignored = order() == "move-a move-b midi" && gErrors.empty();
+        });
+        w->stopRecording();
+        test::check (ran && ignored, "ignored while the take's files are being closed");
+        test::check (w->session.tracks[0]->clips.size() == 2, "and the take is on the track it was armed for");
+    }
+
+    // [72] The ruler's menu: a tempo at the nearest beat, a time signature at the nearest bar line, and what is there edited, removed or made to glide.
+    std::printf ("[72] The ruler's menu adds, edits and removes tempos and time signatures and turns a glide on; the first ones stay; a refusal says why and changes nothing; each change is one undo step\n");
+    {
+        using View = ArrangeView;
+        juce::String error;
+        auto w = makeCleanWindow();
+        auto& view = w->arrange;
+        w->addTracks ({ makeWav ("ruler.wav", 48000 * 60).getFullPathName() });
+        auto& map = w->session.tempo;
+        const auto xOf = [&] (double beat) { return view.sampleXForTest ((juce::int64) std::llround (map.beatsToSamples (beat))); };
+        const auto spotAt = [&] (double beat, int y) { return view.rulerSpotForTest ({ xOf (beat) + 1, y }); };
+        const auto answer = [&] (const View::RulerSpot& spot, int action, const char* text) { view.openRulerActionForTest (spot, action); view.finishOpenDialogForTest (true, text); };
+        const auto item = [&] (const View::RulerSpot& spot, int action, bool& enabled, bool& ticked)
+        {
+            const auto menu = view.rulerMenuForTest (spot);
+            juce::PopupMenu::MenuItemIterator it (menu);
+            while (it.next())
+                if (it.getItem().itemID == action) { enabled = it.getItem().isEnabled; ticked = it.getItem().isTicked; return true; }
+            return false;
+        };
+        const auto offers = [&] (const View::RulerSpot& spot, int action) { bool on = false, tick = false; return item (spot, action, on, tick) && on; };
+        const auto describe = [&] { return juce::String (map.describe()); };
+        const auto start = describe();
+        gErrors.clear();
+
+        // a right-click opens the menu and leaves the playhead alone
+        view.playhead = 12000.0;
+        view.mouseDown (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), juce::Point<int> (xOf (2.0), 10).toFloat(), juce::ModifierKeys::rightButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                          &view, &view, juce::Time::getCurrentTime(), juce::Point<int> (xOf (2.0), 10).toFloat(), juce::Time::getCurrentTime(), 1, false));
+        test::check (view.rulerMenuAsked != nullptr && std::abs (view.rulerMenuAsked->beat - 2.0) < 1.0e-9 && std::abs (view.playhead - 12000.0) < 1.0e-9, "a right-click on the ruler asks for the menu of that beat and does not move the playhead");
+
+        // S1: a tempo at the nearest beat
+        auto spot = spotAt (3.2, 30);
+        test::check (spot.tempo == -1 && std::abs (spot.beat - 3.0) < 1.0e-9 && offers (spot, View::setTempoHere) && ! offers (spot, View::removeTempoHere), "a click near beat 3 is about a new tempo at beat 3");
+        answer (spot, View::setTempoHere, "90");
+        test::check (map.points.size() == 2 && map.points[1].beat == 3.0 && map.points[1].bpm == 90.0, "the tempo is added there");
+        spot = view.rulerSpotForTest ({ xOf (3.0) + 20, 5 });
+        test::check (spot.tempo == 1, "a click on the flag's number is about that tempo");
+        answer (spot, View::setTempoHere, "95.5");
+        test::check (map.points.size() == 2 && map.points[1].bpm == 95.5, "and edits it");
+        bool on = false, ticked = false;
+        test::check (item (spot, View::rampFromHere, on, ticked) && ! on, "the last tempo has nothing to glide to");
+        const auto first = spotAt (0.0, 5);
+        view.openRulerActionForTest (first, View::rampFromHere);
+        test::check (map.rampsFrom (0) && item (first, View::rampFromHere, on, ticked) && on && ticked, "the first tempo glides to the next, and the menu ticks it");
+        view.openRulerActionForTest (first, View::rampFromHere);
+        test::check (! map.rampsFrom (0), "and no longer");
+
+        // S2: the first ones stay
+        test::check (first.tempo == 0 && first.meter == 0 && offers (first, View::setTempoHere) && offers (first, View::setMeterHere) && ! offers (first, View::removeTempoHere) && ! offers (first, View::removeMeterHere),
+                     "the first tempo and time signature can be edited and not removed");
+        answer (first, View::setTempoHere, "100");
+        answer (first, View::setMeterHere, "6/8");
+        test::check (map.points[0].bpm == 100.0 && map.meters.size() == 1 && map.meters[0].numerator == 6 && map.meters[0].denominator == 8, "edited");
+        test::check (std::abs (spotAt (1.4, 30).beat - 1.5) < 1.0e-9, "in 6/8 the beat is an eighth");
+
+        // S3: a time signature at the nearest bar line, with a flag
+        spot = spotAt (3.4, 30);
+        test::check (spot.bar == 2 && spot.meter == -1, "a click a little after bar 2 is about bar 2");
+        const auto pictureOf = [&view, &xOf]
+        {
+            const juce::Rectangle<int> flag (xOf (3.0), 24, 30, 12);
+            const auto image = view.createComponentSnapshot (flag);
+            int lit = 0;
+            for (int y = 0; y < image.getHeight(); ++y)
+                for (int x = 0; x < image.getWidth(); ++x)
+                    if (const auto c = image.getPixelAt (x, y); c.getSaturation() > 0.4f && c.getBrightness() > 0.5f) ++lit;
+            return lit;
+        };
+        const int unlit = pictureOf();
+        answer (spot, View::setMeterHere, "3/4");
+        test::check (map.meters.size() == 2 && map.meters[1].bar == 2 && map.meters[1].numerator == 3, "the time signature is added there");
+        test::check (pictureOf() > unlit + 20, "and its flag is drawn");
+        spot = view.rulerSpotForTest ({ xOf (map.meterStartBeat (1)) + 20, 30 });
+        test::check (spot.meter == 1 && spot.bar == 2 && offers (spot, View::removeMeterHere), "a click on its flag is about it");
+
+        // S4: refusals, and one undo step each
+        const auto kept = describe();
+        const int undoable = w->editor.undoDepthForTest();
+        for (const char* bad : { "", "fast", "19", "301", "-90" }) answer (first, View::setTempoHere, bad);
+        for (const char* bad : { "", "3", "3/5", "0/4", "33/4", "3/4/4", "a/b", "/4" }) answer (spot, View::setMeterHere, bad);
+        test::check (gErrors.size() == 13 && describe() == kept && w->editor.undoDepthForTest() == undoable, "a tempo or a time signature that cannot be is refused with a message, and nothing changes");
+        gErrors.clear();
+        view.openRulerActionForTest (spot, View::removeMeterHere);
+        test::check (map.meters.size() == 1 && w->editor.undoDepthForTest() == undoable + 1, "the time signature is removed in one step");
+        view.openRulerActionForTest (spot, View::removeMeterHere);
+        test::check (map.meters.size() == 1 && gErrors.empty(), "a menu's answer for one that has gone does nothing");
+        view.openRulerActionForTest (spotAt (3.0, 5), View::removeTempoHere);
+        test::check (map.points.size() == 1 && w->editor.undoDepthForTest() == undoable + 2, "the tempo too");
+        int steps = 0;
+        while (w->editor.undo() && steps < 50) if (++steps; describe() == start && map.points.size() == 1) break;
+        test::check (describe() == start && steps == 9, "nine changes, nine steps back to the start: " + juce::String (steps));
+
+        // a glide goes with the tempo it led to, and does not come back with a later one
+        answer (spotAt (4.0, 30), View::setTempoHere, "90");
+        view.openRulerActionForTest (spotAt (0.0, 5), View::rampFromHere);
+        view.openRulerActionForTest (spotAt (4.0, 5), View::removeTempoHere);
+        answer (spotAt (6.0, 30), View::setTempoHere, "90");
+        test::check (map.points.size() == 2 && ! map.rampsFrom (0), "a removed glide does not come back with a tempo added later");
+
+        // zoomed out, a click beside a tempo is about it; one scrolled off the left edge takes no click
+        const int px = xOf (6.0);
+        for (int i = 0; i < 40; ++i) view.zoomBy (0.7);
+        test::check (view.rulerSpotForTest ({ xOf (0.0) + 3, 30 }).tempo == 0 && view.rulerSpotForTest ({ xOf (6.0) - 2, 30 }).tempo >= 0 && xOf (6.0) < px, "zoomed out, a click a few pixels beside a tempo is about it");
+        view.zoomToFit();
+        view.scrollTo (0);
+        w->editor.setTempo (2.0, 100.0, error);
+        view.zoomBy (20.0 * 100.0 / (view.sampleXForTest (24000 * 100) - view.sampleXForTest (0))); // 20 px to a beat: the click below is nearest to the next one
+        const double perPixel = 48000.0 / (view.sampleXForTest (48000) - view.sampleXForTest (0));
+        view.scrollTo ((juce::int64) (map.beatsToSamples (2.0) + 10.0 * perPixel));
+        const int gone = xOf (2.0);
+        test::check (gone < View::kHeaderWidth && view.rulerSpotForTest ({ View::kHeaderWidth + 6, 5 }).tempo == -1, "a flag scrolled off the edge takes no click (" + juce::String (gone) + ")");
+        view.zoomToFit();
+        w->editor.removeTempo (1, error);
+
+        // OK with nothing typed keeps a tempo of more decimals than the box shows; a render refuses
+        w->editor.setTempo (6.0, 93.4567, error);
+        const int depth = w->editor.undoDepthForTest();
+        auto fine = spotAt (6.0, 5);
+        answer (fine, View::setTempoHere, "93.46");
+        test::check (fine.tempo == 1 && map.points[1].bpm == 93.4567 && w->editor.undoDepthForTest() == depth, "OK with nothing typed changes nothing");
+        gErrors.clear();
+        view.openRulerActionForTest (fine, View::setTempoHere);
+        w->session.renderBusy = true;
+        view.finishOpenDialogForTest (true, "70");
+        view.openRulerActionForTest (fine, View::removeTempoHere);
+        w->session.renderBusy = false;
+        test::check (gErrors.size() == 2 && gErrors[0].contains ("render is running") && map.points.size() == 2 && map.points[1].bpm == 93.4567, "during a render the ruler's menu refuses with a message");
+        gErrors.clear();
+        view.openRulerActionForTest (fine, View::removeTempoHere);
+
+        // a frozen track with a beat-locked clip refuses the tempo that would move it
+        test::check (w->editor.setClipLock (0, 0, true, error) && w->editor.moveClip (0, 0, 48000, error), "(a beat-locked clip away from the start)");
+        w->session.tracks[0]->frozen = true;
+        answer (spotAt (0.0, 5), View::setTempoHere, "80");
+        test::check (gErrors.size() == 1 && describe() == start, "a tempo that would move a frozen track's clip says why and changes nothing");
+        w->session.tracks[0]->frozen = false;
+    }
+
+    // [73] The clip menus: a MIDI clip is muted, renamed and locked to its beat, an audio clip locked; the menu ticks a lock that is on.
+    std::printf ("[73] A MIDI clip's menu mutes, renames and locks it, an audio clip's menu locks it; a lock that is on is ticked; a muted MIDI clip is drawn as a muted audio clip and stays muted after save and open\n");
+    {
+        juce::String error;
+        auto w = makeCleanWindow();
+        auto& view = w->arrange;
+        w->addTracks ({ makeWav ("menu.wav").getFullPathName() });
+        press (w->addMidiButton);
+        w->editor.addMidiClip (1, 6000, 96000, "Riff", error);
+        w->editor.addMidiNote (1, 0, 0.0, 1.0, 60, 100, error);
+        w->refreshNow();
+        const auto item = [&] (bool midi, int id)
+        {
+            const auto menu = view.clipMenuForTest ({ midi ? 1 : 0, 0, midi });
+            juce::PopupMenu::MenuItemIterator it (menu);
+            while (it.next())
+                if (it.getItem().itemID == id) return it.getItem().text + (it.getItem().isTicked ? " (ticked)" : "");
+            return juce::String ("none");
+        };
+        const auto& mc = w->session.tracks[1]->midiClips[0];
+        const auto& clip = w->session.tracks[0]->clips[0];
+        // the brightness of the clip's body, away from its name and note
+        const auto shade = [&] (int track)
+        {
+            const auto img = view.createComponentSnapshot (view.getLocalBounds());
+            const int top = view.getLocalPoint (view.trackHeaderForTest (track), juce::Point<int>()).y;
+            return img.getPixelAt (view.sampleXForTest (90000), top + 60).getBrightness();
+        };
+        w->editor.moveClip (0, 0, 80000, error);
+        const float midiBefore = shade (1), audioBefore = shade (0);
+        const int depth = w->editor.undoDepthForTest();
+        test::check (item (true, 5) == "Mute" && item (true, 6) == "Rename..." && item (true, 7) == "Lock to beats" && item (false, 16) == "Lock to beats", "the menus offer them, unticked");
+        view.openMidiClipActionForTest ({ 1, 0 }, 5);
+        view.openClipActionForTest ({ 0, 0 }, 5);
+        const float midiAfter = shade (1), audioAfter = shade (0);
+        test::check (mc.mute && w->editor.undoLabel() == "Mute clip" && item (true, 5) == "Unmute", "Mute mutes the MIDI clip, and the menu then says Unmute");
+        test::check (midiAfter < midiBefore * 0.7f && midiAfter > 0.0f && audioAfter < audioBefore * 0.7f,
+                     test::fmt ("a muted MIDI clip is dimmed as a muted audio clip is (%.3f to %.3f, audio %.3f to %.3f)", (double) midiBefore, (double) midiAfter, (double) audioBefore, (double) audioAfter));
+
+        view.openMidiClipActionForTest ({ 1, 0 }, 6);
+        test::check (view.hasOpenDialog(), "Rename... asks for the name");
+        view.finishOpenDialogForTest (true, " Hook ");
+        test::check (mc.name == "Hook" && w->editor.undoLabel() == "Rename MIDI clip", "and gives it");
+        gErrors.clear();
+        view.openMidiClipActionForTest ({ 1, 0 }, 6);
+        view.finishOpenDialogForTest (true, "  ");
+        test::check (mc.name == "Hook" && gErrors.size() == 1, "an empty name is refused with a message");
+        view.openMidiClipActionForTest ({ 1, 0 }, 6);
+        w->editor.moveMidiClip (1, 0, 12000, error);
+        view.finishOpenDialogForTest (true, "Other");
+        test::check (mc.name == "Hook", "a clip that moved while the box was open is not renamed");
+        w->editor.undo();
+
+        view.openMidiClipActionForTest ({ 1, 0 }, 7);
+        view.openClipActionForTest ({ 0, 0 }, 16);
+        test::check (mc.beatLocked && clip.beatLocked && item (true, 7) == "Lock to beats (ticked)" && item (false, 16) == "Lock to beats (ticked)", "Lock to beats locks each, and is ticked");
+        const auto project = tempFolder().getChildFile ("menu.olympus");
+        test::check (w->saveTo (project), "(saved)");
+        auto opened = makeCleanWindow();
+        test::check (opened->openProject (project) && opened->session.tracks[1]->midiClips[0].mute && opened->session.tracks[1]->midiClips[0].name == "Hook", "opened again it is still muted, under its name");
+        view.openMidiClipActionForTest ({ 1, 0 }, 7);
+        view.openClipActionForTest ({ 0, 0 }, 16);
+        test::check (! mc.beatLocked && ! clip.beatLocked && item (true, 7) == "Lock to beats" && item (false, 16) == "Lock to beats", "and again unlocks it");
+        w->editor.undo();
+        w->editor.undo();
+        gErrors.clear();
+        w->session.renderBusy = true;
+        view.openMidiClipActionForTest ({ 1, 0 }, 5);
+        view.openMidiClipActionForTest ({ 1, 0 }, 7);
+        view.openClipActionForTest ({ 0, 0 }, 16);
+        w->session.renderBusy = false;
+        test::check (gErrors.size() == 3 && mc.mute && mc.beatLocked && clip.beatLocked, "during a render they refuse with a message");
+        gErrors.clear();
+        view.openMidiClipActionForTest ({ 1, 0 }, 5);
+        int steps = 0;
+        while (w->editor.undoDepthForTest() > depth && w->editor.undo()) ++steps;
+        test::check (steps == 6 && ! mc.mute && mc.name == "Riff" && ! mc.beatLocked, "each is one undo step: " + std::to_string (steps));
+    }
+
+    // [74] OPEN of a project with a newer autosave offers it; "no" opens the project and keeps the autosave until a save.
+    std::printf ("[74] OPEN offers the project's newer autosave: yes opens it with changes, no opens the project and keeps the autosave through NEW, another OPEN and Quit, until a save; an older one, an untitled one and discarded work are not offered\n");
+    {
+        const auto folder = tempFolder().getChildFile ("autosave-open");
+        folder.deleteRecursively();
+        folder.createDirectory();
+        const auto settings = folder.getChildFile ("settings.xml");
+        const auto song = folder.getChildFile ("song.olympus"), other = folder.getChildFile ("other.olympus");
+        const auto autosave = folder.getChildFile ("song.olympus.autosave"), untitled = folder.getChildFile ("autosave-untitled.olympus");
+        juce::StringArray asked;
+        const auto window = [&]
+        {
+            auto made = makeWindow (true, settings);
+            made->askRecover = [&asked] (const juce::String& m) { asked.add (m); return gRecoverAnswer; };
+            return made;
+        };
+        const auto old = [] (const juce::File& f, int seconds) { f.setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::seconds (seconds)); };
+        {
+            auto w = window();
+            w->addTracks ({ makeWav ("ao.wav").getFullPathName() });
+            test::check (w->saveTo (other) && w->saveTo (song), "(two projects)");
+            w->editor.setGrid (Grid::Half);
+            test::check (w->autosaveNow() && autosave.existsAsFile(), "(a crash leaves song's autosave)");
+        }
+        old (song, 60);
+        gRecoverAnswer = false;
+        auto w = window();
+        w->openProjectRequested (song);
+        test::check (asked.size() == 1 && asked[0].contains ("song.olympus") && w->session.projectFile == song && ! w->session.dirty && w->session.grid != Grid::Half && autosave.existsAsFile(),
+                     "OPEN asks; no opens the project as it was saved and keeps the autosave");
+        w->openProjectRequested (other);
+        test::check (asked.size() == 1 && w->session.projectFile == other && autosave.existsAsFile(), "opening another project asks nothing and leaves it");
+        w->openProjectRequested (song);
+        test::check (asked.size() == 2 && autosave.existsAsFile(), "the next OPEN offers it again");
+        w->newProject();
+        test::check (autosave.existsAsFile(), "NEW leaves it");
+        w->openProjectRequested (song);
+        w->dropAutosave();
+        test::check (asked.size() == 3 && autosave.existsAsFile(), "Quit leaves it");
+        test::check (w->saveTo (folder.getChildFile ("copy.olympus")) && autosave.existsAsFile(), "a Save As under another name leaves it");
+        gRecoverAnswer = true;
+        w->openProjectRequested (song);
+        test::check (asked.size() == 4 && w->session.dirty && w->session.projectFile == song && w->session.grid == Grid::Half, "yes opens the autosave with changes, as the project's");
+        gAnswer = true;
+        w->openProjectRequested (song);
+        test::check (asked.size() == 4 && ! autosave.existsAsFile() && ! w->session.dirty && w->session.grid != Grid::Half, "Don't save on the recovered work, then OPEN of the same project: what was discarded is not offered again");
+
+        gRecoverAnswer = false;
+        w->editor.setGrid (Grid::Half);
+        w->autosaveNow();
+        w->newProject();
+        test::check (! autosave.existsAsFile(), "a session's own autosave still goes with NEW");
+        song.copyFileTo (autosave);
+        old (song, 60);
+        old (autosave, 120);
+        untitled.replaceWithData ("x", 1);
+        w->openProjectRequested (song);
+        test::check (asked.size() == 4 && autosave.existsAsFile(), "an older autosave, and an untitled session's, are not offered by OPEN");
+        untitled.deleteFile();
+        w->openProjectRequested (other);
+        song.copyFileTo (autosave);
+        old (autosave, 0);
+        w->openProjectRequested (song);
+        test::check (asked.size() == 5 && w->saveProject() && ! autosave.existsAsFile(), "a save of the project deletes the autosave that was declined");
+
+        // "Open it", but the file cannot be read: told, and the file is not thrown away
+        w->openProjectRequested (other);
+        autosave.replaceWithText ("<OLYMPUS half of a file");
+        old (song, 60);
+        gRecoverAnswer = true;
+        gErrors.clear();
+        w->openProjectRequested (song);
+        const bool told = asked.size() == 6 && gErrors.size() == 1 && w->session.projectFile == song;
+        w->newProject();
+        test::check (told && autosave.existsAsFile(), test::fmt ("an autosave that cannot be read is told and kept (asked %d, errors %d, same project %d, file %d)", asked.size(), (int) gErrors.size(), told ? 1 : 0, autosave.existsAsFile() ? 1 : 0));
+        autosave.deleteFile();
+        gRecoverAnswer = false;
+    }
+
+    // [75] LIB clears the recent projects, for the server too.
+    std::printf ("[75] LIB: Clear the recent projects empties the list in the shared settings file, so the server's list_recent is empty too; the template folder stays\n");
+    {
+        const auto folder = tempFolder().getChildFile ("recent-clear");
+        folder.createDirectory();
+        const auto settings = folder.getChildFile ("settings.xml");
+        auto w = makeWindow (true, settings);
+        const auto clearItem = [&w]
+        {
+            const auto menu = w->buildLibraryMenu();
+            juce::PopupMenu::MenuItemIterator it (menu);
+            while (it.next())
+                if (it.getItem().text == "Clear the recent projects") return it.getItem().isEnabled ? 1 : 0;
+            return -1;
+        };
+        test::check (clearItem() == 0, "with no recent project the item is there, disabled");
+        w->session.addMidiTrack ("Keys");
+        w->saveTo (folder.getChildFile ("one.olympus"));
+        w->settings.saveShared (settings, [&folder] (Settings& s) { s.templateFolder = folder.getFullPathName(); });
+        olympus::Session s;
+        olympus::McpServer server (s);
+        server.setSettingsFile (settings);
+        const auto count = [&server]
+        {
+            const auto r = server.handle (juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_recent\",\"arguments\":{}}}"));
+            return (int) juce::JSON::parse (r["result"]["content"][0]["text"].toString())["count"];
+        };
+        test::check (clearItem() == 1 && count() == 1, "one project, in the window and in the server");
+        w->clearRecentProjects();
+        test::check (clearItem() == 0 && count() == 0 && Settings::load (settings).recentProjects.isEmpty() && Settings::load (settings).templateFolder == folder.getFullPathName(), "cleared in both, and the template folder stays");
+        w->saveTo (folder.getChildFile ("two.olympus"));
+        test::check (count() == 1, "the next save starts a new list");
+    }
+
+    // [76] The tempo field, the time signature box and the marker menu during a render.
+    std::printf ("[76] During a render the tempo field, the time signature box and the marker menu refuse with a message and show what the project has; a field that only loses the focus says nothing\n");
+    {
+        auto w = makeCleanWindow();
+        auto& view = w->arrange;
+        w->addTracks ({ makeWav ("busy.wav").getFullPathName() });
+        w->editor.addMarker ("Verse", 0);
+        w->refreshNow();
+        const int depth = w->editor.undoDepthForTest(), signature = w->signatureBox.getSelectedItemIndex();
+        const auto refused = [&] { const bool one = gErrors.size() == 1 && gErrors[0].contains ("render is running"); gErrors.clear(); return one; };
+        view.openMarkerActionForTest (0, 1);
+        gErrors.clear();
+        w->session.renderBusy = true;
+        view.finishOpenDialogForTest (true, "Late");
+        test::check (refused(), "a marker's name typed before the render began");
+        w->bpmField.setText ("90", juce::dontSendNotification);
+        w->bpmField.onReturnKey();
+        test::check (gErrors.size() == 1 && refused() && w->bpmField.getText() == "120", "the tempo field, which goes back to 120");
+        w->bpmField.onFocusLost();
+        test::check (gErrors.empty(), "leaving the field with nothing typed is no refusal");
+        w->signatureBox.setSelectedItemIndex (signature == 1 ? 2 : 1, juce::sendNotificationSync);
+        test::check (refused() && w->signatureBox.getSelectedItemIndex() == signature, "the time signature box, which goes back");
+        const int markerY = ArrangeView::kRulerHeight + ArrangeView::kLoopHeight + ArrangeView::kPunchHeight + ArrangeView::kMarkerHeight / 2;
+        view.mouseDown (mouseAtComp (view, { ArrangeView::kHeaderWidth + 5, markerY }, juce::ModifierKeys::rightButtonModifier));
+        test::check (refused() && ! w->isDialogOpen(), "the marker's menu, which does not open");
+        view.openMarkerActionForTest (0, 1);
+        test::check (refused() && ! view.hasOpenDialog(), "its Rename");
+        view.openMarkerActionForTest (0, 2);
+        test::check (refused(), "and its Delete");
+        w->session.renderBusy = false;
+        test::check (w->session.markers.size() == 1 && w->session.markers[0].name == "Verse" && w->session.tempo.points[0].bpm == 120.0 && w->editor.undoDepthForTest() == depth, "nothing changed");
+        w->bpmField.setText ("90", juce::dontSendNotification);
+        w->bpmField.onReturnKey();
+        view.openMarkerActionForTest (0, 2);
+        test::check (gErrors.empty() && w->session.tempo.points[0].bpm == 90.0 && w->session.markers.empty(), "after it they work");
     }
 
     tempFolder().deleteRecursively();

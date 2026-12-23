@@ -7,6 +7,7 @@
 #include "Advice.h"
 #include "Check.h"
 #include "PluginEditor.h"
+#include "../../../shared/ui/Tests/PresetChecks.h"
 #include <pantheon/ui/Scaled.h>
 
 using namespace aegis;
@@ -16,6 +17,7 @@ using test::fmt;
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    const ui::checks::PresetSandbox presetSandbox; // the user's own presets are never read or written here
     std::printf ("Aegis UI check\n");
     AegisProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
@@ -281,7 +283,7 @@ int main()
         std::unique_ptr<juce::AudioProcessorEditor> holder (q.createEditor());
         auto& editor = ui::innerOf<AegisEditor> (*holder);
         editor.setVisible (true);
-        check (editor.presetBox.getNumItems() == q.getNumPrograms() && editor.presetBox.getSelectedId() == chosen + 1, "the editor's preset box lists the presets and shows the current one");
+        check (editor.presetBox.getNumItems() == q.getNumPrograms() + 1 && editor.presetBox.getSelectedId() == chosen + 1, "the editor's preset box lists the presets and shows the current one");
         check (editor.presetBox.getRight() < editor.getWidth() && ! editor.presetBox.getBounds().intersects (editor.guideButton.getBounds()), "the preset box fits the header beside the GUIDE button");
     }
 
@@ -519,6 +521,128 @@ int main()
         editor.finishAutoGain();
         check (std::fabs (readParams (q.apvts).gainDb - 5.0f) < 1e-3f, fmt ("silence leaves GAIN at 5 dB (it is %.4f)", readParams (q.apvts).gainDb));
         check (ui::hasNote (editor.shownNotes(), "heard nothing", ui::Severity::info), "the strip says that AUTO GAIN heard nothing");
+    }
+
+    // The kit's behaviour that every plugin relies on, checked here on a real processor: what UNDO takes back, a typed value, a preset chosen again, and a session loaded while in use.
+    {
+        AegisProcessor q;
+        q.setPlayConfigDetails (2, 2, 48000.0, 512);
+        q.prepareToPlay (48000.0, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> holder (q.createEditor());
+        auto& editor = ui::innerOf<AegisEditor> (*holder);
+        editor.setVisible (true);
+        const auto gain = [&] { return readParams (q.apvts).gainDb; };
+        const auto settle = [&] { juce::ignoreUnused (q.apvts.copyState()); };
+
+        // A / B: UNDO of a switch brings back the slot with its settings, so the next switch keeps them in the right one.
+        setValue (q.apvts, id::gain, 2.0f);
+        editor.abControls().button (1).onClick();
+        setValue (q.apvts, id::gain, 4.0f);
+        editor.abControls().button (0).onClick();
+        editor.undoControls().undo();
+        check (q.ab.active() == 1 && std::fabs (gain() - 4.0f) < 1e-3f, fmt ("UNDO of a switch to A is back on B with B's gain (%.1f dB)", gain()));
+        editor.abControls().button (0).onClick();
+        check (std::fabs (gain() - 2.0f) < 1e-3f, fmt ("... and A still has its own gain after it (%.1f dB)", gain()));
+        editor.undoControls().undo();
+        editor.undoControls().redo();
+        check (q.ab.active() == 0 && std::fabs (gain() - 2.0f) < 1e-3f, "REDO of the switch is on A again");
+
+        // A knob touched right after a switch is its own step (its gesture begins one in the state), so one UNDO takes back the knob only and the next the whole switch.
+        const auto drag = [] (ui::Knob& knob, double v) {
+            for (auto* child : knob.getChildren())
+                if (auto* slider = dynamic_cast<juce::Slider*> (child))
+                {
+                    const juce::Slider::ScopedDragNotification gesture (*slider);
+                    slider->setValue (v, juce::sendNotificationSync);
+                }
+        };
+        editor.abControls().button (1).onClick();
+        drag (editor.ceilingKnob, -3.0);
+        drag (editor.gainKnob, 9.0);
+        editor.undoControls().undo();
+        check (std::fabs (gain() - 4.0f) < 1e-3f && std::fabs (readParams (q.apvts).ceilingDb + 3.0f) < 1e-3f, "two knobs moved at once after each other are two steps");
+        editor.undoControls().undo();
+        check (q.ab.active() == 1 && std::fabs (gain() - 4.0f) < 1e-3f && std::fabs (readParams (q.apvts).ceilingDb + 1.0f) < 1e-3f, "... and neither is part of the A / B switch just before them");
+        editor.undoControls().undo();
+        check (q.ab.active() == 0 && std::fabs (gain() - 2.0f) < 1e-3f, "the switch is one step, slot and settings");
+
+        // A change the state has not written down yet (its timer is up to half a second late) belongs to its own step.
+        q.undo.clearUndoHistory();
+        ui::beginUndoStep (q.apvts, "Gain");
+        setValue (q.apvts, id::gain, 3.0f);
+        ui::beginUndoStep (q.apvts, "Ceiling");
+        setValue (q.apvts, id::ceiling, -2.0f);
+        editor.undoControls().undo();
+        check (std::fabs (gain() - 3.0f) < 1e-3f && std::fabs (readParams (q.apvts).ceilingDb + 1.0f) < 1e-3f, "two quick changes are two steps, and UNDO at once takes back the second only");
+
+        // A preset: UNDO brings back its name too, and choosing the one shown loads it afresh.
+        const int first = q.getCurrentProgram(), other = first == 1 ? 2 : 1;
+        editor.presetBox.choose (other + 1);
+        check (q.getCurrentProgram() == other, "a preset is chosen in the box");
+        editor.undoControls().undo();
+        check (q.getCurrentProgram() == first && std::fabs (gain() - 3.0f) < 1e-3f, "UNDO brings back the settings and the preset they belong to");
+        editor.presetBox.choose (other + 1);
+        const float loaded = gain();
+        setValue (q.apvts, id::gain, loaded + 1.5f);
+        editor.presetBox.armShownItem(); // what opening the menu does; then the item's own action, which a click on it runs
+        bool hasAction = false;
+        for (juce::PopupMenu::MenuItemIterator it (*editor.presetBox.getRootMenu(), true); it.next();)
+            if (it.getItem().itemID == other + 1 && it.getItem().action != nullptr)
+            {
+                hasAction = true;
+                it.getItem().action();
+            }
+        check (hasAction && std::fabs (gain() - loaded) < 1e-3f, "choosing the preset already shown loads it afresh");
+
+        // A typed value is one gesture: one undo step of its own.
+        settle();
+        q.undo.clearUndoHistory();
+        ui::beginUndoStep (q.apvts, "Ceiling");
+        setValue (q.apvts, id::ceiling, -4.0f);
+        editor.gainKnob.beginTyping();
+        juce::TextEditor* entry = nullptr;
+        for (auto* child : editor.gainKnob.getChildren())
+            if (auto* te = dynamic_cast<juce::TextEditor*> (child))
+                entry = te;
+        check (entry != nullptr, "(the knob has an entry)");
+        if (entry != nullptr)
+        {
+            entry->setText ("7", false);
+            entry->onReturnKey();
+            check (std::fabs (gain() - 7.0f) < 1e-3f, "a typed value is taken");
+            editor.undoControls().undo();
+            check (std::fabs (gain() - loaded) < 1e-3f && std::fabs (readParams (q.apvts).ceilingDb + 4.0f) < 1e-3f, "one UNDO takes back the typed value and leaves the change made before it");
+        }
+
+        // A session loaded while the window is open: a new window size goes into that session, not into the tree it replaced.
+        juce::MemoryBlock saved;
+        q.getStateInformation (saved);
+        q.setStateInformation (saved.getData(), (int) saved.getSize());
+        holder->setSize (holder->getWidth() * 3 / 4, holder->getHeight() * 3 / 4);
+        check (std::fabs ((double) q.apvts.state.getProperty ("uiScale") - 0.75) < 0.01, fmt ("the window size set after a session was loaded is kept with it (%.2f)", (double) q.apvts.state.getProperty ("uiScale")));
+
+        // A session with no value for a parameter gives it the default, whatever this instance had.
+        auto bare = juce::AudioProcessor::getXmlFromBinary (saved.getData(), (int) saved.getSize());
+        bare->deleteAllChildElementsWithTagName ("PARAM");
+        juce::AudioProcessor::copyXmlToBinary (*bare, saved);
+        for (const float extreme : { 0.0f, 1.0f })
+        {
+            for (auto* param : q.getParameters())
+                param->setValueNotifyingHost (extreme);
+            settle();
+            q.setStateInformation (saved.getData(), (int) saved.getSize());
+            bool defaults = true;
+            for (auto* param : q.getParameters())
+                defaults = defaults && std::fabs (param->getValue() - param->getDefaultValue()) < 1e-3f;
+            check (defaults, fmt ("a session with no parameters in it opens with every one at its default (from all at %.0f)", extreme));
+        }
+    }
+
+    std::printf ("\nThe user's own presets\n");
+    {
+        const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
+        ui::checks::userPresets<AegisProcessor, AegisEditor> (say, [] (AegisProcessor& p) -> ui::UserPresets& { return p.programs.user; },
+            [] (AegisEditor& e) -> ui::PresetBox& { return e.presetBox; }, "gain", ""); // DELTA and MATCH are set by a preset too: it switches them off
     }
 
     return test::finish ("AegisUiCheck");

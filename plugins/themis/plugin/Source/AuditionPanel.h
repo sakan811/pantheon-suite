@@ -33,9 +33,10 @@ public:
                                              "target; a quieter master is left alone). Louder-than-target masters lose their level advantage here, so "
                                              "you hear what the limiting cost", [this] { proc.setStreamingPreview (!proc.streamingPreview()); update(); });
         setup (load, "LOAD", colours::warn, "Load a reference track (wav / aiff / flac / ogg; mp3 / m4a where the system decodes them; the first "
-                                            "6 minutes). It is measured once and played at the loudness the master is heard at", [this] { chooseReference(); });
+                                            "6 minutes). It is measured once and played at the loudness the master is heard at. With one loaded, a menu: another track, or remove it", [this] { loadClicked(); });
         setup (ab, "REF", colours::warn, "Switch between the master and the reference, loudness-matched, at the same place on the host's timeline", 
                [this] { proc.setReferenceOn (!proc.referenceOn()); update(); });
+        refTip = ab.getTooltip();
         update();
     }
 
@@ -53,7 +54,12 @@ public:
         }
         preview.setToggleState (proc.streamingPreview(), juce::dontSendNotification);
         ab.setToggleState (proc.referenceOn(), juce::dontSendNotification);
-        ab.setEnabled (proc.hasReference());
+        ab.setEnabled (proc.hasReference() && proc.whyReferenceIsOff().isEmpty());
+        if (const auto why = proc.whyReferenceIsOff(); why != shownProblem)
+        {
+            shownProblem = why;
+            ab.setTooltip (why.isEmpty() ? refTip : "The reference is off since the sample rate changed: " + why.trimCharactersAtEnd (".") + ". LOAD it again.");
+        }
         active = active || proc.streamingPreview() || proc.referenceOn();
         clear.setEnabled (active);
         const auto text = compareText();
@@ -142,6 +148,21 @@ public:
         }
     }
 
+    void removeReference() { proc.clearReference(); update(); }
+
+    // Two lines: what the preview does, and which reference is loaded and how it is matched.
+    juce::String compareText() const
+    {
+        juce::String first = proc.streamingPreview() ? gui::signedDb (proc.previewGainDb()) : juce::String (proc.deliveryLufs(), 0) + " LUFS";
+        juce::String second = "--";
+        if (proc.hasReference())
+        {
+            const auto g = proc.referenceGain();
+            second = proc.whyReferenceIsOff().isNotEmpty() ? "Can't play " + proc.referenceName() : proc.referenceName() + " " + gui::signedDb (g.db) + (g.capped ? "!" : "");
+        }
+        return first + "\n" + second;
+    }
+
 private:
     static constexpr int kTitleHeight = 18, kLabelHeight = 13, kButtonWidth = 34;
 
@@ -177,17 +198,25 @@ private:
         addAndMakeVisible (b);
     }
 
-    // Two lines: what the preview does, and which reference is loaded and how it is matched.
-    juce::String compareText() const
+    // With a reference loaded LOAD is a menu, since it can also be removed.
+    void loadClicked()
     {
-        juce::String first = proc.streamingPreview() ? gui::signedDb (proc.previewGainDb()) : juce::String (proc.deliveryLufs(), 0) + " LUFS";
-        juce::String second = "--";
-        if (proc.hasReference())
+        if (!proc.hasReference())
         {
-            const auto g = proc.referenceGain();
-            second = proc.referenceName() + " " + gui::signedDb (g.db) + (g.capped ? "!" : "");
+            chooseReference();
+            return;
         }
-        return first + "\n" + second;
+        juce::PopupMenu menu;
+        menu.addItem (1, "Choose another track...");
+        menu.addItem (2, "Remove the reference");
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&load), [safe = juce::Component::SafePointer<AuditionPanel> (this)] (int chosen) {
+            if (safe == nullptr)
+                return;
+            if (chosen == 1)
+                safe->chooseReference();
+            else if (chosen == 2)
+                safe->removeReference();
+        });
     }
 
     void chooseReference()
@@ -221,7 +250,7 @@ private:
     juce::TextButton clear, preview, load, ab;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Rectangle<int> previewName, refName;
-    juce::String shownCompare;
+    juce::String shownCompare, refTip, shownProblem;
     std::array<juce::Rectangle<int>, themis::kNumSources> nameBounds {};
     juce::Rectangle<int> titleBounds, alertBounds;
     std::array<Group, 4> groups { { { "IMAGE", 2 }, { "CHANNELS", 2 }, { "RANGES", themis::kNumAuditionRanges }, { "COMPARE", 0 } } };

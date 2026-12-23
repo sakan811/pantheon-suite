@@ -10,6 +10,7 @@
 #include <pantheon/dsp/SpectrumIssues.h>
 #include <pantheon/ui/FreqAxis.h>
 #include <pantheon/ui/Spectrogram.h>
+#include <pantheon/ui/Undo.h>
 
 namespace atlas::gui
 {
@@ -56,6 +57,9 @@ public:
         finder.push (column, dt);
         numPeaks = finder.peaks (peaks);
         numSwings = finder.swings (swings);
+        // A preset or the other of A / B chosen while a LEARN is under way: what it heard belongs to the settings that are gone.
+        if (isMeasuring() && (proc.ab.active() != learnSlot || (proc.undo.getCurrentTransactionName() == "Preset" && (learnStepName != "Preset" || proc.undo.getTimeOfUndoTransaction() != learnStep))))
+            stopMeasuring();
         learn (dt);
         matchOutputStep (dt);
         repaint();
@@ -65,6 +69,7 @@ public:
     // compressor once the band has been heard (the spectrogram's levels are per frequency, not the band's).
     void makeBand (const pdsp::IssueFinder::Swing& s)
     {
+        ui::beginUndoStep (proc.apvts, kLearnStep); // the splits, the switch and what LEARN hears are one step
         addSplit (proc.apvts, s.loHz);
         addSplit (proc.apvts, s.hiHz);
         const auto l = layoutOf (proc.apvts);
@@ -72,14 +77,18 @@ public:
         int band = 0;
         while (band < l.numBands - 1 && l.edgeHz[(size_t) (band + 1)] <= centre)
             ++band;
-        learnBand (l.slot[(size_t) band]);
+        listen ({ l.slot[(size_t) band] }, nullptr);
         layoutChanged();
     }
 
     // The LEARN button of a strip, and a band made from a JUMPS marker: the band listens to itself for BandProfile::kListenSeconds of
     // audio and THRESH, RATIO, ATTACK and RELEASE are set from what it heard (DSP/Learn.h says how). Switches the band on: an off band
     // reads nothing.
-    void learnBand (int slot) { listen ({ slot }, nullptr); }
+    void learnBand (int slot)
+    {
+        ui::beginUndoStep (proc.apvts, kLearnStep);
+        listen ({ slot }, nullptr);
+    }
 
     // LEARN ALL: every band at once, from the same stretch of audio. With a `target` (a curve copied from another plugin: TARGET) the bands that
     // stand out of its shape also get a lower THRESH (Target.h). Then OUTPUT is set so the output is as loud as the input (matchOutputStep).
@@ -89,8 +98,22 @@ public:
         std::vector<int> slots;
         for (int b = 0; b < l.numBands; ++b)
             slots.push_back (l.slot[(size_t) b]);
+        ui::beginUndoStep (proc.apvts, kLearnStep);
         listen (slots, target);
         learning.matchOutput = true;
+    }
+    bool isMeasuring() const noexcept { return learning.heard || learningSlot() >= 0 || loudness.active; }
+    // Ends a LEARN or an OUTPUT match that has not written its settings yet: UNDO, REDO, a preset or A / B came first and would be written over.
+    void stopMeasuring()
+    {
+        if (! isMeasuring())
+            return;
+        for (int i = 0; i < kBands; ++i)
+            if (learning.active[(size_t) i])
+                proc.engine.learnCancel (i);
+        learning = {};
+        cancelOutputMatch();
+        say ("LEARN stopped: the settings were changed meanwhile.");
     }
     void say (const juce::String& text) { notice = text; noticeSeconds = kNoticeSeconds; }
     // The first band that is listening, or -1; isLearning says it for one.
@@ -193,6 +216,7 @@ public:
         {
             const auto l = layoutOf (proc.apvts);
             dragParam = proc.apvts.getParameter (id::crossover[(size_t) l.splitAbove[(size_t) dragging]]);
+            ui::beginUndoStep (proc.apvts, "Split");
             dragParam->beginChangeGesture();
         }
         else if (const int s = swingAt (e.position); s >= 0)
@@ -217,6 +241,7 @@ public:
 
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
+        ui::beginUndoStep (proc.apvts, "Split");
         if (const int edge = edgeAt (e.position.x); edge >= 0)
             removeSplit (proc.apvts, edge);
         else if (plot().contains (e.position))
@@ -273,6 +298,9 @@ private:
                 proc.engine.learnCancel (i);
         cancelOutputMatch(); // a new listening supersedes a measurement of the old settings
         learning = {};
+        learnSlot = proc.ab.active();
+        learnStepName = proc.undo.getCurrentTransactionName();
+        learnStep = proc.undo.getTimeOfUndoTransaction(); // the last step before it may be a preset too: that one is what is being listened to
         learning.hasTarget = target != nullptr;
         if (target != nullptr)
             learning.curve = *target;
@@ -294,6 +322,12 @@ private:
     void learn (float dt)
     {
         noticeSeconds = std::max (0.0f, noticeSeconds - dt);
+        if (learning.heard) // every band has answered; the settings wait until a control that is held is let go: their undo step would cut the drag in two
+        {
+            if (! juce::Component::isMouseButtonDownAnywhere())
+                finishLearning();
+            return;
+        }
         if (learningSlot() < 0)
             return;
         learning.seconds += dt;
@@ -314,7 +348,20 @@ private:
             }
         }
         if (learningSlot() < 0)
-            finishLearning();
+        {
+            learning.heard = true;
+            learn (0.0f);
+        }
+    }
+
+    // What a listening changes joins the step its button opened (the band switched on, the splits), so one UNDO takes all of it back; a step of its own when something
+    // else was changed or undone since.
+    static constexpr const char* kLearnStep = "LEARN";
+    void joinLearnStep()
+    {
+        ui::flushUndo (proc.apvts);
+        if (proc.undo.getCurrentTransactionName() != kLearnStep || proc.undo.canRedo())
+            ui::beginUndoStep (proc.apvts, kLearnStep);
     }
 
     void finishLearning()
@@ -340,6 +387,7 @@ private:
             targetNote = moved > 0 ? "Target: " + juce::String (moved) + (moved == 1 ? " band stands" : " bands stand") + " out of the curve and got a lower THRESH."
                                    : "Target: no band stands out of the curve.";
         }
+        joinLearnStep();
         int set = 0;
         for (int slot = 0; slot < kBands; ++slot)
             if (learning.got[(size_t) slot])
@@ -373,7 +421,7 @@ private:
     // gain that makes them equal is written to OUTPUT. Silence, or no audio at all, leaves OUTPUT as it was (LoudnessMatch, Learn.h).
     void matchOutputStep (float dt)
     {
-        if (! loudness.active)
+        if (! loudness.active || juce::Component::isMouseButtonDownAnywhere()) // a held control: see learn
             return;
         loudness.seconds += dt;
         double inPower = 0.0, outPower = 0.0;
@@ -388,6 +436,7 @@ private:
             }
             const auto range = proc.apvts.getParameterRange (id::out);
             db = std::clamp (db, (double) range.start, (double) range.end);
+            joinLearnStep();
             setValue (proc.apvts, id::out, (float) db);
             say (juce::String::formatted ("OUTPUT is %+.1f dB: the output is as loud as the input.", db));
         }
@@ -413,6 +462,9 @@ private:
     std::array<pdsp::IssueFinder::Swing, pdsp::IssueFinder::kMaxSwings> swings {};
     int numPeaks = 0, numSwings = 0;
     int dragging = -1;
+    int learnSlot = 0; // of A / B, when the listening started
+    juce::Time learnStep; // of the last undo step then
+    juce::String learnStepName;
     juce::RangedAudioParameter* dragParam = nullptr;
     struct Learning
     {
@@ -420,7 +472,7 @@ private:
         std::array<std::array<double, 2>, kBands> edges {}; // each listening band's lower and upper edge (Hz) when it started: a split moved meanwhile does not change what was heard
         std::array<Learned, kBands> result {};
         float seconds = 0.0f;
-        bool silent = false, hasTarget = false, matchOutput = false; // matchOutput: LEARN ALL (also TARGET), which then sets OUTPUT
+        bool silent = false, hasTarget = false, matchOutput = false, heard = false; // heard: every band has answered, the settings are not written yet; matchOutput: LEARN ALL (also TARGET), which then sets OUTPUT
         pdsp::LinkCurve curve;
     } learning;
     struct OutputMatch

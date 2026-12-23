@@ -5,6 +5,7 @@
 
 #include "MidiFiles.h"
 #include "Session.h"
+#include "Snapshots.h"
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <utility>
+#include <set>
 #include <vector>
 
 // The one place where the timeline is edited and undone: tracks, plugins, clips, track mix, master, tempo, time signature, loop and markers.
@@ -46,7 +48,13 @@ struct MidiClipRef
 class Editor
 {
 public:
-    explicit Editor (Session& s) : session (s) {}
+    explicit Editor (Session& s) : session (s)
+    {
+        session.addFileKeeper ({ this, "in an edit that undo or redo brings back, or on the clipboard", [this] (std::set<juce::String>& paths) { collectHistoryFiles (paths); } });
+    }
+    ~Editor() { session.removeFileKeeper (this); }
+    Editor (const Editor&) = delete;
+    Editor& operator= (const Editor&) = delete;
     std::function<void()> onBeforeStructureChange;
 
     // ---- tracks and chains (structural undo) ---------------------------------------------------------------------------------
@@ -154,6 +162,26 @@ public:
         if (! session.removeTrack (index, error))
             return false;
         recordStructural (std::move (before), "Remove track");
+        return true;
+    }
+
+    // Moves a track to another place in the list, one undo step (none when it is already there). The clipboard remembers its clips' track by
+    // number, so it is cleared, here and when the step is undone or redone (applyStep).
+    bool moveTrack (int from, int to, juce::String& error)
+    {
+        {
+            const juce::ScopedLock sl (session.lock);
+            for (int index : { from, to })
+                if (! isTrack (index)) { error = "No track " + juce::String (index); return false; }
+            if (from == to)
+                return true;
+        }
+        auto before = captureStructuralXml();
+        if (! session.moveTrack (from, to, error))
+            return false;
+        clearClipboard();
+        ++trackMoves;
+        recordStructural (std::move (before), "Move track", true);
         return true;
     }
 
@@ -274,7 +302,8 @@ public:
     std::shared_ptr<juce::XmlElement> capturePluginEdit() const { return captureStructuralXml(); }
     void recordPluginEdit (std::shared_ptr<juce::XmlElement> before, const juce::String& label) { recordStructural (std::move (before), label); }
 
-    bool setTrackInstrument (int track, const juce::String& pluginName, juce::String& error)
+    // `lanesRemoved`: the automation lanes of the instrument before, which go with it in the same step.
+    bool setTrackInstrument (int track, const juce::String& pluginName, juce::String& error, int* lanesRemoved = nullptr)
     {
         {
             const juce::ScopedLock sl (session.lock);
@@ -284,13 +313,13 @@ public:
             if (trk.frozen) { error = "Track '" + trk.name + "' is frozen: unfreeze track to edit plugins."; return false; }
         }
         auto before = captureStructuralXml();
-        if (! session.setTrackInstrument (track, pluginName, error, [this] { if (onBeforeStructureChange) onBeforeStructureChange(); }))
+        if (! session.setTrackInstrument (track, pluginName, error, [this] { if (onBeforeStructureChange) onBeforeStructureChange(); }, lanesRemoved))
             return false;
         recordStructural (std::move (before), "Set instrument");
         return true;
     }
 
-    bool removeTrackInstrument (int track, juce::String& error)
+    bool removeTrackInstrument (int track, juce::String& error, int* lanesRemoved = nullptr)
     {
         {
             const juce::ScopedLock sl (session.lock);
@@ -301,7 +330,7 @@ public:
         }
         auto before = captureStructuralXml();
         if (onBeforeStructureChange) onBeforeStructureChange();
-        if (! session.removeTrackInstrument (track, error))
+        if (! session.removeTrackInstrument (track, error, lanesRemoved))
             return false;
         recordStructural (std::move (before), "Remove instrument");
         return true;
@@ -333,10 +362,10 @@ public:
         return true;
     }
 
-    bool copyChain (int from, const std::vector<int>& to, juce::String& error)
+    bool copyChain (int from, const std::vector<int>& to, juce::String& error, juce::StringArray* dropped = nullptr)
     {
         auto before = captureStructuralXml();
-        if (! session.copyChain (from, to, error))
+        if (! session.copyChain (from, to, error, dropped))
             return false;
         recordStructural (std::move (before), "Copy chain");
         return true;
@@ -586,6 +615,7 @@ public:
         const juce::ScopedLock sl (session.lock);
         Clip* c = clipAt (track, clip, error);
         if (c == nullptr) return {};
+        if (session.tracks[(size_t) track]->frozen) { error = "Track " + juce::String (track) + " is frozen: it plays its frozen audio, so a copy on it would never be heard. Unfreeze it first."; return {}; }
         auto before = captureIfNeeded();
         Clip copy = *c;
         session.placeStart (copy.start, copy.beatTicks, copy.beatLocked, c->end()); // the copy keeps the lock, on its new beat
@@ -593,6 +623,26 @@ public:
         auto& clips = session.tracks[(size_t) track]->clips;
         clips.push_back (std::move (copy));
         record (before, "Duplicate clip");
+        return { track, (int) clips.size() - 1 };
+    }
+
+    // The same for a MIDI clip.
+    MidiClipRef duplicateMidiClip (int track, int clip, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        const MidiClip* mc = midiClipAt (track, clip, error);
+        if (mc == nullptr) return {};
+        if (session.tracks[(size_t) track]->frozen) { error = "Track " + juce::String (track) + " is frozen: it plays its frozen audio, so a copy on it would never be heard. Unfreeze it first."; return {}; }
+        auto before = captureIfNeeded();
+        MidiClip copy = *mc;
+        const double beats = session.tempo.samplesToBeats ((double) mc->end()) - session.tempo.samplesToBeats ((double) mc->start);
+        session.placeStart (copy.start, copy.beatTicks, copy.beatLocked, mc->end());
+        // as many beats as the original, also where the tempo is another one
+        const double startBeats = session.tempo.samplesToBeats ((double) copy.start);
+        copy.length = juce::jmax ((juce::int64) 1, (juce::int64) std::llround (session.tempo.beatsToSamples (startBeats + beats)) - copy.start);
+        auto& clips = session.tracks[(size_t) track]->midiClips;
+        clips.push_back (std::move (copy));
+        record (before, "Duplicate MIDI clip");
         return { track, (int) clips.size() - 1 };
     }
 
@@ -648,6 +698,7 @@ public:
         copy.fadeIn = 0;
         copy.fadeOut = 0;
         copy.comp = true;
+        copy.mute = false; // takes are muted to try others; the range picked from one is picked to be heard
         copy.layer = session.nextLayerLocked (track);
         auto& clips = session.tracks[(size_t) track]->clips;
         clips.push_back (std::move (copy));
@@ -1685,7 +1736,8 @@ public:
         return index;
     }
 
-    // Moves point `point` of the line to another source sample and dB (clamped as addClipGainPoint). Returns its new index, or -1.
+    // Moves point `point` of the line to another source sample and dB (clamped as addClipGainPoint). Returns its new index, or -1. A sample
+    // that has another point is not taken: the moved one stops beside it, on the side it came from, so a drag across a point never eats it.
     int moveClipGainPoint (int track, int clip, int point, juce::int64 at, float db, juce::String& error)
     {
         if (! std::isfinite (db)) { error = "A gain point must be a finite dB value."; return -1; }
@@ -1698,14 +1750,22 @@ public:
         const float value = juce::jlimit (-60.0f, 12.0f, db);
         if (pts[(size_t) point].at == at && same (pts[(size_t) point].db, value))
             return point;
+        const auto from = pts[(size_t) point].at;
+        const auto taken = [&pts, point] (juce::int64 sample)
+        {
+            for (size_t i = 0; i < pts.size(); ++i)
+                if ((int) i != point && pts[i].at == sample) return true;
+            return false;
+        };
+        while (at != from && taken (at)) // ends at `from` at the latest, which is the point's own sample
+            at += from < at ? -1 : 1;
+        if (pts[(size_t) point].at == at && same (pts[(size_t) point].db, value))
+            return point;
         auto before = captureIfNeeded();
         pts.erase (pts.begin() + point);
         const auto it = gainPointPosition (pts, at);
-        int index = (int) (it - pts.begin());
-        if (it != pts.end() && it->at == at)
-            it->db = value;
-        else
-            pts.insert (it, ClipGainPoint { at, value });
+        const int index = (int) (it - pts.begin());
+        pts.insert (it, ClipGainPoint { at, value });
         record (before, "Move gain point");
         return index;
     }
@@ -1741,9 +1801,11 @@ public:
         return relinkClipOrMatching (-1, -1, oldFile, newFile, relinkedCount, error);
     }
 
-    bool relinkClipAudio (int track, int clip, const juce::File& newFile, juce::String& error)
+    // `relinked`: how many clips were (every missing clip of the same file is).
+    bool relinkClipAudio (int track, int clip, const juce::File& newFile, juce::String& error, int* relinked = nullptr)
     {
         int relinkedCount = 0;
+        const struct Tell { int& n; int* out; ~Tell() { if (out != nullptr) *out = n; } } tell { relinkedCount, relinked };
         juce::File oldFile;
         {
             const juce::ScopedLock sl (session.lock);
@@ -1788,6 +1850,13 @@ public:
                                             : "No track " + juce::String (intoTrack);
                 return false;
             }
+            if (useFileTempo)
+            {
+                TempoMap probe = session.tempo;
+                applyMidiTimeInfo (probe, time);
+                TempoMap::Refusal refusal;
+                if (frozenMoveRefused (session.relockBeats (probe, false), refusal)) { error = juce::String (refusal.why + " " + refusal.fix); return false; }
+            }
         }
 
         auto before = captureStructuralXml();
@@ -1803,7 +1872,12 @@ public:
                     tracksForClips.push_back (session.addMidiTrack (it.name));
 
             if (useFileTempo)
-                applyMidiTimeInfo (session.tempo, time);
+            {
+                TempoMap next = session.tempo;
+                applyMidiTimeInfo (next, time);
+                session.relockBeats (next, true);   // the clips already here follow, as in every tempo edit
+                session.tempo = next;
+            }
             const TempoMap& map = session.tempo;
 
             const auto addClip = [&] (int track, const std::vector<MidiNote>& notes, const std::vector<MidiController>& controllers, const juce::String& name)
@@ -1926,9 +2000,59 @@ public:
         if (midiClipAt (track, clip, error) == nullptr) return false;
         auto before = captureIfNeeded();
         auto& clips = session.tracks[(size_t) track]->midiClips;
+        session.releaseClipLocked (*session.tracks[(size_t) track], clips[(size_t) clip]);
         clips.erase (clips.begin() + clip);
         record (before, "Delete MIDI clip");
         return true;
+    }
+
+    bool renameMidiClip (int track, int clip, const juce::String& name, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        MidiClip* mc = midiClipAt (track, clip, error);
+        if (mc == nullptr) return false;
+        const auto text = name.trim();
+        if (text.isEmpty()) { error = "The name is empty."; return false; }
+        if (text == mc->name) return true;
+        auto before = captureIfNeeded();
+        mc->name = text;
+        record (before, "Rename MIDI clip");
+        return true;
+    }
+
+    // A muted MIDI clip plays no note and no controller, in any path (Session::collectMidiEvents); one that sounds now stops at once.
+    bool setMidiClipMute (int track, int clip, bool mute, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        MidiClip* mc = midiClipAt (track, clip, error);
+        if (mc == nullptr) return false;
+        if (mc->mute == mute) return true;
+        auto before = captureIfNeeded();
+        if (mute) session.releaseClipLocked (*session.tracks[(size_t) track], *mc);
+        mc->mute = mute;
+        record (before, mute ? "Mute MIDI clip" : "Unmute MIDI clip");
+        return true;
+    }
+
+    // Moves a MIDI clip to another MIDI track, at the end of its clips. On the same track it only moves (and keeps its index).
+    MidiClipRef moveMidiClipToTrack (int track, int clip, int newTrack, juce::int64 newStart, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        if (midiClipAt (track, clip, error) == nullptr) return {};
+        if (! isTrack (newTrack)) { error = "No track " + juce::String (newTrack); return {}; }
+        if (newTrack == track)
+            return moveMidiClip (track, clip, newStart, error) ? MidiClipRef { track, clip } : MidiClipRef {};
+        if (session.tracks[(size_t) track]->frozen || session.tracks[(size_t) newTrack]->frozen) { error = "A frozen track plays its frozen audio: unfreeze the track before moving a clip off or onto it."; return {}; }
+        if (! session.tracks[(size_t) newTrack]->isMidi) { error = "Track " + juce::String (newTrack) + " is not a MIDI track: a MIDI clip moves to MIDI tracks only."; return {}; }
+        auto before = captureIfNeeded();
+        auto& from = session.tracks[(size_t) track]->midiClips;
+        MidiClip moved = from[(size_t) clip];
+        from.erase (from.begin() + clip);
+        session.placeStart (moved.start, moved.beatTicks, moved.beatLocked, juce::jlimit ((juce::int64) 0, kMaxSafeSample, newStart));
+        auto& to = session.tracks[(size_t) newTrack]->midiClips;
+        to.push_back (std::move (moved));
+        record (before, "Move MIDI clip");
+        return { newTrack, (int) to.size() - 1 };
     }
 
     bool moveMidiClip (int track, int clip, juce::int64 newStart, juce::String& error)
@@ -1958,6 +2082,38 @@ public:
         return true;
     }
 
+    // Moves the controllers `deltaBeats` earlier with the clip's left edge. Those that fall before the edge go, but the last value of each
+    // one (its kind, number and channel) is still in force there, so it is set on the edge: a pedal held over the cut stays held.
+    static void trimControllersStart (std::vector<MidiController>& list, double deltaBeats)
+    {
+        constexpr double kEdge = 1e-6;
+        const auto sameControl = [] (const MidiController& a, const MidiController& b) { return a.kind == b.kind && a.number == b.number && a.channel == b.channel; };
+        std::vector<MidiController> held, kept;
+        for (auto c : list)
+        {
+            c.beat -= deltaBeats;
+            if (c.beat >= -kEdge)
+            {
+                c.beat = juce::jmax (0.0, c.beat);
+                kept.push_back (c);
+                continue;
+            }
+            const auto found = std::find_if (held.begin(), held.end(), [&] (const MidiController& h) { return sameControl (h, c); });
+            if (found == held.end()) held.push_back (c);
+            else if (c.beat >= found->beat) *found = c;
+        }
+        std::vector<MidiController> out;
+        for (auto h : held)
+        {
+            if (std::any_of (kept.begin(), kept.end(), [&] (const MidiController& k) { return k.beat <= kEdge && sameControl (k, h); }))
+                continue;   // it is set again on the edge itself
+            h.beat = 0.0;
+            out.push_back (h);
+        }
+        out.insert (out.end(), kept.begin(), kept.end());
+        list = std::move (out);
+    }
+
     bool resizeMidiClipStart (int track, int clip, juce::int64 newStart, juce::String& error, const MidiClip* baseClip = nullptr)
     {
         const juce::ScopedLock sl (session.lock);
@@ -1974,7 +2130,11 @@ public:
         mc->length = baseEnd - placed;
         mc->start = placed;
         if (baseClip != nullptr && baseClip != mc)
+        {
             mc->notes = baseClip->notes;
+            mc->controllers = baseClip->controllers;
+        }
+        trimControllersStart (mc->controllers, deltaBeats);
         for (auto it = mc->notes.begin(); it != mc->notes.end();)
         {
             it->startBeat -= deltaBeats;
@@ -2040,6 +2200,34 @@ public:
         auto before = captureIfNeeded();
         mc->notes.erase (mc->notes.begin() + note);
         record (before, "Delete MIDI note");
+        return true;
+    }
+
+    // Deletes the notes of these indices as one undo step; one that is not there refuses them all. A repeated index counts once.
+    bool deleteMidiNotes (int track, int clip, const std::vector<int>& notes, int& deleted, juce::String& error)
+    {
+        deleted = 0;
+        const juce::ScopedLock sl (session.lock);
+        MidiClip* mc = midiClipAt (track, clip, error);
+        if (mc == nullptr) return false;
+        std::vector<bool> gone (mc->notes.size(), false);
+        for (const int n : notes)
+        {
+            if (! juce::isPositiveAndBelow (n, (int) mc->notes.size()))
+            {
+                error = "No note " + juce::String (n) + " in MIDI clip " + juce::String (clip) + " (it has " + juce::String ((int) mc->notes.size()) + ").";
+                return false;
+            }
+            gone[(size_t) n] = true;
+        }
+        if (notes.empty()) return true;
+        auto before = captureIfNeeded();
+        std::vector<MidiNote> kept;
+        for (size_t i = 0; i < mc->notes.size(); ++i)
+            if (! gone[i]) kept.push_back (mc->notes[i]);
+        deleted = (int) (mc->notes.size() - kept.size());
+        mc->notes = std::move (kept);
+        record (before, "Delete MIDI notes");
         return true;
     }
 
@@ -2187,12 +2375,15 @@ public:
         auto before = captureStructuralXml();
         if (onBeforeStructureChange)
             onBeforeStructureChange();
-        if (! session.restoreEditXml (xml))
+        juce::String why;
+        if (! session.restoreEditXml (xml, nullptr, &why))
         {
-            error = "The snapshot could not be restored: it was written by a newer version of Olympus.";
+            error = "The snapshot could not be restored: " + (why.isNotEmpty() ? why : juce::String ("it was written by a newer version of Olympus."));
             return false;
         }
-        recordStructural (std::move (before), label);
+        // The snapshot may hold the tracks in another order: what remembers one by number lets go, as after a move (here, and at undo and redo).
+        clearClipboard();
+        recordStructural (std::move (before), label, true);
         return true;
     }
 
@@ -2209,6 +2400,7 @@ public:
         const auto undoCopy = undoSteps;
         const auto redoCopy = redoSteps;
         const bool wasDirty = session.dirty;
+        const int movesBefore = trackMoves;
         const bool ok = calls (error);
         const auto after = captureStructuralXml();
         changed = ok && (before == nullptr || after == nullptr || ! after->isEquivalentTo (before.get(), true));
@@ -2223,6 +2415,7 @@ public:
                 step.structural = true;
                 step.beforeXml = before;
                 step.afterXml = after;
+                step.reorders = trackMoves != movesBefore;
                 push (std::move (step));
                 session.dirty = true;
             }
@@ -2738,7 +2931,7 @@ public:
         bool isMidi = false;
         Clip audio;
         MidiClip midi;
-        juce::int64 sampleOffset = 0;
+        double midiBeats = 0.0;          // the MIDI clip's length in beats, for a paste after the tempo changed
         int trackOffset = 0;
     };
 
@@ -2846,18 +3039,32 @@ public:
             if (! isTrack (dst)) { error = "The clipboard's clips reach track " + juce::String (dst) + ", which does not exist: paste on an earlier track."; return {}; }
             const auto& t = *session.tracks[(size_t) dst];
             if (cc.isMidi != t.isMidi) { error = juce::String (cc.isMidi ? "A MIDI clip" : "An audio clip") + " cannot go on track " + juce::String (dst) + " ('" + t.name + "'): it is " + (t.isMidi ? "a MIDI track." : "an audio track."); return {}; }
+            if (t.frozen) { error = "Track " + juce::String (dst) + " ('" + t.name + "') is frozen: it plays its frozen audio, so a clip pasted on it would never be heard. Unfreeze it first."; return {}; }
             if (! cc.isMidi && t.isBus()) { error = "Track " + juce::String (dst) + " ('" + t.name + "') is a bus: it holds no clips."; return {}; }
         }
+        // Where the clip the copy was made of would start now: a tempo change since the copy moves a beat-locked one. Clips keep these distances.
+        const auto startNow = [this] (const ClipboardClip& cc)
+        {
+            const bool locked = cc.isMidi ? cc.midi.beatLocked : cc.audio.beatLocked;
+            return locked ? session.lockedSample (cc.isMidi ? cc.midi.beatTicks : cc.audio.beatTicks) : cc.isMidi ? cc.midi.start : cc.audio.start;
+        };
+        auto first = std::numeric_limits<juce::int64>::max();
+        for (const auto& cc : clipboardClips) first = juce::jmin (first, startNow (cc));
         auto before = captureIfNeeded();
         std::vector<ClipRef> pasted;
         pasted.reserve (clipboardClips.size());
         for (const auto& cc : clipboardClips)
         {
             const int dstTrack = baseTrack + cc.trackOffset;
-            const juce::int64 dstStart = juce::jlimit ((juce::int64) 0, kMaxSafeSample, at + cc.sampleOffset);
+            const juce::int64 dstStart = juce::jlimit ((juce::int64) 0, kMaxSafeSample, at + startNow (cc) - first);
             if (cc.isMidi)
             {
                 MidiClip copy = cc.midi;
+                if (copy.length > 0) // as long as the clip it was copied from is now: a tempo change since the copy keeps a MIDI clip's beats, not its samples
+                {
+                    const juce::int64 from = startNow (cc);
+                    copy.length = Session::midiLengthUnder (session.tempo, from, copy.beatLocked ? ticksToBeats (copy.beatTicks) : session.tempo.samplesToBeats ((double) from), cc.midiBeats);
+                }
                 session.placeStart (copy.start, copy.beatTicks, copy.beatLocked, dstStart); // a paste keeps the lock, on its new beat
                 auto& clips = session.tracks[(size_t) dstTrack]->midiClips;
                 clips.push_back (std::move (copy));
@@ -3102,10 +3309,11 @@ public:
     }
 
     // Adds a group at the end, with the given links (all on by default), and returns its index, or -1 with the reason (an empty name).
-    // One undo step, so a new group with its links is one step.
-    int addGroup (juce::String name, juce::String& error, TrackGroup links = {})
+    // One undo step, so a new group with its links, and with the track `member` in it (-1: none), is one step.
+    int addGroup (juce::String name, juce::String& error, TrackGroup links = {}, int member = -1)
     {
         const juce::ScopedLock sl (session.lock);
+        if (member != -1 && ! isTrack (member)) { error = "No track " + juce::String (member); return -1; }
         const auto text = name.trim();
         if (text.isEmpty()) { error = "The group needs a name."; return -1; }
         if (! std::isfinite (links.vcaDb)) { error = "The VCA offset must be a finite number."; return -1; }
@@ -3115,6 +3323,8 @@ public:
         g.vcaDb = juce::jlimit (-100.0f, 12.0f, g.vcaDb);
         session.groups.push_back (g);
         const int index = (int) session.groups.size() - 1;
+        if (member != -1)
+            session.tracks[(size_t) member]->group = index;
         publishDirect();
         recordStructural (std::move (before), "Add group");
         return index;
@@ -3135,10 +3345,35 @@ public:
             && g.solo == value.solo && g.arm == value.arm && same (g.vcaDb, value.vcaDb))
             return true;
         auto before = captureStructuralXml();
+        if (g.name != value.name) renameInScenesLocked (group, value.name);
         g = value;
         publishDirect();
         recordStructural (std::move (before), "Edit group");
         return true;
+    }
+
+    // Scenes know a group by its name (the nth of that name), so a renamed group takes its saved VCA offsets with it. An offset saved for a group
+    // that had the new name and is gone would come first and be taken for this one: it goes.
+    void renameInScenesLocked (int group, const juce::String& to)
+    {
+        const auto from = session.groups[(size_t) group].name;
+        int nth = 0;
+        for (int g = 0; g < group; ++g)
+            if (session.groups[(size_t) g].name == from) ++nth;
+        const bool taken = std::any_of (session.groups.begin(), session.groups.end(), [&to] (const TrackGroup& g) { return g.name == to; });
+        for (auto& saved : session.scenes)
+        {
+            auto scene = *saved;
+            int left = nth;
+            const auto own = std::find_if (scene.vcas.begin(), scene.vcas.end(), [&] (const SceneVca& v) { return v.group == from && left-- == 0; });
+            const float db = own != scene.vcas.end() ? own->vcaDb : 0.0f;
+            if (own != scene.vcas.end()) own->group = from + "\n"; // no name has a line break: set apart while the stale ones go
+            if (! taken)
+                scene.vcas.erase (std::remove_if (scene.vcas.begin(), scene.vcas.end(), [&to] (const SceneVca& v) { return v.group == to; }), scene.vcas.end());
+            for (auto& v : scene.vcas)
+                if (v.group == from + "\n") v = { to, db };
+            saved = std::make_shared<const Scene> (std::move (scene));
+        }
     }
 
     // Removes a group: its members are in no group, and the groups above it move down one index.
@@ -3253,6 +3488,29 @@ public:
         return true;
     }
 
+    // Gives a scene another name; one that another scene has, in any case, is refused.
+    bool renameScene (const juce::String& name, const juce::String& newName, juce::String& error)
+    {
+        if (sceneBusy (error)) return false;
+        const juce::ScopedLock sl (session.lock);
+        const int at = session.findSceneLocked (name);
+        if (at < 0) { error = noSceneError (name); return false; }
+        const auto text = newName.trim();
+        if (text.isEmpty()) { error = "The scene needs a name."; return false; }
+        if (const int other = session.findSceneLocked (text); other >= 0 && other != at)
+        {
+            error = "A scene named '" + session.scenes[(size_t) other]->name + "' exists: give another name.";
+            return false;
+        }
+        if (text == session.scenes[(size_t) at]->name) return true;
+        auto before = captureIfNeeded();
+        Scene renamed = *session.scenes[(size_t) at]; // the undo steps share the old one
+        renamed.name = text;
+        session.scenes[(size_t) at] = std::make_shared<const Scene> (std::move (renamed));
+        record (before, "Rename scene");
+        return true;
+    }
+
     // Puts a scene's values on the mix, one undo step (none when nothing differs, or on a dry run). What no longer fits is left and listed.
     bool recallScene (const juce::String& name, bool dryRun, SceneRecall& out, juce::String& error)
     {
@@ -3332,17 +3590,18 @@ private:
         const Scene now = session.captureSceneLocked ({});
         Scene mix = now;
         const int recorded = (int) scene.strips.size();
-        const int n = juce::jmin (recorded, (int) session.tracks.size());
+        const int n = juce::jmin (recorded, (int) session.tracks.size());   // a strip that is not recorded among them is passed over
 
         mix.masterDb = scene.masterDb;
         planInserts (scene.masterInserts, mix.masterInserts, -1, "Master", out);
         for (int i = n; i < recorded; ++i)
-            out.skipped.push_back ({ i, sceneTrackName (i), "the whole track", "there is no track " + juce::String (i) + " now" });
+            if (scene.records (i))
+                out.skipped.push_back ({ i, sceneTrackName (i), "the whole track", "there is no track " + juce::String (i) + " now" });
 
         // the sends are added one by one onto the recorded tracks emptied of theirs, so a cycle is judged against the routing the recall leaves
         std::vector<std::vector<AuxSend>> live;
         for (int i = 0; i < n; ++i)
-            live.push_back (std::exchange (session.tracks[(size_t) i]->sends, {}));
+            live.push_back (scene.records (i) ? std::exchange (session.tracks[(size_t) i]->sends, {}) : session.tracks[(size_t) i]->sends);
         for (int i = 0; i < n; ++i)
             for (const auto& send : scene.strips[(size_t) i].sends)
             {
@@ -3363,6 +3622,7 @@ private:
 
         for (int i = 0; i < n; ++i)
         {
+            if (! scene.records (i)) continue;
             const auto& wanted = scene.strips[(size_t) i];
             auto& strip = mix.strips[(size_t) i];
             const auto& t = *session.tracks[(size_t) i];
@@ -3526,10 +3786,11 @@ private:
         {
             const int track = (int) i;
             const auto where = sceneTrackName (track);
-            if (i >= a.strips.size() || i >= b.strips.size())
+            const bool inA = a.records (track), inB = b.records (track);
+            if (! inA || ! inB)
             {
-                addSceneChange (out, track, where, "strip", "the track is", i < a.strips.size() ? "recorded" : "not recorded",
-                                i < b.strips.size() ? "recorded" : "not recorded");
+                if (inA != inB)
+                    addSceneChange (out, track, where, "strip", "the track is", inA ? "recorded" : "not recorded", inB ? "recorded" : "not recorded");
                 continue;
             }
             const auto& x = a.strips[i];
@@ -3738,6 +3999,7 @@ public:
         for (const auto& mv : moves)
         {
             if (mv.track < 0 || mv.kind == "marker") continue;
+            if (mv.from == mv.to) continue; // only a MIDI clip's length follows the tempo: the clip stays where the frozen audio has it
             if (mv.playlist.isNotEmpty()) continue; // a playlist that does not play is silent: its clip is not what the frozen audio holds
             const auto& tr = *session.tracks[(size_t) mv.track];
             if (! tr.frozen) continue;
@@ -3760,8 +4022,8 @@ public:
         TempoMap::Refusal refusal;
         if (frozenMoveRefused (session.relockBeats (probe, false), refusal)) { error = juce::String (refusal.why + " " + refusal.fix); return false; }
         auto before = captureIfNeeded();
-        session.tempo.setTempo (beat, bpm);
-        session.relockBeats (session.tempo, true); // beat-locked items move with their beats, in this same step
+        session.relockBeats (probe, true); // beat-locked items move and MIDI clips keep their beats, in this same step
+        session.tempo = probe;
         record (before, "Tempo");
         return true;
     }
@@ -3779,8 +4041,8 @@ public:
         TempoMap::Refusal refusal;
         if (frozenMoveRefused (session.relockBeats (probe, false), refusal)) { error = juce::String (refusal.why + " " + refusal.fix); return false; }
         auto before = captureIfNeeded();
-        session.tempo.removeTempo (index);
-        session.relockBeats (session.tempo, true);
+        session.relockBeats (probe, true); // beat-locked items move and MIDI clips keep their beats, in this same step
+        session.tempo = probe;
         record (before, "Remove tempo");
         return true;
     }
@@ -3799,8 +4061,8 @@ public:
         TempoMap::Refusal refusal;
         if (frozenMoveRefused (session.relockBeats (probe, false), refusal)) { error = juce::String (refusal.why + " " + refusal.fix); return false; }
         auto before = captureIfNeeded();
-        session.tempo.setRamp (index, ramp);
-        session.relockBeats (session.tempo, true);
+        session.relockBeats (probe, true); // beat-locked items move and MIDI clips keep their beats, in this same step
+        session.tempo = probe;
         record (before, ramp ? "Tempo ramp" : "Tempo ramp off");
         return true;
     }
@@ -3820,7 +4082,7 @@ public:
     // Replaces the whole tempo map (points and meters) in one undo step. The lists are validated as a whole (TempoMap::validate):
     // a refusal names the reason and the fix, and nothing changes. An identical map is not a step. `changed` says whether the
     // map differs from the current one; dryRun checks and says that, and changes nothing.
-    // `moves` (optional) gets the beat-locked items that the map moves, listed before anything changes (dry run or not).
+    // `moves` (optional) gets the beat-locked items that the map moves and the MIDI clips whose length in samples it changes, listed before anything changes (dry run or not).
     bool setTempoMap (const std::vector<TempoPoint>& points, const std::vector<MeterPoint>& meters, TempoMap::Refusal& refusal,
                       bool dryRun, bool& changed, std::vector<Session::BeatMove>* moves = nullptr)
     {
@@ -3836,9 +4098,8 @@ public:
         if (frozenMoveRefused (found, refusal)) { changed = false; return false; }
         if (! changed || dryRun) return true;
         auto before = captureIfNeeded();
-        session.tempo.points = points;
-        session.tempo.meters = meters;
-        session.relockBeats (session.tempo, true);
+        session.relockBeats (probe, true);
+        session.tempo = probe;
         record (before, "Tempo map");
         return true;
     }
@@ -3933,14 +4194,16 @@ public:
     }
 
     // Moves a marker; the list stays sorted and the marker keeps its name.
-    bool moveMarker (int index, juce::int64 at, juce::String& error)
+    // `movedTo` is its place in the list afterwards (a drag follows it by that: two markers can share a name and a position).
+    bool moveMarker (int index, juce::int64 at, juce::String& error, int* movedTo = nullptr)
     {
         const juce::ScopedLock sl (session.lock);
         if (! isMarker (index)) { error = "No marker " + juce::String (index); return false; }
+        if (movedTo != nullptr) *movedTo = index;
         const juce::int64 start = juce::jmax ((juce::int64) 0, at);
         if (start == session.markers[(size_t) index].start) return true;
         auto before = captureIfNeeded();
-        session.moveMarker (index, start, error);
+        session.moveMarker (index, start, error, movedTo);
         record (before, "Move marker");
         return true;
     }
@@ -3955,6 +4218,20 @@ public:
         auto before = captureIfNeeded();
         session.markers[(size_t) index].name = text;
         record (before, "Rename marker");
+        return true;
+    }
+
+    // Locks a marker to the beat it is on, or back to samples (as setClipLock). `movedTo` is its place in the list afterwards.
+    bool setMarkerLock (int index, bool beats, juce::String& error, int* movedTo = nullptr)
+    {
+        const juce::ScopedLock sl (session.lock);
+        if (! isMarker (index)) { error = "No marker " + juce::String (index); return false; }
+        if (movedTo != nullptr) *movedTo = index;
+        if (session.markers[(size_t) index].beatLocked == beats) return true;
+        auto before = captureIfNeeded();
+        session.markers[(size_t) index].beatLocked = beats;
+        session.moveMarker (index, session.markers[(size_t) index].start, error, movedTo);
+        record (before, beats ? "Lock marker to beats" : "Unlock marker");
         return true;
     }
 
@@ -3976,8 +4253,9 @@ public:
         if (! parseAutoTargetId (targetId, slotIdx, paramIdx, error)) return -1;
         const juce::ScopedLock sl (session.lock);
         if (! isTrack (track)) { error = "No track " + juce::String (track); return -1; }
-        auto before = captureIfNeeded();
         auto& t = *session.tracks[(size_t) track];
+        if (! autoTargetIsThere (t, track, slotIdx, paramIdx, error)) return -1;
+        auto before = captureIfNeeded();
         auto& lane = findOrCreateLane (t, targetId, slotIdx, paramIdx);
         const juce::int64 clampedSample = juce::jlimit ((juce::int64) 0, kMaxSafeSample, sample);
         const float clampedValue = juce::jlimit (0.0f, 1.0f, value);
@@ -4078,10 +4356,58 @@ public:
         for (auto& l : t.automation)
             if (l.targetId == targetId) { existing = &l; break; }
         if (existing != nullptr && existing->enabled == enabled) return true;
+        if (existing == nullptr && ! autoTargetIsThere (t, track, slotIdx, paramIdx, error)) return false; // a lane that is there can always be switched
         auto before = captureIfNeeded();
         auto& lane = existing != nullptr ? *existing : findOrCreateLane (t, targetId, slotIdx, paramIdx);
         lane.enabled = enabled;
         record (before, enabled ? "Enable automation" : "Disable automation");
+        return true;
+    }
+
+    // Replaces the points of a lane (created when it is missing) with `points`, sorted by time. The same points change nothing.
+    bool replaceAutomationPoints (int track, const juce::String& targetId, std::vector<AutoPoint> points, juce::String& error)
+    {
+        int slotIdx = -1, paramIdx = -1;
+        if (! parseAutoTargetId (targetId, slotIdx, paramIdx, error)) return false;
+        for (auto& p : points)
+        {
+            if (! std::isfinite (p.value)) { error = "Automation value must be a finite number."; return false; }
+            p.sample = juce::jlimit ((juce::int64) 0, kMaxSafeSample, p.sample);
+            p.value = juce::jlimit (0.0f, 1.0f, p.value);
+        }
+        std::stable_sort (points.begin(), points.end(), [] (const AutoPoint& a, const AutoPoint& b) { return a.sample < b.sample; });
+        const juce::ScopedLock sl (session.lock);
+        if (! isTrack (track)) { error = "No track " + juce::String (track); return false; }
+        auto& t = *session.tracks[(size_t) track];
+        if (! autoTargetIsThere (t, track, slotIdx, paramIdx, error)) return false;
+        if (paramIdx >= 0)
+        {
+            const auto& slot = slotIdx < 0 ? t.instrument : t.chain[(size_t) slotIdx];
+            if (slot != nullptr && slot->instance != nullptr && paramIdx >= slot->instance->getParameters().size())
+            {
+                error = "'" + slot->plugin + "' has no parameter " + juce::String (paramIdx) + " (it has " + juce::String (slot->instance->getParameters().size()) + ", numbered from 0).";
+                return false;
+            }
+        }
+        for (const auto& lane : t.automation)
+            if (lane.targetId == targetId && std::equal (lane.points.begin(), lane.points.end(), points.begin(), points.end(),
+                                                         [] (const AutoPoint& a, const AutoPoint& b) { return a.sample == b.sample && juce::exactlyEqual (a.value, b.value) && a.curve == b.curve; }))
+                return true;
+        auto before = captureIfNeeded();
+        findOrCreateLane (t, targetId, slotIdx, paramIdx).points = std::move (points);
+        record (before, "Set automation");
+        return true;
+    }
+
+    bool deleteAutomationLane (int track, const juce::String& targetId, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        const auto* lane = findAutomationLane (track, targetId, error);
+        if (lane == nullptr) return false;
+        auto before = captureIfNeeded();
+        auto& lanes = session.tracks[(size_t) track]->automation;
+        lanes.erase (lanes.begin() + (lane - lanes.data()));
+        record (before, "Delete automation lane");
         return true;
     }
 
@@ -4136,6 +4462,7 @@ public:
         AutomationLane* existing = nullptr;
         for (auto& l : t.automation)
             if (l.targetId == targetId) { existing = &l; break; }
+        if (! autoTargetIsThere (t, track, slotIdx, paramIdx, error)) return false;
         if (existing != nullptr ? existing->mode == mode : mode == AutoMode::Read) return true;
         auto before = captureIfNeeded();
         auto& lane = existing != nullptr ? *existing : findOrCreateLane (t, targetId, slotIdx, paramIdx);
@@ -4320,6 +4647,10 @@ public:
     // The label of the edit that redo would make again, or "" when there is none.
     juce::String redoLabel() const { return redoSteps.empty() ? juce::String() : redoSteps.back().label; }
 
+    // Whether undo (redo) puts the tracks in another order: whoever holds a track's number then has to let go of it.
+    bool undoReorders() const { return ! undoSteps.empty() && undoSteps.back().reorders; }
+    bool redoReorders() const { return ! redoSteps.empty() && redoSteps.back().reorders; }
+
     // Groups every edit made while it lives into ONE undo step, labelled `label`. Gestures nest: only the outermost one counts. The step
     // is pushed when the outermost one ends, and only if something in it changed.
     struct Gesture
@@ -4372,7 +4703,30 @@ private:
         bool structural = false;
         std::shared_ptr<juce::XmlElement> beforeXml, afterXml;
         size_t bytes = 0; // what the step's two XML snapshots hold (see trimSteps)
+        bool reorders = false; // a structural step after which a track number may be another track's (moveTrack, a batch with one, a restored snapshot)
     };
+
+    // The audio files of the clips and the frozen tracks in the undo and redo steps, and of the clipboard (Session::canWriteOver). Called with the lock held.
+    void collectHistoryFiles (std::set<juce::String>& paths) const
+    {
+        const auto fromClips = [&] (const std::vector<Clip>& clips)
+        {
+            for (const auto& c : clips)
+                for (const auto& f : { c.file, c.fxOriginal }) paths.insert (f.getFullPathName());
+        };
+        for (const auto& cc : clipboardClips)
+            if (! cc.isMidi)
+                for (const auto& f : { cc.audio.file, cc.audio.fxOriginal }) paths.insert (f.getFullPathName());
+        for (const auto* steps : { &undoSteps, &redoSteps })
+            for (const auto& step : *steps)
+            {
+                for (const auto& xml : { step.beforeXml, step.afterXml })
+                    if (xml != nullptr) snapshots::collectAudioPaths (*xml, {}, paths);
+                for (const auto& clips : step.state.clips) fromClips (clips);
+                for (const auto& lists : step.state.playlists)
+                    for (const auto& p : lists) fromClips (p.clips);
+            }
+    }
 
     // The text a snapshot holds, counted by its attributes (the plugins' states are base64 attributes, nearly all of it).
     static size_t xmlBytes (const juce::XmlElement* e)
@@ -4391,6 +4745,7 @@ private:
     std::vector<Step> undoSteps, redoSteps;
     std::vector<ClipboardClip> clipboardClips; // what copy/cut put there (see the clipboard section)
     int clipboardFrom = -1;
+    int trackMoves = 0;                   // the tracks moved so far: runBatch reads whether its calls moved one
     double clipboardRate = 0.0;           // the session's rate when it was copied: a paste at another rate is refused
     int gestureDepth = 0;
     bool gestureChanged = false;
@@ -4438,7 +4793,7 @@ private:
             return false;
         auto applyRelink = [&] (Clip& c)
         {
-            Session::relinkClipLocked (c, newFile, buf);
+            session.relinkClipLocked (c, newFile, buf);
             ++relinkedCount;
         };
         if (oldFile != juce::File())
@@ -4495,7 +4850,7 @@ private:
         return xml;
     }
 
-    void recordStructural (std::shared_ptr<juce::XmlElement> before, const juce::String& label)
+    void recordStructural (std::shared_ptr<juce::XmlElement> before, const juce::String& label, bool reorders = false)
     {
         auto after = captureStructuralXml();
         const juce::ScopedLock sl (session.lock);
@@ -4507,6 +4862,7 @@ private:
         Step step;
         step.label = label;
         step.structural = true;
+        step.reorders = reorders;
         step.beforeXml = std::move (before);
         step.afterXml = std::move (after);
         push (std::move (step));
@@ -4545,6 +4901,9 @@ private:
         Step opposite;
         opposite.label = step.label;
         opposite.structural = true;
+        opposite.reorders = step.reorders;
+        if (step.reorders)
+            clearClipboard();
         opposite.beforeXml = undoing ? std::move (step.beforeXml) : std::move (currentXml);
         opposite.afterXml = undoing ? std::move (currentXml) : std::move (step.afterXml);
         const juce::ScopedLock sl (session.lock);
@@ -4618,15 +4977,9 @@ private:
 
     void storeClipboardClipsLocked (const std::vector<ClipRef>& uniqueRefs)
     {
-        juce::int64 minStart = std::numeric_limits<juce::int64>::max();
         int minTrack = std::numeric_limits<int>::max();
         for (const auto& r : uniqueRefs)
-        {
-            const juce::int64 st = r.isMidi ? session.tracks[(size_t) r.track]->midiClips[(size_t) r.clip].start
-                                            : session.tracks[(size_t) r.track]->clips[(size_t) r.clip].start;
-            minStart = juce::jmin (minStart, st);
             minTrack = juce::jmin (minTrack, r.track);
-        }
         std::vector<ClipboardClip> next;
         next.reserve (uniqueRefs.size());
         for (const auto& r : uniqueRefs)
@@ -4637,12 +4990,11 @@ private:
             if (r.isMidi)
             {
                 item.midi = session.tracks[(size_t) r.track]->midiClips[(size_t) r.clip];
-                item.sampleOffset = item.midi.start - minStart;
+                item.midiBeats = item.midi.length > 0 ? Session::midiClipBeats (session.tempo, item.midi) : 0.0;
             }
             else
             {
                 item.audio = session.tracks[(size_t) r.track]->clips[(size_t) r.clip];
-                item.sampleOffset = item.audio.start - minStart;
             }
             next.push_back (std::move (item));
         }
@@ -4824,6 +5176,18 @@ private:
         }
         error = "Invalid automation target '" + targetId + "'.";
         return false;
+    }
+
+    // Whether the plugin slot (or the instrument) a parsed target names is on the track.
+    static bool autoTargetIsThere (const Track& t, int track, int slotIdx, int paramIdx, juce::String& error)
+    {
+        if (slotIdx >= (int) t.chain.size())
+        {
+            error = "No plugin " + juce::String (slotIdx) + " on track " + juce::String (track) + " (its chain has " + juce::String ((int) t.chain.size()) + ").";
+            return false;
+        }
+        if (slotIdx == -1 && paramIdx >= 0 && t.instrument == nullptr) { error = "No instrument on track " + juce::String (track) + "."; return false; }
+        return true;
     }
 
     AutomationLane* findAutomationLane (int track, const juce::String& targetId, juce::String& error)

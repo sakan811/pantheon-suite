@@ -44,6 +44,8 @@ public:
         {
             beginUndoStep (state, "A/B");
             write (slots[(size_t) slot]);
+            setWithUndo (state, activeSlot, slot); // UNDO brings back the slot too: the next switch would otherwise keep these settings in the wrong one
+            return;
         }
         activeSlot = slot;
     }

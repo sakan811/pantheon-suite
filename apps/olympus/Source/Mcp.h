@@ -35,9 +35,22 @@ namespace olympus
 class McpServer
 {
 public:
-    explicit McpServer (Session& s) : session (s), ownEditor (std::make_unique<Editor> (s)), editor (*ownEditor) {}
+    explicit McpServer (Session& s) : session (s), ownEditor (std::make_unique<Editor> (s)), editor (*ownEditor) { keepSnapshotFiles(); }
     // A server whose tools edit the caller's editor: the window's Lib menu runs its import this way, so the undo steps are the window's.
-    McpServer (Session& s, Editor& e) : session (s), editor (e) {}
+    McpServer (Session& s, Editor& e) : session (s), editor (e) { keepSnapshotFiles(); }
+    ~McpServer() { session.removeFileKeeper (this); }
+    McpServer (const McpServer&) = delete;
+    McpServer& operator= (const McpServer&) = delete;
+
+    // Loads a project and remembers its file as it was before the read, so save_project sees a change made since (open_project, and the server's
+    // main for --project: a load past the server would leave that out).
+    bool loadProject (const juce::File& file, juce::String& error)
+    {
+        const auto stamp = FileStamp::of (file);   // before the read: a change during it counts as one
+        if (! session.load (file, error)) return false;
+        projectStamp = stamp;
+        return true;
+    }
 
     // One tool, as the server runs it for a call (the window's import calls its tools through this).
     juce::var callTool (const juce::String& name, const juce::var& a, juce::String& error) { return call (name, a, error); }
@@ -201,6 +214,22 @@ private:
     bool journalTruncated = false;
     juce::File journalFile;             // set_journal_file: every entry is also appended here, one JSON object a line
     int journalSeq = 0;
+    // The open project's file as this server last read or wrote it: save_project does not replace what somebody else (the window) wrote since.
+    struct FileStamp
+    {
+        juce::File file;
+        juce::Time modified;
+        juce::int64 size = 0;
+        static FileStamp of (const juce::File& f) { return { f, f.getLastModificationTime(), f.getSize() }; }
+        bool changedSince() const { return file.existsAsFile() && (file.getLastModificationTime() != modified || file.getSize() != size); }
+    };
+    FileStamp projectStamp;
+
+    // A render must not replace a file that only a snapshot still plays (Session::canWriteOver).
+    void keepSnapshotFiles()
+    {
+        session.addFileKeeper ({ this, "in a saved snapshot", [this] (std::set<juce::String>& paths) { snapshotStore.collectFiles (session.projectFile, paths); } });
+    }
     snapshots::Store snapshotStore; // save_snapshot and the others: in memory, for the project file they were taken in
 
     // What one call is allowed to spin up: every entry of these arrays instantiates a plugin (or copies a chain onto a track),
@@ -216,7 +245,9 @@ private:
             { "olympus://project", "The session", "The whole session now: tracks, faders, chains, clips, latency (what project_info answers).", "project_info" },
             { "olympus://capabilities", "Capabilities and limits", "What this build can do and where it stops (what get_capabilities answers).", "get_capabilities" },
             { "olympus://snapshots", "Snapshots", "The named checkpoints of the project (what list_snapshots answers).", "list_snapshots" },
-            { "olympus://tempo_map", "The tempo map", "Tempo points and meters with ticks, samples and seconds (what get_tempo_map answers).", "get_tempo_map" } };
+            { "olympus://tempo_map", "The tempo map", "Tempo points and meters with ticks, samples and seconds (what get_tempo_map answers).", "get_tempo_map" },
+            { "olympus://plugins", "Installed plugins", "The plugins installed and available to host (what list_plugins answers).", "list_plugins" },
+            { "olympus://plugin_notes", "Guide and session notes", "What Olympus is for and the warnings/info notes about this session (what plugin_notes answers).", "plugin_notes" } };
         return list;
     }
 
@@ -263,9 +294,9 @@ private:
         return "Olympus is a session host for the Pantheon plugin suite. Typical use: new_project, add_track for each stem (a WAV or other audio file), "
                "set_chain or add_plugin to put plugins on a stem, set_parameter / load_preset to set them (get_plugin_state / set_plugin_state keep and restore a whole plugin state; plugin_notes gives the GUIDE and the session's notes), save_project (the user opens the .olympus file "
                "in the Olympus window to edit further), render_stems to write one WAV per stem. The timeline: add_clip places a file on a track at a "
-               "position (seconds or beats), split_clip / move_clip / trim_clip / delete_clip / set_clip edit clips (its gain line, its layer), set_layering "
+               "position (seconds or beats), add_midi_clip makes an empty MIDI clip, split_clip / move_clip / trim_clip / duplicate_clip / delete_clip / set_clip edit clips (its gain line, its layer), set_layering "
                "turns layered clips and crossfades on or off, set_tempo, set_time_signature, "
-               "add_marker / remove_marker, set_loop and set_master set the rest. save_scene, recall_scene and diff_scenes keep and compare mixes. Tracks, clips, markers and plugin slots are numbered from 0; a track may also "
+               "add_marker / set_marker / remove_marker, get_automation / set_automation, set_loop and set_master set the rest. save_scene, recall_scene and diff_scenes keep and compare mixes. Tracks, clips, markers and plugin slots are numbered from 0; a track may also "
                "be named, a plugin may be given by the start of its name ('hermes'). Call list_plugins first: only plugins that are installed can be used. "
                "Parameter values are 0..1, or text as the plugin shows it ('-3.0 dB'). Nothing is played: this server only edits and renders. "
                "Use analyze_audio for DSP mixing and mastering analysis of the session mix/stems, a single track, or an audio file "
@@ -474,7 +505,32 @@ private:
         return object ({ { "why", why }, { "fix", fix } });
     }
 
-    // The tools as listed: each one that changes the session and has no dry_run of its own gets the generic one (see genericDryRun).
+    // Standard MCP tool annotations (readOnlyHint, destructiveHint, idempotentHint, openWorldHint) so clients can apply
+    // permission and retry policies without guessing from the tool name.
+    static juce::var toolAnnotations (const juce::String& n)
+    {
+        const bool isRead = readOnlyTool (n);
+        const bool writesExternal = (n == "save_project" || n == "render_stems" || n == "export_mix" || n == "export_midi"
+                                     || n == "set_journal_file" || n == "import_session" || n == "import_midi"
+                                     || n == "open_project" || n == "new_from_template" || n == "set_template_folder");
+        const bool isDestructive = ! isRead && (n.startsWith ("remove_") || n.startsWith ("delete_")
+                                                || n == "new_project" || n == "open_project" || n == "new_from_template"
+                                                || n == "save_project" || n == "render_stems" || n == "export_mix"
+                                                || n == "export_midi" || n == "set_clip_effects" || n == "set_journal_file"
+                                                || n == "restore_snapshot" || n == "recall_scene" || n == "replay_journal"
+                                                || n == "set_chain" || n == "set_instrument" || n == "set_automation");
+        const bool isIdempotent = isRead || n == "save_project" || n == "set_parameter" || n == "set_plugin_state"
+                                  || n == "set_plugin_wet" || n == "set_plugin_point" || n == "bypass_plugin"
+                                  || n == "load_preset" || n == "set_master" || n == "set_tempo" || n == "set_time_signature"
+                                  || n == "set_loop" || n == "set_punch" || n == "set_layering" || n == "set_marker" || n == "set_automation_mode"
+                                  || n == "set_template_folder" || n == "set_journal_file";
+        return object ({ { "readOnlyHint", isRead },
+                         { "destructiveHint", isDestructive },
+                         { "idempotentHint", isIdempotent },
+                         { "openWorldHint", writesExternal } });
+    }
+
+    // The tools as listed: each one gets MCP annotations, and each one that changes the session and has no dry_run of its own gets the generic one (see genericDryRun).
     static juce::var tools()
     {
         auto list = baseTools();
@@ -482,6 +538,8 @@ private:
             for (auto& t : *arr)
             {
                 const auto n = t["name"].toString();
+                if (auto* obj = t.getDynamicObject())
+                    obj->setProperty ("annotations", toolAnnotations (n));
                 auto props = t["inputSchema"]["properties"];
                 if (props.getDynamicObject() == nullptr || props.hasProperty ("dry_run") || readOnlyTool (n) || ! batchable (n, juce::var()))
                     continue;
@@ -494,20 +552,28 @@ private:
     void recordRecent (const juce::File& file)
     {
         if (file == juce::File()) return;
-        recent.removeString (file.getFullPathName());
-        recent.insert (0, file.getFullPathName());
-        while (recent.size() > Settings::kMaxRecent) recent.remove (recent.size() - 1);
-        persistSettings();
+        changeShared ([&file] (Settings& st) { st.addRecent (file.getFullPathName()); });
     }
 
-    // Writes the recent list and the template folder into the settings file, beside what the window keeps there. Nothing when none is set.
-    void persistSettings()
+    // Changes the recent list or the template folder. With a settings file set, on what the file holds now: the window writes them there too.
+    void changeShared (const std::function<void (Settings&)>& change)
     {
-        if (settingsFile == juce::File()) return;
-        auto st = Settings::load (settingsFile);
+        Settings st;
         st.recentProjects = recent;
         st.templateFolder = templateFolder;
-        st.save (settingsFile);
+        if (settingsFile != juce::File()) st.updateShared (settingsFile, change);
+        else change (st);
+        recent = st.recentProjects;
+        templateFolder = st.templateFolder;
+    }
+
+    // Reads the two again before a tool answers from them: the window may have changed them since.
+    void refreshShared()
+    {
+        Settings st;
+        if (settingsFile == juce::File() || ! st.refreshShared (settingsFile)) return;
+        recent = st.recentProjects;
+        templateFolder = st.templateFolder;
     }
 
     // Where a journal's replay starts: the entry after the last 'event' (a save, an open or a new project), or 0.
@@ -630,13 +696,17 @@ private:
                         { { "path", prop ("string", "Absolute path of the template (.olympus)") }, { "template", prop ("string", "Instead of path: a template of the template folder, by file name") },
                           { "name", prop ("string", "Name of the new project; 1 to 60 characters") },
                           { "discard", prop ("boolean", "True to throw away unsaved changes of the open project") } }));
-        list.add (tool ("save_project", "Saves the project (to `path`, or where it was opened from).", { { "path", prop ("string", "Absolute path ending in .olympus") } }));
+        list.add (tool ("save_project", "Saves the project (to `path`, or where it was opened from). Refused, with nothing written, unless 'overwrite' is true: when `path` names an existing file that is not the open project, and when the open project's file was changed on disk (for example in the Olympus window) since this server last opened or saved it.",
+                        { { "path", prop ("string", "Absolute path; .olympus is added when it is missing") },
+                          { "overwrite", prop ("boolean", "True to replace the existing or changed file; default false") } }));
         list.add (tool ("add_track", "Adds an audio track (from 'file'), a MIDI track (kind='midi'), or a bus/group track (kind='bus').",
                         { { "file", prop ("string", "Absolute path of the audio file (required for kind='audio')") },
                           { "name", prop ("string", "Track name (default: the file's name or track kind)") },
                           { "kind", prop ("string", "Track kind: 'audio' (default), 'midi', or 'bus'") },
                           { "empty", prop ("boolean", "true: an audio track with no clip (no 'file' needed); clips are placed with add_clip") } }));
         list.add (tool ("remove_track", "Removes a track.", { { "track", trackRef } }, { "track" }));
+        list.add (tool ("move_track", "Moves a track to another place in the list, one undo step. Outputs, sends, sidechains and mixer scenes keep naming the same tracks and the sound does not change. Answers with the new order (index and name): the numbers of the tracks between the two places change.",
+                        { { "track", trackRef }, { "to", prop ("string", "The place it takes: a track number (from 0), or the name of the track whose place it takes") } }, { "track", "to" }));
         list.add (tool ("set_track", "Fader (dB), pan, stereo width, mute, mute point (mute_pre_sends), solo, solo-isolate, solo-safe, name, frozen state, output bus routing, aux sends, colour, polarity (Ø), group or input monitoring of a track.",
                         { { "track", trackRef }, { "gain_db", prop ("number", "Fader in dB") }, { "pan", prop ("number", "-1 (left) .. 1 (right)") },
                           { "width", prop ("number", "Stereo width -1 .. 1: 1 (default) as is, 0 mono, -1 channels swapped") },
@@ -658,7 +728,7 @@ private:
                           { "position", prop ("integer", "Place in the chain (default: the end)") },
                           { "point", prop ("string", "\"pre\" (default) or \"post\": before or after the track's fader and pan; the master chain has no insert point") },
                           { "sidechainTrack", prop ("integer", "Optional sidechain source track index (-1 = none)") } }, { "track", "plugin" }));
-        list.add (tool ("remove_plugin", "Takes a plugin out of a chain.", { { "track", chainTargetRef }, { "slot", slotRef } }, { "track", "slot" }));
+        list.add (tool ("remove_plugin", "Takes a plugin out of a chain, with its automation. With slot -1 it takes out the track's instrument; `automation_lanes_removed` then says how many of its lanes went with it.", { { "track", chainTargetRef }, { "slot", slotRef } }, { "track", "slot" }));
         list.add (tool ("move_plugin", "Moves a plugin to another place in the same chain.", { { "track", chainTargetRef }, { "from", prop ("integer", "") }, { "to", prop ("integer", "") } }, { "track", "from", "to" }));
         list.add (tool ("bypass_plugin", "Switches a plugin of a chain off or on.", { { "track", chainTargetRef }, { "slot", slotRef }, { "bypass", prop ("boolean", "") } }, { "track", "slot", "bypass" }));
         list.add (tool ("set_plugin_point", "Puts a plugin of a track's or bus's chain before the fader (\"pre\", the default) or after the fader and pan (\"post\"). "
@@ -677,9 +747,12 @@ private:
                         { "track", "slot", "source" }));
         list.add (tool ("set_chain", "Replaces a track's or master bus's chain with these plugins (at their defaults), in order.",
                         { { "track", chainTargetRef }, { "plugins", object ({ { "type", "array" }, { "items", object ({ { "type", "string" } }) } }) } }, { "track", "plugins" }));
-        list.add (tool ("copy_chain", "Gives other tracks the same chain, with the same settings, as one track.",
+        list.add (tool ("copy_chain", "Gives other tracks the same chain, with the same settings and sidechain sources, as one track. A source that would be the target itself or make a loop is left off there and named in `sidechains_dropped`.",
                         { { "from_track", trackRef }, { "to_tracks", object ({ { "type", "array" }, { "items", object ({ { "type", "string" } }) } }) } }, { "from_track", "to_tracks" }));
-        list.add (tool ("list_parameters", "The settings of a plugin: id, name, value (0..1) and the text the plugin shows.", { { "track", chainTargetRef }, { "slot", slotRef } }, { "track", "slot" }));
+        list.add (tool ("list_parameters", "The settings of a plugin: id, name, value (0..1), default (0..1) and the text the plugin shows. Use 'query' (substring of id or name) or 'changed_only' to keep context small on large plugins.",
+                        { { "track", chainTargetRef }, { "slot", slotRef },
+                          { "query", prop ("string", "Optional case-insensitive substring match against parameter id or name") },
+                          { "changed_only", prop ("boolean", "true: return only parameters whose value differs from default") } }, { "track", "slot" }));
         list.add (tool ("set_parameter", "Sets one setting, by its value (0..1) or by text.",
                         { { "track", chainTargetRef }, { "slot", slotRef }, { "parameter", prop ("string", "id, name or number from list_parameters") },
                           { "value", prop ("number", "0..1") }, { "text", prop ("string", "As the plugin shows it, e.g. '-3.0 dB'") } }, { "track", "slot", "parameter" }));
@@ -689,11 +762,11 @@ private:
         list.add (tool ("set_plugin_state", "Restores a state from get_plugin_state into a plugin of the same kind (it replaces all the plugin's settings).",
                         { { "track", chainTargetRef }, { "slot", slotRef }, { "state", prop ("string", "Base64 text from get_plugin_state") } }, { "track", "slot", "state" }));
         list.add (tool ("plugin_notes", "What Olympus is for and not for (the GUIDE text), and the notes it gives about this session (warnings first).", {}));
-        list.add (tool ("render_stems", "Writes one WAV per audible track (after its chain and fader, aligned to the audio) and mix.wav, into a folder.",
+        list.add (tool ("render_stems", "Writes one WAV per audible track (after its chain and fader, aligned to the audio) and mix.wav, into a folder. Earlier files of the same names are replaced when the whole render succeeded; a file the session uses (a clip, a frozen track, the undo history, the clipboard or a snapshot) is refused, not replaced, and nothing is written.",
                         { { "folder", prop ("string", "Absolute path of the folder (made if needed)") }, { "tail_seconds", prop ("number", "Extra time at the end for tails; default 0") },
                           { "mix", prop ("boolean", "Also write mix.wav; default true") }, { "bits", prop ("integer", "16, 24 or 32 (float, default)") } }, { "folder" }));
         list.add (tool ("export_mix", "Writes the mix as named, measured files: a profile (float, master_24, cd_16, streaming) sets the bit depth, dither and level target, and each can be overridden. The session is rendered once as float, cut into 'ranges' (one file each, named by the range; without ranges one file, mix.wav), set to 'normalise_to' (integrated loudness in LUFS, never past the true-peak ceiling, or a true peak), quantised (dither only when asked) and written; every file is measured again from disk and its 'analysis' (integrated and short-term loudness, range, true peak, sample peak, clipped samples) comes back with the 'gain_db' applied. Nothing is written unless every file can be: a refusal says why and what would work, and a failure leaves the folder as it was. dry_run lists the files and ranges without rendering.",
-                        { { "folder", prop ("string", "Absolute path of the folder (made if needed); a file of the same name is replaced") },
+                        { { "folder", prop ("string", "Absolute path of the folder (made if needed); a file of the same name is replaced, but one the session uses (a clip, a frozen track, the undo history, the clipboard or a snapshot) is refused and nothing is written") },
                           { "profile", prop ("string", "float, master_24 (default), cd_16 or streaming") },
                           { "bits", prop ("integer", "16, 24 or 32 (float): overrides the profile") },
                           { "format", prop ("string", "\"wav\" (default), \"flac\" or \"aiff\"; FLAC and AIFF hold 16 or 24 bits") },
@@ -715,25 +788,35 @@ private:
         // the timeline: a position is given as seconds or as beats (quarter notes from the start), exactly one of the two
         const auto pos = [] (const char* what) { return prop ("number", what); };
         const auto clipRef = prop ("integer", "Clip number on the track (from 0)");
+        const auto clipKind = prop ("string", "\"audio\" or \"midi\": which clips 'clip' counts. Left out: the MIDI clips of a track that holds no audio clip, else the audio clips");
         const auto markerRef = prop ("integer", "Marker number (from 0, in time order: see project_info)");
         list.add (tool ("add_clip", "Places a clip of an audio file on a track, at a position on the timeline. The file is read into the session (the first file sets its rate).",
                         { { "track", trackRef }, { "file", prop ("string", "Absolute path of the audio file") },
                           { "start_seconds", pos ("Where the clip begins, in seconds from the start") }, { "start_beats", pos ("Where the clip begins, in quarter notes from the start") },
                           { "offset_seconds", pos ("Where in the file it begins, in seconds (default 0)") },
                           { "length_seconds", pos ("How long it plays, in seconds (default: to the end of the file)") } }, { "track", "file" }));
-        list.add (tool ("move_clip", "Moves a clip along its track, or to another track (appended there) with to_track. With ripple: the clip stays on its track, and the audio and MIDI clips of ripple_tracks (or of its track) that start at or after its old end move by the same amount. Markers, the loop, the punch and automation do not move.",
+        list.add (tool ("add_midi_clip", "Makes an empty MIDI clip on a MIDI track (add_track kind 'midi'); add_notes, step_sequence and add_controllers fill it. Its number is in the answer ('clip'). One undo step.",
+                        { { "track", trackRef }, { "name", prop ("string", "Default: MIDI and a number") },
+                          { "start_seconds", pos ("Where the clip begins, in seconds (default 0)") }, { "start_beats", pos ("Where the clip begins, in quarter notes") },
+                          { "length_beats", pos ("How long it is, in quarter notes (default: one bar)") }, { "length_seconds", pos ("How long it is, in seconds") } }, { "track" }));
+        list.add (tool ("duplicate_clip", "Copies an audio or MIDI clip, right after its end on the same track, with everything it holds. The copy's number is in the answer ('clip'). One undo step.",
+                        { { "track", trackRef }, { "clip", clipRef }, { "kind", clipKind } }, { "track", "clip" }));
+        list.add (tool ("relink_clip", "Points an audio clip whose file is missing at another file, and with it every clip that misses the same file; 'relinked' says how many. Refused for a clip that has its audio. One undo step.",
+                        { { "track", trackRef }, { "clip", clipRef }, { "file", prop ("string", "Absolute path of the audio file") } }, { "track", "clip", "file" }));
+        list.add (tool ("move_clip", "Moves a clip along its track, or to another track (appended there) with to_track; a MIDI clip moves to MIDI tracks only, and takes no ripple. With ripple: the clip stays on its track, and the audio and MIDI clips of ripple_tracks (or of its track) that start at or after its old end move by the same amount. Markers, the loop, the punch and automation do not move.",
                         { { "track", trackRef }, { "clip", clipRef }, { "to_track", trackRef },
                           { "start_seconds", pos ("The new start, in seconds") }, { "start_beats", pos ("The new start, in quarter notes") },
                           { "ripple", prop ("boolean", "true: shift the later clips of ripple_tracks along with it (default false)") },
                           { "ripple_tracks", object ({ { "type", "array" }, { "items", object ({ { "type", "string" } }) } }) },
-                          { "dry_run", prop ("boolean", "With ripple: true lists the moves and changes nothing (no undo step)") } }, { "track", "clip" }));
+                          { "kind", clipKind },
+                          { "dry_run", prop ("boolean", "With ripple, or on a MIDI clip: true reports and changes nothing (no undo step)") } }, { "track", "clip" }));
         list.add (tool ("split_clip", "Cuts a clip in two at a position inside it. The left piece keeps its number; the right piece is the next one.",
                         { { "track", trackRef }, { "clip", clipRef }, { "at_seconds", pos ("Where to cut, in seconds") }, { "at_beats", pos ("Where to cut, in quarter notes") } },
                         { "track", "clip" }));
-        list.add (tool ("trim_clip", "Moves the left and/or the right edge of a clip; the audio stays where it is on the timeline.",
+        list.add (tool ("trim_clip", "Moves the left and/or the right edge of a clip; the audio stays where it is on the timeline. An edge stops where the clip's audio does. On a MIDI clip the notes stay where they are on the timeline, and those before a new left edge go. A start at or past the end (the new one when it is given) is refused and changes nothing.",
                         { { "track", trackRef }, { "clip", clipRef },
                           { "start_seconds", pos ("New left edge, in seconds") }, { "start_beats", pos ("New left edge, in quarter notes") },
-                          { "end_seconds", pos ("New right edge, in seconds") }, { "end_beats", pos ("New right edge, in quarter notes") } }, { "track", "clip" }));
+                          { "end_seconds", pos ("New right edge, in seconds") }, { "end_beats", pos ("New right edge, in quarter notes") }, { "kind", clipKind } }, { "track", "clip" }));
         list.add (tool ("stretch_clip", "Stretches a clip in time and/or shifts its pitch, without changing where it starts in the file. Give at most one length: 'ratio' (of the source's length), 'length_seconds' (how long the clip plays), or 'from_bpm' with 'to_bpm' (the ratio is from / to). With none, the length stays and only pitch or quality change. The warp is kept only when no length is given. One undo step; dry_run reports the lengths and changes nothing.",
                         { { "track", trackRef }, { "clip", clipRef }, { "ratio", prop ("number", "New length over the source's length, 0.25 to 4") },
                           { "length_seconds", prop ("number", "Wanted length of the clip as it plays, in seconds") },
@@ -757,12 +840,13 @@ private:
                         { { "track", trackRef }, { "grid", prop ("string", "Grid: \"1 bar\", \"1/2\", \"1/4\", \"1/8\", \"1/16\" or \"1/32\" (default the snap grid)") },
                           { "sensitivity", prop ("number", "0 to 1, higher finds more transients (default 0.5)") },
                           { "dry_run", prop ("boolean", "true: list the plan, change nothing (no undo step)") } }, { "track" }));
-        list.add (tool ("delete_clip", "Removes a clip from its track. With ripple: the audio and MIDI clips of ripple_tracks (or of its track) that start at or after its end move earlier by its length; a clip that starts before the end stays. Markers, the loop, the punch and automation do not move.",
+        list.add (tool ("delete_clip", "Removes an audio or MIDI clip from its track (a MIDI clip takes no ripple). With ripple: the audio and MIDI clips of ripple_tracks (or of its track) that start at or after its end move earlier by its length; a clip that starts before the end stays. Markers, the loop, the punch and automation do not move.",
                         { { "track", trackRef }, { "clip", clipRef },
                           { "ripple", prop ("boolean", "true: shift the later clips of ripple_tracks back by its length (default false)") },
                           { "ripple_tracks", object ({ { "type", "array" }, { "items", object ({ { "type", "string" } }) } }) },
-                          { "dry_run", prop ("boolean", "With ripple: true lists the moves and changes nothing (no undo step)") } }, { "track", "clip" }));
-        list.add (tool ("set_clip", "Gain, fades, mute or name of a clip (give any of them). On a MIDI track the clip is a MIDI clip and 'lock' is the only setting it takes.",
+                          { "kind", clipKind },
+                          { "dry_run", prop ("boolean", "With ripple, or on a MIDI clip: true reports and changes nothing (no undo step)") } }, { "track", "clip" }));
+        list.add (tool ("set_clip", "Gain, fades, mute or name of a clip (give any of them). On a MIDI track the clip is a MIDI clip: it takes 'mute', 'name' and 'lock'. A muted clip is silent in playback and renders, and left out of a track or project export.",
                         { { "track", trackRef }, { "clip", clipRef }, { "gain_db", prop ("number", "Clip gain in dB, -100 to +24") },
                           { "fade_in_seconds", pos ("Fade in from silence, in seconds") }, { "fade_out_seconds", pos ("Fade out to silence, in seconds") },
                           { "mute", prop ("boolean", "") }, { "name", prop ("string", "") },
@@ -770,10 +854,20 @@ private:
                           { "gain_envelope", object ({ { "type", "array" },
                                                        { "description", "The clip's gain line, replacing the whole line: [[seconds_from_clip_start, db], ...], each db -60 to +12, linear in dB between the points and held at the ends. [] clears it." },
                                                        { "items", object ({ { "type", "array" } }) } }) },
-                          { "layer", prop ("string", "'top' raises the clip above the others on its track, 'bottom' lowers it below them") } }, { "track", "clip" }));
-        list.add (tool ("set_automation_mode", "The mode of an automation lane (created if missing): read plays it; touch records while the control is held; latch records from the first touch until playback stops and holds the last value; write records from the start of a pass until playback stops, then the lane becomes touch. Writing needs live playback in the window: this server cannot play, so it only sets the mode, and the window writes the points while the transport plays.",
+                          { "layer", prop ("string", "'top' raises the clip above the others on its track, 'bottom' lowers it below them") }, { "kind", prop ("string", "\"audio\" or \"midi\": which clips 'clip' counts. Left out: the MIDI clips of a MIDI track, the audio clips of any other") } }, { "track", "clip" }));
+        list.add (tool ("set_automation_mode", "The mode of an automation lane (created if missing; a plugin slot that does not exist is refused): read plays it; touch records while the control is held; latch records from the first touch until playback stops and holds the last value; write records from the start of a pass until playback stops, then the lane becomes touch. Writing needs live playback in the window: this server cannot play, so it only sets the mode, and the window writes the points while the transport plays.",
                         { { "track", trackRef }, { "target", prop ("string", "\"volume\", \"pan\" or \"plugin:<slot>:<param>\"") },
                           { "mode", prop ("string", "read, touch, latch or write") } }, { "track", "target", "mode" }));
+        list.add (tool ("get_automation", "A track's automation lanes: each one's target, name, whether it is on, its mode, its point count and its points as rows (index, seconds, beats, value 0..1, curve, and what the value stands for: dB for the volume, -1..1 for the pan). 'limit' counts the points of all lanes together; to page a long lane give 'target' and 'offset'. Changes nothing.",
+                        { { "track", trackRef }, { "target", prop ("string", "One lane: \"volume\", \"pan\" or \"plugin:<slot>:<param>\" (slot -1: the instrument); default: all") },
+                          { "offset", prop ("integer", "With 'target': first point to return; default 0") }, { "limit", prop ("integer", "Most points in the answer; default 500, at most 2000") },
+                          { "lane_offset", prop ("integer", "Without 'target': first lane to return; default 0 (at most 200 a call)") } }, { "track" }));
+        list.add (tool ("set_automation", "Edits one automation lane in one undo step: 'points' replaces all its points (the lane is made if it is missing; [] leaves it empty), 'enabled' switches it on or off, 'delete' true removes it. At most 5000 points; one bad point refuses the call.",
+                        { { "track", trackRef }, { "target", prop ("string", "\"volume\", \"pan\" or \"plugin:<slot>:<param>\" (slot -1: the instrument)") },
+                          { "points", object ({ { "type", "array" }, { "description", "[{at_seconds or at_beats, value 0..1, curve?}]; the volume also takes 'db' (-100 to 12) and the pan 'pan' (-1 to 1) instead of 'value'; curve to the next point: \"linear\" (default), \"step\" or \"smooth\"" }, { "items", object ({ { "type", "object" } }) } }) },
+                          { "enabled", prop ("boolean", "false: the lane keeps its points and is not played") }, { "delete", prop ("boolean", "true: remove the lane and its points (alone, without 'points' or 'enabled')") } }, { "track", "target" }));
+        list.add (tool ("set_instrument", "Sets the instrument plugin of a MIDI track, in place of the one it has or of the built-in synth. The automation of the instrument before goes with it: 'automation_lanes_removed' says how many lanes. remove_plugin and bypass_plugin with slot -1 remove and bypass it. One undo step.",
+                        { { "track", trackRef }, { "plugin", prop ("string", "Plugin name or the start of it (list_plugins)") } }, { "track", "plugin" }));
         list.add (tool ("comp_take", "Comps a range out of a take (a clip of a take group, from record): a new clip of the take's audio from start to end, on top of the track, so it plays there with the layering's crossfade at its edges. The range must lie inside the take and be at least 1 ms. One undo step.",
                         { { "track", trackRef }, { "clip", clipRef },
                           { "start_seconds", pos ("Where the range begins, in seconds") }, { "start_beats", pos ("Where the range begins, in quarter notes") },
@@ -803,13 +897,15 @@ private:
                         { { "a", prop ("string", "A scene's name") }, { "b", prop ("string", "Another scene's name; left out, the current mix") } }, { "a" }));
         list.add (tool ("delete_scene", "Removes a scene from the project. The mix does not change. One undo step.",
                         { { "scene", prop ("string", "The scene's name") } }, { "scene" }));
+        list.add (tool ("rename_scene", "Gives a scene another name; one that another scene has, in any case, is refused. One undo step.",
+                        { { "scene", prop ("string", "The scene's name now") }, { "new_name", prop ("string", "Its new name") } }, { "scene", "new_name" }));
         list.add (tool ("set_layering", "Layered clips: on, an upper clip covers the clips under it with equal-power crossfades at its edges; off, the clips are summed as in version 3 and older projects. Also the crossfade length.",
                         { { "layered", prop ("boolean", "true: layers and crossfades; false: the clips are summed") },
                           { "crossfade_ms", prop ("integer", "Crossfade length at an upper clip's edges, 0 to 2000 ms (default 10)") } }, {}));
-        list.add (tool ("set_tempo", "Sets the tempo from a beat on (a tempo change takes effect at its beat; audio does not follow it, the grid does).",
+        list.add (tool ("set_tempo", "Sets the tempo from a beat on (a tempo change takes effect at its beat; audio does not follow it, the grid does; a MIDI clip keeps its length in beats).",
                         { { "bpm", prop ("number", "20 to 300") }, { "beat", prop ("number", "Quarter note from the start where it takes effect (default 0: the whole project)") } }, { "bpm" }));
         list.add (tool ("get_tempo_map", "The tempo map: the tempo points (beat, bpm, ramp, and where each sits in ticks, samples and seconds), the meters (bar, beat, sample, time signature), the sample rate and the ticks per beat (1920).", {}));
-        list.add (tool ("set_tempo_map", "Replaces the tempo points and/or the meters in one undo step. A value out of range is refused, never clamped, with the reason and the fix, and nothing changes: points strictly increasing in beat, the first at beat 0, bpm 20 to 300; meters strictly increasing in bar, the first at bar 1, numerator 1 to 32, denominator 1, 2, 4, 8, 16 or 32; at most 1000 of each. An omitted list is kept. Beat-locked clips, MIDI clips and markers move with their beats in the same step; 'moves' lists each one that moves (kind clip, midi_clip or marker; track; clip or marker index; from_samples, to_samples). dry_run checks and reports before and after, and the moves, without changing anything.",
+        list.add (tool ("set_tempo_map", "Replaces the tempo points and/or the meters in one undo step. A value out of range is refused, never clamped, with the reason and the fix, and nothing changes: points strictly increasing in beat, the first at beat 0, bpm 20 to 300; meters strictly increasing in bar, the first at bar 1, numerator 1 to 32, denominator 1, 2, 4, 8, 16 or 32; at most 1000 of each. An omitted list is kept. Beat-locked clips, MIDI clips and markers move with their beats in the same step, and every MIDI clip, locked or not, keeps its length in beats; 'moves' lists each one that moves or changes length (kind clip, midi_clip or marker; track; clip or marker index; from_samples, to_samples; for a MIDI clip whose length changes from_length_samples, to_length_samples). dry_run checks and reports before and after, and the moves, without changing anything.",
                         { { "points", object ({ { "type", "array" }, { "description", "The whole tempo list: [{beat, bpm, ramp?}]; ramp glides linearly to the next point's bpm" },
                                                 { "items", object ({ { "type", "object" } }) } }) },
                           { "meters", object ({ { "type", "array" }, { "description", "The whole meter list: [{bar, numerator, denominator}]" },
@@ -824,6 +920,9 @@ private:
         list.add (tool ("add_marker", "Adds a named marker at a position. Its number is in the answer (added_index).",
                         { { "name", prop ("string", "Default: Marker") }, { "at_seconds", pos ("Where, in seconds") }, { "at_beats", pos ("Where, in quarter notes") },
                           { "lock", prop ("string", "\"beats\": the marker follows its beat when the tempo changes; \"samples\": it stays in samples (the default)") } }, {}));
+        list.add (tool ("set_marker", "Moves, renames and/or locks a marker, one undo step. The markers are numbered in time order: 'marker' in the answer is its number afterwards.",
+                        { { "marker", markerRef }, { "at_seconds", pos ("Where, in seconds") }, { "at_beats", pos ("Where, in quarter notes") }, { "name", prop ("string", "") },
+                          { "lock", prop ("string", "\"beats\": the marker follows its beat when the tempo changes; \"samples\": it stays in samples") } }, { "marker" }));
         list.add (tool ("remove_marker", "Removes a marker.", { { "marker", markerRef } }, { "marker" }));
         list.add (tool ("set_loop", "Sets the loop: from start to end (the end must be after the start), on or off (default on).",
                         { { "start_seconds", pos ("in seconds") }, { "start_beats", pos ("in quarter notes") },
@@ -845,10 +944,15 @@ private:
                           { "at_seconds", pos ("Where the clips begin, in seconds (default 0)") }, { "at_beats", pos ("Where the clips begin, in quarter notes (default 0)") },
                           { "use_file_tempo", prop ("boolean", "Set the project's tempo (from the file's first tempo) and time signature. Default false") } }, { "path" }));
         const auto selectProp = object ({ { "type", "object" }, { "description", "Which notes: any of pitch_min, pitch_max (0-127), velocity_min, velocity_max (1-127), channel (1-16), start_beats_min and start_beats_max (beats from the clip's start; a note starts at or after the first and before the second), indices (a list from describe_midi). All that are given must hold; none: every note" } });
-        list.add (tool ("describe_midi", "A MIDI track's clips and their notes as a compact table (index, start_beats and duration_beats from the clip's start, pitch, name (60 is C4), velocity, channel), so notes can be read without a picture. 'select' narrows the notes; 'offset' and 'limit' page them (at most 2000 a call). Changes nothing.",
+        list.add (tool ("describe_midi", "A MIDI track's clips and their notes as a compact table (index, start_beats and duration_beats from the clip's start, pitch, name (60 is C4), velocity, channel), so notes can be read without a picture. 'select' narrows the notes; 'offset' and 'limit' page them (at most 2000 a call), 'controller_offset' and 'controller_limit' its controllers. Changes nothing.",
                         { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'; default: every clip of the track") },
                           { "select", selectProp }, { "offset", prop ("integer", "First matching note to return; default 0") },
-                          { "limit", prop ("integer", "Most notes per clip; default 500, at most 2000") } }, { "track" }));
+                          { "limit", prop ("integer", "Most notes per clip; default 500, at most 2000") },
+                          { "controller_offset", prop ("integer", "First controller event to return; default 0") },
+                          { "controller_limit", prop ("integer", "Most controller events per clip; default 500, at most 2000 ('controllers_truncated' says there are more)") } }, { "track" }));
+        list.add (tool ("delete_notes", "Deletes notes of a MIDI clip by index, one undo step. The indices are the ones describe_midi gives now; the notes after a deleted one move up. One index that is not there refuses the call.",
+                        { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'") },
+                          { "indices", object ({ { "type", "array" }, { "description", "Note numbers from describe_midi, 1 to 2000 of them" }, { "items", object ({ { "type", "integer" } }) } }) } }, { "track", "clip", "indices" }));
         list.add (tool ("transform_notes", "Edits the notes of one MIDI clip in one undo step, by 'op' on the notes 'select' reaches (none: all). Ops and their settings: quantize (grid \"1 bar\"|\"1/2\"|\"1/4\"|\"1/8\"|\"1/16\"|\"1/32\", default the 1/4; strength 0-1, default 1; swing 0-1, default 0); transpose (semitones); move (delta_beats, delta_pitch); resize (delta_beats); humanize (timing_beats, velocity: the most each note moves, seeded, so the same call gives the same result); velocity (exactly one of set 1-127, add, scale); legato; remove_overlaps; reverse; invert. A setting that does not belong to the op is refused. Returns how many notes were selected and changed, and each changed note before and after (at most 200). dry_run returns the same and changes nothing.",
                         { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'") }, { "op", prop ("string", "quantize, transpose, move, resize, humanize, velocity, legato, remove_overlaps, reverse, invert or strum") },
                           { "select", selectProp }, { "grid", prop ("string", "quantize: \"1 bar\", \"1/2\", \"1/4\", \"1/8\", \"1/16\" or \"1/32\"") },
@@ -863,10 +967,10 @@ private:
         list.add (tool ("add_notes", "Adds notes to a MIDI clip in one undo step (at most 500 a call): each is {start_beats, duration_beats, pitch, velocity?, channel?}, with times in beats from the clip's start, pitch a number 0-127 or a name (\"C4\" is 60, \"F#3\", \"Bb2\"), velocity 1-127 (default 100) and channel 1-16 (default 1). Nothing is added if one note is refused. The answer names the index of the first note added (describe_midi lists them).",
                         { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'") },
                           { "notes", object ({ { "type", "array" }, { "description", "[{start_beats, duration_beats, pitch, velocity?, channel?}]" }, { "items", object ({ { "type", "object" } }) } }) } }, { "track", "clip", "notes" }));
-        list.add (tool ("add_controllers", "Adds controller events to a MIDI clip in one undo step (at most 500 a call): each is {beats, cc, value, channel?} for a control change (cc 0-127, value 0-127; the sustain pedal is cc 64) or {beats, bend, channel?} for a pitch bend (-8192 to 8191, 0 is centre), with beats from the clip's start. 'clear' true removes the clip's own first. They play to the track's plugin or synth with the notes, are kept in the project (version 14) and in an exported MIDI file; describe_midi lists them.",
+        list.add (tool ("add_controllers", "Adds controller events to a MIDI clip in one undo step (at most 500 a call): each is {beats, cc, value, channel?} for a control change (cc 0-127, value 0-127; the sustain pedal is cc 64) or {beats, bend, channel?} for a pitch bend (-8192 to 8191, 0 is centre), with beats from the clip's start. 'clear' true removes the clip's own first; without 'controllers' it only empties the clip's controllers. They play to the track's plugin or synth with the notes, are kept in the project (version 14) and in an exported MIDI file; describe_midi lists them.",
                         { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'") },
                           { "controllers", object ({ { "type", "array" }, { "description", "[{beats, cc, value, channel?} or {beats, bend, channel?}]" }, { "items", object ({ { "type", "object" } }) } }) },
-                          { "clear", prop ("boolean", "true: remove the clip's controllers first (default false)") } }, { "track", "clip", "controllers" }));
+                          { "clear", prop ("boolean", "true: remove the clip's controllers first (default false)") } }, { "track", "clip" }));
         list.add (tool ("step_sequence", "Writes a step pattern into a MIDI clip in one undo step: 'lanes' are [{pitch, pattern, velocity?}] where the pattern is a string of steps, 'x' a hit, 'X' an accent, '.' (or '-') a rest, e.g. {\"pitch\":\"C2\",\"pattern\":\"x...x...x...x...\"}. A step is 'step_beats' long (a grid \"1/16\" or a number of beats; default 1/16); the pattern runs 'repeat' times (default 1) from 'start_beats' (default 0). A hit lasts 'gate' of a step (default 0.5). At most 500 notes; nothing is added if one lane is refused.",
                         { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'") },
                           { "lanes", object ({ { "type", "array" }, { "description", "[{pitch, pattern, velocity?}]" }, { "items", object ({ { "type", "object" } }) } }) },
@@ -874,10 +978,11 @@ private:
                           { "start_beats", prop ("number", "Where the pattern starts, in beats from the clip's start; default 0") }, { "repeat", prop ("integer", "How many times the pattern is written, 1 to 64; default 1") },
                           { "velocity", prop ("integer", "Velocity of a hit, 1-127; default 100") }, { "accent_velocity", prop ("integer", "Velocity of an accent, 1-127; default 127") },
                           { "gate", prop ("number", "How much of a step a hit lasts, above 0 and up to 1; default 0.5") } }, { "track", "clip", "lanes" }));
-        list.add (tool ("export_midi", "Writes MIDI clips to a Standard MIDI File (type 1, 960 ticks per quarter note; the tempo map and time signature on track 0). Not an undo step.",
+        list.add (tool ("export_midi", "Writes MIDI clips to a Standard MIDI File (type 1, 960 ticks per quarter note; the tempo map and time signature on track 0). An existing file is refused, with nothing written, unless 'overwrite' is true. Not an undo step.",
                         { { "path", prop ("string", "Absolute path ending in .mid, or relative to the working directory") },
                           { "track", prop ("string", "A MIDI track (number from 0 or name). Default: every MIDI track") },
-                          { "clip", prop ("integer", "A MIDI clip number from 0 on 'track': exported alone, from beat 0. Default: all unmuted clips of the track") } }, { "path" }));
+                          { "clip", prop ("integer", "A MIDI clip number from 0 on 'track': exported alone, from beat 0. Default: all unmuted clips of the track") },
+                          { "overwrite", prop ("boolean", "True to replace an existing file; default false") } }, { "path" }));
         list.add (tool ("add_group", "Adds a group of tracks (its links: gain, mute, solo and arm, all on by default, move the members together; a VCA offset is set with set_group). One undo step.",
                         { { "name", prop ("string", "Group name") },
                           { "links", object ({ { "type", "object" },
@@ -961,7 +1066,7 @@ private:
         if (name == "open_project")
         {
             if (refuseUnsaved()) return {};
-            if (! session.load (resolvePath (a["path"].toString()), error)) return {};
+            if (! loadProject (resolvePath (a["path"].toString()), error)) return {};
             editor.clearUndo();
             snapshotStore.clear();
             auto d = session.describe();
@@ -972,6 +1077,7 @@ private:
         }
         if (name == "list_recent")
         {
+            refreshShared();
             juce::Array<juce::var> items;
             for (const auto& r : recent)
             {
@@ -985,18 +1091,17 @@ private:
         {
             if (! a.hasProperty ("path") || a["path"].isVoid() || (a["path"].isString() && a["path"].toString().trim().isEmpty()))
             {
-                templateFolder = {};
-                persistSettings();
+                changeShared ([] (Settings& st) { st.templateFolder = {}; });
                 return object ({ { "template_folder", "" } });
             }
             const auto f = a["path"].isString() ? resolvePath (a["path"].toString().trim()) : juce::File();
             if (! f.isDirectory()) { error = "'path' must be an existing folder (got '" + a["path"].toString() + "'). Make it, or give another."; return {}; }
-            templateFolder = f.getFullPathName();
-            persistSettings();
+            changeShared ([&f] (Settings& st) { st.templateFolder = f.getFullPathName(); });
             return object ({ { "template_folder", templateFolder } });
         }
         if (name == "list_templates")
         {
+            refreshShared();
             const auto dir = a["folder"].isString() && a["folder"].toString().trim().isNotEmpty() ? resolvePath (a["folder"].toString().trim()) : juce::File (templateFolder);
             if (dir == juce::File() || ! dir.isDirectory()) { error = "No template folder: give 'folder', or set_template_folder first."; return {}; }
             juce::Array<juce::var> items;
@@ -1011,6 +1116,7 @@ private:
         }
         if (name == "new_from_template")
         {
+            refreshShared();
             auto path = a["path"].isString() ? a["path"].toString().trim() : juce::String();
             if (path.isEmpty() && a["template"].isString() && a["template"].toString().trim().isNotEmpty())
             {
@@ -1048,9 +1154,28 @@ private:
             const auto path = a["path"].toString().trim();
             if (a.hasProperty ("path") && ! a["path"].isVoid() && (! a["path"].isString() || path.isEmpty()))
             { error = "Give 'path': a non-empty project path (or omit 'path' to save to the current file)."; return {}; }
-            const auto file = path.isNotEmpty() ? resolvePath (path) : session.projectFile;
-            if (file == juce::File()) { error = "No path: this project has not been saved yet."; return {}; }
-            if (! session.save (file.hasFileExtension ("olympus") ? file : file.withFileExtension ("olympus"), error)) return {};
+            bool overwrite = false;
+            if (a.hasProperty ("overwrite") && ! a["overwrite"].isVoid())
+            {
+                if (! a["overwrite"].isBool()) { error = "'overwrite' must be true or false."; return {}; }
+                overwrite = (bool) a["overwrite"];
+            }
+            const auto asked = path.isNotEmpty() ? resolvePath (path) : session.projectFile;
+            if (asked == juce::File()) { error = "No path: this project has not been saved yet."; return {}; }
+            const auto file = withProjectExtension (asked);
+            if (! overwrite && file.exists() && file != session.projectFile)
+            {
+                error = file.getFullPathName() + " exists and is not the open project. Give another path, or \"overwrite\": true to replace it.";
+                return {};
+            }
+            if (! overwrite && file == projectStamp.file && projectStamp.changedSince())
+            {
+                error = file.getFullPathName() + " was changed on disk (for example in the Olympus window) since this server last read or saved it, and saving would replace that. "
+                        "Save to another path, open_project it again, or give \"overwrite\": true to replace it.";
+                return {};
+            }
+            if (! session.save (file, error)) return {};
+            projectStamp = FileStamp::of (file);
             return object ({ { "saved", session.projectFile.getFullPathName() } });
         }
         if (name == "add_track")
@@ -1171,6 +1296,17 @@ private:
             int clip = -1;
             if (! wholeNumber (a["clip"], clip)) return fail ("Give 'clip': a MIDI clip number from 0 on the track.", "describe_midi lists the clips.");
             const auto listVar = a["controllers"];
+            if (a["clear"].isBool() && (bool) a["clear"] && (listVar.isVoid() || (listVar.getArray() != nullptr && listVar.getArray()->isEmpty())))
+            {
+                int removed = 0;
+                {
+                    const juce::ScopedLock sl (session.lock);
+                    const auto& clips = session.tracks[(size_t) track]->midiClips;
+                    if (juce::isPositiveAndBelow (clip, (int) clips.size())) removed = (int) clips[(size_t) clip].controllers.size();
+                }
+                if (! editor.setMidiControllers (track, clip, {}, "Clear MIDI controllers", error)) return {};
+                return object ({ { "added", 0 }, { "cleared", true }, { "removed", removed }, { "can_undo", editor.canUndo() } });
+            }
             if (listVar.getArray() == nullptr || listVar.getArray()->isEmpty())
                 return fail ("'controllers' must be a list with at least one entry.", "Give e.g. {\"controllers\":[{\"beats\":0,\"cc\":64,\"value\":127}]}.");
             const auto& list = *listVar.getArray();
@@ -1351,6 +1487,10 @@ private:
                 int offset = 0, limit = limits::kNotesDefaultPerCall;
                 if (a.hasProperty ("offset") && (! wholeNumber (a["offset"], offset))) { error = "'offset' must be a whole number from 0."; return {}; }
                 if (a.hasProperty ("limit") && (! wholeNumber (a["limit"], limit) || limit < 1 || limit > limits::kNotesPerCall)) { error = "'limit' must be a whole number from 1 to 2000."; return {}; }
+                int controllerOffset = 0, controllerLimit = 500;
+                if (a.hasProperty ("controller_offset") && (! wholeNumber (a["controller_offset"], controllerOffset) || controllerOffset < 0)) { error = "'controller_offset' must be a whole number from 0."; return {}; }
+                if (a.hasProperty ("controller_limit") && (! wholeNumber (a["controller_limit"], controllerLimit) || controllerLimit < 1 || controllerLimit > limits::kControllersListed))
+                { error = "'controller_limit' must be a whole number from 1 to " + juce::String (limits::kControllersListed) + "."; return {}; }
                 const juce::ScopedLock sl (session.lock);
                 if (! session.tracks[(size_t) track]->isMidi) { error = "Track " + juce::String (track) + " is not a MIDI track."; return {}; }
                 const auto& clips = session.tracks[(size_t) track]->midiClips;
@@ -1359,7 +1499,7 @@ private:
                 juce::Array<juce::var> out;
                 for (int c = 0; c < (int) clips.size(); ++c)
                     if (clip < 0 || c == clip)
-                        out.add (miditools::describeClip (session, c, clips[(size_t) c], miditools::select (clips[(size_t) c], sel), offset, limit));
+                        out.add (miditools::describeClip (session, c, clips[(size_t) c], miditools::select (clips[(size_t) c], sel), offset, limit, controllerOffset, controllerLimit));
                 return object ({ { "track", track }, { "units", object ({ { "start_beats", "beats from the clip's start" }, { "duration_beats", "beats" }, { "pitch", "MIDI note number, 60 is C4" } }) }, { "clips", out } });
             }
 
@@ -1466,8 +1606,7 @@ private:
         {
             if (! a.hasProperty ("path") || ! a["path"].isString() || a["path"].toString().trim().isEmpty())
             { error = "Give 'path': the absolute path of the .mid file to write."; return {}; }
-            auto file = resolvePath (a["path"].toString().trim());
-            if (! file.hasFileExtension ("mid;midi")) file = file.withFileExtension ("mid");
+            const auto file = withMidiExtension (resolvePath (a["path"].toString().trim()));
             int track = -1, clip = -1;
             if (a.hasProperty ("track") && ! a["track"].isVoid())
             {
@@ -1480,6 +1619,12 @@ private:
                 const auto parsed = parseNonNegativeInt (a["clip"].toString());
                 if (! parsed) { error = "'clip' must be a MIDI clip number from 0."; return {}; }
                 clip = *parsed;
+            }
+            if (a.hasProperty ("overwrite") && ! a["overwrite"].isVoid() && ! a["overwrite"].isBool()) { error = "'overwrite' must be true or false."; return {}; }
+            if (file.exists() && ! (bool) a["overwrite"])
+            {
+                error = file.getFullPathName() + " exists. Give another path, or \"overwrite\": true to replace it.";
+                return {};
             }
             if (! editor.exportMidi (file, track, clip, error)) return {};
             return object ({ { "exported", file.getFullPathName() } });
@@ -1571,6 +1716,11 @@ private:
                 o->setProperty (mv.kind == "marker" ? "marker" : "clip", mv.index);
                 o->setProperty ("from_samples", juce::String (mv.from));
                 o->setProperty ("to_samples", juce::String (mv.to));
+                if (mv.fromLength != mv.toLength)
+                {
+                    o->setProperty ("from_length_samples", juce::String (mv.fromLength));
+                    o->setProperty ("to_length_samples", juce::String (mv.toLength));
+                }
                 if (mv.playlist.isNotEmpty()) o->setProperty ("playlist", mv.playlist); // a clip on a playlist that does not play
                 moveList.add (juce::var (o));
             }
@@ -1702,6 +1852,36 @@ private:
             auto d = session.describe();
             d.getDynamicObject()->setProperty ("added_index", index);
             return d;
+        }
+        if (name == "set_marker")
+        {
+            int marker = indexArg (a, "marker", error);
+            if (marker < 0) return {};
+            const bool moves = a.hasProperty ("at_seconds") || a.hasProperty ("at_beats"), renames = a.hasProperty ("name"), locks = a.hasProperty ("lock");
+            if (! moves && ! renames && ! locks) { error = "Give at least one of 'at_seconds', 'at_beats', 'name' or 'lock'."; return {}; }
+            // everything is checked before anything changes
+            std::optional<juce::int64> at;
+            if (moves)
+            {
+                at = position (a, "at", error);
+                if (! at) return {};
+            }
+            if (renames && (! a["name"].isString() || a["name"].toString().trim().isEmpty())) { error = "'name' must be text that is not empty."; return {}; }
+            if (locks && ! lockArg (a["lock"], error)) return {};
+            {
+                const juce::ScopedLock sl (session.lock);
+                if (marker >= (int) session.markers.size()) { error = "No marker " + juce::String (marker) + " (there are " + juce::String ((int) session.markers.size()) + ")."; return {}; }
+            }
+            {
+                Gesture g (editor, "Edit marker");
+                if (renames && ! editor.renameMarker (marker, a["name"].toString(), error)) return {};
+                // the lock first: an unlocked marker then lands on the sample asked for, not on the nearest tick
+                if (locks && ! editor.setMarkerLock (marker, a["lock"].toString() == "beats", error, &marker)) return {};
+                if (at && ! editor.moveMarker (marker, *at, error, &marker)) return {};
+            }
+            const juce::ScopedLock sl (session.lock);
+            const auto& m = session.markers[(size_t) marker];
+            return object ({ { "marker", marker }, { "name", m.name }, { "at", placeAt (session.tempo, m.start) }, { "lock", m.beatLocked ? "beats" : "samples" } });
         }
         if (name == "remove_marker")
         {
@@ -2205,7 +2385,9 @@ private:
                 sn.bytes = (int) sn.xml->toString().getNumBytesAsUTF8();
                 sn.onDisk = toDisk;
                 if (toDisk && ! snapshots::Store::writeFile (sn, session.projectFile, error)) return {};
-                if (! toDisk && at >= 0 && snapshotStore.all()[(std::size_t) at].onDisk) snapshots::Store::fileFor (session.projectFile, snapName).deleteFile();
+                // the file goes only when it is this project's: after a Save As the other project keeps its own snapshot
+                if (! toDisk && at >= 0 && snapshotStore.all()[(std::size_t) at].onDisk && snapshotStore.all()[(std::size_t) at].project == session.projectFile)
+                    snapshots::Store::deleteFileOf (session.projectFile, snapName);
                 auto d = summaryJson (*sn.xml);
                 d.getDynamicObject()->setProperty ("on_disk", toDisk);
                 d.getDynamicObject()->setProperty ("saved", snapName);
@@ -2221,7 +2403,8 @@ private:
             if (name == "delete_snapshot")
             {
                 const auto removed = snapshotStore.all()[(std::size_t) at].name;
-                if (snapshotStore.all()[(std::size_t) at].onDisk) snapshots::Store::fileFor (session.projectFile, removed).deleteFile();
+                if (snapshotStore.all()[(std::size_t) at].onDisk)
+                    snapshots::Store::deleteFileOf (snapshotStore.all()[(std::size_t) at].project, removed);   // beside the project it was taken in
                 snapshotStore.remove (at);
                 return object ({ { "deleted", removed }, { "count", snapshotStore.size() } });
             }
@@ -2389,6 +2572,9 @@ private:
                     return fail (where + "names '" + toolName + "', which is not a tool.", "Use a name from get_capabilities (tools).");
                 if (c.hasProperty ("arguments") && ! c["arguments"].isVoid() && c["arguments"].getDynamicObject() == nullptr) // an array also answers isObject()
                     return fail (where + "(" + toolName + ") has 'arguments' that are not an object.", "Give the arguments as an object, or leave them out.");
+                // (call() knows no dry_run for a tool that has none of its own: it would run for real)
+                if (const auto inner = c["arguments"]["dry_run"]; inner.isBool() && (bool) inner && ! hasOwnDryRun (toolName) && ! readOnlyTool (toolName))
+                    return fail (where + "(" + toolName + ") asks for a 'dry_run' of its own.", "Give 'dry_run' to the batch: it runs every call and puts everything back.");
                 if (! batchable (toolName, c["arguments"]))
                     return fail (where + "(" + toolName + ") cannot run in a batch: it writes files, opens or saves a project, or moves the undo history, and a batch could not take that back.",
                                  "Run it on its own, before or after the batch.");
@@ -2485,6 +2671,9 @@ private:
                                        { "audio_file_hours", limits::kAudioFileHours }, { "tail_seconds", limits::kTailSeconds },
                                        { "export_ranges", limits::kExportRanges }, { "describe_midi_notes_per_call", limits::kNotesPerCall },
                                        { "transform_notes_changes_listed", limits::kChangesListed }, { "notes_added_per_call", limits::kNotesAddedPerCall }, { "controllers_added_per_call", limits::kControllersPerCall },
+                                       { "describe_midi_controllers_per_call", limits::kControllersListed }, { "notes_deleted_per_call", limits::kNotesDeletedPerCall },
+                                       { "automation_points_set_per_call", limits::kAutomationPointsSet }, { "automation_points_listed_per_call", limits::kAutomationPointsListed },
+                                       { "automation_lanes_listed_per_call", limits::kAutomationLanesListed },
                                        { "batch_calls", limits::kBatchCalls }, { "snapshots", snapshots::kMaxSnapshots },
                                        { "snapshot_name_chars", snapshots::kMaxNameChars } }) },
                 { "export", object ({ { "profiles", profileList }, { "bits", juce::Array<juce::var> { 16, 24, 32 } }, { "file_formats", juce::Array<juce::var> { "wav", "flac", "aiff" } }, { "channel_layouts", juce::Array<juce::var> { "stereo", "mono" } } }) },
@@ -2640,7 +2829,7 @@ private:
             const juce::ScopedLock sl (session.lock);
             juce::Array<juce::var> list;
             for (const auto& scene : session.scenes)
-                list.add (object ({ { "name", scene->name }, { "track_count", (int) scene->strips.size() }, { "master_db", (double) scene->masterDb } }));
+                list.add (object ({ { "name", scene->name }, { "track_count", scene->recordedCount() }, { "master_db", (double) scene->masterDb } }));
             return object ({ { "scenes", juce::var (list) } });
         }
         if (name == "save_scene")
@@ -2678,6 +2867,13 @@ private:
             return object ({ { "scene", sceneName }, { "dry_run", dryRun }, { "applied", ! dryRun }, { "changes", sceneChangesJson (recall.changes) },
                              { "skipped", juce::var (skipped) }, { "automation", juce::var (automation) } });
         }
+        if (name == "rename_scene")
+        {
+            if (! a["scene"].isString()) { error = "Give 'scene': a scene's name (list_scenes names them)."; return {}; }
+            if (! a["new_name"].isString()) { error = "Give 'new_name': the scene's new name (text)."; return {}; }
+            if (! editor.renameScene (a["scene"].toString(), a["new_name"].toString(), error)) return {};
+            return object ({ { "renamed", a["scene"].toString().trim() }, { "name", a["new_name"].toString().trim() } });
+        }
         if (name == "diff_scenes")
         {
             if (! a["a"].isString()) { error = "Give 'a': a scene's name (list_scenes names them)."; return {}; }
@@ -2701,14 +2897,16 @@ private:
                                  || name == "get_plugin_state" || name == "set_plugin_state"
                                  || name == "list_presets" || name == "load_preset";
         const bool isTrackTool = isCopyChain || isChainTool
-                                 || name == "remove_track" || name == "set_track" || name == "set_automation_mode"
+                                 || name == "remove_track" || name == "move_track" || name == "set_track" || name == "set_automation_mode"
                                  || name == "add_clip" || name == "move_clip" || name == "split_clip"
                                  || name == "trim_clip" || name == "delete_clip" || name == "set_clip"
                                  || name == "comp_take" || name == "promote_take"
                                  || name == "list_playlists" || name == "new_playlist" || name == "switch_playlist"
                                  || name == "rename_playlist" || name == "delete_playlist"
                                  || name == "stretch_clip" || name == "detect_transients" || name == "strip_silence" || name == "conform_to_tempo"
-                                 || name == "set_clip_effects";
+                                 || name == "set_clip_effects"
+                                 || name == "add_midi_clip" || name == "duplicate_clip" || name == "relink_clip" || name == "delete_notes"
+                                 || name == "get_automation" || name == "set_automation" || name == "set_instrument";
         if (! isTrackTool)
         {
             error = "Unknown tool '" + name + "'.";
@@ -2739,8 +2937,13 @@ private:
                 if (i < 0) return {};
                 to.push_back (i);
             }
-            if (! editor.copyChain (from, to, error)) return {};
-            return session.describe();
+            juce::StringArray dropped;
+            if (! editor.copyChain (from, to, error, &dropped)) return {};
+            auto d = session.describe();
+            juce::Array<juce::var> lines;
+            for (const auto& line : dropped) lines.add (line);
+            d.getDynamicObject()->setProperty ("sidechains_dropped", lines);
+            return d;
         }
         const bool isMaster = isChainTool && trackArg.isString() && trackArg.toString().trim().equalsIgnoreCase ("master");
         const int track = isMaster ? -1 : session.findTrack (trackArg, error);
@@ -2756,11 +2959,92 @@ private:
             if (! editor.setAutomationMode (track, a["target"].toString(), mode, error)) return {};
             return session.describe();
         }
+        if (name == "get_automation")
+            return automationJson (track, a, error);
+        if (name == "set_automation")
+            return setAutomation (track, a, error);
+        if (name == "set_instrument")
+        {
+            if (! a["plugin"].isString() || a["plugin"].toString().trim().isEmpty()) { error = "Give 'plugin': the name of an installed plugin (list_plugins)."; return {}; }
+            if (! session.tracks[(size_t) track]->isMidi) { error = "Track " + juce::String (track) + " is not a MIDI track: only a MIDI track has an instrument."; return {}; }
+            int lanesRemoved = 0;
+            if (! editor.setTrackInstrument (track, a["plugin"].toString().trim(), error, &lanesRemoved)) return {};
+            const juce::ScopedLock sl (session.lock);
+            return object ({ { "track", track }, { "instrument", session.tracks[(size_t) track]->instrument->plugin }, { "automation_lanes_removed", lanesRemoved } });
+        }
+        if (name == "add_midi_clip")
+            return addMidiClip (track, a, error);
+        if (name == "duplicate_clip")
+        {
+            const int clip = indexArg (a, "clip", error);
+            bool midi = false;
+            if (clip < 0 || ! clipIsMidi (track, a, false, midi, error)) return {};
+            if (midi)
+            {
+                const auto copy = editor.duplicateMidiClip (track, clip, error);
+                return copy.valid() ? midiClipJson (track, copy.clip) : juce::var();
+            }
+            const auto copy = editor.duplicateClip (track, clip, error);
+            if (! copy.valid()) return {};
+            const juce::ScopedLock sl (session.lock);
+            const auto& c = session.tracks[(size_t) track]->clips[(size_t) copy.clip];
+            return object ({ { "track", track }, { "clip", copy.clip }, { "kind", "audio" }, { "name", c.name }, { "start", placeAt (session.tempo, c.start) }, { "end", placeAt (session.tempo, c.end()) } });
+        }
+        if (name == "relink_clip")
+        {
+            const int clip = indexArg (a, "clip", error);
+            if (clip < 0) return {};
+            if (! a["file"].isString() || a["file"].toString().trim().isEmpty()) { error = "Give 'file': the absolute path of an audio file."; return {}; }
+            {
+                const juce::ScopedLock sl (session.lock);
+                const auto& clips = session.tracks[(size_t) track]->clips;
+                if (clip < (int) clips.size() && clips[(size_t) clip].audio != nullptr)
+                { error = "Clip " + juce::String (clip) + " has its audio (" + clips[(size_t) clip].file.getFullPathName() + "): only a clip whose file is missing is relinked."; return {}; }
+            }
+            const auto file = resolvePath (a["file"].toString().trim());
+            int relinked = 0;
+            if (! editor.relinkClipAudio (track, clip, file, error, &relinked)) return {};
+            return object ({ { "track", track }, { "clip", clip }, { "file", file.getFullPathName() }, { "relinked", relinked } });
+        }
+        if (name == "delete_notes")
+        {
+            const int clip = indexArg (a, "clip", error);
+            if (clip < 0) return {};
+            const auto listVar = a["indices"];
+            const auto* list = listVar.getArray();
+            if (list == nullptr || list->isEmpty()) { error = "Give 'indices': a list of note numbers from describe_midi, with at least one."; return {}; }
+            if (list->size() > limits::kNotesDeletedPerCall)
+            { error = "At most " + juce::String (limits::kNotesDeletedPerCall) + " notes can be deleted in one call (got " + juce::String (list->size()) + ")."; return {}; }
+            std::vector<int> notes;
+            for (const auto& v : *list)
+            {
+                int n = 0;
+                if (! wholeNumber (v, n)) { error = "'indices' must be whole numbers from 0 (describe_midi numbers the notes)."; return {}; }
+                notes.push_back (n);
+            }
+            int deleted = 0;
+            if (! editor.deleteMidiNotes (track, clip, notes, deleted, error)) return {};
+            const juce::ScopedLock sl (session.lock);
+            return object ({ { "track", track }, { "clip", clip }, { "deleted", deleted }, { "note_count", (int) session.tracks[(size_t) track]->midiClips[(size_t) clip].notes.size() } });
+        }
         if (name == "remove_track")
         {
             if (! editor.removeTrack (track, error)) return {};
             editor.clearClipboard(); // as the window does: the clipboard remembers the copy's track by number, and the tracks after this one have moved up
             return session.describe();
+        }
+        if (name == "move_track")
+        {
+            const auto place = a["to"];
+            if (place.isVoid() || (place.isString() && place.toString().trim().isEmpty()))
+            { error = "Give 'to' (the place it takes: a track number from 0, or a track name)."; return {}; }
+            const int to = session.findTrack (place, error);
+            if (to < 0 || ! editor.moveTrack (track, to, error)) return {};
+            const juce::ScopedLock sl (session.lock);
+            juce::Array<juce::var> order;
+            for (int i = 0; i < (int) session.tracks.size(); ++i)
+                order.add (object ({ { "index", i }, { "name", session.tracks[(size_t) i]->name } }));
+            return object ({ { "moved", track != to }, { "from", track }, { "to", to }, { "tracks", juce::var (order) } });
         }
         if (name == "set_track")
         {
@@ -3035,6 +3319,15 @@ private:
             }
             bool ripple = false, dryRun = false;
             std::vector<int> rippleTracks;
+            bool midi = false;
+            if (! clipIsMidi (track, a, false, midi, error)) return {};
+            if (midi)
+            {
+                if (a.hasProperty ("ripple") || a.hasProperty ("ripple_tracks")) { error = midiRippleError(); return {}; }
+                if (! dryRunArg (a, dryRun, error)) return {};
+                if (dryRun) return genericDryRun (name, a, error);
+                return editor.moveMidiClipToTrack (track, clip, to, *start, error).valid() ? session.describe() : juce::var();
+            }
             if (! rippleArgs (a, ripple, rippleTracks, dryRun, error)) return {};
             if (ripple)
             {
@@ -3311,9 +3604,40 @@ private:
                 end = position (a, "end", error);
                 if (! end) return {};
             }
+            bool midi = false;
+            if (! clipIsMidi (track, a, false, midi, error)) return {};
+            if (midi) return trimMidiClip (track, clip, start, end, error) ? session.describe() : juce::var();
             Gesture g (editor, "Trim clip");
-            if (start && ! editor.trimStart (track, clip, *start, error)) return {};
-            if (end && ! editor.trimEnd (track, clip, *end, error)) return {};
+            juce::int64 oldEnd = 0;
+            {
+                // the two edges are checked together before either moves: each trim alone clamps to the other edge as it is now
+                const juce::ScopedLock sl (session.lock);
+                const auto& clips = session.tracks[(size_t) track]->clips;
+                if (! juce::isPositiveAndBelow (clip, (int) clips.size())) { error = "No clip " + juce::String (clip) + " on track " + juce::String (track); return {}; }
+                const auto& c = clips[(size_t) clip];
+                oldEnd = c.end();
+                const juce::int64 first = juce::jmax ((juce::int64) 0, c.start - c.offset);
+                const juce::int64 last = c.audio != nullptr ? c.start - c.offset + c.audio->getNumSamples() : std::numeric_limits<juce::int64>::max();
+                const juce::int64 newStart = start ? juce::jmax (first, *start) : c.start;
+                const juce::int64 newEnd = end ? juce::jmin (last, *end) : oldEnd;
+                if (newStart >= newEnd)
+                {
+                    const auto at = [this] (juce::int64 sample) { return juce::String ((double) sample / (session.sampleRate > 0.0 ? session.sampleRate : 48000.0), 3) + " s"; };
+                    error = "The start (" + at (newStart) + ") must be before the clip's end (" + at (newEnd) + ")"
+                            + (end && *end > last ? juce::String (": the clip's audio ends there.") : end ? juce::String (".") : juce::String (": give a later end too."));
+                    return {};
+                }
+            }
+            // a start past the present end needs the new end first; the other way round the start goes first, as an end before it would clamp
+            const bool endFirst = start && end && *start >= oldEnd;
+            if (endFirst && ! editor.trimEnd (track, clip, *end, error)) return {};
+            if (start && ! editor.trimStart (track, clip, *start, error))
+            {
+                juce::String ignored;
+                if (endFirst) editor.trimEnd (track, clip, oldEnd, ignored); // the end only grew, so this is the clip as it was
+                return {};
+            }
+            if (end && ! endFirst && ! editor.trimEnd (track, clip, *end, error)) return {};
             return session.describe();
         }
         if (name == "delete_clip")
@@ -3322,6 +3646,15 @@ private:
             if (clip < 0) return {};
             bool ripple = false, dryRun = false;
             std::vector<int> rippleTracks;
+            bool midi = false;
+            if (! clipIsMidi (track, a, false, midi, error)) return {};
+            if (midi)
+            {
+                if (a.hasProperty ("ripple") || a.hasProperty ("ripple_tracks")) { error = midiRippleError(); return {}; }
+                if (! dryRunArg (a, dryRun, error)) return {};
+                if (dryRun) return genericDryRun (name, a, error);
+                return editor.deleteMidiClip (track, clip, error) ? session.describe() : juce::var();
+            }
             if (! rippleArgs (a, ripple, rippleTracks, dryRun, error)) return {};
             if (ripple)
             {
@@ -3335,15 +3668,21 @@ private:
         {
             const int clip = indexArg (a, "clip", error);
             if (clip < 0) return {};
-            // a MIDI track's clips are MIDI clips: 'lock' is the one setting they take here (their notes are edited in the piano roll)
-            if (track >= 0 && track < (int) session.tracks.size() && session.tracks[(size_t) track]->isMidi)
+            // a MIDI track's clips are MIDI clips: they take 'lock', 'mute' and 'name' (add_notes, transform_notes and delete_notes edit the notes)
+            bool midi = false;
+            if (! clipIsMidi (track, a, true, midi, error)) return {};
+            if (midi)
             {
-                if (! a.hasProperty ("lock") || a.hasProperty ("gain_db") || a.hasProperty ("fade_in_seconds") || a.hasProperty ("fade_out_seconds")
-                    || a.hasProperty ("mute") || a.hasProperty ("name") || a.hasProperty ("gain_envelope") || a.hasProperty ("layer"))
-                { error = "A MIDI clip takes only 'lock' here ('beats' or 'samples'): gain, fades, mute, name and layer belong to audio clips, and a MIDI clip's notes are edited in the piano roll."; return {}; }
-                if (! a["lock"].isString() || (a["lock"].toString() != "beats" && a["lock"].toString() != "samples"))
-                { error = "'lock' must be 'beats' or 'samples'."; return {}; }
-                if (! editor.setMidiClipLock (track, clip, a["lock"].toString() == "beats", error)) return {};
+                if (! (a.hasProperty ("lock") || a.hasProperty ("mute") || a.hasProperty ("name")) || a.hasProperty ("gain_db") || a.hasProperty ("fade_in_seconds")
+                    || a.hasProperty ("fade_out_seconds") || a.hasProperty ("gain_envelope") || a.hasProperty ("layer"))
+                { error = "A MIDI clip takes only 'lock', 'mute' and 'name' here: gain, fades and layer belong to audio clips, and transform_notes changes the velocity of its notes."; return {}; }
+                if (a.hasProperty ("lock") && ! lockArg (a["lock"], error)) return {};
+                if (a.hasProperty ("mute") && ! a["mute"].isBool()) { error = "'mute' must be true or false."; return {}; }
+                if (a.hasProperty ("name") && a["name"].toString().trim().isEmpty()) { error = "The name is empty."; return {}; }
+                Gesture g (editor, "MIDI clip settings");
+                if (a.hasProperty ("lock") && ! editor.setMidiClipLock (track, clip, a["lock"].toString() == "beats", error)) return {};
+                if (a.hasProperty ("mute") && ! editor.setMidiClipMute (track, clip, (bool) a["mute"], error)) return {};
+                if (a.hasProperty ("name") && ! editor.renameMidiClip (track, clip, a["name"].toString(), error)) return {};
                 return session.describe();
             }
             const bool given = a.hasProperty ("gain_db") || a.hasProperty ("fade_in_seconds") || a.hasProperty ("fade_out_seconds")
@@ -3542,11 +3881,14 @@ private:
         if (! isInstrumentSlot && slot < 0) return {};
         if (name == "remove_plugin")
         {
-            const bool ok = isInstrumentSlot ? editor.removeTrackInstrument (track, error)
+            int lanesRemoved = 0;
+            const bool ok = isInstrumentSlot ? editor.removeTrackInstrument (track, error, &lanesRemoved)
                           : isMaster         ? editor.removeMasterPlugin (slot, error)
                                              : editor.removePlugin (track, slot, error);
             if (! ok) return {};
-            return session.describe();
+            auto d = session.describe();
+            if (isInstrumentSlot) d.getDynamicObject()->setProperty ("automation_lanes_removed", lanesRemoved);
+            return d;
         }
         if (name == "bypass_plugin")
         {
@@ -3688,7 +4030,11 @@ private:
         }
         if (instance == nullptr) { error = "That plugin is not installed on this machine, so it has no settings to read or change."; return {}; }
         if (name == "list_parameters")
-            return parameters (*instance);
+        {
+            const auto query = a["query"].toString();
+            const bool changedOnly = a.hasProperty ("changed_only") && a["changed_only"].isBool() && (bool) a["changed_only"];
+            return parameters (*instance, query, changedOnly);
+        }
         if (name == "set_parameter")
             return setParameter (*instance, a, error);
         if (name == "get_plugin_state")
@@ -3865,6 +4211,235 @@ private:
             tracks.push_back (i);
         }
         return true;
+    }
+
+    static juce::String midiRippleError() { return "A MIDI clip takes no ripple: leave 'ripple' and 'ripple_tracks' out, and move the later clips with calls of their own (a batch makes them one undo step)."; }
+
+    static bool lockArg (const juce::var& v, juce::String& error)
+    {
+        if (v.isString() && (v.toString() == "beats" || v.toString() == "samples")) return true;
+        error = "'lock' must be 'beats' or 'samples'.";
+        return false;
+    }
+
+    // Whether 'clip' counts the track's MIDI clips: as 'kind' says, else when the track holds no audio clip (a call for an audio clip on a
+    // MIDI track means what it always did). `byTrack`: a MIDI track's clips are its MIDI clips whatever else it holds (set_clip).
+    bool clipIsMidi (int track, const juce::var& a, bool byTrack, bool& midi, juce::String& error) const
+    {
+        if (a.hasProperty ("kind") && ! a["kind"].isVoid())
+        {
+            const auto kind = a["kind"].isString() ? a["kind"].toString() : juce::String();
+            if (kind != "audio" && kind != "midi") { error = "'kind' must be \"audio\" or \"midi\"."; return false; }
+            midi = kind == "midi";
+            return true;
+        }
+        const juce::ScopedLock sl (session.lock);
+        const auto& t = *session.tracks[(size_t) track];
+        midi = (byTrack && t.isMidi) || (t.clips.empty() && (t.isMidi || ! t.midiClips.empty()));
+        return true;
+    }
+
+    juce::var midiClipJson (int track, int clip) const
+    {
+        const juce::ScopedLock sl (session.lock);
+        const auto& mc = session.tracks[(size_t) track]->midiClips[(size_t) clip];
+        return object ({ { "track", track }, { "clip", clip }, { "kind", "midi" }, { "name", mc.name }, { "start", placeAt (session.tempo, mc.start) }, { "end", placeAt (session.tempo, mc.end()) },
+                         { "note_count", (int) mc.notes.size() } });
+    }
+
+    juce::var addMidiClip (int track, const juce::var& a, juce::String& error)
+    {
+        juce::int64 start = 0, length = 0;
+        if (a.hasProperty ("start_seconds") || a.hasProperty ("start_beats"))
+        {
+            const auto at = position (a, "start", error);
+            if (! at) return {};
+            start = *at;
+        }
+        if (a.hasProperty ("name") && ! a["name"].isString()) { error = "'name' must be text."; return {}; }
+        const bool inBeats = a.hasProperty ("length_beats"), inSeconds = a.hasProperty ("length_seconds");
+        if (inBeats && inSeconds) { error = "Give 'length_beats' or 'length_seconds', not both."; return {}; }
+        if (inSeconds)
+        {
+            const auto n = samplesOf (a, "length_seconds", false, error);
+            if (! n) return {};
+            length = *n;
+        }
+        double beats = 0.0;
+        if (inBeats && (! finiteNumber (a["length_beats"], beats) || beats <= 0.0 || beats > 1e7)) { error = "'length_beats' must be a number above 0 and at most 1e7."; return {}; }
+        {
+            const juce::ScopedLock sl (session.lock);
+            const auto& t = *session.tracks[(size_t) track];
+            if (! t.isMidi) { error = "Track " + juce::String (track) + " is not a MIDI track: add one with add_track, kind 'midi'."; return {}; }
+            if (t.frozen) { error = "Track " + juce::String (track) + " is frozen: it plays its frozen audio, so a clip added to it would never be heard. Unfreeze it first."; return {}; }
+            if (! inSeconds)
+            {
+                const double startBeats = session.tempo.samplesToBeats ((double) start);
+                const double end = session.tempo.beatsToSamples (startBeats + (inBeats ? beats : session.tempo.beatsPerBarAt (startBeats)));
+                if (! std::isfinite (end) || end > (double) kMaxSafeSample) { error = "The clip would end too far out."; return {}; }
+                length = juce::jmax ((juce::int64) 1, (juce::int64) std::llround (end) - start);
+            }
+        }
+        if (length < 1) { error = "'length_seconds' must be more than 0."; return {}; }
+        const auto made = editor.addMidiClip (track, start, length, a["name"].toString(), error);
+        return made.valid() ? midiClipJson (track, made.clip) : juce::var();
+    }
+
+    // The two edges are checked together before either moves, as trim_clip does for an audio clip.
+    bool trimMidiClip (int track, int clip, std::optional<juce::int64> start, std::optional<juce::int64> end, juce::String& error)
+    {
+        juce::int64 oldStart = 0;
+        {
+            const juce::ScopedLock sl (session.lock);
+            const auto& clips = session.tracks[(size_t) track]->midiClips;
+            if (! juce::isPositiveAndBelow (clip, (int) clips.size()))
+            { error = "No MIDI clip " + juce::String (clip) + " on track " + juce::String (track) + " (it has " + juce::String ((int) clips.size()) + ")"; return false; }
+            const auto& mc = clips[(size_t) clip];
+            oldStart = mc.start;
+            juce::int64 newStart = mc.start, ticks = mc.beatTicks;
+            if (start) session.placeStart (newStart, ticks, mc.beatLocked, *start);
+            if (newStart >= (end ? *end : mc.end())) { error = end ? "The start must be before the end." : "The start must be before the clip's end: give a later end too."; return false; }
+        }
+        Gesture g (editor, "Trim MIDI clip");
+        const auto setEnd = [&]
+        {
+            juce::int64 from = 0;
+            {
+                const juce::ScopedLock sl (session.lock);
+                from = session.tracks[(size_t) track]->midiClips[(size_t) clip].start;
+            }
+            return editor.resizeMidiClip (track, clip, *end - from, error);
+        };
+        const bool endFirst = end && *end > oldStart; // an end at or before the present start needs the new start first
+        if (endFirst && ! setEnd()) return false;
+        if (start && ! editor.resizeMidiClipStart (track, clip, *start, error)) return false;
+        return ! end || endFirst || setEnd();
+    }
+
+    static const char* curveName (AutoCurveType c) { return c == AutoCurveType::Step ? "step" : c == AutoCurveType::Smooth ? "smooth" : "linear"; }
+
+    juce::var automationJson (int track, const juce::var& a, juce::String& error) const
+    {
+        const bool one = a.hasProperty ("target") && ! a["target"].isVoid();
+        if (one && ! a["target"].isString()) { error = "'target' must be \"volume\", \"pan\" or \"plugin:<slot>:<param>\"."; return {}; }
+        int offset = 0, limit = 500, laneOffset = 0;
+        if (a.hasProperty ("offset") && (! wholeNumber (a["offset"], offset) || offset < 0)) { error = "'offset' must be a whole number from 0."; return {}; }
+        if (offset > 0 && ! one) { error = "'offset' needs 'target': it counts the points of one lane."; return {}; }
+        if (a.hasProperty ("limit") && (! wholeNumber (a["limit"], limit) || limit < 1 || limit > limits::kAutomationPointsListed))
+        { error = "'limit' must be a whole number from 1 to " + juce::String (limits::kAutomationPointsListed) + "."; return {}; }
+        if (a.hasProperty ("lane_offset") && (! wholeNumber (a["lane_offset"], laneOffset) || laneOffset < 0)) { error = "'lane_offset' must be a whole number from 0."; return {}; }
+
+        const juce::ScopedLock sl (session.lock);
+        const auto& t = *session.tracks[(size_t) track];
+        const auto& map = session.tempo;
+        const double rate = session.sampleRate > 0.0 ? session.sampleRate : 1.0;
+        juce::Array<juce::var> lanes;
+        int left = limit, seen = 0;
+        bool found = false, more = false;
+        for (const auto& lane : t.automation)
+        {
+            if (one ? lane.targetId != a["target"].toString() : seen++ < laneOffset) continue;
+            found = true;
+            if (lanes.size() >= limits::kAutomationLanesListed) { more = true; break; }
+            juce::String label = lane.targetId == "volume" ? "Volume" : lane.targetId == "pan" ? "Pan" : "";
+            if (lane.paramIndex >= 0)
+            {
+                const auto* slot = lane.slotIndex < 0 ? t.instrument.get() : lane.slotIndex < (int) t.chain.size() ? t.chain[(size_t) lane.slotIndex].get() : nullptr;
+                if (slot != nullptr)
+                {
+                    label = slot->plugin;
+                    for (const auto& p : slot->paramNames)
+                        if (p.index == lane.paramIndex) label << ": " << p.name;
+                }
+            }
+            juce::Array<juce::var> rows;
+            const int total = (int) lane.points.size(), from = juce::jmin (offset, total), to = from + juce::jmin (left, total - from);
+            for (int i = from; i < to; ++i)
+            {
+                const auto& p = lane.points[(size_t) i];
+                juce::Array<juce::var> row { i, (double) p.sample / rate, map.samplesToBeats ((double) p.sample), (double) p.value, curveName (p.curve) };
+                if (lane.targetId == "volume") row.add ((double) autoNormToDb (p.value));
+                else if (lane.targetId == "pan") row.add ((double) p.value * 2.0 - 1.0);
+                else row.add (juce::var());
+                rows.add (juce::var (row));
+            }
+            left -= to - from;
+            lanes.add (object ({ { "target", lane.targetId }, { "name", label }, { "enabled", lane.enabled }, { "mode", autoModeName (lane.mode) },
+                                 { "point_count", total }, { "points", juce::var (rows) }, { "truncated", to < total } }));
+        }
+        if (one && ! found) { error = "No automation lane '" + a["target"].toString() + "' on track " + juce::String (track) + " (get_automation without 'target' lists the lanes)."; return {}; }
+        juce::Array<juce::var> columns;
+        for (const char* c : { "index", "seconds", "beats", "value", "curve", "stands_for" }) columns.add (juce::String (c));
+        return object ({ { "track", track }, { "lane_count", (int) t.automation.size() }, { "columns", juce::var (columns) }, { "lanes", juce::var (lanes) }, { "lanes_truncated", more } });
+    }
+
+    juce::var setAutomation (int track, const juce::var& a, juce::String& error)
+    {
+        if (! a["target"].isString()) { error = "Give 'target': \"volume\", \"pan\" or \"plugin:<slot>:<param>\"."; return {}; }
+        const auto target = a["target"].toString();
+        const bool hasPoints = a.hasProperty ("points"), hasEnabled = a.hasProperty ("enabled");
+        if (hasEnabled && ! a["enabled"].isBool()) { error = "'enabled' must be true or false."; return {}; }
+        if (a.hasProperty ("delete") && ! a["delete"].isBool()) { error = "'delete' must be true or false."; return {}; }
+        if (a["delete"].isBool() && (bool) a["delete"])
+        {
+            if (hasPoints || hasEnabled) { error = "'delete' goes alone: leave 'points' and 'enabled' out."; return {}; }
+            if (! editor.deleteAutomationLane (track, target, error)) return {};
+            const juce::ScopedLock sl (session.lock);
+            return object ({ { "track", track }, { "target", target }, { "deleted", true }, { "lane_count", (int) session.tracks[(size_t) track]->automation.size() } });
+        }
+        if (! hasPoints && ! hasEnabled) { error = "Give 'points', 'enabled' or 'delete'."; return {}; }
+
+        std::vector<AutoPoint> points;
+        if (hasPoints)
+        {
+            const auto listVar = a["points"];
+            const auto* list = listVar.getArray();
+            if (list == nullptr) { error = "'points' must be a list of {at_seconds or at_beats, value, curve?} ([] empties the lane)."; return {}; }
+            if (list->size() > limits::kAutomationPointsSet)
+            { error = "At most " + juce::String (limits::kAutomationPointsSet) + " points can be set in one call (got " + juce::String (list->size()) + ")."; return {}; }
+            for (int i = 0; i < list->size(); ++i)
+            {
+                const auto& p = list->getReference (i);
+                const auto refusal = [&] (const juce::String& why) { error = "Point " + juce::String (i) + ": " + why; return juce::var(); };
+                if (p.getDynamicObject() == nullptr) return refusal ("is not an object ({at_seconds or at_beats, value, curve?}).");
+                const auto at = position (p, "at", error);
+                if (! at) return refusal (error);
+                const bool db = p.hasProperty ("db"), pan = p.hasProperty ("pan");
+                if ((int) p.hasProperty ("value") + (int) db + (int) pan != 1 || (db && target != "volume") || (pan && target != "pan"))
+                    return refusal ("give 'value' (0 to 1), or 'db' on the volume lane, or 'pan' on the pan lane; one of them.");
+                double v = 0.0;
+                if (db)       { if (! finiteNumber (p["db"], v) || v < -100.0 || v > 12.0) return refusal ("'db' must be a number from -100 to 12."); v = (v + 100.0) / 112.0; }
+                else if (pan) { if (! finiteNumber (p["pan"], v) || v < -1.0 || v > 1.0) return refusal ("'pan' must be a number from -1 to 1."); v = (v + 1.0) * 0.5; }
+                else if (! finiteNumber (p["value"], v) || v < 0.0 || v > 1.0) return refusal ("'value' must be a number from 0 to 1.");
+                AutoPoint point { *at, (float) v, AutoCurveType::Linear };
+                if (p.hasProperty ("curve"))
+                {
+                    const auto curve = p["curve"].toString();
+                    if (curve == "step") point.curve = AutoCurveType::Step;
+                    else if (curve == "smooth") point.curve = AutoCurveType::Smooth;
+                    else if (curve != "linear") return refusal ("'curve' must be linear, step or smooth.");
+                }
+                points.push_back (point);
+            }
+        }
+        else
+        {
+            // a switch makes no lane: there is nothing to switch
+            const juce::ScopedLock sl (session.lock);
+            const auto& lanes = session.tracks[(size_t) track]->automation;
+            if (std::none_of (lanes.begin(), lanes.end(), [&target] (const AutomationLane& l) { return l.targetId == target; }))
+            { error = "No automation lane '" + target + "' on track " + juce::String (track) + ": give 'points' to make it."; return {}; }
+        }
+        {
+            Gesture g (editor, "Set automation");
+            if (hasPoints && ! editor.replaceAutomationPoints (track, target, std::move (points), error)) return {};
+            if (hasEnabled && ! editor.setAutomationLaneEnabled (track, target, (bool) a["enabled"], error)) return {};
+        }
+        const juce::ScopedLock sl (session.lock);
+        for (const auto& lane : session.tracks[(size_t) track]->automation)
+            if (lane.targetId == target)
+                return object ({ { "track", track }, { "target", target }, { "enabled", lane.enabled }, { "mode", autoModeName (lane.mode) }, { "point_count", (int) lane.points.size() } });
+        return {};
     }
 
     // The result of a ripple edit: the moves (track, kind, index, from and to in samples). A dry run gives only the moves and "dry_run": true;
@@ -4047,16 +4622,27 @@ private:
         return juce::String (p.getParameterIndex());
     }
 
-    static juce::var parameters (juce::AudioPluginInstance& instance)
+    static juce::var parameters (juce::AudioPluginInstance& instance, const juce::String& query = {}, bool changedOnly = false)
     {
+        const auto needle = query.trim().toLowerCase();
         juce::Array<juce::var> list;
         int i = 0;
         for (auto* p : instance.getParameters())
         {
-            list.add (object ({ { "index", i++ }, { "id", idOf (*p) }, { "name", p->getName (64) }, { "value", (double) p->getValue() },
-                                { "text", p->getCurrentValueAsText() }, { "label", p->getLabel() }, { "steps", p->getNumSteps() } }));
+            const int idx = i++;
+            const auto id = idOf (*p);
+            const auto pName = p->getName (64);
+            const float value = p->getValue();
+            const float def = p->getDefaultValue();
+            if (needle.isNotEmpty() && ! id.toLowerCase().contains (needle) && ! pName.toLowerCase().contains (needle))
+                continue;
+            if (changedOnly && std::abs (value - def) <= 1.0e-4f)
+                continue;
+            list.add (object ({ { "index", idx }, { "id", id }, { "name", pName }, { "value", (double) value },
+                                { "default", (double) def }, { "text", p->getCurrentValueAsText() },
+                                { "label", p->getLabel() }, { "steps", p->getNumSteps() } }));
         }
-        return object ({ { "plugin", instance.getName() }, { "parameters", list } });
+        return object ({ { "plugin", instance.getName() }, { "total", i }, { "returned", list.size() }, { "parameters", list } });
     }
 
     // Does the text the plugin shows say what the caller wrote? JUCE's default text-to-value converter reads what it cannot parse as

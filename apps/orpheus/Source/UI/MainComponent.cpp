@@ -38,7 +38,8 @@ struct MainComponent::Job : public juce::Thread
 
 namespace
 {
-const char* const kAudioWildcard = "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.m4a;*.ogg;*.caf;*.orpheus";
+const juce::String kAudioOnly { "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.m4a;*.ogg;*.caf" };
+const juce::String kAudioWildcard = kAudioOnly + ";*.orpheus";
 
 void styleToggle (juce::TextButton& b)
 {
@@ -48,6 +49,7 @@ void styleToggle (juce::TextButton& b)
 
 MainComponent::MainComponent (bool withAudioDevice)
 {
+    locateAudio = [this] (const juce::File& missing, std::function<void (const juce::File&)> found) { chooseAudioOf (missing, std::move (found)); };
     setLookAndFeel (&look);
     setWantsKeyboardFocus (true);
 
@@ -58,6 +60,7 @@ MainComponent::MainComponent (bool withAudioDevice)
     roll.onSelectionChanged = [this] { refreshInspector(); updateLoop(); };
     roll.onEdited = [this] { refreshInspector(); };
     roll.onSeek = [this] (juce::int64 s) { seek (s); };
+    roll.onNothingToAdd = [this] { say ("No pitch can be found here: nothing was added."); };
 
     for (auto* b : { &openButton, &saveButton, &saveAsButton, &exportButton, &undoButton, &redoButton, &playButton, &rewindButton, &loopButton, &originalButton, &snapButton, &correctAllButton,
                      &detectKeyButton, &detectTuneButton, &resetAllButton, &snapNoteButton, &straightenButton, &splitButton, &mergeButton, &resetNoteButton,
@@ -146,17 +149,19 @@ MainComponent::MainComponent (bool withAudioDevice)
         addAndMakeVisible (*k);
 
     setupKnob (tuningKnob, "Tuning A4", kMinA4Hz, kMaxA4Hz, 0.1, 440.0, " Hz", 1, "The reference pitch of the song. Detect A4 reads it from the notes (a song recorded at 432 Hz, or a singer who is flat all the way through).");
-    tuningKnob.onGestureStart = [this] { session.pushUndo(); };
-    tuningKnob.onChange = [this] (double v) { session.key.a4Hz = v; ++session.version; roll.repaint(); };
+    tuningKnob.onGestureStart = [this] { endKnobMove(); };
+    tuningKnob.onGestureEnd = [this] { endKnobMove(); };
+    tuningKnob.onChange = [this] (double v) { session.holdUndo(); session.key.a4Hz = v; ++session.version; roll.repaint(); };
 
     setupKnob (glideKnob, "Glide", 0.0, 120.0, 1.0, 30.0, " ms", 0, "How long two neighbouring notes take to slide into each other when they are moved by different amounts. 0 = a step.");
-    glideKnob.onGestureStart = [this] { session.pushUndo(); glidePending = false; };
-    glideKnob.onChange = [this] (double v) { session.glideMs = v; glidePending = true; };
+    glideKnob.onGestureStart = [this] { endKnobMove(); glidePending = false; };
+    glideKnob.onChange = [this] (double v) { session.holdUndo(); session.glideMs = v; glidePending = true; };
     glideKnob.onGestureEnd = [this]
     {
         if (glidePending)
             session.changedAll();
         glidePending = false;
+        endKnobMove();
         roll.repaint();
     };
 
@@ -165,23 +170,20 @@ MainComponent::MainComponent (bool withAudioDevice)
                "Correct all again at the new amount (one undo step per move) until a note is edited by hand.");
     // While the last Correct all is live, AMOUNT re-applies it from the notes before it. The state before a drag is taken on its first change, so the
     // whole drag is one undo step (a typed value is a gesture too, from ValueKnob).
-    amountKnob.onGestureStart = [this] { amountUndo.reset(); };
+    amountKnob.onGestureStart = [this] { endKnobMove(); };
     amountKnob.onChange = [this] (double v)
     {
         correctAmount = v;
         if (! session.correctLive())
             return;
-        if (! amountUndo.has_value())
-            amountUndo = session.state();
+        session.holdUndo();
         session.recorrect ((float) (v / 100.0));
         refreshInspector();
         roll.repaint();
     };
     amountKnob.onGestureEnd = [this]
     {
-        if (amountUndo.has_value() && ! (session.state() == *amountUndo))
-            session.recordUndo (*amountUndo);
-        amountUndo.reset();
+        endKnobMove();
         refreshInspector();
         roll.repaint();
     };
@@ -257,15 +259,18 @@ MainComponent::MainComponent (bool withAudioDevice)
                      "Where the note is, in cents from where it was sung. Type an exact value; 100 cents = one semitone. \"+2st\" works too.");
 
     for (auto* k : { &correctKnob, &shiftKnob, &driftKnob, &vibratoKnob, &formantKnob, &gainKnob, &transitionKnob })
-        k->onGestureStart = [this] { session.pushUndo(); };
+    {
+        k->onGestureStart = [this] { endKnobMove(); };
+        k->onGestureEnd = [this] { endKnobMove(); };
+    }
 
-    correctKnob.onChange = [this] (double v) { applyToSelection ([&, v] (Note& n) { edit::snap (n, session.key, (float) (v / 100.0)); }); };
-    shiftKnob.onChange = [this] (double v) { applyToSelection ([v] (Note& n) { n.target = n.centre + (float) (v / 100.0); }); };
-    driftKnob.onChange = [this] (double v) { applyToSelection ([v] (Note& n) { n.drift = (float) (v / 100.0); }); };
-    vibratoKnob.onChange = [this] (double v) { applyToSelection ([v] (Note& n) { n.vibrato = (float) (v / 100.0); }); };
-    formantKnob.onChange = [this] (double v) { applyToSelection ([v] (Note& n) { n.formant = (float) v; }); };
-    gainKnob.onChange = [this] (double v) { applyToSelection ([v] (Note& n) { n.gainDb = (float) v; }); };
-    transitionKnob.onChange = [this] (double v) { applyToSelection ([v] (Note& n) { n.transition = (float) (v / 100.0); }); };
+    correctKnob.onChange = [this] (double v) { session.holdUndo(); applyToSelection ([&, v] (Note& n) { edit::snap (n, session.key, (float) (v / 100.0)); }); };
+    shiftKnob.onChange = [this] (double v) { session.holdUndo(); applyToSelection ([v] (Note& n) { n.target = n.centre + (float) (v / 100.0); }); };
+    driftKnob.onChange = [this] (double v) { session.holdUndo(); applyToSelection ([v] (Note& n) { n.drift = (float) (v / 100.0); }); };
+    vibratoKnob.onChange = [this] (double v) { session.holdUndo(); applyToSelection ([v] (Note& n) { n.vibrato = (float) (v / 100.0); }); };
+    formantKnob.onChange = [this] (double v) { session.holdUndo(); applyToSelection ([v] (Note& n) { n.formant = (float) v; }); };
+    gainKnob.onChange = [this] (double v) { session.holdUndo(); applyToSelection ([v] (Note& n) { n.gainDb = (float) v; }); };
+    transitionKnob.onChange = [this] (double v) { session.holdUndo(); applyToSelection ([v] (Note& n) { n.transition = (float) (v / 100.0); }); };
 
     snapNoteButton.setTooltip ("Snap the selected notes onto the scale (Enter)");
     straightenButton.setTooltip ("Remove drift and vibrato from the selected notes");
@@ -351,6 +356,21 @@ void MainComponent::loadFile (const juce::File& f)
     askToDiscard ("Open " + f.getFileName() + " and lose them?", [this, f] { openNow (f); });
 }
 
+void MainComponent::chooseAudioOf (const juce::File& missing, std::function<void (const juce::File&)> found)
+{
+    ask ("The audio of this project is not where it was:\n" + missing.getFullPathName() + "\nShow where it is now?", "Locate...",
+         [this, missing, found = std::move (found)]
+         {
+             chooser = std::make_unique<juce::FileChooser> ("Where is " + missing.getFileName() + " now?", missing, kAudioOnly);
+             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                   [found] (const juce::FileChooser& fc)
+                                   {
+                                       if (fc.getResult().existsAsFile())
+                                           found (fc.getResult());
+                                   });
+         });
+}
+
 void MainComponent::reopenLast()
 {
     if (const auto f = recent.last(); f != juce::File())
@@ -359,7 +379,7 @@ void MainComponent::reopenLast()
 
 // Everything that can fail is done before the open recording is touched: a bad file dropped on the window, or a project for another take,
 // must not cancel the analysis that is running or stop the playback.
-void MainComponent::openNow (const juce::File& f)
+void MainComponent::openNow (const juce::File& f, const juce::File& located)
 {
     juce::File audio = f;
     std::unique_ptr<juce::XmlElement> project;
@@ -372,10 +392,19 @@ void MainComponent::openNow (const juce::File& f)
             showError (f.getFileName() + " is not an Orpheus project.");
             return;
         }
-        audio = Session::sourceOf (*project, f);
+        audio = located != juce::File() ? located : Session::sourceOf (*project, f);
         if (! audio.existsAsFile())
         {
-            showError ("The audio of this project is not where it was:\n" + audio.getFullPathName());
+            // The answer comes later: one for a window that has opened something else since, or has edits it did not have, must not take that away.
+            locateAudio (audio, [safe = juce::Component::SafePointer<MainComponent> (this), f, serial = analysisSerial, dirty = session.dirty()] (const juce::File& found)
+            {
+                if (safe == nullptr || safe->analysisSerial != serial)
+                    return;
+                if (dirty)
+                    safe->openNow (f, found); // these edits the user has given up already
+                else
+                    safe->askToDiscard ("Open " + f.getFileName() + " and lose them?", [safe, f, found] { if (safe != nullptr) safe->openNow (f, found); });
+            });
             return;
         }
     }
@@ -390,7 +419,9 @@ void MainComponent::openNow (const juce::File& f)
     if (isProject)
     {
         const auto fingerprint = project->getStringAttribute ("fingerprint");
-        if (fingerprint.isNotEmpty() && fingerprint != Session::fingerprintOf (Session::mixDown (samples)))
+        // A file the user pointed out is judged before it takes the place of the open recording, so for a project from before the fingerprint by its length.
+        const bool otherLength = located != juce::File() && project->getIntAttribute ("frames") != PitchAnalyzer::framesIn (samples.getNumSamples(), rate);
+        if (otherLength || (fingerprint.isNotEmpty() && fingerprint != Session::fingerprintOf (Session::mixDown (samples))))
         {
             showError (f.getFileName() + " was made for a different recording than\n" + audio.getFullPathName() + "\n(the audio is not the same any more). Nothing was opened.");
             return;
@@ -402,6 +433,7 @@ void MainComponent::openNow (const juce::File& f)
     session.adoptAudio (std::move (samples), rate, audio);
     pendingProject = std::move (project);
     reanalysing = false;
+    relocated = isProject && located != juce::File();
     projectFile = isProject ? f : juce::File();
     recent.add (f);
     copied.reset();
@@ -438,7 +470,14 @@ void MainComponent::analysisDone (Session::Analysis&& result)
     if (pendingProject != nullptr)
     {
         if (! session.applyXml (*pendingProject))
+        {
+            projectFile = juce::File(); // Save must ask where: the refused project still holds the edits that could not be shown
+            updateTitle();
             showError ("This project does not belong to that recording. The audio was opened without it.");
+        }
+        else if (relocated)
+            session.markUnsaved(); // the project on disk still names the old place
+        relocated = false;
         pendingProject.reset();
     }
     else if (reanalysing && projectFile != juce::File())
@@ -679,10 +718,26 @@ void MainComponent::updateLoop()
     roll.repaint();
 }
 
+void MainComponent::endKnobMove()
+{
+    session.endHold();
+    undoButton.setEnabled (session.canUndo());
+    redoButton.setEnabled (session.canRedo());
+}
+
+// The knob shows the amount the notes on screen were corrected by, when they still are what Correct all made.
+void MainComponent::followAmount()
+{
+    if (const auto amount = session.liveAmount())
+        correctAmount = std::round (100.0 * (double) *amount);
+}
+
 void MainComponent::undo()
 {
+    roll.endDrag();
     if (session.undo())
     {
+        followAmount();
         roll.pruneSelection();
         refreshInspector();
         refreshScalePanel();
@@ -692,8 +747,10 @@ void MainComponent::undo()
 
 void MainComponent::redo()
 {
+    roll.endDrag();
     if (session.redo())
     {
+        followAmount();
         roll.pruneSelection();
         refreshInspector();
         refreshScalePanel();
@@ -909,6 +966,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         }
         return true;
     }
+    if (character == 'n' && ! mods.isAnyModifierKeyDown()) { roll.addNoteAtSample (playback.position()); return true; }
     if (character == 'm') { roll.mergeSelected(); return true; }
     if (character == 'l') { loopButton.setToggleState (! loopButton.getToggleState(), juce::sendNotification); return true; }
     return false;

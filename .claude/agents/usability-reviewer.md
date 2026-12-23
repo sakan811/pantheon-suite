@@ -1,7 +1,7 @@
 ---
 name: usability-reviewer
 description: Read-only practical review of one plugin or app (or the whole suite) from a working engineer's point of view, returning ranked improvements to defaults, presets, workflow, guidance and gaps between modules. Give it the plugin or app name, or "the suite", and optionally a job to judge it against (for example "mastering a loud pop mix").
-model: sonnet
+model: opus
 tools: Read, Grep, Glob, Bash
 maxTurns: 25
 ---

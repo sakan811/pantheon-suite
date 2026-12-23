@@ -1,12 +1,11 @@
 ---
 name: agent-routing
 description: Choose and brief the agents for a task in this repo (which tier, which agent, in what order, with what brief, and how to check their answers). Use at the start of any task that reads, reviews, fixes or builds more than one file, before spawning an agent.
-model: haiku
 ---
 
 The agents are in three tiers by scope, plus workers. An agent never calls another; you (the orchestrator) route. A tier is a scope: the narrower the agent, the less it reads and the less it can make up.
 
-| Tier | Agents (read-only, Haiku) | Scope |
+| Tier | Agents (read-only) | Scope |
 |---|---|---|
 | 1 repo | `repo-structure`, `repo-ci`, `repo-docs`, `repo-license`, `repo-agents` | the repository itself: layout, `.github`, root docs, licences, the agent files |
 | 2 suite | `suite-shared`, `suite-consistency` (and the reviewers `visual-reviewer`, `usability-reviewer`) | `shared/` and how the 16 modules compare |
@@ -17,8 +16,12 @@ The agents are in three tiers by scope, plus workers. An agent never calls anoth
 
 1. **Ask the shell, not yourself:** `scripts/facts.sh route` (against `main`) prints which agent owns each changed file. `scripts/facts.sh repo|suite|module <name>` prints the facts (counts, lists, mechanical `FAIL`s). Mechanical `FAIL` lines need no agent: hand them to `fixer` as they are.
 2. **Pick the narrowest owner.** A bug or feature in one module: its `m-<name>` (`hunt`, `feature`). A diff: the owners from `route`, `check diff`, in parallel (they only read). `shared/` touched: `suite-shared`, then build every consumer it lists. More than one module changed: add `suite-consistency`. A doc, CI, licence or agent-file change: the tier-1 agent for it. "Is the repo in order": `repo-*` all, in parallel.
-3. **Fix chain:** owner agent (finding) → `fixer` with the finding text (only what has evidence) → the owner again, `check diff` (at most 2 rounds). New work: you design, `builder` one slice at a time, owners check it in parallel, `fixer`, owner once more.
+3. **Fix chain:** owner agent (finding) → `fixer` with the finding text (only what has evidence) → the owner again, `check diff` (at most 2 rounds). New work: you design and write the contract (`docs/agents.md`, `## The contract`), `builder` one slice at a time, owners check it in parallel, `fixer`, owner once more.
 4. **Brief = a path and a mode, not the story.** Give: the agent's mode (`check diff`, `hunt <symptom>`, `feature <what>`), the paths, the one question. Do not paste the conversation or the CLAUDE.md: the agent reads its own. Never ask two agents the same question.
+
+## Model
+
+Each agent file sets its model (policy: `docs/agents.md`, `## Models`). Override it per call when the task calls for more or less than the default: `opus` for a hunt across threads, a design question or an audit the default got wrong; `haiku` for a mechanical read.
 
 ## Check what comes back (agents can be wrong)
 

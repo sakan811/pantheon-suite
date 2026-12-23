@@ -24,6 +24,10 @@ public:
     juce::TextButton deltaButton { "DELTA" };
     juce::TextButton setDriveButton { "SET DRIVE" }; // one second of programme, then DRIVE is set from it (one parameter change)
     ui::PresetBox presetBox;
+    ui::UndoButtons undoButtons; // UNDO / REDO, in the header strip (shared/ui Undo.h)
+    ui::UndoButtons& undoControls() noexcept { return undoButtons; } // for UiCheck
+    ui::AbButtons abButtons; // A / B, beside them (shared/ui AbCompare.h)
+    ui::AbButtons& abControls() noexcept { return abButtons; }
     ui::GuideButton guideButton { dionysus::guideTitle(), dionysus::guideText() };
     juce::TextButton& guide() noexcept { return guideButton; }
     std::vector<ui::Note> notes() const { return dionysus::adviceFor (adviceInput()); } // what the strip under the controls says, for the checks

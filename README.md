@@ -57,7 +57,7 @@ Alongside the 11-stage mastering chain sit **Hestia Space** (inter-stem spacer),
 | App | What it is | Showcase |
 |---|---|---|
 | [Orpheus Pitch Editor](apps/orpheus/README.md) | Offline pitch editor for solo vocals: Viterbi pitch roll, per-note PSOLA resynthesis, 24-bit WAV export. | [docs/showcase.gif](apps/orpheus/docs/showcase.gif) |
-| [Olympus Studio](apps/olympus/README.md) | Multitrack studio: VST3/AU chains, MIDI keyboards and files, groups and VCAs, layered takes with comping, live automation, punch and loop recording, stem render, and an 89-tool MCP server. | [docs/showcase.gif](apps/olympus/docs/showcase.gif) |
+| [Olympus Studio](apps/olympus/README.md) | Multitrack studio: VST3/AU chains, MIDI keyboards and files, groups and VCAs, layered takes with comping, live automation, punch and loop recording, stem render, and a 99-tool MCP server. | [docs/showcase.gif](apps/olympus/docs/showcase.gif) |
 
 ### UI colour legend (`Hardware.h`)
 
@@ -85,6 +85,11 @@ Alongside the 11-stage mastering chain sit **Hestia Space** (inter-stem spacer),
 ```
 
 `scripts/open.sh` builds the `app` target via `scripts/build.sh` if missing and forwards any `.olympus`, `.orpheus`, or audio file argument.
+
+### Your own presets, undo and A/B
+
+- **Your own presets:** in every plugin with factory presets, the preset box ends with **Save current settings as...**, and with **Rename** and **Delete** while one of yours is chosen. They are listed under the factory ones in every session, one file each in `Pantheon/<plugin name>/Presets` of your application data folder (`~/Library/Application Support` on macOS). They keep the same session-wide controls out as the factory presets do, and no listening aid (`DELTA`, `LISTEN`; Hermes, whose presets are ways to listen, keeps its `LISTEN`); a name in use is replaced only after a question, and deleting cannot be undone.
+- **Undo and A/B:** every plugin has `UNDO` / `REDO` (`Cmd+Z` / `Shift+Cmd+Z`), one step per drag, preset, paste or measured set, and `A` / `B`, two settings to switch between. A session keeps the active one only.
 
 > [!TIP]
 > Shortcuts, fast workflows, and recommended starting moves live under `## Try it` in each plugin/app README.

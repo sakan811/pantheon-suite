@@ -36,11 +36,8 @@ public:
     EqView (Engine& e, juce::AudioProcessorValueTreeState& s, const double& sampleRateRef)
         : engine (e), apvts (s), sampleRate (sampleRateRef)
     {
-        for (Setting* setting : { &spectrumRange, &speed, &tilt, &gainScale, &markers, &referenceShown })
-            setting->load (apvts.state);
-        applyAnalyzerSettings();
         resonances.reset();
-        loadReference();
+        loadFromState();
 
         setTooltip ("Double-click to add a band. Drag a node to set its frequency and gain (Shift = fine), turn the wheel over it for Q; double-click it to reset gain and Q. "
                     "Right-click a node for its menu. The strip along the bottom solos a part of the spectrum.");
@@ -165,23 +162,26 @@ public:
 
     void clearReference()
     {
+        ui::beginUndoStep (apvts, "Clear the reference");
         learning = false;
         haveReference = false;
         referenceName.clear();
-        apvts.state.removeProperty ("referenceCurve", nullptr);
-        apvts.state.removeProperty ("referenceName", nullptr);
+        apvts.state.removeProperty ("referenceCurve", apvts.undoManager);
+        apvts.state.removeProperty ("referenceName", apvts.undoManager);
+        referenceText = referenceInState();
         flash ("REFERENCE CLEARED");
         repaint();
     }
 
     // Takes the curve another plugin copied along with its bands. False when the text holds none.
-    bool pasteReference (const juce::String& text)
+    // An undo step of its own, unless it belongs to the one that is open (PASTE, which sets bands too).
+    bool pasteReference (const juce::String& text, bool ownStep = true)
     {
         Shape s {};
         std::string name;
         if (! iris::pasteReference (text, s, name))
             return false;
-        setReference (s, name.empty() ? "pasted" : name);
+        setReference (s, name.empty() ? "pasted" : name, ownStep);
         flash ("REFERENCE PASTED" + (name.empty() ? juce::String() : ": " + juce::String (name)));
         return true;
     }
@@ -528,10 +528,12 @@ private:
         const char* property;
         std::vector<Option> options;
         int selected;
+        int standard = selected; // what a session that has no value for it opens with
 
         void load (const juce::ValueTree& state)
         {
-            const float stored = state.getProperty (property, options[(size_t) selected].value);
+            selected = standard;
+            const float stored = state.getProperty (property, options[(size_t) standard].value);
             for (size_t i = 0; i < options.size(); ++i)
                 if (std::fabs (options[i].value - stored) < 1.0e-4f)
                     selected = (int) i;
@@ -1101,6 +1103,14 @@ private:
 
     void timerCallback() override
     {
+        if (apvts.state != loadedState) // a session was loaded into the open window: another tree, with its own display settings and reference
+        {
+            learning = false; // it was listening to the session before
+            loadFromState();
+        }
+        else if (referenceInState() != referenceText) // UNDO or REDO of a reference
+            loadReference();
+
         // A band that is removed (or a preset that frees its slot) takes its solo with it; otherwise the pill would say SOLO while the
         // engine plays everything, and the solo would come back the moment a band was put in that slot again.
         if (const int soloed = engine.monitor.soloBand.load(); soloed >= 0 && ! isBandOn (apvts, soloed))
@@ -1187,18 +1197,36 @@ private:
         repaint();
     }
 
-    void setReference (const Shape& s, const juce::String& name)
+    void setReference (const Shape& s, const juce::String& name, bool ownStep = true)
     {
+        if (ownStep)
+            ui::beginUndoStep (apvts, "Reference");
         reference = s;
         haveReference = true;
         referenceName = name.toStdString();
-        apvts.state.setProperty ("referenceCurve", juce::String (shapeToText (s)), nullptr);
-        apvts.state.setProperty ("referenceName", name, nullptr);
+        apvts.state.setProperty ("referenceCurve", juce::String (shapeToText (s)), apvts.undoManager);
+        apvts.state.setProperty ("referenceName", name, apvts.undoManager);
+        referenceText = referenceInState();
         repaint();
     }
 
+    void loadFromState()
+    {
+        loadedState = apvts.state;
+        for (Setting* setting : { &spectrumRange, &speed, &tilt, &gainScale, &markers, &referenceShown })
+            setting->load (apvts.state);
+        applyAnalyzerSettings();
+        loadReference();
+    }
+
+    // The curve and its name as the session has them, to see when UNDO or REDO changed either.
+    juce::String referenceInState() const { return apvts.state.getProperty ("referenceCurve").toString() + "\n" + apvts.state.getProperty ("referenceName").toString(); }
+
     void loadReference()
     {
+        referenceText = referenceInState();
+        haveReference = false;
+        referenceName.clear();
         Shape s {};
         if (shapeFromText (apvts.state.getProperty ("referenceCurve").toString().toStdString(), s))
         {
@@ -1501,6 +1529,8 @@ private:
     bool learning = false, haveReference = false;
     Shape reference {};
     std::string referenceName;
+    juce::String referenceText; // referenceInState() when it was last read or written
+    juce::ValueTree loadedState; // the session the settings and the reference were read from
     juce::String note;
     int noteTicks = 0;
     int selected = 0;

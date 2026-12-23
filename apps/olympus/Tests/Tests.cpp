@@ -19,6 +19,7 @@
 #include "../Source/Transport.h"
 #include "ProtocolOutTests.h"
 
+#include <array>
 #include <atomic>
 #include <cstdlib>
 #include <new>
@@ -41,7 +42,8 @@ namespace
 {
 juce::File tempFolder()
 {
-    static auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("olympus-tests-" + juce::String (juce::Time::currentTimeMillis()));
+    static auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("olympus-tests-" + juce::String (juce::Time::currentTimeMillis())
+                                                                                                           + "-" + juce::Uuid().toString().substring (0, 8)); // two runs may start in the same millisecond
     folder.createDirectory();
     return folder;
 }
@@ -435,7 +437,18 @@ void mcpChecks()
     juce::var list;
     juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", list);
     const auto tools = server.handle (list)["result"]["tools"];
-    test::check (tools.size() == 89 && tools[0]["inputSchema"]["type"].toString() == "object", test::fmt ("tools/list: %d tools, each with a schema", (int) tools.size()));
+    test::check (tools.size() == 99 && tools[0]["inputSchema"]["type"].toString() == "object", test::fmt ("tools/list: %d tools, each with a schema", (int) tools.size()));
+    bool allAnnotated = true, listPluginsReadOnly = false;
+    for (const auto& t : *tools.getArray())
+    {
+        const auto ann = t["annotations"];
+        if (! ann.isObject() || ! ann.hasProperty ("readOnlyHint") || ! ann.hasProperty ("destructiveHint")
+            || ! ann.hasProperty ("idempotentHint") || ! ann.hasProperty ("openWorldHint"))
+            allAnnotated = false;
+        if (t["name"].toString() == "list_plugins")
+            listPluginsReadOnly = (bool) ann["readOnlyHint"] && ! (bool) ann["destructiveHint"];
+    }
+    test::check (allAnnotated && listPluginsReadOnly, "tools/list: every tool has MCP annotations and read-only tools are marked safe");
 
     juce::var note;
     juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", note);
@@ -461,8 +474,17 @@ void mcpChecks()
     test::check (! (bool) added["isError"] && parsed (added)["tracks"].size() == 1, "add_track");
     test::check (! (bool) call ("set_chain", "{\"track\":\"pad\",\"plugins\":[\"test gain\"]}")["isError"], "set_chain, the track by name");
     const auto params = parsed (call ("list_parameters", "{\"track\":0,\"slot\":\"Test Gain\"}"));
-    test::check (params["parameters"].size() == 1 && params["parameters"][0]["id"].toString() == "gain", "list_parameters");
+    test::check (params["parameters"].size() == 1 && params["parameters"][0]["id"].toString() == "gain"
+                     && (int) params["total"] == 1 && (int) params["returned"] == 1 && params["parameters"][0].hasProperty ("default"),
+                 "list_parameters");
+    const auto filteredMiss = parsed (call ("list_parameters", "{\"track\":0,\"slot\":\"Test Gain\",\"query\":\"zzz\"}"));
+    test::check ((int) filteredMiss["total"] == 1 && (int) filteredMiss["returned"] == 0 && filteredMiss["parameters"].size() == 0,
+                 "list_parameters query filter narrows results");
+    const auto filteredHit = parsed (call ("list_parameters", "{\"track\":0,\"slot\":\"Test Gain\",\"query\":\"GAI\"}"));
+    test::check ((int) filteredHit["returned"] == 1, "list_parameters query filter is case-insensitive");
     const auto set = parsed (call ("set_parameter", "{\"track\":0,\"slot\":0,\"parameter\":\"gain\",\"text\":\"-6\"}"));
+    const auto changedOnly = parsed (call ("list_parameters", "{\"track\":0,\"slot\":0,\"changed_only\":true}"));
+    test::check ((int) changedOnly["returned"] == 1, "list_parameters changed_only returns modified parameters");
     test::check (std::abs (gainOf (s, 0, 0) + 6.0) < 0.2, test::fmt ("set_parameter by text: %.2f dB, the plugin shows '%s'", gainOf (s, 0, 0), set["text"].toString().toRawUTF8()));
     call ("set_parameter", "{\"track\":0,\"slot\":0,\"parameter\":\"Gain\",\"value\":0.5}");
     test::check (std::abs (gainOf (s, 0, 0)) < 0.01, "set_parameter by value, the setting by name");
@@ -581,7 +603,7 @@ void mcpTimelineChecks()
                            "add_marker", "remove_marker", "set_loop", "set_master" })
         for (auto& t : *tools.getArray())
             if (t["name"].toString() == n) ++known;
-    test::check (tools.size() == 89 && known == 12, test::fmt ("tools/list: %d tools, %d of the 12 timeline tools among them", (int) tools.size(), known));
+    test::check (tools.size() == 99 && known == 12, test::fmt ("tools/list: %d tools, %d of the 12 timeline tools among them", (int) tools.size(), known));
 
     // clips
     test::check (! failed (call ("add_clip", "{\"track\":0,\"file\":\"" + path + "\",\"start_seconds\":1}")) && s.tracks[0]->clips.size() == 2 && s.tracks[0]->clips[1].start == 48000,
@@ -3460,42 +3482,44 @@ void projectBoundsChecks()
     juce::String err;
 
     // A: a saved rate outside the rates a device runs at is unknown, with a warning naming what was saved
+    // (heap-allocated so the 16 Sessions in this function do not blow the macOS main-thread stack limit in Release)
     {
+        const auto makeSession = [] { return std::make_unique<Session>(); };
         const auto write = [dir] (const char* name, const char* savedRate)
         {
             const auto file = dir.getChildFile (name);
             file.replaceWithText (juce::String ("<OlympusProject version=\"2\" sampleRate=\"") + savedRate + "\"/>");
             return file;
         };
-        Session hi;
-        test::check (hi.load (write ("rate-high.olympus", "1e20"), err) && hi.sampleRate == 0.0
-                         && hi.warnings.size() == 1 && hi.warnings[0].contains ("1e20"),
+        auto hi = makeSession();
+        test::check (hi->load (write ("rate-high.olympus", "1e20"), err) && hi->sampleRate == 0.0
+                         && hi->warnings.size() == 1 && hi->warnings[0].contains ("1e20"),
                      "a saved rate above the band is unknown, with a warning naming the value");
-        Session lo;
-        test::check (lo.load (write ("rate-low.olympus", "4000"), err) && lo.sampleRate == 0.0
-                         && lo.warnings.size() == 1 && lo.warnings[0].contains ("4000"),
+        auto lo = makeSession();
+        test::check (lo->load (write ("rate-low.olympus", "4000"), err) && lo->sampleRate == 0.0
+                         && lo->warnings.size() == 1 && lo->warnings[0].contains ("4000"),
                      "a saved rate below the band is unknown, with a warning naming the value");
-        Session neg;
-        test::check (neg.load (write ("rate-zero.olympus", "0"), err) && neg.sampleRate == 0.0 && neg.warnings.isEmpty(),
+        auto neg = makeSession();
+        test::check (neg->load (write ("rate-zero.olympus", "0"), err) && neg->sampleRate == 0.0 && neg->warnings.isEmpty(),
                      "the saved 0, the rate the app itself does not know yet, stays unknown in silence");
-        Session off;
-        test::check (off.load (write ("rate-minus.olympus", "-48000"), err) && off.sampleRate == 0.0
-                         && off.warnings.size() == 1 && off.warnings[0].contains ("-48000"),
+        auto off = makeSession();
+        test::check (off->load (write ("rate-minus.olympus", "-48000"), err) && off->sampleRate == 0.0
+                         && off->warnings.size() == 1 && off->warnings[0].contains ("-48000"),
                      "a saved rate below zero is unknown, with a warning naming the value");
-        Session junk;
-        test::check (junk.load (write ("rate-abc.olympus", "abc"), err) && junk.sampleRate == 0.0
-                         && junk.warnings.size() == 1 && junk.warnings[0].contains ("abc"),
+        auto junk = makeSession();
+        test::check (junk->load (write ("rate-abc.olympus", "abc"), err) && junk->sampleRate == 0.0
+                         && junk->warnings.size() == 1 && junk->warnings[0].contains ("abc"),
                      "saved text that is not a number at all is unknown, with a warning naming the text as it was saved");
         const auto noneFile = dir.getChildFile ("rate-none.olympus");
         noneFile.replaceWithText ("<OlympusProject version=\"2\"/>");
-        Session none;
-        test::check (none.load (noneFile, err) && none.sampleRate == 0.0 && none.warnings.isEmpty(),
+        auto none = makeSession();
+        test::check (none->load (noneFile, err) && none->sampleRate == 0.0 && none->warnings.isEmpty(),
                      "no saved rate attribute at all stays unknown in silence, like the saved 0");
-        Session edge;
-        test::check (edge.load (write ("rate-8k.olympus", "8000"), err) && std::abs (edge.sampleRate - 8000.0) < 0.5 && edge.warnings.isEmpty(),
+        auto edge = makeSession();
+        test::check (edge->load (write ("rate-8k.olympus", "8000"), err) && std::abs (edge->sampleRate - 8000.0) < 0.5 && edge->warnings.isEmpty(),
                      "the bottom of the band, 8 kHz, loads as the rate it is");
-        Session top;
-        test::check (top.load (write ("rate-768k.olympus", "768000"), err) && std::abs (top.sampleRate - 768000.0) < 0.5 && top.warnings.isEmpty(),
+        auto top = makeSession();
+        test::check (top->load (write ("rate-768k.olympus", "768000"), err) && std::abs (top->sampleRate - 768000.0) < 0.5 && top->warnings.isEmpty(),
                      "and the top, 768 kHz");
     }
 
@@ -3507,7 +3531,8 @@ void projectBoundsChecks()
                               "<Track name=\"Mid\" gainDb=\"6\"/>"
                               "<Track name=\"Gone\" gainDb=\"-500\"/>"
                               "</OlympusProject>");
-        Session s;
+        auto sp = std::make_unique<Session>();
+        auto& s = *sp;
         test::check (s.load (file, err) && s.tracks.size() == 3, "the project with three faders loads");
         test::check (close (s.tracks[0]->gainDb, 12.0) && s.warnings.size() == 1 && s.warnings[0].contains ("Loud")
                          && s.warnings[0].contains ("+12 dB"),
@@ -3522,7 +3547,8 @@ void projectBoundsChecks()
         file.replaceWithText ("<OlympusProject version=\"2\" sampleRate=\"96000\">"
                               "<Track name=\"T\"><Clip name=\"c\" file=\"gone.wav\" path=\"\" start=\"0\" offset=\"0\" length=\"6\" fadeIn=\"3\" fadeOut=\"3\"/></Track>"
                               "</OlympusProject>");
-        Session s;
+        auto sp = std::make_unique<Session>();
+        auto& s = *sp;
         test::check (s.load (file, err) && s.tracks[0]->clips[0].fadeIn == 3 && s.tracks[0]->clips[0].fadeOut == 3,
                      "the fades fill the clip exactly at 96 kHz");
         test::check (s.adoptRate (48000.0, err), "the session takes half the rate");
@@ -3539,7 +3565,8 @@ void projectBoundsChecks()
                               "<Marker name=\"End\" sample=\"" + tooBig + "\"/>"
                               "<Track name=\"T\"><Clip name=\"c\" file=\"gone.wav\" path=\"\" start=\"" + tooBig + "\" offset=\"0\" length=\"1000\"/></Track>"
                               "</OlympusProject>");
-        Session s;
+        auto sp = std::make_unique<Session>();
+        auto& s = *sp;
         test::check (s.load (file, err) && s.tracks[0]->clips[0].start == kMaxSafeSample && s.markers[0].start == kMaxSafeSample
                          && s.loopStart == kMaxSafeSample,
                      "a position past the limit is loaded at the limit");
@@ -3551,7 +3578,8 @@ void projectBoundsChecks()
 
     // E: a plugin the stereo check refuses when it is set up again is set up again all the same, and stays in its slot
     {
-        Session s;
+        auto sp = std::make_unique<Session>();
+        auto& s = *sp;
         test::addLayoutPlugin (s.catalog);
         s.addEmptyTrack ("T");
         test::check (s.addPlugin (0, "test layout", -1, err), "a plugin whose own state can change its buses is on a track");
@@ -3566,7 +3594,8 @@ void projectBoundsChecks()
     {
         const auto wav = makeWav ("bounds/tone.wav", 48000.0, 2, 4800, 0.5f, 440.0);
         const auto file = dir.getChildFile ("state.olympus");
-        Session p;
+        auto pp = std::make_unique<Session>();
+        auto& p = *pp;
         test::addLayoutPlugin (p.catalog);
         test::check (p.addTrack (wav, "L", err) && p.setChain (0, { "test layout" }, err), "a stereo track with the plugin");
         auto* live = dynamic_cast<test::StateLayoutPlugin*> (p.tracks[0]->chain[0]->instance.get());
@@ -3575,7 +3604,8 @@ void projectBoundsChecks()
             live->goMono (true);
         test::check (p.save (file, err), "the project is saved with the state that says the plugin is mono");
 
-        Session q;
+        auto qp = std::make_unique<Session>();
+        auto& q = *qp;
         test::addLayoutPlugin (q.catalog);
         test::check (q.load (file, err) && q.tracks[0]->chain.size() == 1, "the project loads");
         test::check (q.tracks[0]->chain[0]->instance == nullptr && q.tracks[0]->chain[0]->savedState.getSize() > 0
@@ -3633,7 +3663,8 @@ void takeStartAndLimitChecks()
         std::vector<float> big (1 << 19, 0.25f);
         const float* one[1] = { big.data() };
         std::thread audio ([&] { rec.push (one, 1, (int) big.size (), 9000); });
-        std::this_thread::sleep_for (std::chrono::milliseconds (3));   // the long block is being written while the take is stopped
+        for (int waited = 0; rec.framesRecorded() == 0 && waited < 5000; ++waited)   // until the long block is being written: the take is stopped while it is
+            std::this_thread::sleep_for (std::chrono::milliseconds (1));
         const auto done = rec.stop();
         audio.join();
         test::check (rec.takeStartSample() == 9000, "the stop that came mid-write still gets the first block's start, not -1");
@@ -5863,7 +5894,7 @@ void busSendSidechainChecks()
         juce::var listReq;
         juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", listReq);
         const auto tools = server.handle (listReq)["result"]["tools"];
-        test::check (tools.size() == 89, test::fmt ("MCP tool count is 89 (got %d)", (int) tools.size()));
+        test::check (tools.size() == 99, test::fmt ("MCP tool count is 99 (got %d)", (int) tools.size()));
 
         test::check (! failed (call ("add_track", "{\"file\":\"" + wavPathA + "\",\"name\":\"Pad\"}")), "MCP add_track audio");
         test::check (! failed (call ("add_track", "{\"file\":\"" + wavPathB + "\",\"name\":\"Kick\"}")), "MCP add_track kick");
@@ -6479,8 +6510,18 @@ void midiFileChecks()
         test::check (bool (audioTrack["isError"]), "import_midi refuses a track that is not a MIDI track");
         const auto exportBad = toolCall (server, "export_midi", "{\"path\":\"" + dir.getChildFile ("bad.mid").getFullPathName().replace ("\\", "\\\\") + "\",\"track\":\"0\"}");
         test::check (bool (exportBad["isError"]), "export_midi refuses a non-MIDI track");
+        const auto dottedMidi = toolJson (toolCall (server, "export_midi", "{\"path\":\"" + dir.getChildFile ("Song v1.2").getFullPathName().replace ("\\", "\\\\") + "\"}"));
+        test::check (dottedMidi["exported"].toString() == dir.getChildFile ("Song v1.2.mid").getFullPathName() && dir.getChildFile ("Song v1.2.mid").existsAsFile() && ! dir.getChildFile ("Song v1.mid").exists(),
+                     "export_midi to 'Song v1.2' writes 'Song v1.2.mid', not 'Song v1.mid'");
         const auto exportOk = toolCall (server, "export_midi", "{\"path\":\"" + dir.getChildFile ("mcp.mid").getFullPathName().replace ("\\", "\\\\") + "\"}");
         test::check (! exportOk["isError"] && dir.getChildFile ("mcp.mid").existsAsFile(), "export_midi writes every MIDI track");
+        const auto mcpMid = dir.getChildFile ("mcp.mid");
+        mcpMid.replaceWithText ("somebody's file");
+        const auto mcpPath = mcpMid.getFullPathName().replace ("\\", "\\\\");
+        const auto exportOver = toolCall (server, "export_midi", "{\"path\":\"" + mcpPath + "\"}");
+        test::check (bool (exportOver["isError"]) && toolText (exportOver).contains ("overwrite") && mcpMid.loadFileAsString() == "somebody's file", "export_midi refuses a file that is there, and leaves it");
+        const auto exportReplace = toolCall (server, "export_midi", "{\"path\":\"" + mcpPath + "\",\"overwrite\":true}");
+        test::check (! exportReplace["isError"] && mcpMid.getSize() > 0 && mcpMid.loadFileAsString() != "somebody's file", "... and replaces it with overwrite");
     }
 
     dir.deleteRecursively();
@@ -6750,6 +6791,13 @@ void trackColourGroupChecks()
                      "undo: remove group leaves its members in no group");
         test::check (ed.undo() && s.groups.size() == 1 && s.tracks[0]->group == 0 && s.tracks[1]->group == 0 && ed.redo() && s.groups.empty(),
                      "undo: remove group undone and redone");
+        // one of several goes: the groups after it move up, and their members with them
+        test::check (ed.addGroup ("A", err) == 0 && ed.addGroup ("B", err) == 1 && ed.addGroup ("C", err) == 2 && ed.setTrackGroup (0, 1, err) && ed.setTrackGroup (1, 2, err)
+                         && ed.setGroupVca (2, -5.0f, err) && ed.removeGroup (1, err),
+                     "undo: the middle one of three groups is removed");
+        test::check (s.groups.size() == 2 && s.groups[1].name == "C" && s.groups[1].vcaDb == -5.0f && s.tracks[0]->group == -1 && s.tracks[1]->group == 1, "undo: its member is in no group, and the next group keeps its own");
+        test::check (ed.undo() && s.groups.size() == 3 && s.tracks[0]->group == 1 && s.tracks[1]->group == 2, "undo: the group comes back in its place, with its member");
+        while (! s.groups.empty() && ed.removeGroup (0, err)) {}
         // refusals change nothing
         juce::String e;
         test::check (! ed.setTrackColour (9, 0, e) && ! ed.setTrackGroup (0, 3, e) && ! ed.removeGroup (4, e) && ! ed.setGroupVca (5, 0.0f, e)
@@ -7050,10 +7098,10 @@ void layeredClipChecks()
             const auto summed = layerMix (o.tracks[0]->clips, 9600, o.layered, o.crossfadeSamples);
             const auto plain = layerMix (o.tracks[0]->clips, 9600, false, 0);
             test::check (layerDiff (summed, plain, 0, 9600) == 0.0f, "v3: the clips are summed, as they were");
-            xml->setAttribute ("version", 15); // 14 is the controllers format, so the first version this reader refuses is 15
+            xml->setAttribute ("version", 16); // 15 is the absent scene strip, so the first version this reader refuses is 16
             xml->writeTo (v3);
             Session f;
-            test::check (! f.load (v3, err) && err.contains ("newer"), "version 15 is refused: " + err);
+            test::check (! f.load (v3, err) && err.contains ("newer"), "version 16 is refused: " + err);
         }
     }
 
@@ -8720,6 +8768,89 @@ void beatLockChecks()
                      "set_clip with a lock of bars on a MIDI clip is refused and changes nothing");
     }
 
+    // MIDI clips keep their length in beats in every tempo edit, locked or not, on every playlist, in the same undo step; there and back is exact.
+    {
+        Session m;
+        Editor em (m);
+        m.addTrack (wav, "Audio", err);
+        m.addMidiTrack ("Keys");
+        test::check (em.addMidiClip (1, 0, 96000, "Free", err).valid() && em.addMidiClip (1, 96000, 50001, "Locked", err).valid() && em.setMidiClipLock (1, 1, true, err)
+                         && em.addMidiNote (1, 0, 3.5, 0.5, 60, 100, 1, err) >= 0,
+                     "a free MIDI clip of 4 beats (96000 samples at 120 bpm) and a locked one of 50001 samples at beat 4");
+        Playlist idle;
+        idle.name = "Idle";
+        idle.midiClips = { m.tracks[1]->midiClips[0] };
+        idle.midiClips[0].start = 24000;
+        Playlist playing;
+        playing.name = "Playing";
+        m.tracks[1]->playlists = { playing, idle };
+        const auto clip = [&m] (int i) -> const MidiClip& { return m.tracks[1]->midiClips[(size_t) i]; };
+        const auto idleClip = [&m]() -> const MidiClip& { return m.tracks[1]->playlists[1].midiClips[0]; };
+        const auto state = [&] { return std::array<juce::int64, 6> { clip (0).start, clip (0).length, clip (1).start, clip (1).length, idleClip().start, idleClip().length }; };
+        const auto original = state();
+
+        // the dry run says what the edit then does
+        McpServer ms (m);
+        const juce::String slow = "\"points\":[{\"beat\":0,\"bpm\":60}]}";
+        const auto dry = toolJson (toolCall (ms, "set_tempo_map", "{\"dry_run\":true," + slow))["moves"];
+        test::check (dry.size() == 3 && dry[0]["kind"].toString() == "midi_clip" && dry[0]["from_samples"].toString() == "0" && dry[0]["to_samples"].toString() == "0"
+                         && dry[0]["from_length_samples"].toString() == "96000" && dry[0]["to_length_samples"].toString() == "192000" && dry[1]["to_samples"].toString() == "192000"
+                         && dry[1]["to_length_samples"].toString() == "100002" && dry[2]["playlist"].toString() == "Idle" && dry[2]["to_length_samples"].toString() == "192000" && state() == original,
+                     "the dry run lists the three clips' new lengths (96000 -> 192000, 50001 -> 100002, the idle one) and changes nothing");
+        const auto real = toolJson (toolCall (ms, "set_tempo_map", "{" + slow))["moves"];
+        const std::array<juce::int64, 6> at60 { 0, 192000, 192000, 100002, 24000, 192000 };
+        test::check (juce::JSON::toString (real) == juce::JSON::toString (dry) && state() == at60, "the real edit lists the same and does it: 120 -> 60 bpm doubles the lengths; the free starts stay, the locked one is on beat 4");
+        test::check (m.tracks[0]->clips[0].start == 0 && m.tracks[0]->clips[0].length == 48000, "the audio clip does not change");
+        {
+            juce::MidiBuffer events;
+            Session::collectMidiEvents (m.tracks[1]->midiClips, m.tempo, 168000, 512, events);
+            bool sounds = false;
+            for (const auto e : events) sounds = sounds || (e.getMessage().isNoteOn() && e.samplePosition == 0);
+            test::check (sounds, "the note on beat 3.5 (sample 168000 at 60 bpm, past the old end) sounds");
+        }
+        toolCall (ms, "undo", "{}");
+        test::check (state() == original && m.tempo.points[0].bpm == 120.0, "one undo restores the map, the starts and the lengths");
+        toolCall (ms, "redo", "{}");
+        test::check (state() == at60 && m.tempo.points[0].bpm == 60.0, "one redo makes them again");
+        toolCall (ms, "undo", "{}");
+
+        // no drift: 200 changes through odd tempos and back to 120
+        for (int i = 0; i < 200; ++i)
+            em.setTempo (0.0, i % 2 == 0 ? 37.3 + i : 211.7 - i * 0.7, err);
+        test::check (em.setTempo (0.0, 120.0, err) && state() == original, "200 odd tempos and back to 120 bpm: the starts and the lengths (96000, 50001 and the idle 96000) are exactly as before");
+
+        // a point added inside a clip, ramped and removed
+        test::check (em.setTempo (2.0, 60.0, err) && clip (0).length == 144000 && idleClip().length == 168000, "60 bpm from beat 2: a clip of 2 + 2 beats is 144000 samples, the idle one of 1 + 3 beats 168000");
+        const double endBeat = m.tempo.samplesToBeats ((double) clip (0).end());
+        test::check (em.setTempoRamp (0, true, err) && clip (0).length != 144000 && std::abs (m.tempo.samplesToBeats ((double) clip (0).end()) - endBeat) < 1.0e-4, "with a ramp to it the clip still ends on beat 4");
+        test::check (em.setTempoRamp (0, false, err) && em.removeTempo (1, err) && state() == original, "the ramp off and the point removed: as before");
+
+        // a length changed by hand is the one kept from then on
+        test::check (em.resizeMidiClip (1, 0, 24000, err) && em.setTempo (0.0, 60.0, err) && clip (0).length == 48000 && em.setTempo (0.0, 120.0, err) && clip (0).length == 24000, "a clip resized to one beat keeps one beat");
+
+        // the tempo a MIDI file brings on import reaches the clips that were there
+        const auto fast = tempFolder().getChildFile ("beat/fast.mid");
+        {
+            Session f;
+            Editor ef (f);
+            f.addTrack (wav, "A", err);
+            f.addMidiTrack ("N");
+            ef.setTempo (0.0, 240.0, err);
+            ef.addMidiClip (1, 0, 48000, "N", err);
+            ef.addMidiNote (1, 0, 0.0, 1.0, 60, 100, 1, err);
+            test::check (ef.exportMidi (fast, 1, -1, err), "a MIDI file at 240 bpm is written: " + err);
+        }
+        test::check (em.importMidiFile (fast, 0, -1, true, err) && std::abs (m.tempo.points[0].bpm - 240.0) < 0.01 && clip (0).length == 12000 && clip (1).start == 48000 && idleClip().length == 48000,
+                     "importing it with its tempo keeps the beats: one beat is 12000 samples at 240 bpm, the locked clip on beat 4 is at 48000");
+        test::check (em.undo() && clip (0).length == 24000 && clip (1).start == 96000, "one undo puts them back");
+
+        // a frozen track refuses a clip that would move, not one whose length follows
+        test::check (em.freezeTrack (1, tempFolder().getChildFile ("beat/frozen-midi.wav"), err) && ! em.setTempo (0.0, 60.0, err) && err.contains ("frozen"),
+                     "a frozen track with a locked MIDI clip at beat 4 refuses the change");
+        test::check (em.unfreezeTrack (1, err) && em.setMidiClipLock (1, 1, false, err) && em.freezeTrack (1, tempFolder().getChildFile ("beat/frozen-midi2.wav"), err) && em.setTempo (0.0, 60.0, err) && clip (0).length == 48000,
+                     "with only sample locks it applies, and the length keeps its beats: " + err);
+    }
+
     // A frozen track plays its baked audio: a tempo edit that would move one of its beat-locked clips is refused (why and fix, nothing
     // changed, no undo step); unfrozen it applies; a frozen track with only sample-locked clips is not refused.
     {
@@ -9698,9 +9829,123 @@ void parallelTrackChecks()
 #include "ProfileTests.h"
 #include "TakeControllerTests.h"
 #include "ReaperImportTests.h"
+#include "EditDataTests.h"
+#include "TrackMoveTests.h"
+#include "CrudTests.h"
 
-int main()
+// [124] Edits that used to go through and be lost: automation of a plugin that is not there, clips copied onto a frozen track, a MIDI clip pasted after a
+// tempo change, a render over a file that only the clipboard holds, and the scenes of a renamed group.
+void smallEditChecks()
 {
+    std::printf ("[124] Automation targets, frozen tracks, the clipboard after a tempo change, renamed groups in scenes\n");
+    juce::String err;
+    Session s;
+    Editor ed (s);
+    const auto wav = makeWav ("small-124-tone.wav", 48000.0, 2, 48000, 0.5f, 440.0);
+    test::check (s.addTrack (wav, "Audio", err) && s.addMidiTrack ("Midi") == 1, "an audio track and a MIDI track");
+
+    test::check (ed.addAutomationPoint (0, "plugin:0:0", 0, 0.5f, AutoCurveType::Linear, err) < 0 && err.contains ("No plugin 0"), "an automation point for a plugin that is not there is refused: " + err);
+    test::check (! ed.setAutomationLaneEnabled (0, "plugin:3:0", true, err) && ! ed.setAutomationLaneEnabled (0, "plugin:-1:0", true, err) && err.contains ("No instrument") && s.tracks[0]->automation.empty(),
+                 "... and so is a lane, for a plugin or an instrument");
+    test::check (ed.addAutomationPoint (0, "volume", 0, 0.5f, AutoCurveType::Linear, err) == 0, "the volume can always be automated");
+
+    test::check (ed.copyClip ({ 0, 0 }, err), "an audio clip is copied");
+    s.tracks[0]->frozen = true;
+    test::check (! ed.pasteClip (0, 0, err).valid() && err.contains ("frozen") && ! ed.duplicateClip (0, 0, err).valid() && err.contains ("frozen") && s.tracks[0]->clips.size() == 1,
+                 "a paste or a duplicate on a frozen track is refused: it would never be heard");
+    s.tracks[0]->frozen = false;
+
+    test::check (ed.addMidiClip (1, 48000, 96000, "Notes", err).valid() && ed.copyClip ({ 1, 0, true }, err), "a MIDI clip of 4 beats at 120 bpm is copied");
+    const auto same = ed.pasteClip (1, 480000, err);
+    test::check (same.valid() && s.tracks[1]->midiClips[(size_t) same.clip].length == 96000, "pasted at the same tempo it is as long");
+    test::check (ed.setTempo (0.0, 60.0, err) && s.tracks[1]->midiClips[0].length == 192000, "at half the tempo the clip is twice as long");
+    const auto later = ed.pasteClip (1, 960000, err);
+    test::check (later.valid() && s.tracks[1]->midiClips[(size_t) later.clip].length == 192000, "... and so is one pasted from the copy made before the change");
+
+    {
+        Session t;
+        Editor et (t);
+        test::check (t.adoptRate (48000.0, err) && t.addMidiTrack ("M") == 0 && et.addMidiClip (0, 0, 96000, "a", err).valid() && et.addMidiClip (0, 96000, 96000, "b", err).valid()
+                         && et.setMidiClipLock (0, 0, true, err) && et.setMidiClipLock (0, 1, true, err) && et.copyClips ({ ClipRef { 0, 0, true }, ClipRef { 0, 1, true } }, err),
+                     "two beat-locked MIDI clips side by side are copied");
+        test::check (et.setTempo (0.0, 60.0, err), "the tempo halves");
+        const auto two = et.pasteClips (0, 960000, err);
+        const auto& m = t.tracks[0]->midiClips;
+        test::check (two.size() == 2 && m[2].start == 960000 && m[2].end() == m[3].start && m[3].length == 192000, "pasted, they are still side by side: " + juce::String (m[2].start) + " + " + juce::String (m[2].length) + ", " + juce::String (m[3].start) + " + " + juce::String (m[3].length));
+    }
+    {
+        Session t;
+        Editor et (t);
+        const auto held = makeWav ("small-124-held.wav", 48000.0, 2, 4800, 0.5f, 440.0);
+        juce::String why;
+        test::check (t.addTrack (held, "A", err) && et.copyClip ({ 0, 0 }, err), "a clip is copied");
+        t.tracks[0]->clips.clear();
+        et.clearUndo();
+        test::check (! t.canWriteOver ({ held }, why) && why.contains ("clipboard"), "a file only the clipboard holds is not written over: " + why);
+        et.clearClipboard();
+        test::check (t.canWriteOver ({ held }, why), "... and may be once the clipboard is empty");
+    }
+
+    test::check (ed.addGroup ("Drums", err) == 0 && ed.addGroup ("Old", err) == 1 && ed.setGroupVca (0, -6.0f, err) && ed.setGroupVca (1, -20.0f, err) && ed.saveScene ("Quiet", false, err), "a scene with two groups' offsets");
+    test::check (ed.removeGroup (1, err) && ed.setGroupVca (0, 0.0f, err), "one group goes, the other's fader moves");
+    auto renamed = s.groups[0];
+    renamed.name = "Old";
+    test::check (ed.setGroup (0, renamed, err), "the one that is left takes the other's name");
+    Editor::SceneRecall out;
+    test::check (ed.recallScene ("Quiet", false, out, err) && s.groups[0].vcaDb == -6.0f, "its own offset comes back with the scene, not that of the group that had the name");
+}
+
+// The other program of [125]: changes the settings file and takes its time over it.
+int holdSettings (const juce::File& file)
+{
+    Settings().saveShared (file, [&file] (Settings& st)
+    {
+        file.getSiblingFile ("held").create();
+        juce::Thread::sleep (600);
+        st.addRecent ("/from/the/other.olympus");
+    });
+    return 0;
+}
+
+// [125] Two programs that change the settings file at once, and a snapshot whose audio does not fit in memory at this session's rate.
+void sharedFileChecks()
+{
+    std::printf ("[125] The settings file between two programs; a snapshot too long to convert\n");
+    const auto dir = tempFolder().getChildFile ("shared-125");
+    dir.createDirectory();
+    const auto file = dir.getChildFile ("settings.xml"), held = dir.getChildFile ("held");
+    juce::ChildProcess other;
+    const bool started = other.start (juce::StringArray { juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName(), "--hold-settings", file.getFullPathName() });
+    for (int i = 0; i < 1000 && ! held.exists(); ++i)
+        juce::Thread::sleep (10);
+    test::check (started && held.exists(), "another program is in the middle of a change");
+    Settings mine;
+    mine.saveShared (file, [] (Settings& st) { st.addRecent ("/from/this.olympus"); });
+    other.waitForProcessToFinish (10000);
+    const auto now = Settings::load (file);
+    test::check (now.recentProjects.contains ("/from/the/other.olympus") && now.recentProjects.contains ("/from/this.olympus"), "this one waits for it, and both changes are in the file");
+
+    juce::String err;
+    const auto lengthy = makeWav ("shared-125-long.wav", 8000.0, 1, 22500000, 0.1f, 0.0, 100, 16); // 47 minutes at 8 kHz; at 768 kHz more samples than an int counts
+    std::unique_ptr<juce::XmlElement> xml;
+    {
+        Session low;
+        test::check (low.addTrack (lengthy, "Long", err) && low.sampleRate == 8000.0, "a long recording at 8 kHz");
+        xml = low.toXml ({});
+    }
+    Session high;
+    Editor ed (high);
+    test::check (high.adoptRate (768000.0, err) && high.addEmptyTrack ("Mine") == 0, "a session at 768 kHz");
+    juce::String why;
+    test::check (! high.restoreEditXml (*xml, nullptr, &why) && why.contains ("cannot be resampled"), "a snapshot whose audio would not fit is refused: " + why);
+    test::check (high.tracks.size() == 1 && high.tracks[0]->name == "Mine" && high.sampleRate == 768000.0, "... and the session is as it was");
+    lengthy.deleteFile();
+}
+
+int main (int argc, char* argv[])
+{
+    if (argc == 3 && juce::String (argv[1]) == "--hold-settings")
+        return holdSettings (juce::File (juce::String::fromUTF8 (argv[2])));
     juce::ScopedJuceInitialiser_GUI gui;
     catalogChecks();
     catalogCacheChecks();
@@ -9825,6 +10070,11 @@ int main()
     reaperImportChecks();
     liveLoudnessChecks();
     profileChecks();
+    editDataChecks();
+    smallEditChecks();
+    sharedFileChecks();
+    trackMoveChecks();
+    crudChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }

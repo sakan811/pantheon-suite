@@ -36,6 +36,10 @@ hints = {
     "iris": "It has a `HostCheck` target as well as Tests and UiCheck; the resonance finder is its own code.",
     "atlas": "It uses the shared spectrogram and issue finder; check that its pictures and captions list each mode.",
 }
+# The model each module's owner runs on. Reading code for bugs is judgement, so the default is sonnet; opus is for the modules whose size and
+# threading make a wrong answer likely and expensive. Any model may be named here (the policy is in docs/agents.md, "Models").
+models = {"olympus": "opus", "themis": "opus"}
+default_model = "sonnet"
 fmt = {"plugins": "plugin", "apps": "app"}
 written = []
 def write(rel, text):
@@ -47,7 +51,7 @@ def write(rel, text):
 for kind_dir in ("plugins", "apps"):
     for d in sorted(glob.glob(os.path.join(root, kind_dir, "*", "CMakeLists.txt"))):
         name = os.path.basename(os.path.dirname(d))
-        t = tmpl.replace("@NAME@", name).replace("@KIND@", fmt[kind_dir]).replace("@DIR@", f"{kind_dir}/{name}")
+        t = tmpl.replace("@NAME@", name).replace("@KIND@", fmt[kind_dir]).replace("@DIR@", f"{kind_dir}/{name}").replace("@MODEL@", models.get(name, default_model))
         t = t.replace("@HINT@", ("\n" + hints[name] + "\n") if name in hints else "")
         t = t.replace("@PROTOCOL@", "\n" + protocol + "\n")
         write(f".claude/agents/m-{name}.md", t)

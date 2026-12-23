@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Hardware.h"
+#include "Undo.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -69,6 +70,7 @@ public:
         finishTyping (false);
         attachment.reset();
         choiceParam = dynamic_cast<juce::AudioParameterChoice*> (state.getParameter (paramId));
+        slider.state = &state;
         attachment = std::make_unique<Apvts::SliderAttachment> (state, paramId, slider);
         if (auto* p = state.getParameter (paramId))
         {
@@ -148,7 +150,7 @@ private:
             {
                 const int index = choiceIndexFor (choiceParam->choices, text);
                 if (index >= 0)
-                    slider.setValue (index, juce::sendNotificationSync);
+                    setAsGesture (index);
             }
             else
             {
@@ -156,10 +158,19 @@ private:
                 // ("Off", "Instant"), since anything unparseable reads as 0 and "abc" must not set the knob to 0.
                 const double v = slider.getValueFromText (text);
                 if (text.containsAnyOf ("0123456789") || slider.getTextFromValue (v).trim().equalsIgnoreCase (text))
-                    slider.setValue (v, juce::sendNotificationSync);
+                    setAsGesture (v);
             }
         }
         repaint();
+    }
+
+    // A typed value is a gesture of its own, as a drag is: one undo step, and a touch the host can record. An unchanged value is neither.
+    void setAsGesture (double v)
+    {
+        if (std::abs (juce::jlimit (slider.getMinimum(), slider.getMaximum(), v) - slider.getValue()) < 1.0e-9)
+            return;
+        const juce::Slider::ScopedDragNotification drag (slider);
+        slider.setValue (v, juce::sendNotificationSync);
     }
 
     // The position a typed word names: its name with case and spaces ignored ("10s" for "10 s"), else the one position whose
@@ -183,8 +194,19 @@ private:
         return prefixCount == 1 ? prefixMatch : -1;
     }
 
+    // The attachment begins the undo step of a gesture: what was changed before it is written down first, or it would land in that step (see Undo.h).
+    struct KnobSlider : juce::Slider
+    {
+        void startedDragging() override
+        {
+            if (state != nullptr)
+                flushUndo (*state);
+        }
+        Apvts* state = nullptr;
+    };
+
     Layout layout;
-    juce::Slider slider;
+    KnobSlider slider;
     juce::TextEditor entry;
     bool typing = false;
     juce::AudioParameterChoice* choiceParam = nullptr;
@@ -198,7 +220,7 @@ private:
 class Choice : public juce::ComboBox
 {
 public:
-    Choice (Apvts& state, const juce::String& paramId, const juce::String& tooltip = {})
+    Choice (Apvts& stateToUse, const juce::String& paramId, const juce::String& tooltip = {}) : state (stateToUse)
     {
         if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (state.getParameter (paramId)))
             addItemList (choice->choices, 1);
@@ -206,7 +228,20 @@ public:
         attachment = std::make_unique<Apvts::ComboBoxAttachment> (state, paramId, *this);
     }
 
+    // As for the knob: what was changed before is written down before the choice begins its own undo step.
+    void showPopup() override
+    {
+        flushUndo (state);
+        juce::ComboBox::showPopup();
+    }
+    bool keyPressed (const juce::KeyPress& key) override
+    {
+        flushUndo (state);
+        return juce::ComboBox::keyPressed (key);
+    }
+
 private:
+    Apvts& state;
     std::unique_ptr<Apvts::ComboBoxAttachment> attachment;
 };
 
@@ -214,7 +249,7 @@ private:
 class Toggle : public juce::TextButton
 {
 public:
-    Toggle (Apvts& state, const juce::String& paramId, const juce::String& buttonText, const juce::String& tooltip)
+    Toggle (Apvts& stateToUse, const juce::String& paramId, const juce::String& buttonText, const juce::String& tooltip) : state (stateToUse)
     {
         setButtonText (buttonText);
         setTooltip (tooltip);
@@ -222,7 +257,11 @@ public:
         attachment = std::make_unique<Apvts::ButtonAttachment> (state, paramId, *this);
     }
 
+    using juce::TextButton::clicked;
+    void clicked() override { flushUndo (state); } // runs before the attachment hears of the click
+
 private:
+    Apvts& state;
     std::unique_ptr<Apvts::ButtonAttachment> attachment;
 };
 } // namespace ui

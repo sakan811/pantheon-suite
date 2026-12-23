@@ -1028,6 +1028,32 @@ TEST (target_curve_json_roundtrip_and_tracks)
             CHECK_NEAR (back.halfWidthDb[i], c.halfWidthDb[i], 0.001);
         }
     }
+    {
+        // A host may run with a comma-decimal global locale: what is saved there reads back the same.
+        struct Comma : std::numpunct<char>
+        {
+            char do_decimal_point() const override { return ','; }
+        };
+        const std::string plain = built[1].toJson();
+        const auto before = std::locale::global (std::locale (std::locale::classic(), new Comma));
+        const std::string there = built[1].toJson();
+        TargetCurve back;
+        const bool read = TargetCurve::fromJson (there, back);
+        std::locale::global (before);
+        CHECK (there == plain);
+        CHECK (read);
+    }
+    for (const float width : { 0.0f, 0.0004f, -2.0f, 1.0e6f })
+    {
+        TargetCurve odd = built[1], back;
+        odd.halfWidthDb[7] = width;
+        CHECK (! TargetCurve::fromJson (odd.toJson(), back));
+    }
+    {
+        TargetCurve odd = built[1], back;
+        odd.medianDb[7] = -1.0e6f;
+        CHECK (! TargetCurve::fromJson (odd.toJson(), back));
+    }
     TargetCurve junk;
     CHECK (!TargetCurve::fromJson ("{\"hello\":1}", junk));
     CHECK (!TargetCurve::fromJson ("{\"themisCurve\":1,\"median\":[1,2,3],\"width\":[1]}", junk));

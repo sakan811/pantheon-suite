@@ -4,9 +4,12 @@
 // Builds the editor on the real processor and checks what a host and a user would meet: the parameters, the name, the controls, loading a reference file
 // (and what happens with a bad one), the audio path, the state, and the notes.
 
+#include <atomic>
+#include <thread>
 #include "Advice.h"
 #include "Check.h"
 #include "PluginEditor.h"
+#include "../../../shared/ui/Tests/PresetChecks.h"
 #include <pantheon/ui/Scaled.h>
 
 using namespace hermes;
@@ -36,6 +39,7 @@ juce::File makeReference (const juce::String& name, double rate, int channels, f
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    const ui::checks::PresetSandbox presetSandbox; // the user's own presets are never read or written here
     std::printf ("Hermes UI check\n");
     HermesProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
@@ -113,6 +117,114 @@ int main()
         other.setStateInformation (withGone.getData(), (int) withGone.getSize());
         juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
         check (other.referenceName().isEmpty(), "a session whose reference file has gone opens without a reference");
+        check (other.whyNoReference().startsWith (gone.getFileName()), "... and says which file it misses, its name first");
+        juce::MemoryBlock again;
+        other.getStateInformation (again);
+        const auto savedPath = [] (const juce::MemoryBlock& m) { auto xml = juce::AudioProcessor::getXmlFromBinary (m.getData(), (int) m.getSize()); return xml != nullptr ? xml->getStringAttribute ("refPath") : juce::String(); };
+        check (savedPath (again) == gone.getFullPathName(), "saving that session again keeps the path: the file may only be out of reach today");
+
+        // A file that is there but is no audio: not the last session's reference either.
+        other.loadReference (wav);
+        gone.replaceWithText ("not audio");
+        other.setStateInformation (withGone.getData(), (int) withGone.getSize());
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+        other.getStateInformation (again);
+        check (other.referenceName().isEmpty() && other.whyNoReference().isNotEmpty() && savedPath (again) == gone.getFullPathName(),
+               "a session whose reference cannot be read opens without one, says so, and keeps the path");
+        gone.deleteFile();
+        other.loadReference (wav);
+        check (other.referenceName() == wav.getFileName() && other.whyNoReference().isEmpty(), "loading another clears the message");
+
+        // A reference whose file goes while it is loaded, and then the sample rate changes: silence and a message, not the old copy at the wrong speed.
+        const auto passing = makeReference ("hermes_check_passing.wav", 48000.0, 2, -20.0, 0.5);
+        other.loadReference (passing);
+        passing.deleteFile();
+        other.prepareToPlay (44100.0, 512);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+        other.getStateInformation (again);
+        check (other.referenceName().isEmpty() && other.whyNoReference().startsWith (passing.getFileName()) && savedPath (again) == passing.getFullPathName(),
+               "a reference that cannot be read again at a new sample rate is taken off, says so, and keeps its path");
+        other.prepareToPlay (48000.0, 512);
+
+        // The message of a failed LOAD belongs to the session it was made in.
+        std::unique_ptr<juce::AudioProcessorEditor> holder (other.createEditor());
+        auto& editor = ui::innerOf<HermesEditor> (*holder);
+        editor.loadFile (juce::File ("/nonexistent/nothing.wav"));
+        check (editor.status.isNotEmpty(), "(a LOAD fails)");
+        other.setStateInformation (withGone.getData(), (int) withGone.getSize());
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+        check (editor.status.isEmpty() && other.whyNoReference().startsWith (gone.getFileName()), "a session loaded after a failed LOAD shows its own message");
+
+        // Removing the reference: one that is missing, then one that plays.
+        const auto pathSaved = [&other] { juce::MemoryBlock m; other.getStateInformation (m); auto xml = juce::AudioProcessor::getXmlFromBinary (m.getData(), (int) m.getSize()); return xml->getStringAttribute ("refPath"); };
+        check (editor.loadOpensMenu(), "LOAD offers to remove a reference the session names and cannot find");
+        editor.removeReference();
+        check (! editor.loadOpensMenu() && other.whyNoReference().isEmpty() && pathSaved().isEmpty(), "removed, the message is gone and the session no longer names it; LOAD is the chooser again");
+        editor.loadFile (wav);
+        check (editor.loadOpensMenu() && other.referenceName().isNotEmpty() && pathSaved() == wav.getFullPathName(), "(a reference is loaded)");
+        setValue (other.apvts, id::reference, 1.0f);
+        const auto heard = [&other]
+        {
+            juce::AudioBuffer<float> silence (2, 512);
+            juce::MidiBuffer none;
+            float peak = 0.0f;
+            for (int block = 0; block < 60; ++block)
+            {
+                silence.clear();
+                other.processBlock (silence, none);
+                if (block >= 40)
+                    peak = std::max (peak, silence.getMagnitude (0, 512));
+            }
+            return peak;
+        };
+        const float with = heard();
+        editor.removeReference();
+        const float without = heard();
+        check (with > 1e-3f && without == 0.0f && other.referenceName().isEmpty() && pathSaved().isEmpty(), fmt ("a reference that plays (%.3f) is silent once it is removed (%.3f), and is not saved", with, without));
+    }
+
+    // A host may load sessions on a thread of its own while the window reads the reference's name. The last session wins.
+    {
+        const auto second = makeReference ("hermes_check_second.wav", 48000.0, 2, -20.0, 0.5);
+        const auto gone = makeReference ("hermes_check_gone.wav", 48000.0, 2, -20.0, 0.5);
+        const auto sessionWith = [] (const juce::File& f)
+        {
+            HermesProcessor p;
+            p.setPlayConfigDetails (2, 2, 48000.0, 512);
+            p.prepareToPlay (48000.0, 512);
+            p.loadReference (f);
+            juce::MemoryBlock m;
+            p.getStateInformation (m);
+            return m;
+        };
+        const auto a = sessionWith (wav), b = sessionWith (second), c = sessionWith (gone);
+        gone.deleteFile();
+        HermesProcessor busy;
+        busy.setPlayConfigDetails (2, 2, 48000.0, 512);
+        busy.prepareToPlay (48000.0, 512);
+        std::atomic<bool> done { false };
+        std::thread host ([&]
+        {
+            for (int i = 0; i < 300; ++i)
+                for (const auto* m : { &a, &c, &b })
+                {
+                    busy.setStateInformation (m->getData(), (int) m->getSize());
+                    juce::MemoryBlock out;
+                    busy.getStateInformation (out);
+                }
+            done = true;
+        });
+        bool known = true;
+        while (! done)
+        {
+            const auto name = busy.referenceName(), why = busy.whyNoReference();
+            known = known && (name.isEmpty() || name == wav.getFileName() || name == second.getFileName()) && (why.isEmpty() || why.startsWith (gone.getFileName()));
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (1);
+        }
+        host.join();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (800);
+        check (known && busy.referenceName() == second.getFileName() && busy.whyNoReference().isEmpty(), "sessions loaded on another thread: the name is always one of theirs, and the last session's reference is the one that stays");
+        second.deleteFile();
     }
 
     // AUTO TRIM sets TRIM from the integrated loudness; AUTO RESET clears the meters when the transport starts.
@@ -447,8 +559,15 @@ int main()
         std::unique_ptr<juce::AudioProcessorEditor> holder (q.createEditor());
         auto& editor = ui::innerOf<HermesEditor> (*holder);
         editor.setVisible (true);
-        check (editor.presetBox.getNumItems() == q.getNumPrograms() && editor.presetBox.getSelectedId() == chosen + 1, "the editor's preset box lists the presets and shows the current one");
+        check (editor.presetBox.getNumItems() == q.getNumPrograms() + 1 && editor.presetBox.getSelectedId() == chosen + 1, "the editor's preset box lists the presets and shows the current one");
         check (editor.presetBox.getRight() < editor.getWidth() && ! editor.presetBox.getBounds().intersects (editor.guideButton.getBounds()), "the preset box fits the header beside the GUIDE button");
+    }
+
+    std::printf ("\nThe user's own presets\n");
+    {
+        const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
+        ui::checks::userPresets<HermesProcessor, HermesEditor> (say, [] (HermesProcessor& p) -> ui::UserPresets& { return p.programs.user; },
+            [] (HermesEditor& e) -> ui::PresetBox& { return e.presetBox; }, "listen", "trim");
     }
 
     return test::finish ("HermesUiCheck");

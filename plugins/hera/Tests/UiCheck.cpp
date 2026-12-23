@@ -7,6 +7,7 @@
 #include "Advice.h"
 #include "Check.h"
 #include "PluginEditor.h"
+#include "../../../shared/ui/Tests/PresetChecks.h"
 #include <pantheon/ui/Scaled.h>
 #include <algorithm>
 #include <array>
@@ -18,6 +19,7 @@ using test::fmt;
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    const ui::checks::PresetSandbox presetSandbox; // the user's own presets are never read or written here
     std::printf ("Hera UI check\n");
     HeraProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
@@ -225,7 +227,7 @@ int main()
         std::unique_ptr<juce::AudioProcessorEditor> holder (q.createEditor());
         auto& editor = ui::innerOf<HeraEditor> (*holder);
         editor.setVisible (true);
-        check (editor.presetBox.getNumItems() == q.getNumPrograms() && editor.presetBox.getSelectedId() == duck + 1, "the editor's preset box lists the presets and shows the current one");
+        check (editor.presetBox.getNumItems() == q.getNumPrograms() + 1 && editor.presetBox.getSelectedId() == duck + 1, "the editor's preset box lists the presets and shows the current one");
         check (editor.presetBox.getRight() < editor.getWidth() && editor.lookahead.getRight() < editor.getWidth() && editor.lookahead.getNumItems() == kNumLookaheads, "the preset box and LOOK-AHEAD fit the header");
     }
 
@@ -553,6 +555,13 @@ int main()
         check (std::fabs (back.thresholdDb + 18.0f) < 1e-3f && std::fabs (back.ratio - 4.0f) < 1e-3f && std::fabs (back.attackMs - 10.0f) < 0.01f
                    && std::fabs (back.releaseMs - 150.0f) < 0.1f && std::fabs (back.mix - 0.5f) < 1e-3f && ! q.undo.canUndo(),
                "one UNDO takes THRESH, RATIO, ATTACK and RELEASE back (-18 dB, 4:1, 10 ms, 150 ms) and leaves MIX at 50%: the press was one step");
+    }
+
+    std::printf ("\nThe user's own presets\n");
+    {
+        const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
+        ui::checks::userPresets<HeraProcessor, HeraEditor> (say, [] (HeraProcessor& p) -> ui::UserPresets& { return p.programs.user; },
+            [] (HeraEditor& e) -> ui::PresetBox& { return e.presetBox; }, "thresh", "match");
     }
 
     return test::finish ("HeraUiCheck");

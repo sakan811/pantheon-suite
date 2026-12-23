@@ -77,8 +77,11 @@ void IrisProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce
 
 void IrisProcessor::setCurrentProgram (int index)
 {
-    currentProgram = index;
-    iris::applyPreset (apvts, index);
+    if (! juce::isPositiveAndBelow (index, getNumPrograms()))
+        return;
+    iris::applyPreset (apvts, index); // opens the undo step
+    ui::setWithUndo (apvts, currentProgram, index);
+    userPresets.clearCurrent();
 }
 
 const juce::String IrisProcessor::getProgramName (int index)
@@ -91,6 +94,7 @@ void IrisProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto state = apvts.copyState();
     state.setProperty ("program", currentProgram, nullptr);
+    userPresets.saveTo (state);
     ab.saveTo (state);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
@@ -102,7 +106,8 @@ void IrisProcessor::setStateInformation (const void* data, int size)
         if (xml->hasTagName (apvts.state.getType()))
         {
             auto tree = juce::ValueTree::fromXml (*xml);
-            currentProgram = (int) tree.getProperty ("program", 0);
+            currentProgram = juce::jlimit (0, (int) iris::presets().size() - 1, (int) tree.getProperty ("program", 0));
+            userPresets.loadFrom (tree);
             ab.loadFrom (tree);
             apvts.replaceState (tree);
         }

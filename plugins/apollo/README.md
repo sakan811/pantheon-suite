@@ -79,7 +79,7 @@ Eight-band parametric equaliser for mixing and mastering with Minimum or Linear 
 | **Paste / Amount** | `0` to `100 %` / `100 %` | **PASTE** imports Themis bands into free slots + target curve; **Amount** scales pasted bell/shelf gains (not cuts or curve). |
 | **Clear All / Undo / Redo / A/B** | Header row (`Cmd+Z` / `Shift+Cmd+Z`) | Bypass all bands in one undo step; undo/redo any edit; dual A/B comparison (keeps Output, Phase, Gain Match, Paste Amount). |
 | **Delta / Listen / Analyzer** | Header / Glass buttons | **DELTA**: output minus input; **LISTEN**: bandpass-solo selected band; **ANALYZER**: toggle 8192-pt pre/post FFT (`4.5 dB/oct` tilt, `90 dB` range). |
-| **Presets** | 9 presets (`Init`) | *Init*, *Low Cut*, *Vocal Presence*, *Mud Cut*, *Air Lift*, *Bass Weight*, *Master Smile*, *Sides Open Top*, *Telephone* (keeps Phase, Output, Gain Match, Paste Amount). |
+| **Presets** | 9 presets (`Init`) · [your own](../../README.md#your-own-presets-undo-and-ab) | *Init*, *Low Cut*, *Vocal Presence*, *Mud Cut*, *Air Lift*, *Bass Weight*, *Master Smile*, *Sides Open Top*, *Telephone* (keeps Phase, Output, Gain Match, Paste Amount). |
 
 ### Signal Flow
 

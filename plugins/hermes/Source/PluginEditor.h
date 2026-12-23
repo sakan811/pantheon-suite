@@ -39,9 +39,13 @@ public:
     ui::AbButtons& abControls() noexcept { return abButtons; }
     std::vector<ui::Note> notes() const { return hermes::adviceFor (adviceInput()); } // what the strip under the controls says, for the checks
     void loadFile (const juce::File&);                                              // what LOAD does with the file that was picked (the checks call it too)
+    void chooseFile();                                                              // the file chooser of LOAD
+    void removeReference();                                                         // the other entry of LOAD's menu (the checks call it too)
+    bool loadOpensMenu() const { return proc.referenceName().isNotEmpty() || proc.whyNoReference().isNotEmpty(); } // there is something to remove
     void seekTo (juce::Point<int>);                                                 // a click on the reference's bar (the checks call it too)
     juce::Point<int> barPoint (float fraction) const { const auto b = referenceBar(); return { (int) (b.getX() + fraction * b.getWidth()), (int) b.getCentreY() }; }
     void tickDisplay() { timerCallback(); }                                         // one reading of the meters (a snapshot calls it as the timer would)
+    int sessionSeen = 0;
     juce::String status;                                                            // what the last LOAD said, if it failed
 
 private:

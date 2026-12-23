@@ -15,7 +15,7 @@ inline void batchChecks()
     using olympus::Editor;
     using olympus::Session;
     std::printf ("[108] batch: results in order, a later call sees the earlier ones, one undo step, a refused call rolls everything back "
-                 "(tracks, plugins, history, dirty flag), a dry run changes nothing, file-writing tools are refused up front; 89 tools\n");
+                 "(tracks, plugins, history, dirty flag), a dry run changes nothing, file-writing tools are refused up front; 99 tools\n");
     juce::String err;
 
     const auto build = [&] (Session& s, Editor& ed)
@@ -143,13 +143,14 @@ inline void batchChecks()
         for (const char* t : { "undo", "redo", "new_project", "open_project", "new_from_template", "save_project", "render_stems", "export_mix", "export_midi", "analyze_audio", "get_engine_stats", "set_clip_effects", "batch" })
             refuses ("{\"calls\":[" + ok + ",{\"tool\":\"" + juce::String (t) + "\"}]}", "Call 1 (" + juce::String (t) + ") cannot run in a batch", t);
         refuses ("{\"calls\":[" + ok + ",{\"tool\":\"set_track\",\"arguments\":{\"track\":0,\"frozen\":true}}]}", "Call 1 (set_track) cannot run in a batch", "freezing, which writes a file");
+        refuses ("{\"calls\":[{\"tool\":\"add_marker\",\"arguments\":{\"name\":\"X\",\"at_seconds\":1,\"dry_run\":true}}]}", "'dry_run' of its own", "a dry_run inside a call");
         refuses ("{\"calls\":[" + ok + "],\"dry_run\":\"yes\"}", "'dry_run' must be true or false", "a dry_run that is not a boolean");
         refuses ("{\"calls\":[" + ok + "],\"label\":\"\"}", "'label' must be text of 1 to 60", "an empty label");
         refuses ("{\"calls\":[" + ok + "],\"label\":\"" + juce::String::repeatedString ("x", 61) + "\"}", "'label' must be text of 1 to 60", "a label past 60 characters");
         test::check (s.masterDb == 0.0f, "the set_master before each refused call never ran");
     }
 
-    // 7. the server lists 89 tools, batch among them
+    // 7. the server lists 99 tools, batch among them
     {
         Session s;
         olympus::McpServer server (s);
@@ -160,6 +161,6 @@ inline void batchChecks()
         if (tools.getArray() != nullptr)
             for (const auto& t : *tools.getArray())
                 named = named || t["name"].toString() == "batch";
-        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 89 && named, "the server lists 89 tools, batch among them");
+        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 99 && named, "the server lists 99 tools, batch among them");
     }
 }

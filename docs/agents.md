@@ -10,11 +10,35 @@ The agents in [.claude/agents/](../.claude/agents) form a hierarchy by scope (mi
 - **Tier 3, one plugin or app each:** `m-<name>` (`m-aegis`, ..., `m-olympus`, `m-orpheus`): `check diff|full`, `hunt <symptom>`, `feature <what>`; read-only, scoped to its folder.
 - **Workers:** `builder` and `fixer` edit; `commit-writer` and `pr-writer` write to git and GitHub; `mix-engineer`, `mastering-engineer` change an Olympus session; `audio-qa-checker` reads audio. Each file owns its model, tools and report format.
 
-**Standing rule (every task):** the main session is the **orchestrator**: it plans, routes (`scripts/facts.sh route` says who owns the changed files), writes short briefs (a mode, paths, one question), owns every decision, re-runs the checks itself and is the only one that talks to the user. Agents never call each other and never talk to the user. Work goes through Haiku agents (`model: haiku`; where a named agent is unavailable use a general-purpose agent with `model: haiku`) except the reviewers and engineers whose file sets another model; task size changes how many stages run, never whether the pipeline is used.
+**Standing rule (every task):** the main session is the **orchestrator**: it plans, routes (`scripts/facts.sh route` says who owns the changed files), writes short briefs (a mode, paths, one question), owns every decision, re-runs the checks itself and is the only one that talks to the user. Agents never call each other and never talk to the user. Each agent runs on the model its file sets (`## Models`); task size decides how many stages run (`## The contract`, Proportion).
 
 - **No invention:** counts, names and lists come from `scripts/facts.sh`, never from memory; a finding carries `path:line` plus the text that proves it, and the orchestrator opens the cited line before acting on a finding that changes code or a number. Mechanical `FAIL` lines from `facts.sh` need no agent.
-- **Chains:** fix = owner finds → `fixer` → owner `check diff` (at most 2 rounds); feature = you design → `builder` (one at a time, never two editors on the same files) → owners in parallel → `fixer`; ship (only when the user asks to commit, push or open a PR) = checks pass → `commit-writer` → `pr-writer open` (auto-merge only with the method the user named) → on a red CI `pr-writer status` → fix chain. Fan out only for independent reads.
-- **What a brief has** (workers; readers need less): goal and purpose; the files to read first (the module's `CLAUDE.md`); boundaries (what it may not touch, e.g. `shared/`, commits); exact foreground `scripts/build.sh ...` commands with a timeout (no background jobs); definition of done; a test for every defect or feature; concrete numbers; the report format.
+- **Chains:** fix = owner finds → `fixer` → owner `check diff` (at most 2 rounds); feature = you design and write the contract → `builder` (one at a time, never two editors on the same files) → owners in parallel → `fixer`; ship (only when the user asks to commit, push or open a PR) = checks pass → `commit-writer` → `pr-writer open` (auto-merge only with the method the user named) → on a red CI `pr-writer status` → fix chain. Fan out only for independent reads.
+- **What a brief has** (workers; readers need less): goal and purpose; the contract (`## The contract`; for a small slice, one named check); the files to read first (the module's `CLAUDE.md`); boundaries (what it may not touch, e.g. `shared/`, commits); exact foreground `scripts/build.sh ...` commands with a timeout (no background jobs); definition of done; a test for every defect or feature; concrete numbers; the report format.
 - **The orchestrator itself (never delegated alone):** design, `shared/` design and verification, multi-plugin changes, the skills above, regenerating and looking at screenshots, `install-and-validate`. Re-run `scripts/build.sh` yourself, read risky code yourself (audio thread, locks, file and device I/O), scrutinize changed test expectations. Never claim "done" on an agent's word or with a background or unrun build.
 - **Branches:** every new change gets its own branch (a plain `git switch -c`, never a git worktree), created before its first edit from an up-to-date `main`; nothing is created, edited, committed or pushed on `main`; it changes only through a merged PR. Commits and pushes happen only when the user asks; `commit-writer` commits by topic, never to `main`, pushes only when told. End a chain with a short report: what was found, what changed (`git diff --stat`), the check that ran and its result, and what is left.
 
+## The contract
+
+Agents judge their own work kindly and stop early; a list agreed before the code is what a reviewer can hold them to. So a feature starts with numbered lines, each one thing a user can do or see afterwards and the check that proves it:
+
+`3. Removing the reference frees its memory and turns REF off; undo is not offered. - ThemisSmoke: "the reference is gone"`
+
+- The same lines go, word for word, to `builder` (builds to them, reports each) and to the owner's `check diff` (judges each: met with proof, or NOT MET). A line changes only by the orchestrator's decision, never to fit what was built.
+- Work of several slices, or longer than one session, keeps its contracts in `docs/plan.md` on the branch: one line per item with `[ ]`, ticked only when its check has run and passed. A new session reads that file and `git log` first, then does one item at a time and commits it when asked. The last commit of the branch removes the file; what is left undone moves to the module's own docs.
+- Proportion: a change one script or test fully checks needs no contract and no reviewer (a typo, a link, a comment); the audio thread, locks, files and saved sessions always get both.
+- Every stage here stands for something a model could not do reliably alone. When one stops finding anything, drop it, one at a time, and see whether faults come through.
+
+Sources: Anthropic, [Effective harnesses for long-running agents](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents) and [Harness design for long-running apps](https://www.anthropic.com/engineering/harness-design-long-running-apps); [Claude Code best practices](https://code.claude.com/docs/en/best-practices).
+
+## Models
+
+No model is off limits, Opus included. Pick by what a wrong answer costs, not by habit; the `model:` line of each agent file is the default and the orchestrator may override it per call.
+
+| Model | For | Agents |
+|---|---|---|
+| `opus` | writing new code, shared code, the two modules with the most size and threading, and judgement no script can check | `builder`, `suite-shared`, `m-olympus`, `m-themis`, `usability-reviewer`, `mastering-engineer` |
+| `sonnet` | reading or fixing code within one module, comparing modules, splitting commits, looking at pictures, mixing | every other `m-<name>`, `suite-consistency`, `fixer`, `commit-writer`, `visual-reviewer`, `mix-engineer` |
+| `haiku` | mechanical checks where a script or a tool gives the facts | `repo-*`, `pr-writer`, `audio-qa-checker` |
+
+Module owners get their model from `models` in `scripts/agents.sh`. Skills set no `model:`: they run in the main session, and a pin would change the orchestrator's own model.

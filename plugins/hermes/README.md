@@ -82,9 +82,9 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 | **Auto Trim / Target / -1 dBTP** | Action / `-14`, `-16`, `-19`, `-23` / `Off`, `On` | `-14 Streaming` / `Off` | One-shot `TRIM` to integrated target (optionally capped at `-1 dBTP`) |
 | **Listen** | `Stereo`, `Mono` `(L+R)/2`, `Left`, `Right`, `Side` `(L-R)/2`, `Swap` | `Stereo` | Monitoring check only (meters still read full stereo sound) |
 | **Reset / Auto Reset** | Action / `Off`, `On` | `Off` | Clears integrated, range, maxima & peaks (`Auto Reset` on host play) |
-| **Load / Restart / Seek bar** | File / Action / `0–100 %` | Empty | Loads reference (`WAV, AIFF, FLAC, OGG, MP3`, `≤ 10 min`), restarts loop, scrubs |
+| **Load / Restart / Seek bar** | File / Action / `0–100 %` | Empty | Loads reference (`WAV, AIFF, FLAC, OGG, MP3`, `≤ 10 min`), restarts loop, scrubs; with a reference loaded (or named by the session and missing), **LOAD** is a menu that also removes it |
 | **REF (B) / Level Match / Ref Trim** | `Off`, `On` / `Off`, `On` / `-12.0` to `+12.0 dB` | `Off` / `On` / `0.0 dB` | Crossfades (`20 ms`) to reference matched to sound's integrated LUFS |
-| **Presets / Undo / A-B / Guide** | 8 presets, `Cmd+Z` / `Shift+Cmd+Z`, A/B | `Normal` / `A` | Monitoring presets, undo history (file loads excluded), `A/B` compare (slots unsaved), **GUIDE** |
+| **Presets / Undo / A-B / Guide** | 8 presets · [your own](../../README.md#your-own-presets-undo-and-ab), `Cmd+Z` / `Shift+Cmd+Z`, A/B | `Normal` / `A` | Monitoring presets, undo history (file loads excluded), `A/B` compare (slots unsaved), **GUIDE** |
 
 ### Signal flow
 
@@ -118,7 +118,7 @@ in ──► TRIM ──► [POLARITY] ─┬─► BS.1770 K-weighting (+4 dB @
 - **Polarity** inverts both channels: sounds identical alone, sums differently with other tracks.
 - **Quiet (`< -24 LUFS`) & flat (`< 3 LU`) notes** are rules of thumb for finished masters, not stems or works in progress.
 - **Reference RAM & resampling:** holds up to `10 min` whole in memory (`~230 MB` at `48 kHz`), resamples to the session rate on load, and rebuilds from file if the session rate changes.
-- **Reference path persistence:** reloads from its file path on session reopen; if moved or saved without one, the slot opens empty.
+- **Reference path persistence:** reloads from its file path on session reopen; if saved without one, the slot opens empty; if the file has moved or cannot be read, the slot opens empty, says which file is missing, and the path stays in the session.
 - **Platform verification:** See [CI & platform status](../../docs/STATUS.md).
 
 ## Build & develop

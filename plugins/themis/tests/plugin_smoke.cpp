@@ -793,7 +793,144 @@ int main (int argc, char** argv)
         CHECK (refProc.referenceOn(), "... which the processor does by itself");
         refProc.setReferenceOn (false);
         wav.deleteFile();
+
+        // The file has gone when the rate changes: the reference is off and says why, and it plays again at the rate it was decoded for.
+        refProc.setRateAndBufferSizeDetails (fs, 512);
+        refProc.prepareToPlay (fs, 512);
+        for (int i = 0; i < 100 && refProc.whyReferenceIsOff().isEmpty(); ++i)
+            pump (50);
+        refProc.setReferenceOn (true);
+        CHECK (refProc.whyReferenceIsOff().isNotEmpty() && !refProc.referenceOn(), "a reference that cannot be decoded for the new rate says so");
+        {
+            AuditionPanel panel (refProc);
+            CHECK (panel.compareText().contains ("Can't play " + refProc.referenceName()), "the panel names the reference it can't play");
+            juce::TextButton* ref = nullptr;
+            for (auto* c : panel.getChildren())
+                if (auto* b = dynamic_cast<juce::TextButton*> (c); b != nullptr && b->getButtonText() == "REF")
+                    ref = b;
+            CHECK (ref != nullptr && !ref->isEnabled() && ref->getTooltip().contains (refProc.whyReferenceIsOff().trimCharactersAtEnd (".")), "... and REF is off and says why");
+        }
+        // Tried once for each rate: with the file back, only another rate tries again.
+        writeTone (wav, 96000.0, 1000.0);
+        for (int i = 0; i < 10; ++i)
+        {
+            refProc.updateListen(); // as the editor's timer does
+            pump (50);
+        }
+        CHECK (refProc.whyReferenceIsOff().isNotEmpty(), "a rate that failed is not tried again by the timer");
+        refProc.setRateAndBufferSizeDetails (88200.0, 512);
+        refProc.prepareToPlay (88200.0, 512);
+        for (int i = 0; i < 400 && !(refProc.setReferenceOn (true), refProc.referenceOn()); ++i)
+        {
+            refProc.updateListen();
+            pump (50);
+        }
+        CHECK (refProc.referenceOn() && refProc.whyReferenceIsOff().isEmpty(), "... and another rate is");
+        refProc.setReferenceOn (false);
+        refProc.setRateAndBufferSizeDetails (44100.0, 512);
+        refProc.prepareToPlay (44100.0, 512);
+        for (int i = 0; i < 400 && !(refProc.setReferenceOn (true), refProc.referenceOn()); ++i)
+            pump (50);
+        wav.deleteFile();
+        refProc.setRateAndBufferSizeDetails (fs, 512); // and gone again, for the way back
+        refProc.prepareToPlay (fs, 512);
+        for (int i = 0; i < 100 && refProc.whyReferenceIsOff().isEmpty(); ++i)
+            pump (50);
+        refProc.setRateAndBufferSizeDetails (44100.0, 512);
+        refProc.prepareToPlay (44100.0, 512);
+        pump (100);
+        refProc.setReferenceOn (true);
+        CHECK (refProc.whyReferenceIsOff().isEmpty() && refProc.referenceOn(), "... and back at the rate it was decoded for it plays again");
+
+        // Removed: off, unnamed, its memory gone once a block has passed, and a decode that was under way does not bring it back.
+        {
+            AuditionPanel panel (refProc);
+            juce::AudioBuffer<float> block (2, 512);
+            juce::MidiBuffer none;
+            block.clear();
+            refProc.processBlock (block, none);
+            refProc.updateListen();
+            CHECK (!refProc.holdsRetiredReference(), "(no older clip is waiting)");
+            panel.removeReference();
+            CHECK (!refProc.hasReference() && !refProc.referenceOn() && refProc.referenceName().isEmpty() && refProc.whyReferenceIsOff().isEmpty() && panel.compareText().endsWith ("--"),
+                   "the reference is removed, and the panel says so");
+            CHECK (refProc.holdsRetiredReference(), "its memory waits for the audio thread");
+            for (int i = 0; i < 2; ++i) // the first takes it off the audio thread, after the next it is freed
+            {
+                refProc.processBlock (block, none);
+                refProc.updateListen();
+            }
+            CHECK (!refProc.holdsRetiredReference(), "... and is freed after the next blocks");
+            writeTone (wav, 96000.0, 1000.0);
+            bool answered = false;
+            refProc.loadReference (wav, [&] (const juce::String&) { answered = true; });
+            refProc.clearReference();
+            for (int i = 0; i < 400 && !answered; ++i)
+                pump (50);
+            CHECK (answered && !refProc.hasReference(), "a file that was being read when the reference was removed is not taken");
+            CHECK (load (wav).isEmpty() && refProc.hasReference(), "another can be loaded after it");
+
+            // Removed while it is heard, turned down to a quiet master: it fades out from there, neither cut off nor louder on its way.
+            for (int i = 0, at = 0; i < 400; ++i) // past the 3 s the loudness needs
+            {
+                for (int k = 0; k < 512; ++k, ++at)
+                    for (int ch = 0; ch < 2; ++ch)
+                        block.setSample (ch, k, 0.03f * static_cast<float> (std::sin (0.14 * at)));
+                refProc.processBlock (block, none);
+                if (i % 20 == 0)
+                    pump (5);
+            }
+            refProc.updateListen();
+            refProc.setReferenceOn (true);
+            for (int i = 0; i < 4; ++i)
+            {
+                block.clear();
+                refProc.processBlock (block, none);
+            }
+            const float playing = block.getRMSLevel (0, 0, 512), loudest = block.getMagnitude (0, 512);
+            CHECK (loudest < 0.1f, "(the reference is turned down: 0.3 is heard as %.3f)", static_cast<double> (loudest));
+            refProc.clearReference();
+            block.clear();
+            refProc.processBlock (block, none);
+            CHECK (block.getMagnitude (0, 512) <= loudest * 1.02f, "a removed reference never gets louder: %.3f, then %.3f", static_cast<double> (loudest), static_cast<double> (block.getMagnitude (0, 512)));
+            CHECK (playing > 0.01f && block.getRMSLevel (0, 0, 100) > 0.5f * playing && block.getSample (0, 511) == 0.0f, "a removed reference fades out: %.3f playing, %.3f at the start of the next block",
+                   static_cast<double> (playing), static_cast<double> (block.getRMSLevel (0, 0, 100)));
+
+            // Removed while it is decoded again for a new rate: it stays away, and another can be chosen at once.
+            CHECK (load (wav).isEmpty(), "(loaded)");
+            refProc.setRateAndBufferSizeDetails (fs, 512);
+            refProc.prepareToPlay (fs, 512);
+            refProc.updateListen(); // starts the decode
+            refProc.clearReference();
+            CHECK (load (wav).isEmpty() && refProc.hasReference(), "another file is taken while the old one is still being read");
+            refProc.clearReference();
+            pump (500);
+            CHECK (!refProc.hasReference(), "... and the removed one does not come back");
+            wav.deleteFile();
+        }
+        refProc.setReferenceOn (false);
         ultra.deleteFile();
+    }
+
+    std::printf ("[5b2] a restart by the host starts the event log over, with the meters\n");
+    {
+        ThemisProcessor p;
+        p.setRateAndBufferSizeDetails (fs, 512);
+        p.prepareToPlay (fs, 512);
+        const auto l = pinkNoise (static_cast<size_t> (fs * 4.0), 41, 8.0f); // far over full scale
+        juce::AudioBuffer<float> buf (2, 512);
+        juce::MidiBuffer midi;
+        for (size_t at = 0; at + 512 <= l.size() && p.eventLogCopy().entries().empty(); at += 512)
+        {
+            buf.copyFrom (0, 0, l.data() + at, 512);
+            buf.copyFrom (1, 0, l.data() + at, 512);
+            p.processBlock (buf, midi);
+            juce::Thread::sleep (2);
+        }
+        CHECK (!p.eventLogCopy().entries().empty(), "(something is logged)");
+        p.releaseResources();
+        p.prepareToPlay (fs, 512);
+        CHECK (p.eventLogCopy().entries().empty(), "after a restart the log is empty");
     }
 
     std::printf ("[5c] auto reset: a start from the beginning of the timeline restarts the measurement (when it is on)\n");
@@ -966,6 +1103,148 @@ int main (int argc, char** argv)
                 auditionPanel = auditionPanel != nullptr ? auditionPanel : dynamic_cast<AuditionPanel*> (child);
             }
             CHECK (plan != nullptr && auditionPanel != nullptr);
+            if (plan != nullptr)
+            {
+                plan->toggleSnapshot();
+                std::unique_ptr<juce::AudioProcessorEditor> again (proc.createEditor()); // the window closed and opened again
+                AdvicePanel* reopened = nullptr;
+                for (auto* child : again->getChildren())
+                    reopened = reopened != nullptr ? reopened : dynamic_cast<AdvicePanel*> (child);
+                CHECK (plan->hasSnapshot() && reopened != nullptr && reopened->hasSnapshot(), "SNAP outlives the window");
+                plan->toggleSnapshot();
+            }
+            {
+                // LEARN and Load ask before they replace the custom curve, the only one there is.
+                ThemisProcessor own;
+                std::unique_ptr<juce::AudioProcessorEditor> ownEditor (own.createEditor());
+                auto* window = dynamic_cast<ThemisEditor*> (ownEditor.get());
+                CHECK (window != nullptr);
+                if (window != nullptr)
+                {
+                    int asked = 0, went = 0;
+                    bool yes = false;
+                    window->confirm = [&] (const juce::String&, std::function<void (bool)> answer) { ++asked; answer (yes); };
+                    window->beforeReplacingCurve ([&] { ++went; });
+                    CHECK (asked == 0 && went == 1, "without a custom curve nobody is asked");
+                    own.setCustomCurve (themis::TargetCurve::builtIns()[1], true);
+                    for (const auto* name : { "Learn from tracks...", "Load curve" })
+                        for (auto* child : ownEditor->getChildren())
+                            if (auto* b = dynamic_cast<juce::TextButton*> (child); b != nullptr && b->getButtonText() == name)
+                                b->onClick();
+                    CHECK (asked == 2 && !window->choosing() && own.activeTarget().name == themis::TargetCurve::builtIns()[1].name, "LEARN and Load ask first, and Cancel changes nothing (%d asked)", asked);
+                    yes = true;
+                    window->beforeReplacingCurve ([&] { ++went; });
+                    CHECK (asked == 3 && went == 2, "Replace goes on");
+                    window->installingCurve ([&] { ++went; });
+                    CHECK (asked == 3 && went == 3, "asked once, not again when the file is chosen");
+                    own.setCustomCurve (themis::TargetCurve::builtIns()[2], true); // a learned one arrives while the chooser is open
+                    yes = false;
+                    window->installingCurve ([&] { ++went; });
+                    CHECK (asked == 4 && went == 3, "a curve that came since the question is asked about too");
+                }
+            }
+            {
+                // UNDO / REDO and A / B: the settings, and the one custom curve, which is not a parameter.
+                ThemisProcessor own;
+                std::unique_ptr<juce::AudioProcessorEditor> ownEditor (own.createEditor());
+                auto* window = dynamic_cast<ThemisEditor*> (ownEditor.get());
+                CHECK (window != nullptr);
+                if (window != nullptr)
+                {
+                    auto& undo = window->undoControls();
+                    auto& ab = window->abControls();
+                    bool clear = undo.isVisible() && ab.isVisible() && window->getLocalBounds().contains (undo.getBounds()) && window->getLocalBounds().contains (ab.getBounds());
+                    for (auto* mine : std::initializer_list<juce::Component*> { &undo, &ab })
+                        for (auto* child : window->getChildren())
+                            if (child != mine && child->isVisible() && dynamic_cast<ui::ResizeGrips*> (child) == nullptr && dynamic_cast<juce::TooltipWindow*> (child) == nullptr)
+                                clear = clear && !child->getBounds().intersects (mine->getBounds());
+                    CHECK (clear, "UNDO / REDO and A / B are in the window and overlap nothing");
+
+                    const auto target = [&] { return own.paramReader.value (params::target); };
+                    const auto tolerance = [&] { return own.paramReader.value (params::tolerance); };
+                    const auto setTolerance = [&] (float v) {
+                        auto* p = own.apvts.getParameter (params::tolerance);
+                        ui::beginUndoStep (own.apvts);
+                        p->beginChangeGesture();
+                        p->setValueNotifyingHost (p->convertTo0to1 (v));
+                        p->endChangeGesture();
+                    };
+                    const float firstTarget = target();
+                    const auto& curves = themis::TargetCurve::builtIns();
+                    own.setCustomCurve (curves[1], true);
+                    own.setCustomCurve (curves[2], true);
+                    CHECK (own.activeTarget().name == curves[2].name);
+                    undo.undo();
+                    CHECK (own.hasCustomCurve() && own.activeTarget().name == curves[1].name, "UNDO brings the replaced custom curve back");
+                    undo.undo();
+                    CHECK (!own.hasCustomCurve() && target() == firstTarget, "... and the next one the target chosen before the first, without a curve");
+                    undo.redo();
+                    CHECK (own.hasCustomCurve() && own.activeTarget().name == curves[1].name, "REDO sets it and selects it again");
+                    const auto press = [&] (int mods) { return undo.handleKey (juce::KeyPress ('Z', juce::ModifierKeys (mods), 0)); };
+                    CHECK (press (juce::ModifierKeys::commandModifier) && !own.hasCustomCurve(), "Cmd+Z undoes");
+                    CHECK (press (juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier) && own.hasCustomCurve(), "... and Shift+Cmd+Z brings it again");
+                    undo.undoSwitch().onClick();
+                    CHECK (!own.hasCustomCurve(), "the UNDO button does the same");
+                    undo.redoSwitch().onClick();
+                    CHECK (own.hasCustomCurve() && own.activeTarget().name == curves[1].name, "... and the REDO button");
+                    {
+                        // A real knob: a drag, in several moves, is one step.
+                        juce::Slider* knob = nullptr;
+                        const float before = tolerance();
+                        std::function<void (juce::Component&)> look = [&] (juce::Component& c) {
+                            for (auto* child : c.getChildren())
+                            {
+                                if (auto* s = dynamic_cast<juce::Slider*> (child); s != nullptr && s->isVisible() && std::abs (s->getValue() - static_cast<double> (before)) < 0.001 && s->getMaximum() < 10.0 && s->getMinimum() > 0.0)
+                                    knob = s;
+                                look (*child);
+                            }
+                        };
+                        look (*window);
+                        CHECK (knob != nullptr, "(the TOLERANCE knob is found)");
+                        if (knob != nullptr)
+                        {
+                            ui::flushUndo (own.apvts);
+                            if (knob->onDragStart)
+                                knob->onDragStart();
+                            {
+                                const juce::Slider::ScopedDragNotification drag (*knob);
+                                for (const double v : { 1.1, 1.2, 1.3 })
+                                    knob->setValue (v, juce::sendNotificationSync);
+                            }
+                            CHECK (std::abs (tolerance() - 1.3f) < 0.011f);
+                            undo.undo();
+                            CHECK (std::abs (tolerance() - before) < 0.001f && own.hasCustomCurve(), "a drag of a knob is one step, and takes nothing else back (%.2f)", tolerance());
+                        }
+                    }
+                    own.selectTarget (3);
+                    undo.undo();
+                    CHECK (own.activeTarget().name == curves[1].name, "CLOSEST is one step");
+
+                    setTolerance (1.5f);
+                    ab.button (1).onClick();
+                    setTolerance (0.7f);
+                    ab.button (0).onClick();
+                    CHECK (std::abs (tolerance() - 1.5f) < 0.01f && own.ab.active() == 0, "A brings back what was set in A (%.2f)", tolerance());
+                    ab.button (1).onClick();
+                    CHECK (std::abs (tolerance() - 0.7f) < 0.01f && own.ab.active() == 1, "... and B what was set in B (%.2f)", tolerance());
+                    juce::MemoryBlock blob;
+                    own.getStateInformation (blob);
+                    ThemisProcessor opened;
+                    opened.setStateInformation (blob.getData(), static_cast<int> (blob.getSize()));
+                    CHECK (opened.ab.active() == 1 && !opened.undo.canUndo(), "a session keeps the active slot and starts with nothing to undo");
+                    if (auto xml = juce::AudioProcessor::getXmlFromBinary (blob.getData(), static_cast<int> (blob.getSize())))
+                    {
+                        CHECK (xml->hasAttribute ("abSlot"));
+                        xml->removeAttribute ("abSlot"); // a session from before A / B
+                        juce::MemoryBlock old;
+                        juce::AudioProcessor::copyXmlToBinary (*xml, old);
+                        opened.setStateInformation (old.getData(), static_cast<int> (old.getSize()));
+                        CHECK (opened.ab.active() == 0 && !opened.undo.canUndo(), "a session from before A / B opens on A");
+                    }
+                    undo.undo();
+                    CHECK (std::abs (tolerance() - 1.5f) < 0.01f && own.ab.active() == 0, "UNDO takes back the switch, the slot with it");
+                }
+            }
             {
                 // CLOSEST before 20 s of audio, and with no signal at all: it says so and changes nothing.
                 ThemisProcessor early;

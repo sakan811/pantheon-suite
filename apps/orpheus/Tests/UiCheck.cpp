@@ -322,19 +322,56 @@ int main()
         test::check (std::fabs (w->shiftKnob.getValue() - 37.0) < 1e-3, "SHIFT shows the offset of the selected note in cents");
         w->shiftKnob.onGestureStart();
         w->shiftKnob.onChange (-80.0);
+        w->shiftKnob.onGestureEnd();
         test::check (std::fabs (s.notes[2].target - (s.notes[2].centre - 0.8f)) < 1e-5f, "turning SHIFT moves the note to centre - 80 cents");
         w->driftKnob.onGestureStart();
         w->driftKnob.onChange (100.0);
+        w->driftKnob.onGestureEnd();
         w->vibratoKnob.onGestureStart();
         w->vibratoKnob.onChange (0.0);
+        w->vibratoKnob.onGestureEnd();
         w->gainKnob.onGestureStart();
         w->gainKnob.onChange (-6.0);
+        w->gainKnob.onGestureEnd();
         w->formantKnob.onGestureStart();
         w->formantKnob.onChange (2.0);
+        w->formantKnob.onGestureEnd();
         test::check (s.notes[2].drift == 1.0f && s.notes[2].vibrato == 0.0f && s.notes[2].gainDb == -6.0f && s.notes[2].formant == 2.0f, "DRIFT, VIBRATO, GAIN and FORMANT set the note");
         w->correctKnob.onGestureStart();
         w->correctKnob.onChange (100.0);
+        w->correctKnob.onGestureEnd();
         test::check (std::fabs (s.notes[2].target - std::round (s.notes[2].centre)) < 1e-4f && std::fabs (w->shiftKnob.getValue() - 100.0 * s.notes[2].shift()) <= 0.5, "CORRECT 100 % lands on the grid, and SHIFT follows (to the cent)");
+        {
+            // A knob that shows "mixed" holds one value: setting that very value, typed or by a double-click, still tells its owner.
+            ui::ValueKnob k;
+            k.setup ("K", 0.0, 10.0, 0.0, 4.0, [] (double v) { return juce::String (v, 1); }, [] (const juce::String& text) { return text.getDoubleValue(); });
+            k.setSize (100, 100);
+            juce::Slider* slider = nullptr;
+            juce::TextEditor* entry = nullptr;
+            for (auto* child : k.getChildren())
+            {
+                if (auto* found = dynamic_cast<juce::Slider*> (child)) slider = found;
+                if (auto* found = dynamic_cast<juce::TextEditor*> (child)) entry = found;
+            }
+            int changes = 0, gestures = 0;
+            double last = -1.0;
+            k.onGestureStart = [&] { ++gestures; };
+            k.onChange = [&] (double v) { ++changes; last = v; };
+            k.setValue (4.0, true);
+            k.beginTyping();
+            entry->setText ("4", false);
+            entry->onReturnKey();
+            test::check (changes == 1 && last == 4.0, "typing the value a mixed knob holds sets the whole selection to it");
+            k.beginTyping();
+            entry->setText ("4", false);
+            entry->onReturnKey();
+            test::check (changes == 1, "... and typing it again, no longer mixed, is no edit");
+            k.setValue (4.0, true);
+            const auto now = juce::Time::getCurrentTime();
+            slider->mouseDoubleClick (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { 10.0f, 10.0f }, {}, juce::MouseInputSource::defaultPressure, 0.0f, 0.0f, 0.0f, 0.0f,
+                                                        slider, slider, now, { 10.0f, 10.0f }, now, 2, false));
+            test::check (changes == 2 && gestures == 2 && last == 4.0, "a double-click on a mixed knob resets the whole selection, even when it already holds the reset value, as one gesture");
+        }
         roll.select ({ 2, 3 });
         test::check (s.notes[3].drift == 0.0f && s.notes[2].drift == 1.0f, "(selecting two notes with different settings does not change them)");
         w->undo();
@@ -442,11 +479,21 @@ int main()
 
         w->undo();
         test::check (sameTargets (s.notes, at100) && s.correctLive(), "the whole drag is one undo step: undo goes back to the CORRECT ALL result");
+        test::check (std::fabs (w->amountKnob.getValue() - 50.0) < 1e-6, test::fmt ("and the AMOUNT knob goes back with it, to the 50 %% it was corrected at (%.0f %%)", w->amountKnob.getValue()));
         w->undo();
         test::check (sameTargets (s.notes, sung), "the next undo takes CORRECT ALL back");
         w->redo();
         w->redo();
         test::check (sameTargets (s.notes, at30) && sameAudio (s.output, ref30->session.output), "redo brings the drag back");
+        test::check (std::fabs (w->amountKnob.getValue() - 30.0) < 1e-6, "with its amount on the knob");
+
+        // undo while the knob is still held takes back the move so far, and only that
+        w->amountKnob.onGestureStart();
+        w->amountKnob.onChange (70.0);
+        w->undo();
+        test::check (sameTargets (s.notes, at30) && std::fabs (w->amountKnob.getValue() - 30.0) < 1e-6, "undo during a move of AMOUNT takes back that move only");
+        w->amountKnob.onGestureEnd();
+        test::check (sameTargets (s.notes, at30) && s.canRedo(), "... and letting go afterwards adds no step");
 
         w->correctAllButton.onClick();
         auto ref50 = freshAt (0.5f);
@@ -472,6 +519,55 @@ int main()
         test::check (! s.correctLive(), "a change of key ends it too");
         s.key.root = 0;
         w->refreshScalePanel();
+    }
+
+    {
+        // The notes change under a drag that is still held: what it holds is let go, and it touches nothing that is there now.
+        auto w = makeWindow();
+        w->setSize (MainComponent::kDesignWidth, MainComponent::kDesignHeight);
+        auto& roll = w->roll;
+        auto& s = w->session;
+        const auto same = [] (const std::vector<Note>& a, const std::vector<Note>& b)
+        {
+            bool all = a.size() == b.size();
+            for (size_t i = 0; all && i < a.size(); ++i)
+                all = a[i].identicalTo (b[i]);
+            return all;
+        };
+        const auto sung = s.notes;
+        const auto hold = [&] (size_t note)
+        {
+            const auto at = roll.noteRect (s.notes[note]).getCentre();
+            roll.mouseDown (mouse (roll, at, at, false));
+            roll.mouseDrag (mouse (roll, at.translated (0.0f, -40.0f), at, true));
+            return at;
+        };
+        const auto finish = [&] (juce::Point<float> at)
+        {
+            roll.mouseDrag (mouse (roll, at.translated (0.0f, -80.0f), at, true));
+            roll.mouseUp (mouse (roll, at.translated (0.0f, -80.0f), at, true));
+        };
+        auto at = hold (3);
+        test::check (std::fabs (s.notes[3].target - sung[3].target) > 0.1f, "(a note is held in a drag)");
+        w->undo();
+        finish (at);
+        test::check (same (s.notes, sung) && sameAudio (s.output, s.source), "undo during a drag takes it back, and the rest of the drag does nothing");
+        test::check (! s.canUndo(), "... and leaves no undo step");
+
+        at = hold (sung.size() - 1);
+        s.notes.erase (s.notes.begin() + 1, s.notes.end()); // what a new analysis can do
+        s.changedAll();
+        const auto fewer = s.notes;
+        finish (at);
+        test::check (same (s.notes, fewer), "fewer notes than the drag holds: it is dropped");
+
+        w->analyseNow();
+        const auto again = s.notes;
+        at = hold (2);
+        s.notes.erase (s.notes.begin()); // note 2 is another note now
+        const auto shifted = s.notes;
+        finish (at);
+        test::check (same (s.notes, shifted) && again.size() == shifted.size() + 1, "another note under the number it holds is not moved");
     }
 
     {
@@ -539,11 +635,83 @@ int main()
 
         w->transitionKnob.onGestureStart();
         w->transitionKnob.onChange (60.0);
+        w->transitionKnob.onGestureEnd();
         test::check (std::fabs (s.notes[2].transition - 0.6f) < 1e-6f && s.notes[3].transition == 0.0f, "TRANSITION 60 % sets the selected note, and no other");
         w->refreshInspector();
         test::check (std::fabs (w->transitionKnob.getValue() - 60.0) < 1e-6, "the knob shows it when the note is selected again");
         w->undo();
         test::check (s.notes[2].transition == 0.0f, "one undo takes it back");
+
+        // a knob that is clicked, or moved and put back, is no edit: no undo step, and REDO is still there
+        for (auto* k : { &w->tuningKnob, &w->glideKnob, &w->amountKnob, &w->correctKnob, &w->shiftKnob, &w->driftKnob, &w->vibratoKnob, &w->formantKnob, &w->gainKnob, &w->transitionKnob })
+        {
+            k->onGestureStart();
+            k->onGestureEnd();
+        }
+        w->gainKnob.onGestureStart();
+        w->gainKnob.onChange (-3.0);
+        w->gainKnob.onChange (0.0);
+        w->gainKnob.onGestureEnd();
+        test::check (! s.canUndo() && s.canRedo(), "a click on a knob, or a move back to where it was, adds no undo step and keeps REDO");
+        w->redo();
+        test::check (std::fabs (s.notes[2].transition - 0.6f) < 1e-6f, "... which still works");
+        w->undo();
+        for (auto* k : { &w->tuningKnob, &w->glideKnob })
+        {
+            const auto was = s.state();
+            k->onGestureStart();
+            k->onChange (k == &w->tuningKnob ? 432.0 : 60.0);
+            k->onChange (k == &w->tuningKnob ? 435.0 : 80.0);
+            k->onGestureEnd();
+            const bool moved = ! (s.state() == was);
+            w->undo();
+            test::check (moved && s.state() == was && ! s.canUndo(), k == &w->tuningKnob ? "a move of TUNING is one undo step" : "a move of GLIDE is one undo step");
+        }
+
+        // a step held by a knob does not mix with what comes while it is held
+        {
+            const auto was = s.state();
+            w->roll.select ({ 2 });
+            w->gainKnob.onGestureStart();
+            w->gainKnob.onChange (-3.0);
+            const auto turned = s.state();
+            s.pushUndo(); // as every other edit does
+            s.notes[4].drift = 1.0f;
+            s.changedNote (4);
+            w->gainKnob.onChange (-5.0);
+            w->gainKnob.onGestureEnd();
+            test::check (w->undoButton.isEnabled(), "UNDO lights when a knob's move ends");
+            w->undo();
+            const bool knobBack = s.notes[2].gainDb == -3.0f && s.notes[4].drift == 1.0f;
+            w->undo();
+            const bool editBack = s.state() == turned;
+            w->undo();
+            test::check (knobBack && editBack && s.state() == was && ! s.canUndo(), "an edit made while a knob is held is a step of its own, and three undos take the three back in order");
+        }
+        {
+            const auto was = s.state();
+            w->roll.select ({ 2 });
+            s.notes[2].vibrato = 0.5f;
+            w->copyButton.onClick();
+            s.notes[2].vibrato = was.notes[2].vibrato;
+            w->roll.select ({ 4 });
+            w->pasteButton.onClick();
+            const bool pasted = s.notes[4].vibrato == 0.5f;
+            w->undo();
+            test::check (pasted && s.state() == was && ! s.canUndo(), "PASTE is one undo step, and leaves nothing held");
+            w->gainKnob.onGestureStart();
+            w->gainKnob.onChange (-3.0);
+            w->analyseNow(); // new notes while the knob is held
+            w->gainKnob.onGestureEnd();
+            test::check (! s.canUndo(), "new notes drop a move that is held: the old ones cannot come back by UNDO");
+            w->undo();
+        }
+
+        // Fit drops the selection, and the note knobs know it
+        w->roll.select ({ 2 });
+        const bool lit = w->snapNoteButton.isEnabled();
+        w->fitButton.onClick();
+        test::check (lit && w->roll.selectedIndices().empty() && ! w->snapNoteButton.isEnabled(), "Fit drops the selection, and the note panel goes off with it");
 
         s.notes[2].transition = 0.4f;
         s.changedAll();
@@ -552,6 +720,103 @@ int main()
         w->roll.select ({ 4 });
         w->pasteButton.onClick();
         test::check (std::fabs (s.notes[4].transition - 0.4f) < 1e-6f, "COPY and PASTE carry TRANSITION with the other settings");
+    }
+
+    // ---- a note the detector missed is added by hand
+    {
+        auto w = makeBare();
+        auto phrase = test::outOfTunePhrase();
+        const auto voice = test::sing (phrase, 7.0);
+        juce::AudioBuffer<float> audio (1, (int) voice.audio.size());
+        std::copy (voice.audio.begin(), voice.audio.end(), audio.getWritePointer (0));
+        const auto& quiet = phrase[5]; // 3.7 s, between two rests: 54 dB down, below what the detector listens to
+        for (int i = (int) (quiet.start * voice.rate); i < (int) ((quiet.start + quiet.duration) * voice.rate); ++i)
+            audio.getWritePointer (0)[i] *= 0.002f;
+        w->session.adoptAudio (std::move (audio), voice.rate, juce::File ("phrase.wav"));
+        w->analyseNow();
+        w->session.key.scale = kChromatic;
+        w->session.markSaved();
+        auto& s = w->session;
+        auto& roll = w->roll;
+        roll.fitToSession();
+        w->refreshInspector();
+        const auto placeOf = [&] (double seconds) { return juce::Point<float> ((float) roll.xOfSample (seconds * s.sampleRate), (float) roll.graphArea().getBottom() - 8.0f); };
+        const size_t had = s.notes.size();
+        const auto marksBefore = s.marks;
+        const auto contourBefore = s.contour.midi;
+        const double middle = quiet.start + quiet.duration / 2.0;
+        test::check (had == 8 && edit::noteAt (s.notes, s.contour.frameAtSample (middle * s.sampleRate)) < 0, test::fmt ("(the quiet note is missed: %zu notes)", had));
+
+        doubleClick (roll, placeOf (2.17));
+        test::check (s.notes.size() == had && ! s.canUndo() && ! s.dirty(), "a double-click where nothing was sung adds nothing and leaves no undo step");
+        test::check (w->noticeText().contains ("No pitch"), "... and the note panel says why");
+        doubleClick (roll, placeOf (middle));
+        test::check (s.notes.size() == had + 1 && s.canUndo() && s.dirty(), "a double-click in the gap adds the missed note, as one step to undo");
+        const int added = edit::noteAt (s.notes, s.contour.frameAtSample (middle * s.sampleRate));
+        test::check (added == 5 && std::fabs (s.notes[5].centre - quiet.midi) < 0.05, test::fmt ("it sits between its neighbours at the pitch that was sung (%.2f, sung %.2f)", added >= 0 ? s.notes[(size_t) added].centre : 0.0f, quiet.midi));
+        if (added == 5)
+        {
+            test::check (roll.selectedIndices() == std::vector<size_t> { 5 }, "and is the selected note");
+            bool apart = true;
+            for (size_t i = 1; i < s.notes.size(); ++i)
+                apart = apart && s.notes[i].start >= s.notes[i - 1].end;
+            test::check (apart && s.addMissedNote (s.notes[5].start) < 0 && s.addMissedNote (s.notes[5].end - 1) < 0 && s.notes.size() == had + 1, "no note overlaps another, and none is added where one is");
+            test::check (sameAudio (s.output, s.source), "adding it changes no audio");
+
+            const auto at = centreOf (*w, 5);
+            dragFrom (roll, at, at - juce::Point<float> (0.0f, (float) roll.rowH * 2.0f));
+            test::check (s.notes[5].shift() > 1.0f && ! sameAudio (s.output, s.source), "it is dragged like any other note, and the audio follows");
+            juce::AudioBuffer<float> edited;
+            edited.makeCopyOf (s.output);
+
+            const auto xml = s.toXml();
+            auto w2 = makeBare();
+            juce::AudioBuffer<float> again;
+            again.makeCopyOf (s.source);
+            w2->session.adoptAudio (std::move (again), s.sampleRate, juce::File ("phrase.wav"));
+            w2->analyseNow();
+            const bool opened = w2->session.applyXml (*xml);
+            test::check (opened && w2->session.notes.size() == had + 1 && w2->session.notes[5].identicalTo (s.notes[5]) && sameAudio (w2->session.output, edited), "a saved project opens with the added note, sounding the same");
+
+            w->undo();
+            w->undo();
+            test::check (s.notes.size() == had && s.marks == marksBefore && s.contour.midi == contourBefore && ! s.dirty() && sameAudio (s.output, s.source), "two UNDOs take the drag and the note back, the pitch found for it included");
+            w->redo();
+            w->redo();
+            test::check (s.notes.size() == had + 1 && sameAudio (s.output, edited), "and two REDOs bring both again, sounding the same");
+            w->undo();
+            w->undo();
+            w->seek ((juce::int64) (middle * s.sampleRate));
+            w->keyPressed (character ('n'));
+            test::check (s.notes.size() == had + 1, "N adds the note missed at the playhead");
+
+            // cut, joined with its neighbour, and all of it taken back
+            const auto whole = s.notes;
+            roll.select ({ 5 });
+            roll.splitAtSample ((juce::int64) (middle * s.sampleRate));
+            roll.select ({ 6 });
+            roll.mergeSelected(); // with the next detected one
+            test::check (s.notes.size() == had + 1 && ! s.notes[5].identicalTo (whole[5]), "an added note is split and merged like any other");
+            w->undo();
+            w->undo();
+            bool back = s.notes.size() == whole.size();
+            for (size_t i = 0; back && i < whole.size(); ++i)
+                back = s.notes[i].identicalTo (whole[i]);
+            test::check (back && sameAudio (s.output, s.source), "... and UNDO brings it back whole");
+
+            // a damaged project: the stretch is lost, or thousands of splinters are in its place
+            auto lost = s.toXml();
+            while (auto* e = lost->getChildByName ("Found"))
+                lost->removeChildElement (e, true);
+            test::check (s.applyXml (*lost) && s.notes.size() == had && s.contour.midi == contourBefore, "a project that lost the stretch of an added note opens without that note");
+            for (int i = 0; i < 1000; ++i)
+            {
+                auto* e = lost->createNewChildElement ("Found");
+                e->setAttribute ("start", i);
+                e->setAttribute ("end", i + 1);
+            }
+            test::check (s.applyXml (*lost) && s.found.empty() && s.contour.midi == contourBefore, "stretches too short to be a note are not read");
+        }
     }
 
     // ---- [4] files, limits, and the tools of the editing session -----------------------------------------------------
@@ -642,6 +907,75 @@ int main()
                          "a project whose folder has moved is found by its relative path and brings its edits");
             test::check (! w2->session.dirty() && w2->windowTitle() == "Orpheus - phrase.orpheus", "a loaded project is clean, and titled by the project");
 
+            // the audio alone has moved: the window asks where it is, and the project opens on it with its edits
+            {
+                const auto elsewhere = dir.getChildFile ("elsewhere");
+                const auto movedProject = moved.getChildFile ("phrase.orpheus"), movedWav = moved.getChildFile ("phrase.wav"), newWav = elsewhere.getChildFile ("renamed take.wav");
+                elsewhere.createDirectory();
+                test::check (movedWav.moveFileTo (newWav), "(the audio alone is moved, and renamed)");
+                auto w5 = makeBare();
+                juce::File asked;
+                juce::File answer;
+                w5->locateAudio = [&] (const juce::File& missing, std::function<void (const juce::File&)> found) { asked = missing; if (answer != juce::File()) found (answer); };
+                gErrors.clear();
+                w5->loadFile (movedProject);
+                test::check (asked.getFileName() == "phrase.wav" && ! w5->isBusy() && ! w5->session.isLoaded() && gErrors.empty(), "a project whose audio is gone asks where it is; no answer opens nothing");
+                answer = dir.getChildFile ("another.wav");
+                {
+                    auto other = makeWindow (false, 0.3);
+                    test::check (other->session.exportWav (answer, error), "(another take)");
+                }
+                w5->loadFile (movedProject);
+                test::check (gErrors.size() == 1 && gErrors[0].contains ("different recording") && ! w5->session.isLoaded(), "another recording is refused as the project's audio");
+                gErrors.clear();
+                answer = newWav;
+                // an older project has no fingerprint: a file of another length is refused before it takes the open recording's place
+                {
+                    const auto older = moved.getChildFile ("older.orpheus");
+                    auto text = juce::XmlDocument::parse (movedProject);
+                    text->removeAttribute ("fingerprint");
+                    text->writeTo (older);
+                    const auto shorter = dir.getChildFile ("shorter.wav");
+                    juce::AudioBuffer<float> samples;
+                    double rate = 0.0;
+                    juce::WavAudioFormat format;
+                    test::check (Session::read (newWav, samples, rate, error), "(read)");
+                    std::unique_ptr<juce::OutputStream> out (shorter.createOutputStream());
+                    if (auto writer = format.createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (rate).withNumChannels (samples.getNumChannels()).withBitsPerSample (24)))
+                        writer->writeFromAudioSampleBuffer (samples, 0, samples.getNumSamples() / 2);
+                    answer = shorter;
+                    w5->loadFile (older);
+                    test::check (gErrors.size() == 1 && ! w5->session.isLoaded(), "an older project refuses a file of another length, and nothing is opened");
+                    gErrors.clear();
+                    answer = newWav;
+                }
+                // an answer that comes after something else was opened is too late
+                {
+                    std::function<void (const juce::File&)> late;
+                    auto w6 = makeBare();
+                    w6->locateAudio = [&] (const juce::File&, std::function<void (const juce::File&)> found) { late = std::move (found); };
+                    w6->loadFile (movedProject);
+                    w6->loadFile (newWav);
+                    waitIdle (*w6);
+                    late (newWav);
+                    test::check (! w6->isBusy() && w6->windowTitle() == "Orpheus - renamed take.wav", "a late answer does not replace what was opened since");
+                }
+                w5->loadFile (movedProject);
+                waitIdle (*w5);
+                test::check (gErrors.empty() && w5->session.isAnalysed() && w5->session.notes.size() == 9 && std::fabs (w5->session.notes[3].gainDb + 4.0f) < 1e-5f, "the file that is pointed out opens with every edit");
+                test::check (w5->session.dirty(), "... and counts as unsaved, since the project still names the old place");
+                test::check (w5->saveTo (movedProject) && ! w5->session.dirty(), "(saved)");
+                asked = juce::File();
+                w5->loadFile (movedProject);
+                waitIdle (*w5);
+                test::check (asked == juce::File() && w5->session.file == newWav && ! w5->session.dirty(), "saved, the project knows the new place");
+                test::check (newWav.copyFileTo (movedWav), "(the audio is back for the checks below)");
+                const auto xmlBack = juce::XmlDocument::parse (movedProject);
+                xmlBack->setAttribute ("source", movedWav.getFullPathName());
+                xmlBack->setAttribute ("sourceRelative", "phrase.wav");
+                xmlBack->writeTo (movedProject);
+            }
+
             // same name, other audio: refused by the fingerprint, with the open recording left as it was
             {
                 auto other = makeWindow (false, 0.3);
@@ -662,6 +996,15 @@ int main()
             w2->loadFile (oldFile);
             waitIdle (*w2);
             test::check (w2->session.isAnalysed() && w2->session.notes.size() > 0, "a project without a fingerprint (an older one) is still opened");
+
+            // One whose notes do not fit the recording is refused after the audio has opened: the window must not take its file for the one Save writes to.
+            old->setAttribute ("frames", old->getIntAttribute ("frames") + 1);
+            const auto misfit = moved.getChildFile ("misfit.orpheus");
+            old->writeTo (misfit);
+            gErrors.clear();
+            w2->loadFile (misfit);
+            waitIdle (*w2);
+            test::check (gErrors.size() == 1 && w2->session.isAnalysed() && w2->windowTitle() == "Orpheus - phrase.wav", "a project that does not fit its recording is refused, and Save has no project file to write over (the window is titled by the audio)");
         }
 
         // applyXml: what a hand-edited or damaged project can do

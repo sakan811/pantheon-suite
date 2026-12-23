@@ -91,6 +91,8 @@ public:
     }
     // True once the audio thread has finished a block that started after the last setClip: the previous clip is no longer read.
     bool retiredClipSafe() const { return seen.load (std::memory_order_acquire) == handedOver.load (std::memory_order_acquire); }
+    // The last block ended with nothing of the reference in it: taking the clip away now cuts nothing off.
+    bool referenceFaded() const { return referenceSilent.load (std::memory_order_acquire); }
     void setReferenceOn (bool on) { referenceOn.store (on, std::memory_order_relaxed); }
     bool isReferenceOn() const { return referenceOn.load (std::memory_order_relaxed); }
     void setMasterGainDb (float db) { masterGainDb.store (db, std::memory_order_relaxed); }
@@ -132,6 +134,7 @@ public:
                 r[i] = mix * gain * r[i] + (1.0f - mix) * refR;
             }
         }
+        referenceSilent.store (mix >= 1.0f, std::memory_order_release);
         seen.store (generation, std::memory_order_release);
     }
 
@@ -144,7 +147,7 @@ private:
     int64_t freePosition = 0;
     std::atomic<const ReferenceClip*> clip { nullptr };
     std::atomic<uint32_t> handedOver { 0 }, seen { 0 };
-    std::atomic<bool> referenceOn { false };
+    std::atomic<bool> referenceOn { false }, referenceSilent { true };
     std::atomic<float> masterGainDb { 0.0f }, referenceGainDb { 0.0f };
 };
 } // namespace themis

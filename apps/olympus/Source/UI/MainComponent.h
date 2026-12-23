@@ -249,7 +249,8 @@ public:
 
     // ---- what the buttons do (public so the checks can press them) ----------------------------------------------------------------
     void newProject();
-    bool openProject (const juce::File& file);
+    // `remember` false: it is not put in the recent list or kept as the last project (a template).
+    bool openProject (const juce::File& file, bool remember = true);
     void openProjectRequested (const juce::File& file);
     bool saveProject();
     // `done` (optional) gets whether the file was written; it runs after the chooser, which is asynchronous.
@@ -263,7 +264,8 @@ public:
     juce::File autosaveFile() const;
     // At start, after the last project: unsaved work of the last session (an autosave newer than its project, or an untitled one) is offered;
     // "Open it" loads it as the session with changes, its project file kept, and "Ignore" deletes it. Returns true when an autosave was found.
-    bool offerRecovery();
+    // `opened`: after an OPEN by the user, where only that project's own autosave is offered, and "Ignore" keeps it (declinedAutosave).
+    bool offerRecovery (bool opened = false);
     // Notices when the project file on disk was saved outside this window (by the MCP server, say): reloads it at once when this window has
     // no unsaved changes, or asks (`askReload`) when it has. Returns true when the project was reloaded. Called by the timer, and by checks.
     bool checkExternalProjectChange();
@@ -284,6 +286,9 @@ public:
     void cycleCountIn();                        // the COUNT-IN button: 0, 1, 2 bars, saved with the settings
     void zoomBy (double factor);
     void removeTrack (int index);
+    // Moves a track in the list (a header drag, or the name's menu), refused and ignored as removeTrack is. The selection and an open piano roll
+    // follow their track; the plugin windows close and the clipboard is cleared.
+    void moveTrack (int from, int to);
     // Writes the stems and the mix. Returns the reason when it fails, an empty string when it worked.
     // Called on the message thread (the checks) it closes the tracks' plugin windows first; the progress window's worker passes
     // editorsClosed = true, after chooseAndRender closed them on the message thread.
@@ -349,15 +354,24 @@ public:
     void askToDiscard (const juce::String& action, std::function<void()> proceed);
     // True (and shows the reason when a render runs) when NEW, OPEN or Quit must wait: a render is running or a dialog is open.
     bool refuseWhileBusy();
+    // True, with the reason shown, while a render runs: for an edit that a dialog need not stop.
+    bool refusedByRender();
 
     // ---- the library: the recent projects, the templates and the project's snapshots (the Lib button) ----------------------------------
     // The menu the button shows: what each entry does is one of the methods below, so a check can call them without a menu.
     juce::PopupMenu buildLibraryMenu();
+    // A choice in a plugin's Wet / Dry menu (track -1: the monitor chain, -2: the master). One undo step, but for the monitor chain, which is not the project's.
+    void chooseWet (int track, int slotIndex, float wet);
     void showLibraryMenu();
+    void clearRecentProjects();
     // Starts a new project from `file` (a saved project used as a template): it has no file, so Save asks for one and the template is never overwritten.
     bool newFromTemplate (const juce::File& file);
     // Keeps the project as it is under `name` (also as a file beside the project when it has one); false and an error shown when it cannot.
+    // A name in use is replaced only when askReplace says so.
     bool saveSnapshotNamed (const juce::String& name);
+    // Writes the MIDI into the file a chooser returned, ".mid" added when it is missing; asks when that name exists. False: nothing was written.
+    bool exportMidiTo (const juce::File& chosen, int track, int clip);
+    juce::String freeSnapshotName();   // what the dialog offers: the project's name, or "Song 2", "Song 3" when that is in use
     bool restoreSnapshotNamed (const juce::String& name);   // one undo step
     bool deleteSnapshotNamed (const juce::String& name);
     const snapshots::Store& snapshotList() { snapshotStore.syncFromDisk (session.projectFile); return snapshotStore; }
@@ -385,6 +399,8 @@ public:
     std::function<bool (const juce::String&)> askRecover;
     // "The project file was changed on disk (for example by the MCP server). Reload it and lose the unsaved changes in this window?": true to reload.
     std::function<bool (const juce::String&)> askReload;
+    // "There is already a snapshot called ... Replace it?": true to replace.
+    std::function<bool (const juce::String&)> askReplace;
     // A message that is not a problem (the render's result): a box by default.
     std::function<void (const juce::String&)> notify;
     std::function<void (const juce::File&)> reveal;   // the render's folder, shown in the file manager (replaceable: the checks show nothing)
@@ -581,10 +597,12 @@ private:
     void updateTitle();
     void updateTransport();
     void showError (const juce::String& message);
+    void tellLanesRemoved (int lanes);
     void chooseAndOpen();
     void chooseAndImport();
     void locateMissingAudio (ClipRef ref);
     void rescanMissingAudio();
+    void showWarningsFrom (int index);   // the session's warnings from `index` on, in one box; nothing when there are none
     void chooseFolder();
     void chooseAndRender();
     void chooseAndExport();
@@ -607,8 +625,11 @@ private:
     // Autosave and recovery (the file names are in autosaveFile and offerRecovery).
     juce::File autosaveFileFor (const juce::File& project) const;
     juce::File untitledAutosaveFile() const;
+    void deleteUnlessDeclined (const juce::File& autosave);
+    void openInPlace (const juce::File& file);
+    juce::File declinedAutosave;                    // the project's autosave when it was offered and not opened (OPEN and "no", or it could not be read): kept until a save or this session's own autosave
     void deleteAutosaves();                         // after a save, NEW, or a quit / open that drops the changes
-    void recoverFrom (const juce::File& autosave, const juce::File& project);
+    bool recoverFrom (const juce::File& autosave, const juce::File& project);   // false when the file cannot be read: nothing is changed
     void showPluginsMenu();
     void showMixerSlotMenu (int track, int slot, juce::Rectangle<int> anchor);
     void toggleMixer();
@@ -675,6 +696,8 @@ private:
     HardwareLookAndFeel look;
     std::unique_ptr<AudioDialog> audioDialog;
     juce::Component::SafePointer<juce::CallOutBox> pickerBox;
+    void closePluginPicker();                       // its choice goes to a track by number
+    void tracksReordered();                         // after an undo or a redo that changed the tracks' order
     std::map<std::pair<const Slot*, bool>, std::unique_ptr<juce::Component>> windows;
     juce::String shownTitle;
     juce::String lastPositionText;

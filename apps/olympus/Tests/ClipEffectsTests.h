@@ -265,9 +265,9 @@ inline void clipEffectsChecks()
         res.file.copyFileTo (moved);
         olympus::Clip relinked = back.tracks[0]->clips[0];
         const auto pooled = back.loadPooled (moved, err);
-        Session::relinkClipLocked (relinked, moved, pooled);
+        back.relinkClipLocked (relinked, moved, pooled);
         test::check (relinked.file == moved && relinked.fx.size() == 1, "a render found elsewhere under its own name keeps the chain");
-        Session::relinkClipLocked (relinked, own, pooled);
+        back.relinkClipLocked (relinked, own, pooled);
         test::check (relinked.fx.empty() && relinked.fxOriginal == juce::File(), "relinked to another file, the clip claims no effects");
         res.file.deleteFile();
         Session again;

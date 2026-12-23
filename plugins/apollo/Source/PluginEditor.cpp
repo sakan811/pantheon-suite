@@ -45,10 +45,10 @@ ApolloEditor::ApolloEditor (ApolloProcessor& p)
       pasteKnob (p.apvts, id::pasteAmount, "", "PASTE AMOUNT: how much of the gain of each pasted bell and shelf comes in, when PASTE is clicked (100 % is all of it, the default). "
                                                 "Frequencies, widths, channels and cuts are taken as they are, and the reference curve is not scaled. Bands already placed do not change."),
       view (p.apvts, [&p] { return p.getSampleRate(); }, p.tapIn, p.tapOut),
-      presetBox (p, presets(), "The bands it does not use go back to 0 dB. PHASE, OUTPUT and GAIN MATCH are kept."),
+      presetBox (p, p.programs.user, presets(), "The bands it does not use go back to 0 dB. PHASE, OUTPUT and GAIN MATCH are kept."),
       matchButton (p.apvts, id::match, "GAIN MATCH", "Takes the level the bands add or take away off again, slowly (about 0.6 s, within 12 dB), so a boost that is merely louder is not mistaken for better. "
                                                       "OUTPUT is applied after it."),
-      undoButtons (p.undo, *this),
+      undoButtons (p.apvts, *this),
       abButtons (p.ab),
       proc (p)
 {
@@ -194,7 +194,7 @@ void ApolloEditor::pasteFromClipboard (const juce::String& text)
         std::vector<pdsp::LinkBand> ignored;
         pdsp::LinkCurve curve;
         if (pdsp::link::decode (text.toStdString(), ignored, &curve))
-            view.setReference (curve);
+            view.setReference (curve, result.slots.empty()); // with bands it joins their undo step
     }
     if (! result.slots.empty())
         view.select (result.slots.front());

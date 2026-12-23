@@ -33,7 +33,7 @@ inline juce::File makeProject (const juce::File& dir, const juce::String& xml, c
 inline void importSessionChecks()
 {
     using olympus::Session;
-    std::printf ("[117] import_session: a DAWproject file comes in as one undo step with tracks, faders, clips and markers; what is left out is named; a dry run writes nothing; refusals change nothing; 89 tools\n");
+    std::printf ("[117] import_session: a DAWproject file comes in as one undo step with tracks, faders, clips and markers; what is left out is named; a dry run writes nothing; refusals change nothing; 99 tools\n");
     const auto root = tempFolder().getChildFile ("import-session");
     root.deleteRecursively();
     root.createDirectory();

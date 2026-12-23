@@ -99,8 +99,10 @@ Tests/  Tests.cpp
 - Adding, removing, moving, or bypassing a track or a plugin (or replacing/copying a chain) is undoable
 - Playlists: the playing clips live in `Track::clips`, the others in `Track::playlists`, and every whole-session walk visits both
 - Mixer scenes follow the tracks by index
+- A moved track keeps its place in the sums
 - Solo-isolate joins after the walk upstream; solo-safe guards the solo flag
 - A slot's insert point is a flag, not a place in the chain
+- A muted MIDI clip gives no event to any path
 - A mute point is a second audibility flag
 - Clips are samples at the session's rate, and the session's rate is the device's
 - A stretched clip plays a rendered buffer, and every position is in it

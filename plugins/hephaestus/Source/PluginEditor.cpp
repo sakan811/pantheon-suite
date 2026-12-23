@@ -85,6 +85,7 @@ const char* modeName (BandMode mode) { return mode == BandMode::fill ? "HARMONIC
 HephaestusEditor::HephaestusEditor (HephaestusProcessor& p)
     : AudioProcessorEditor (&p), proc (p),
       spectrum (p.engine, p.apvts, p.currentSampleRate),
+      presetBox (p, p.userPresets, presets(), "Global settings (gain, mix, stereo mode, oversampling) are kept."),
       stereoBox (p.apvts, id::stereo,
                  "Mid/Side saturates the centre and sides together; harmonic fill bands then work on the mid channel only, keeping bass centred."),
       osBox (p.apvts, id::oversampling,
@@ -96,7 +97,7 @@ HephaestusEditor::HephaestusEditor (HephaestusProcessor& p)
                    "Listen to only what the plugin adds (wet minus dry). Use it to hear exactly what the harmonics are doing."),
       matchButton (p.apvts, id::match, "GAIN MATCH",
                    "Matches the processed loudness to the dry signal so 'louder' doesn't sound 'better'."),
-      undoButtons (p.undo, *this),
+      undoButtons (p.apvts, *this),
       abButtons (p.ab)
 {
     setLookAndFeel (&look);
@@ -193,8 +194,6 @@ HephaestusEditor::HephaestusEditor (HephaestusProcessor& p)
     }
 
     // Header.
-    presetBox.onChange = [this] { presetBoxChanged(); };
-    fillPresetBox();
     addAndMakeVisible (presetBox);
 
     addAndMakeVisible (guideButton);
@@ -335,83 +334,6 @@ juce::String HephaestusEditor::bandHint() const
     return "Adds harmonics above the band (the shaded zone, 2nd to 5th harmonic), but only as many as are missing: the energy just above the band is "
            "measured against the band's own, and only the shortfall to AMOUNT is generated. FILL % on the band shows how much is being added. "
            "CHARACTER picks how: Warm shapes the signal, Clean and Octave build pure sines (Octave for mids and highs).";
-}
-
-namespace
-{
-constexpr int kUserPresetBase = 1000, kSavePresetId = 2001, kDeletePresetId = 2002; // item ids after the factory presets (1 .. N)
-}
-
-// Factory presets, then the user's own, then the two actions. What is shown follows the processor (the host can change the program too).
-void HephaestusEditor::fillPresetBox()
-{
-    presetBox.clear (juce::dontSendNotification);
-    for (int i = 0; i < (int) presets().size(); ++i)
-        presetBox.addItem (presets()[(size_t) i].name, i + 1);
-
-    const auto users = proc.userPresets.names();
-    if (! users.isEmpty())
-    {
-        presetBox.addSeparator();
-        presetBox.addSectionHeading ("User");
-        for (int i = 0; i < users.size(); ++i)
-            presetBox.addItem (users[i], kUserPresetBase + i + 1);
-    }
-    presetBox.addSeparator();
-    presetBox.addItem ("Save current settings as...", kSavePresetId);
-    const int chosen = users.indexOf (proc.getCurrentUserPreset());
-    if (chosen >= 0)
-        presetBox.addItem ("Delete \"" + users[chosen] + "\"", kDeletePresetId);
-
-    presetBox.setSelectedId (chosen >= 0 ? kUserPresetBase + chosen + 1 : proc.getCurrentProgram() + 1, juce::dontSendNotification);
-    lastPresetKey = juce::String (proc.getCurrentProgram()) + "|" + proc.getCurrentUserPreset();
-    setPresetTooltip();
-}
-
-void HephaestusEditor::presetBoxChanged()
-{
-    const int id = presetBox.getSelectedId();
-    if (id >= 1 && id <= (int) presets().size())
-        proc.setCurrentProgram (id - 1);
-    else if (id > kUserPresetBase && id < kSavePresetId)
-        proc.applyUserPreset (proc.userPresets.names()[id - kUserPresetBase - 1]);
-    else if (id == kSavePresetId)
-        askUserPresetName();
-    else if (id == kDeletePresetId)
-    {
-        proc.deleteUserPreset (proc.getCurrentUserPreset()); // the settings stay as they are; the box goes back to the factory preset it was on
-    }
-    fillPresetBox();
-}
-
-void HephaestusEditor::askUserPresetName()
-{
-    auto* window = new juce::AlertWindow ("Save preset", "Name for the preset. An existing name is replaced.", juce::MessageBoxIconType::NoIcon, this);
-    window->addTextEditor ("name", proc.getCurrentUserPreset(), "");
-    window->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<HephaestusEditor> (this), window] (int result)
-                                                                         {
-                                                                             if (safe == nullptr || result != 1)
-                                                                                 return;
-                                                                             const auto name = window->getTextEditorContents ("name").trim();
-                                                                             if (safe->proc.saveUserPreset (name))
-                                                                                 safe->fillPresetBox();
-                                                                         }),
-                             true);
-}
-
-void HephaestusEditor::setPresetTooltip()
-{
-    const auto& list = presets();
-    const int index = presetBox.getSelectedId() - 1;
-    juce::String text = "Presets. Global settings (gain, mix, stereo mode, oversampling) are kept. \"Save current settings as...\" keeps the band settings under a name "
-                        "of your own, in a folder of yours, for every session.";
-    if (juce::isPositiveAndBelow (index, (int) list.size()))
-        text << "\n\n" << list[(size_t) index].name << ": " << list[(size_t) index].purpose;
-    else if (presetBox.getSelectedId() > kUserPresetBase && presetBox.getSelectedId() < kSavePresetId)
-        text << "\n\n" << presetBox.getText() << ": your own preset.";
-    presetBox.setTooltip (text);
 }
 
 // The parameters the notes read, in the plain form the rules take.
@@ -728,8 +650,7 @@ void HephaestusEditor::timerCallback()
         repaint (panelBounds[(size_t) Panel::band]);
     }
 
-    if (juce::String (proc.getCurrentProgram()) + "|" + proc.getCurrentUserPreset() != lastPresetKey)
-        fillPresetBox();
+    presetBox.sync();
 
     if (pasteTicks > 0 && --pasteTicks == 0)
         repaint (panelBounds[(size_t) Panel::band]); // the PASTE line goes away

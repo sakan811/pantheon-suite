@@ -27,8 +27,10 @@ void HermesProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     monoRight.assign ((size_t) std::max (samplesPerBlock, 1), 0.0f);
     setLatencySamples (0);
     // A reference made for another sample rate is made again for this one.
+    const juce::ScopedLock sl (referenceLock);
+    preparedRate = sampleRate;
     if (referencePath.isNotEmpty() && std::fabs (referenceRate - sampleRate) > 0.5)
-        juce::MessageManager::callAsync ([weak = juce::WeakReference<HermesProcessor> (this), path = referencePath] { if (weak != nullptr) weak->loadReference (juce::File (path)); });
+        juce::MessageManager::callAsync ([weak = self, path = referencePath] { if (weak != nullptr) weak->loadSessionReference (path); });
 }
 
 void HermesProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -68,7 +70,10 @@ void HermesProcessor::getStateInformation (juce::MemoryBlock& dest)
     programs.saveTo (apvts.state);
     ab.saveTo (apvts.state);
     auto state = apvts.copyState();
-    state.setProperty ("refPath", referencePath, nullptr);
+    {
+        const juce::ScopedLock sl (referenceLock);
+        state.setProperty ("refPath", referencePath, nullptr);
+    }
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
 }
@@ -83,19 +88,39 @@ void HermesProcessor::setStateInformation (const void* data, int size)
             ab.loadFrom (tree); // a session from before A / B has no abSlot: it opens on slot 0
             apvts.replaceState (tree);
             programs.loadFrom (apvts.state);
-            if (path.isEmpty() || ! juce::File (path).existsAsFile())
-                clearReference(); // a session saved without a reference, or whose file has gone, opens without one (and not with the last session's)
-            else if (path != referencePath)
-                juce::MessageManager::callAsync ([weak = juce::WeakReference<HermesProcessor> (this), path] { if (weak != nullptr) weak->loadReference (juce::File (path)); });
+            const bool there = path.isNotEmpty() && juce::File (path).existsAsFile(); // before the lock: a disk that sleeps would hold the window up
+            const juce::ScopedLock sl (referenceLock);
+            ++sessionLoads;
+            if (path.isNotEmpty() && path == referencePath && reference.isNotEmpty() && there)
+                return; // it is the one that is loaded
+            // Never the last session's reference: one saved without a reference opens without one, and a path is the session's from now on, whether or not it can be read.
+            if (path.isEmpty())
+                clearReference();
+            else if (! there)
+                missReference (path, "file not found");
+            else
+            {
+                missReference (path, {});
+                juce::MessageManager::callAsync ([weak = self, path]
+                {
+                    if (weak != nullptr && weak->referenceName().isEmpty())
+                        weak->loadSessionReference (path);
+                });
+            }
         }
 }
 
-juce::String HermesProcessor::loadReference (const juce::File& file)
+juce::String HermesProcessor::loadReference (const juce::File& file) { return makeReference (file, false, sessionLoads.load()); }
+
+// `forSession`: the file is the one the session names, and is only taken if the session still names it when it has been read.
+// Else it is the user's, for the session loaded when they chose it (`session`, a value of sessionLoads).
+juce::String HermesProcessor::makeReference (const juce::File& file, bool forSession, int session)
 {
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
     if (reader == nullptr)
         return "Not an audio file this plug-in can read (WAV, AIFF, FLAC, OGG, MP3 where the system has it).";
-    const double rate = getSampleRate() > 0.0 ? getSampleRate() : reader->sampleRate;
+    const double prepared = preparedRate.load();
+    const double rate = prepared > 0.0 ? prepared : getSampleRate() > 0.0 ? getSampleRate() : reader->sampleRate;
     if ((double) reader->lengthInSamples > kMaxReferenceMinutes * 60.0 * reader->sampleRate)
         return "The file is longer than " + juce::String ((int) kMaxReferenceMinutes) + " minutes: it is kept whole in memory.";
     const int length = (int) reader->lengthInSamples;
@@ -123,20 +148,58 @@ juce::String HermesProcessor::loadReference (const juce::File& file)
         return "The file is shorter than 100 ms.";
     made->integratedLufs = hermes::measureIntegrated (made->left, made->right, rate);
 
-    loaded.push_back (std::move (made));
-    engine.setReference (loaded.back().get());
-    while (loaded.size() > 2)
-        loaded.erase (loaded.begin()); // the oldest: the audio thread has long moved on from it
-    reference = file.getFileName();
-    referencePath = file.getFullPathName();
-    referenceRate = rate;
-    return {};
+    {
+        const juce::ScopedLock sl (referenceLock);
+        if (forSession ? juce::File (referencePath) != file : sessionLoads.load() != session)
+            return {}; // another session or another file came in the meantime
+        if (std::fabs (preparedRate.load() - prepared) < 0.5)
+        {
+            loaded.push_back (std::move (made));
+            engine.setReference (loaded.back().get());
+            while (loaded.size() > 2)
+                loaded.erase (loaded.begin()); // the oldest: the audio thread has long moved on from it
+            reference = file.getFileName();
+            referenceProblem = {};
+            referencePath = file.getFullPathName();
+            referenceRate = rate;
+            return {};
+        }
+    }
+    return makeReference (file, forSession, session); // the host changed the sample rate while the file was read: again, at the new one
+}
+
+// The file is named by the session, not chosen just now: when it cannot be read there is no reference (one at the old sample rate would play at the wrong speed), but its
+// path stays, so the next save does not drop it (it may be on a disk that is not plugged in today).
+void HermesProcessor::missReference (const juce::String& path, const juce::String& why)
+{
+    const juce::ScopedLock sl (referenceLock);
+    clearReference();
+    referencePath = path;
+    if (why.isNotEmpty())
+        referenceProblem = juce::File (path).getFileName() + ": " + why; // the name first: the line in the editor is short
+}
+
+void HermesProcessor::loadSessionReference (const juce::String& path)
+{
+    const auto stillNamed = [&]
+    {
+        const juce::ScopedLock sl (referenceLock);
+        return referencePath == path;
+    };
+    if (! stillNamed())
+        return; // another was chosen in the meantime
+    const auto problem = makeReference (juce::File (path), true, sessionLoads.load());
+    const juce::ScopedLock sl (referenceLock);
+    if (problem.isNotEmpty() && stillNamed())
+        missReference (path, problem);
 }
 
 void HermesProcessor::clearReference()
 {
+    const juce::ScopedLock sl (referenceLock);
     engine.setReference (nullptr);
     reference = {};
+    referenceProblem = {};
     referencePath = {};
 }
 

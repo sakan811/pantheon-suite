@@ -8,6 +8,7 @@
 #include "OrpheusUi.h"
 
 #include <set>
+#include <utility>
 
 namespace orpheus::gui
 {
@@ -20,7 +21,7 @@ namespace orpheus::gui
 //   dashed blob  where the note was sung, shown while it has been moved
 //
 // Drag a blob up or down to move it (it snaps to the scale; Shift moves it at a tenth of the speed, Alt reverses the snapping), double-click to
-// snap it or to put it back, drag on empty space to select several, Cmd/Ctrl + wheel zooms time, Alt + wheel zooms pitch.
+// snap it or to put it back (in a gap: to add the note the detector missed there), drag on empty space to select several, Cmd/Ctrl + wheel zooms time, Alt + wheel zooms pitch.
 class PitchRoll : public juce::Component, public juce::SettableTooltipClient, private juce::Timer, private juce::ScrollBar::Listener
 {
 public:
@@ -39,6 +40,7 @@ public:
 
     std::function<void()> onSelectionChanged, onEdited;
     std::function<void (juce::int64)> onSeek;
+    std::function<void()> onNothingToAdd; // a note was asked for where no pitch can be found
     juce::String overlayText;     // shown over the display instead of the notes (analysing ...)
     float overlayProgress = -1.0f;
     bool snapToScale = true;      // dragging moves a note from scale note to scale note
@@ -60,7 +62,10 @@ public:
     // Shows the first part of the recording at a readable zoom, and the pitches the singer used.
     void fitToSession()
     {
+        const bool hadSelection = ! selected.empty();
         selected.clear();
+        if (hadSelection)
+            selectionChanged(); // the note knobs go off with it
         scrollSec = 0.0;
         pxPerSec = std::clamp ((double) std::max (200, graphArea().getWidth()) / std::min (std::max (1.0, session.seconds()), 14.0), 8.0, 600.0);
         double lo = 1.0e9, hi = -1.0e9;
@@ -310,6 +315,26 @@ public:
         selected.insert (session.notes[(size_t) i + 1].start);
         session.changed (session.notes[(size_t) i].start, session.notes[(size_t) i + 1].end);
         selectionChanged();
+        editedNow();
+        return true;
+    }
+
+    // Adds the note the detector missed in the gap at this place (Session::addMissedNote) and selects it.
+    bool addNoteAtSample (juce::int64 sample)
+    {
+        if (! session.isAnalysed())
+            return false;
+        const int frame = session.contour.frameAtSample ((double) sample);
+        if (edit::noteAt (session.notes, frame) >= 0)
+            return false;
+        const int i = session.addMissedNote (frame);
+        if (i < 0)
+        {
+            if (onNothingToAdd)
+                onNothingToAdd();
+            return false;
+        }
+        select ({ (size_t) i });
         editedNow();
         return true;
     }
@@ -569,7 +594,7 @@ public:
             drag.primary = (size_t) hit;
             drag.fine = e.mods.isShiftDown();
             for (const auto i : selectedIndices())
-                drag.origin.emplace_back (i, session.notes[i].target);
+                drag.origin.push_back ({ i, session.notes[i].start, session.notes[i].end, session.notes[i].target, session.notes[i].target });
             drag.primaryOrigin = n.target;
         }
         else
@@ -591,6 +616,8 @@ public:
             seekTo (pos.x);
             return;
         }
+        if (! dragHolds())
+            return;
         if (drag.active)
         {
             if (! drag.started)
@@ -610,10 +637,12 @@ public:
             double delta = raw;
             if (snapping)
                 delta = session.key.snap (drag.primaryOrigin + raw) - drag.primaryOrigin;
-            for (const auto& [i, target] : drag.origin)
+            for (auto& d : drag.origin)
             {
-                session.notes[i].target = target + (float) delta;
-                session.notes[i].clampTarget();
+                auto& n = session.notes[d.index];
+                n.target = d.target + (float) delta;
+                n.clampTarget();
+                d.last = n.target;
             }
             const auto& primary = session.notes[drag.primary];
             dragText = noteText (primary.target, session.key.gridOffset()) + juce::String::formatted ("   moved %+.0f ct", (primary.target - primary.centre) * 100.0)
@@ -647,6 +676,12 @@ public:
             playback.stopTone();
         }
         seeking = false;
+        if (! dragHolds())
+        {
+            drag = {};
+            marquee = {};
+            return;
+        }
         if (drag.started)
         {
             stopTimer();
@@ -689,7 +724,14 @@ public:
             return;
         const int hit = noteAtPoint (e.getPosition());
         if (hit < 0)
+        {
+            if (e.y >= kRulerHeight && e.y < getHeight() - kWaveHeight && ! e.mods.isPopupMenu())
+            {
+                marquee = {}; // the press began one: its release must not clear the selection again
+                addNoteAtSample ((juce::int64) sampleOfX ((double) e.x));
+            }
             return;
+        }
         auto& n = session.notes[(size_t) hit];
         select ({ (size_t) hit });
         session.pushUndo();
@@ -775,6 +817,18 @@ public:
         return { (float) x0, (float) (yOfMidi (n.target) - bh * 0.5), (float) std::max (3.0, x1 - x0), (float) bh };
     }
 
+    // Ends a drag in progress where it is: before an undo or redo, which would otherwise change the notes under it.
+    void endDrag()
+    {
+        if (! drag.active || ! dragHolds())
+            return;
+        const bool moved = drag.started;
+        flushRender();
+        loseDrag();
+        if (moved)
+            editedNow();
+    }
+
     // Applies a pending dragged change to the audio (the drag does it every 30 ms and at the end).
     void flushRender()
     {
@@ -782,10 +836,10 @@ public:
             return;
         renderPending = false;
         int first = std::numeric_limits<int>::max(), last = 0;
-        for (const auto& [i, target] : drag.origin)
+        for (const auto& d : drag.origin)
         {
-            first = std::min (first, session.notes[i].start);
-            last = std::max (last, session.notes[i].end);
+            first = std::min (first, d.start);
+            last = std::max (last, d.end);
         }
         if (first <= last)
             session.changed (first, last);
@@ -799,13 +853,20 @@ private:
         std::set<int> before;
         juce::Rectangle<float> rect() const { return juce::Rectangle<float> (a, b); }
     };
+    struct DraggedNote
+    {
+        size_t index;
+        int start, end;     // which note it is: the number alone may name another one after a split or a new analysis
+        float target, last; // where the drag began, and where it has put the note
+    };
     struct Drag
     {
         bool active = false, started = false, fine = false, toggleOff = false;
         juce::Point<int> down;
         size_t primary = 0;
         float primaryOrigin = 0;
-        std::vector<std::pair<size_t, float>> origin;
+        std::vector<DraggedNote> origin;
+        bool lost = false; // the notes were replaced under it: nothing more until the button is let go
     };
     struct Hover
     {
@@ -824,7 +885,37 @@ private:
         return 300.0;
     }
 
-    void timerCallback() override { flushRender(); }
+    void timerCallback() override
+    {
+        if (dragHolds())
+            flushRender();
+    }
+
+    // A drag goes on over many messages, and an undo, a split or a finished analysis may come between two of them. False once the notes it holds are not the
+    // ones it began with; it is dropped then, and nothing it still had to do is done to the notes that are there now.
+    bool dragHolds()
+    {
+        if (drag.lost)
+            return false;
+        for (const auto& d : drag.origin)
+            if (d.index >= session.notes.size() || session.notes[d.index].start != d.start || session.notes[d.index].end != d.end
+                || std::fabs (session.notes[d.index].target - d.last) > 1.0e-6f)
+            {
+                loseDrag();
+                return false;
+            }
+        return true;
+    }
+
+    void loseDrag()
+    {
+        stopTimer();
+        if (std::exchange (renderPending, false))
+            session.changedAll(); // the last move was not heard yet, and which frames it was in is not known any more
+        drag = {};
+        drag.lost = true;
+        repaint();
+    }
 
     void clampView()
     {
@@ -889,6 +980,7 @@ private:
         m.addSeparator();
         m.addItem (6, "Select all", true);
         const auto sampleAtClick = (juce::int64) sampleOfX ((double) pos.x);
+        m.addItem (7, "Add the note missed here", edit::noteAt (session.notes, session.contour.frameAtSample ((double) sampleAtClick)) < 0);
         m.showMenuAsync (juce::PopupMenu::Options(),
                          [this, sampleAtClick] (int id)
                          {
@@ -900,6 +992,7 @@ private:
                                  case 4: splitAtSample (sampleAtClick); break;
                                  case 5: mergeSelected(); break;
                                  case 6: selectAll(); break;
+                                 case 7: addNoteAtSample (sampleAtClick); break;
                                  default: break;
                              }
                          });

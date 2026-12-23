@@ -48,16 +48,16 @@ int main (int argc, char** argv)
     session.catalog.scan (extra, options);
     session.catalog.saveCache (cache);
     std::fprintf (stderr, "OlympusMcp: %d plugins found\n", session.catalog.names().size());
+    olympus::McpServer server (session);
     if (project.isNotEmpty())
     {
         juce::String error;
-        if (! session.load (juce::File (project), error))
+        if (! server.loadProject (juce::File (project), error))
         {
             std::fprintf (stderr, "OlympusMcp: %s\n", error.toRawUTF8());
             return 1;
         }
     }
-    olympus::McpServer server (session);
     server.setSettingsFile (olympus::Settings::defaultFile());
     // the window's engine report (written by the window while it plays or records): the same folder as its diagnostics log
     server.setWindowReport (juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Logs/Olympus/engine.json"));

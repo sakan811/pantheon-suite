@@ -9,6 +9,7 @@
 #include <cmath>
 #include <functional>
 #include "PluginEditor.h"
+#include "../../../shared/ui/Tests/PresetChecks.h"
 #include <pantheon/ui/Scaled.h>
 
 using namespace nemesis;
@@ -18,6 +19,7 @@ using test::fmt;
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    const ui::checks::PresetSandbox presetSandbox; // the user's own presets are never read or written here
     std::printf ("Nemesis UI check\n");
     NemesisProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
@@ -141,6 +143,9 @@ int main()
         editor.findButton.triggerClick();
         juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
         check (editor.findPending() && editor.findButton.getButtonText() == "FINDING", "pressing FIND starts listening");
+        const float freqBefore = readParams (q.apvts).freqHz;
+        ui::beginUndoStep (q.apvts, "RANGE"); // a control moved just before the answer comes
+        setValue (q.apvts, id::range, 11.0f);
         juce::AudioBuffer<float> buffer (2, 512);
         juce::MidiBuffer midi;
         for (int block = 0; block < 200; ++block)
@@ -152,6 +157,9 @@ int main()
         }
         editor.tickDisplay();
         check (! editor.findPending() && std::fabs (readParams (q.apvts).freqHz - 8200.0f) < 330.0f, fmt ("FIND set FREQ to %.0f Hz for an 8.2 kHz sound", readParams (q.apvts).freqHz));
+        editor.undoControls().undo();
+        check (std::fabs (readParams (q.apvts).freqHz - freqBefore) < 0.5f && std::fabs (readParams (q.apvts).rangeDb - 11.0f) < 0.01f, "UNDO takes FIND back, and not the control moved before it");
+        editor.undoControls().redo();
         setValue (q.apvts, id::delta, 1.0f);
         check (ui::hasNote (editor.notes(), "DELTA is on", ui::Severity::warning) && ! ui::hasNote (editor.notes(), "LISTEN is on", ui::Severity::warning), "DELTA on is flagged (and replaces LISTEN's note)");
     }
@@ -341,7 +349,7 @@ int main()
         std::unique_ptr<juce::AudioProcessorEditor> holder (q.createEditor());
         auto& editor = ui::innerOf<NemesisEditor> (*holder);
         editor.setVisible (true);
-        check (editor.presetBox.getNumItems() == q.getNumPrograms() && editor.presetBox.getSelectedId() == male + 1, "the editor's preset box lists the presets and shows the current one");
+        check (editor.presetBox.getNumItems() == q.getNumPrograms() + 1 && editor.presetBox.getSelectedId() == male + 1, "the editor's preset box lists the presets and shows the current one");
         check (editor.lookahead.getRight() < editor.getWidth() - 70 && editor.lookahead.getNumItems() == kNumLookaheads, "the preset box and LOOK-AHEAD fit the header beside the GUIDE button");
     }
 
@@ -379,6 +387,15 @@ int main()
                 std::printf ("  too long (%d): %s\n", (int) n.text.size(), n.text.c_str());
             }
         check (! tooLong, "every note fits a line of the strip");
+    }
+
+    std::printf ("\nThe user's own presets\n");
+    {
+        const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
+        ui::checks::userPresets<NemesisProcessor, NemesisEditor> (say, [] (NemesisProcessor& p) -> ui::UserPresets& { return p.programs.user; },
+            [] (NemesisEditor& e) -> ui::PresetBox& { return e.presetBox; }, "thresh", "");
+        std::printf ("\nUNDO / REDO and A / B\n");
+        ui::checks::undoAndAb<NemesisProcessor, NemesisEditor> (say, "thresh");
     }
 
     return test::finish ("NemesisUiCheck");

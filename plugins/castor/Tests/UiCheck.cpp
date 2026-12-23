@@ -7,6 +7,7 @@
 #include "Advice.h"
 #include "Check.h"
 #include "PluginEditor.h"
+#include "../../../shared/ui/Tests/PresetChecks.h"
 #include <pantheon/ui/Scaled.h>
 
 using namespace castor;
@@ -16,6 +17,7 @@ using test::fmt;
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    const ui::checks::PresetSandbox presetSandbox; // the user's own presets are never read or written here
     std::printf ("Castor UI check\n");
     CastorProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
@@ -136,6 +138,12 @@ int main()
         editor.tickDisplay();
         check (editor.correlationMinHold() < -0.5f, fmt ("the correlation minimum shows the out-of-phase passage after it is over: %.2f", editor.correlationMinHold()));
         check (editor.minButton.getButtonText().startsWith ("MIN -"), "the MIN button reads it");
+        {
+            std::unique_ptr<juce::AudioProcessorEditor> again (q.createEditor());
+            auto& reopened = ui::innerOf<CastorEditor> (*again);
+            reopened.tickDisplay();
+            check (reopened.correlationMinHold() < -0.5f, fmt ("the window opened again still shows it (%.2f)", reopened.correlationMinHold()));
+        }
         editor.minButton.triggerClick();
         juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
         play (false, 10);
@@ -149,12 +157,15 @@ int main()
         setValue (proc.apvts, id::width (3), 150.0f);
         setValue (proc.apvts, id::monoBelow, 90.0f);
         setValue (proc.apvts, id::balance, -25.0f);
+        setValue (proc.apvts, id::listen, (float) (int) Listen::side);
+        setValue (proc.apvts, id::mix, 65.0f);
         juce::MemoryBlock saved;
         proc.getStateInformation (saved);
         CastorProcessor other;
         other.setStateInformation (saved.getData(), (int) saved.getSize());
         const auto o = readParams (other.apvts);
         check (std::fabs (o.width[3] - 1.5f) < 0.01f && std::fabs (o.monoBelowHz - 90.0f) < 1.0f && std::fabs (o.balance + 0.25f) < 0.01f, "the state of a session comes back as it was saved");
+        check (o.listen == Listen::side && std::fabs (o.mix - 0.65f) < 0.01f, "... LISTEN and MIX too");
     }
 
     // PASTE of a Themis width line: the bands it names are set and the others are not, the paste is one UNDO step, and text without a width line changes nothing.
@@ -352,8 +363,17 @@ int main()
         std::unique_ptr<juce::AudioProcessorEditor> holder (q.createEditor());
         auto& editor = ui::innerOf<CastorEditor> (*holder);
         editor.setVisible (true);
-        check (editor.presetBox.getNumItems() == q.getNumPrograms() && editor.presetBox.getSelectedId() == chosen + 1, "the editor's preset box lists the presets and shows the current one");
+        check (editor.presetBox.getNumItems() == q.getNumPrograms() + 1 && editor.presetBox.getSelectedId() == chosen + 1, "the editor's preset box lists the presets and shows the current one");
         check (editor.presetBox.getRight() < editor.getWidth() && ! editor.presetBox.getBounds().intersects (editor.guideButton.getBounds()), "the preset box fits the header beside the GUIDE button");
+    }
+
+    std::printf ("\nThe user's own presets\n");
+    {
+        const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
+        ui::checks::userPresets<CastorProcessor, CastorEditor> (say, [] (CastorProcessor& p) -> ui::UserPresets& { return p.programs.user; },
+            [] (CastorEditor& e) -> ui::PresetBox& { return e.presetBox; }, "mid", id::out);
+        std::printf ("\nUNDO / REDO and A / B\n");
+        ui::checks::undoAndAb<CastorProcessor, CastorEditor> (say, "mid");
     }
 
     return test::finish ("CastorUiCheck");

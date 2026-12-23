@@ -14,7 +14,7 @@ ThemisProcessor::ThemisProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "THEMIS", params::createLayout()),
+      apvts (*this, &undo, "THEMIS", params::createLayout()),
       paramReader (apvts)
 {
 }
@@ -47,10 +47,14 @@ void ThemisProcessor::prepareToPlay (double sr, int)
     listen.prepare (sr);
     wasPlaying = false;
     expectedPosition = -1;
+    {
+        const juce::ScopedLock sl (eventLock); // the meters start over, so the log of what they saw does too (the analysis thread is stopped)
+        eventLog.clear();
+    }
     prepared = true;
     // A reference decoded for another rate would play at the wrong pitch: stop it now, whether or not the editor is open,
-    // and decode it again for this rate (on the message thread).
-    if (const double decoded = referenceRate.load(); decoded > 0.0 && std::abs (decoded - sr) > 0.5)
+    // and decode it again for this rate (on the message thread). Back at its own rate after a failed decode, the same call lets it play again.
+    if (const double decoded = referenceRate.load(); decoded > 0.0 && (std::abs (decoded - sr) > 0.5 || referenceStale.load()))
     {
         referenceStale.store (true);
         listen.setReferenceOn (false);
@@ -141,6 +145,11 @@ void ThemisProcessor::processMonoLoudness (const float* l, const float* r, int n
 // ---- listening aids -------------------------------------------------------------------------
 void ThemisProcessor::updateListen()
 {
+    if (leavingClip != nullptr && listen.referenceFaded())
+    {
+        listen.setClip (nullptr);
+        retiredClips.push_back (std::move (leavingClip));
+    }
     if (!retiredClips.empty() && listen.retiredClipSafe())
         retiredClips.clear();
 
@@ -150,7 +159,8 @@ void ThemisProcessor::updateListen()
     previewDb = previewOn.load() ? themis::listen::previewGainDb (master, deliveryTarget().lufs) : 0.0f;
     listen.setMasterGainDb (previewDb);
     refGain = referenceClip != nullptr ? themis::listen::referenceGainDb (*referenceClip, master + previewDb) : themis::listen::ReferenceGain {};
-    listen.setReferenceGainDb (refGain.db);
+    if (leavingClip == nullptr)
+        listen.setReferenceGainDb (refGain.db); // a removed clip fades out at the gain it was heard at
 }
 
 // Message thread. A reference decoded for another sample rate would play at the wrong pitch: it is switched off (prepareToPlay
@@ -158,12 +168,40 @@ void ThemisProcessor::updateListen()
 void ThemisProcessor::syncReferenceRate()
 {
     const double sr = getSampleRate();
-    if (referenceClip == nullptr || sr <= 0.0 || std::abs (referenceRate.load() - sr) <= 0.5)
+    if (referenceClip == nullptr || sr <= 0.0)
         return;
+    if (std::abs (referenceRate.load() - sr) <= 0.5)
+    {
+        // Back at the rate it was decoded for (a decode for another one may have failed): it plays again.
+        referenceStale.store (false);
+        referenceProblem.clear();
+        failedRate = 0.0;
+        return;
+    }
     referenceStale.store (true);
     listen.setReferenceOn (false);
-    if (!loadingReference.load())
-        loadReference (referenceFile, [] (const juce::String&) {});
+    if (!loadingReference.load() && std::abs (failedRate - sr) > 0.5) // tried once for each rate: the editor's timer comes here all the time
+        loadReference (referenceFile, [this, sr] (const juce::String& error) { // called only while the processor is there
+            referenceProblem = error;
+            failedRate = error.isEmpty() ? 0.0 : sr;
+            if (error.isNotEmpty())
+                syncReferenceRate(); // the host may have moved on to another rate meanwhile, or back to the one that plays
+        });
+}
+
+void ThemisProcessor::clearReference()
+{
+    ++referenceChoice;
+    loadingReference.store (false); // another can be chosen at once
+    listen.setReferenceOn (false);
+    if (referenceClip != nullptr)
+        leavingClip = std::move (referenceClip); // any older one has left: there is no clip to remove before a new one is installed
+    referenceFile = juce::File();
+    referenceRate.store (0.0);
+    referenceStale.store (false);
+    referenceProblem.clear();
+    failedRate = 0.0;
+    updateListen();
 }
 
 void ThemisProcessor::loadReference (const juce::File& file, std::function<void (const juce::String&)> onDone)
@@ -176,7 +214,7 @@ void ThemisProcessor::loadReference (const juce::File& file, std::function<void 
     const double rate = getSampleRate() > 0.0 ? getSampleRate() : 48000.0;
     if (pool == nullptr)
         pool = std::make_unique<juce::ThreadPool> (1);
-    pool->addJob ([this, file, rate, onDone, aliveFlag = alive] {
+    pool->addJob ([this, file, rate, onDone, aliveFlag = alive, choice = referenceChoice] {
         juce::AudioFormatManager formats;
         formats.registerBasicFormats();
         std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
@@ -223,10 +261,15 @@ void ThemisProcessor::loadReference (const juce::File& file, std::function<void 
             if (clip->integratedLufs <= themis::LoudnessMeter::kSilence + 1.0f)
                 error = file.getFileName() + " is too short or silent to measure.";
         }
-        juce::MessageManager::callAsync ([this, file, rate, onDone, error, aliveFlag, raw = clip.release()] {
+        juce::MessageManager::callAsync ([this, file, rate, onDone, error, aliveFlag, choice, raw = clip.release()] {
             std::unique_ptr<themis::ReferenceClip> loaded (raw);
             if (!aliveFlag->load())
                 return;
+            if (choice != referenceChoice)
+            {
+                onDone ({}); // removed in the meantime (and the flag may be another load's by now)
+                return;
+            }
             loadingReference.store (false);
             if (error.isEmpty() && getSampleRate() > 0.0 && std::abs (rate - getSampleRate()) > 0.5)
             {
@@ -239,12 +282,15 @@ void ThemisProcessor::loadReference (const juce::File& file, std::function<void 
                 // The old clip stays alive until the audio thread has finished a block without it (updateListen frees it: the editor's timer calls it, and so does the
                 // next load; with the editor closed an old clip therefore waits for the next one).
                 listen.setClip (loaded.get());
-                if (referenceClip != nullptr)
-                    retiredClips.push_back (std::move (referenceClip));
+                for (auto* old : { &referenceClip, &leavingClip })
+                    if (*old != nullptr)
+                        retiredClips.push_back (std::move (*old));
                 referenceClip = std::move (loaded);
                 referenceFile = file;
                 referenceRate.store (rate);
                 referenceStale.store (false);
+                referenceProblem.clear();
+                failedRate = 0.0;
                 updateListen();
             }
             onDone (error);
@@ -266,6 +312,7 @@ void ThemisProcessor::getStateInformation (juce::MemoryBlock& destData)
         if (customCurveValid)
             state.setProperty ("customCurve", juce::String (customCurve.toJson()), nullptr);
     }
+    ab.saveTo (state);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -285,12 +332,14 @@ void ThemisProcessor::setStateInformation (const void* data, int sizeInBytes)
         tree.appendChild (stored, nullptr);
     }
     apvts.replaceState (tree);
+    ab.loadFrom (tree); // a session from before A / B has no abSlot: it opens on slot 0
 
     // The loaded state replaces the custom curve; one without a (valid) curve must not keep the previous one.
     themis::TargetCurve c;
     const bool valid = themis::TargetCurve::fromJson (tree.getProperty ("customCurve").toString().toStdString(), c);
     const juce::ScopedLock sl (curveLock);
     customCurveValid = valid;
+    ++curveCount;
     if (valid)
         customCurve = c;
 }
@@ -478,13 +527,34 @@ void ThemisProcessor::setParameterValue (const juce::String& id, float plainValu
     }
 }
 
+void ThemisProcessor::putCustomCurve (const themis::TargetCurve& c, bool valid)
+{
+    const juce::ScopedLock sl (curveLock);
+    customCurve = c;
+    customCurveValid = valid;
+    ++curveCount;
+}
+
+// There is one custom curve and it is not a parameter: without this UNDO would bring the target choice back but not the curve that was replaced.
+struct ThemisProcessor::CurveChange : juce::UndoableAction
+{
+    CurveChange (ThemisProcessor& p, const themis::TargetCurve& c, const juce::ScopedLock&) : owner (p), before (p.customCurve), after (c), hadOne (p.customCurveValid) {}
+    bool perform() override { owner.putCustomCurve (after, true); return true; }
+    bool undo() override { owner.putCustomCurve (before, hadOne); return true; }
+    ThemisProcessor& owner;
+    const themis::TargetCurve before, after;
+    const bool hadOne;
+};
+
 void ThemisProcessor::setCustomCurve (const themis::TargetCurve& c, bool selectIt)
 {
+    ui::beginUndoStep (apvts, "Custom curve");
+    std::unique_ptr<CurveChange> change;
     {
-        const juce::ScopedLock sl (curveLock);
-        customCurve = c;
-        customCurveValid = true;
+        const juce::ScopedLock sl (curveLock); // a host may load a session off this thread
+        change = std::make_unique<CurveChange> (*this, c, sl);
     }
+    undo.perform (change.release());
     if (selectIt)
         setParameterValue (params::target, static_cast<float> (params::customTargetIndex()));
 }

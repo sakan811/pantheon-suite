@@ -15,7 +15,7 @@ inline void exportFormatChecks()
 {
     using namespace exportcheck;
     using olympus::Session;
-    std::printf ("[115] Export formats: wav, flac and aiff are written and read back, mono has one channel, 32-bit flac and unknown names are refused with the folder unchanged; 89 tools\n");
+    std::printf ("[115] Export formats: wav, flac and aiff are written and read back, mono has one channel, 32-bit flac and unknown names are refused with the folder unchanged; 99 tools\n");
     const auto root = tempFolder().getChildFile ("export-formats");
     root.deleteRecursively();
     root.createDirectory();

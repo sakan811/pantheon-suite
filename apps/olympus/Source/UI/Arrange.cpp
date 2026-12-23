@@ -18,6 +18,14 @@ namespace olympus::gui
 {
 namespace
 {
+constexpr int kRulerReach = 4;    // pixels to a tempo or a time signature that a click on the ruler still means
+constexpr int kMeterFlagTop = 23; // the ruler, from the top: tempo flags, the bars' numbers, the time signature flags
+
+juce::String meterText (const MeterPoint& m)
+{
+    return juce::String (m.numerator) + "/" + juce::String (m.denominator);
+}
+
 
 // Alt (Option on the Mac) held: the change is for this track alone, not for its group.
 inline bool altHeld()
@@ -294,7 +302,7 @@ public:
         nameLabel.setFont (ui::font (12.5f, juce::Font::bold));
         nameLabel.setColour (juce::Label::textColourId, colours::text);
         nameLabel.setEditable (false, true);
-        nameLabel.setTooltip ("Double-click to rename the track");
+        nameLabel.setTooltip ("Double-click to rename the track, drag it up or down to move the track, right-click for its menu");
         nameLabel.onEditorShow = [this] { editingName = true; };
         nameLabel.onEditorHide = [this] { editingName = false; };
         nameLabel.addMouseListener (this, false);   // its right-click is the track menu (mouseDown)
@@ -474,9 +482,22 @@ public:
     // the name's right-click opens the track menu; a click on a switch or fader with Alt (Option) acts on this track alone, not its group
     void mouseDown (const juce::MouseEvent& e) override
     {
-        if (e.eventComponent == &nameLabel && e.mods.isPopupMenu())
-            view.trackNameMenu (index);
+        if (e.mods.isPopupMenu())
+        {
+            if (e.eventComponent == &nameLabel)
+                view.trackNameMenu (index);
+            return;
+        }
+        view.headerPressed (index, e.getEventRelativeTo (&view).getPosition());   // the name or the header's empty area: the start of a drag
     }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        beginDragAutoRepeat (40);   // a pointer held past the lanes' edge goes on scrolling them
+        view.headerDragged (e.getEventRelativeTo (&view).getPosition());
+    }
+
+    void mouseUp (const juce::MouseEvent&) override { view.headerReleased(); }
 
     // the header's colour, painted as a strip down its left edge
     void setStripColour (juce::Colour c)
@@ -656,9 +677,10 @@ public:
     ArrangeLamp autoButton { "AUTO" };
     juce::TextButton autoTargetButton { "VOL" };
     LampButton autoModeButton { "READ" };
-    ArrangeLamp takesButton { "TAKES" };   // shown only for a track with a take group of two or more takes (F8)
+    ArrangeLamp takesButton { "TAKES" };   // shown for a track with a take group of two or more takes, and while the lanes are open (F8)
     juce::Slider& fader() { return faderSlider; }
     juce::Button& solo() { return soloButton; }
+    juce::Component& nameComponent() { return nameLabel; }
     // The TAKES switch and the take sub-lanes under the main lane: `laneHeight` is their height in pixels, which moves the automation controls.
     void setTakes (bool available, bool on, int laneHeight)
     {
@@ -771,7 +793,7 @@ juce::Rectangle<int> ArrangeView::autoLaneBounds (int track) const
 
 bool ArrangeView::isInteracting() const
 {
-    if (mode != Mode::none || gesture != nullptr || hasOpenDialog())
+    if (mode != Mode::none || gesture != nullptr || hasOpenDialog() || headerDropGap >= 0)
         return true;
     for (const auto& h : headers)
         if (h->isInteracting())
@@ -833,8 +855,90 @@ void ArrangeView::clearSelection()
     selectedMidi = {};
     marqueeRect = {};
     marqueeBaseSelection.clear();
+    headerDragTrack = headerDropGap = -1;   // a track is held by its number too: an undo during the drag may give it to another
     repaint();
 }
+
+void ArrangeView::trackMoved (int from, int to)
+{
+    for (auto& r : selectedClips)
+        r.track = Session::movedIndex (r.track, from, to);
+    selected.track = Session::movedIndex (selected.track, from, to);
+    selectedMidi.track = Session::movedIndex (selectedMidi.track, from, to);
+    repaint();
+}
+
+// ---- a drag of a track's header -------------------------------------------------------------------------------------------------
+void ArrangeView::headerPressed (int track, juce::Point<int> p)
+{
+    headerDragTrack = track;
+    headerDragPressY = p.y;
+    headerDropGap = -1;
+}
+
+void ArrangeView::headerDragged (juce::Point<int> p)
+{
+    if (headerDragTrack < 0 || (headerDropGap < 0 && std::abs (p.y - headerDragPressY) < kHeaderDragStart))
+        return;
+    const auto sp = snapshotPtr();
+    const auto& s = *sp;
+    const int bottom = getHeight() - kScrollStripHeight;
+    if (p.y < laneTop() || p.y >= bottom)
+    {
+        scrollY += p.y < laneTop() ? -16 : 16;
+        layoutHeaders (s);   // limits scrollY
+        repaint();
+    }
+    int gap = 0;
+    while (gap < (int) s.tracks.size() && p.y >= trackTop (s, gap) + trackHeight (s, gap) / 2)
+        ++gap;
+    if (gap != headerDropGap)
+    {
+        headerDropGap = gap;
+        repaint();
+    }
+}
+
+int ArrangeView::headerDropTarget() const
+{
+    if (headerDragTrack < 0 || headerDropGap < 0) return -1;
+    const int to = headerDropGap > headerDragTrack ? headerDropGap - 1 : headerDropGap;   // the track itself leaves the list first
+    return to != headerDragTrack ? to : -1;
+}
+
+void ArrangeView::headerReleased()
+{
+    const int from = headerDragTrack, to = headerDropTarget();
+    const bool dragged = headerDropGap >= 0;
+    headerDragTrack = headerDropGap = -1;
+    if (dragged) repaint();
+    if (to >= 0 && onMoveTrack) onMoveTrack (from, to);
+}
+
+int ArrangeView::headerDropLineY (const ArrangeSnapshot& s) const
+{
+    if (headerDropTarget() < 0) return -1;
+    return juce::jlimit (laneTop() + 1, juce::jmax (laneTop() + 1, getHeight() - kScrollStripHeight - 2), trackTop (s, headerDropGap));
+}
+
+void ArrangeView::paintOverChildren (juce::Graphics& g)
+{
+    if (headerDropTarget() < 0) return;
+    g.setColour (colours::amber);
+    g.fillRect (0, headerDropLineY (*snapshotPtr()) - 1, getWidth(), 3);
+}
+
+juce::Component* ArrangeView::trackHeaderForTest (int track)
+{
+    return juce::isPositiveAndBelow (track, (int) headers.size()) ? headers[(size_t) track].get() : nullptr;
+}
+
+juce::Component* ArrangeView::trackNameForTest (int track)
+{
+    return juce::isPositiveAndBelow (track, (int) headers.size()) ? &headers[(size_t) track]->nameComponent() : nullptr;
+}
+
+int ArrangeView::headerDropLineForTest() const { return headerDropLineY (*snapshotPtr()); }
 
 void ArrangeView::selectSingleClip (ClipRef ref)
 {
@@ -1260,6 +1364,60 @@ int ArrangeView::markerAtForTest (juce::Point<int> p) const
     return markerAt (s, p, pxPerSample (s.rate));
 }
 
+ArrangeView::RulerSpot ArrangeView::rulerSpotAt (const ArrangeSnapshot& s, juce::Point<int> p, double pps) const
+{
+    const auto& map = s.tempo;
+    RulerSpot spot;
+    const double beat = juce::jmax (0.0, map.samplesToBeats (xToSample (p.x, pps)));
+    const double bar0 = map.barStartBeatAt (beat);
+    const double unit = 4.0 / map.meterAtBeat (bar0).denominator; // the beat of the meter: an eighth in 6/8
+    spot.beat = bar0 + std::round ((beat - bar0) / unit) * unit;
+    spot.bar = map.barBeatAt (map.beatsToSamples (bar0)).bar + (beat - bar0 > 0.5 * map.beatsPerBarAt (bar0) ? 1 : 0);
+    // what is at that beat or bar line, and before it the flag that is drawn under the pointer (the last one drawn is on top)
+    const auto xOf = [&] (double at) { return sampleToX (map.beatsToSamples (at), pps); };
+    const auto onFlag = [&] (double flagBeat, bool row)
+    {
+        const int x = xOf (flagBeat);
+        return row && x >= kHeaderWidth && p.x >= x - 2 && p.x < x + 36; // one scrolled off is not drawn, so it takes no click
+    };
+    // zoomed out, a beat is narrower than a click: what is within a few pixels is meant, the first ones too, which have no flag
+    int under = -1, near = -1, nearest = kRulerReach + 1;
+    const auto isNearer = [&] (double at)
+    {
+        const int away = std::abs (xOf (at) - p.x);
+        if (away >= nearest) return false;
+        nearest = away;
+        return true;
+    };
+    for (int i = 0; i < (int) map.points.size(); ++i)
+    {
+        if (i > 0 && onFlag (map.points[(size_t) i].beat, p.y < 12)) under = i;
+        if (isNearer (map.points[(size_t) i].beat)) near = i;
+        if (std::abs (map.points[(size_t) i].beat - spot.beat) < 1.0e-6) spot.tempo = i;
+    }
+    if (near >= 0) spot.tempo = near;
+    if (under >= 0) spot.tempo = under;
+    if (spot.tempo >= 0) spot.beat = map.points[(size_t) spot.tempo].beat;
+    under = near = -1;
+    nearest = kRulerReach + 1;
+    for (int i = 0; i < (int) map.meters.size(); ++i)
+    {
+        if (i > 0 && onFlag (map.meterStartBeat ((size_t) i), p.y >= kMeterFlagTop)) under = i;
+        if (isNearer (map.meterStartBeat ((size_t) i))) near = i;
+        if (map.meters[(size_t) i].bar == spot.bar) spot.meter = i;
+    }
+    if (near >= 0) spot.meter = near;
+    if (under >= 0) spot.meter = under;
+    if (spot.meter >= 0) spot.bar = map.meters[(size_t) spot.meter].bar;
+    return spot;
+}
+
+ArrangeView::RulerSpot ArrangeView::rulerSpotForTest (juce::Point<int> p) const
+{
+    const auto s = snapshot();
+    return rulerSpotAt (s, p, pxPerSample (s.rate));
+}
+
 int ArrangeView::markerAt (const ArrangeSnapshot& s, juce::Point<int> p, double pps) const
 {
     const auto font = ui::labelFont (9.5f);
@@ -1378,6 +1536,8 @@ void ArrangeView::syncHeaders (bool readMeters)
 void ArrangeView::syncHeaders (const ArrangeSnapshot& s, bool readMeters)
 {
     const int n = (int) s.tracks.size();
+    if ((int) headers.size() != n)
+        headerDragTrack = headerDropGap = -1;   // the pressed header may be another track's now, or gone with its mouse-up
     while ((int) headers.size() > n)
     {
         headerPort.removeChildComponent (headers.back().get());
@@ -1419,7 +1579,8 @@ void ArrangeView::syncHeaders (const ArrangeSnapshot& s, bool readMeters)
                     t.showAutomation, targetLabel, laneEnabled, t.kind == TrackKind::Bus,
                     t.isMidi, t.hasInstrument, t.instrumentBypassed, t.instrumentName);
         h.setMonitor (t.monitor, t.kind == TrackKind::Audio);
-        h.setTakes (hasTakeGroupWith2Clips (t), t.showTakes, takeLanesHeight (s, i));
+        const int takesHeight = takeLanesHeight (s, i);
+        h.setTakes (hasTakeGroupWith2Clips (t) || takesHeight > 0, t.showTakes, takesHeight);   // open lanes can always be closed
         if (! readMeters) continue;
         if (t.armed && showInputLevels && inputLevel)
         {
@@ -1910,7 +2071,7 @@ void ArrangeView::paintMidiClip (juce::Graphics& g, const ArrangeSnapshot& s, do
 
     if (clip.mute)
     {
-        g.setColour (juce::Colours::black.withAlpha (0.4f));
+        g.setColour (juce::Colours::black.withAlpha (0.45f));   // as a muted audio clip
         g.fillRoundedRectangle (r, 3.0f);
     }
 
@@ -2268,20 +2429,36 @@ void ArrangeView::paint (juce::Graphics& g)
             g.setColour (colours::dim.withAlpha (bar ? 0.9f : 0.5f));
             g.drawVerticalLine (x, (float) (kRulerHeight - (bar ? 14 : 7)), (float) kRulerHeight);
             if (bar)
-                g.drawText (juce::String (line.bar), x + 3, 4, 60, 16, juce::Justification::centredLeft);
+            {
+                // under the tempo flag's number when there is one on this bar line
+                bool flagged = false;
+                for (size_t i = s.tempo.rampsFrom (0) ? 0 : 1; i < s.tempo.points.size(); ++i)
+                    flagged = flagged || std::abs (s.tempo.points[i].beat - b) < 1.0e-6;
+                g.drawText (juce::String (line.bar), x + 3, flagged ? 11 : 4, 60, flagged ? 13 : 16, juce::Justification::centredLeft);
+            }
             else if (wholeBeat && step < s.tempo.beatsPerBarAt (b))
                 g.drawText (juce::String (line.beatInBar), x + 3, 20, 40, 14, juce::Justification::centredLeft);
         }
     }
-    // tempo flags: each change of tempo after the start
-    for (size_t i = 1; i < s.tempo.points.size(); ++i)
+    // tempo flags: each change of tempo after the start, and the start when it glides
+    for (size_t i = s.tempo.rampsFrom (0) ? 0 : 1; i < s.tempo.points.size(); ++i)
     {
         const int x = sampleToX (s.tempo.beatsToSamples (s.tempo.points[i].beat), pps);
         if (x < kHeaderWidth || x > width) continue;
         g.setColour (colours::amber);
         g.fillRect (x, 0, 2, kRulerHeight);
         g.setFont (ui::lcdFont (10.0f));
-        g.drawText (juce::String (s.tempo.points[i].bpm, 1), x + 4, 0, 60, 12, juce::Justification::centredLeft);
+        g.drawText (juce::String (s.tempo.points[i].bpm, 1) + (s.tempo.rampsFrom (i) ? " >" : ""), x + 4, 0, 60, 12, juce::Justification::centredLeft); // ">": it glides to the next
+    }
+    // time signature flags, under the bar's number: each change after the start
+    for (size_t i = 1; i < s.tempo.meters.size(); ++i)
+    {
+        const int x = sampleToX (s.tempo.beatsToSamples (s.tempo.meterStartBeat (i)), pps);
+        if (x < kHeaderWidth || x > width) continue;
+        g.setColour (colours::accent);
+        g.fillRect (x, kMeterFlagTop, 2, kRulerHeight - kMeterFlagTop);
+        g.setFont (ui::lcdFont (10.0f));
+        g.drawText (meterText (s.tempo.meters[i]), x + 4, kMeterFlagTop, 40, 14, juce::Justification::centredLeft);
     }
 
     // the loop strip
@@ -2517,6 +2694,11 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
 
     if (p.y < kRulerHeight)
     {
+        if (e.mods.isPopupMenu())
+        {
+            rulerMenu (rulerSpotAt (s, p, pps));
+            return;
+        }
         mode = Mode::ruler;
         seekTo ((juce::int64) xToSample (p.x, pps));
         return;
@@ -2923,13 +3105,9 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
         case Mode::marker:
         {
             if (! juce::isPositiveAndBelow (dragMarker, (int) s.markers.size())) return;
-            const auto name = s.markers[(size_t) dragMarker].name;
             const auto target = editor.snap ((juce::int64) juce::jmax (0.0, (double) origMarker + deltaSamples));
-            if (! editor.moveMarker (dragMarker, target, error)) { report (error); return; }
-            // the list stays sorted: the marker is found again by its name and place
-            const auto after = snapshot();
-            for (int i = 0; i < (int) after.markers.size(); ++i)
-                if (after.markers[(size_t) i].name == name && after.markers[(size_t) i].start == target) dragMarker = i;
+            // the list stays sorted, so the marker held can change its place in it; a beat-locked one also lands beside `target`
+            if (! editor.moveMarker (dragMarker, target, error, &dragMarker)) { report (error); return; }
             break;
         }
 
@@ -3378,6 +3556,12 @@ void ArrangeView::duplicateSelected()
         edited();
         return;
     }
+    for (const auto& r : sel) // all or none, as a paste
+        if (! r.isMidi && session.tracks[(size_t) r.track]->frozen)
+        {
+            report ("Track '" + session.tracks[(size_t) r.track]->name + "' is frozen: a copy on it would never be heard. Unfreeze it, or leave its clips out. Nothing was duplicated.");
+            return;
+        }
     std::vector<ClipRef> copies;
     beginGesture ("Duplicate clips");
     for (const auto& r : sel)
@@ -3452,12 +3636,8 @@ void ArrangeView::addMarkerAtPlayhead()
     edited();
 }
 
-void ArrangeView::clipMenu (ClipRef ref)
+juce::PopupMenu ArrangeView::clipMenuItems (const Clip& c) const
 {
-    const auto s = snapshot();
-    if (! ref.valid() || ref.track >= (int) s.tracks.size()) return;
-    const auto& c = s.tracks[(size_t) ref.track].clips[(size_t) ref.clip];
-
     juce::PopupMenu menu;
     if (c.audio == nullptr)
     {
@@ -3474,12 +3654,28 @@ void ArrangeView::clipMenu (ClipRef ref)
     menu.addItem (7, "Rename...");
     menu.addItem (14, "Raise to top");
     menu.addItem (15, "Lower to bottom");
+    menu.addItem (16, "Lock to beats", true, c.beatLocked);
     menu.addSeparator();
     menu.addItem (9, "Fade in (0.5 s)");
     menu.addItem (10, "Fade out (0.5 s)");
     menu.addItem (11, "Clear fades");
     menu.addSeparator();
     menu.addItem (8, "Delete");
+    return menu;
+}
+
+juce::PopupMenu ArrangeView::clipMenuForTest (ClipRef ref) const
+{
+    const auto s = snapshot();
+    return ref.isMidi ? midiClipMenuItems (s.tracks[(size_t) ref.track].midiClips[(size_t) ref.clip])
+                      : clipMenuItems (s.tracks[(size_t) ref.track].clips[(size_t) ref.clip]);
+}
+
+void ArrangeView::clipMenu (ClipRef ref)
+{
+    const auto s = snapshot();
+    if (! ref.valid() || ref.track >= (int) s.tracks.size() || ref.clip >= (int) s.tracks[(size_t) ref.track].clips.size()) return;
+    auto menu = clipMenuItems (s.tracks[(size_t) ref.track].clips[(size_t) ref.clip]);
     if (dialogFlag()) return;
     dialogFlag() = true; // an open menu is a dialog: the timer's external reload must not replace the session under the captured index
     juce::Component::SafePointer<ArrangeView> safe (this);
@@ -3550,17 +3746,26 @@ void ArrangeView::createMidiClipAt (int track, juce::int64 at)
     edited();
 }
 
+juce::PopupMenu ArrangeView::midiClipMenuItems (const MidiClip& mc) const
+{
+    juce::PopupMenu menu;
+    menu.addItem (1, "Edit in Piano Roll");
+    menu.addItem (2, "Quantize");
+    menu.addItem (5, mc.mute ? "Unmute" : "Mute");
+    menu.addItem (6, "Rename...");
+    menu.addItem (7, "Lock to beats", true, mc.beatLocked);
+    menu.addItem (4, "Export MIDI clip...");
+    menu.addSeparator();
+    menu.addItem (3, "Delete");
+    return menu;
+}
+
 void ArrangeView::midiClipMenu (MidiClipRef ref)
 {
     const auto s = snapshot();
     if (! ref.valid() || ref.track >= (int) s.tracks.size()
         || ref.clip >= (int) s.tracks[(size_t) ref.track].midiClips.size()) return;
-    juce::PopupMenu menu;
-    menu.addItem (1, "Edit in Piano Roll");
-    menu.addItem (2, "Quantize");
-    menu.addItem (4, "Export MIDI clip...");
-    menu.addSeparator();
-    menu.addItem (3, "Delete");
+    auto menu = midiClipMenuItems (s.tracks[(size_t) ref.track].midiClips[(size_t) ref.clip]);
     if (dialogFlag()) return;
     dialogFlag() = true;
     juce::Component::SafePointer<ArrangeView> safe (this);
@@ -3597,6 +3802,35 @@ void ArrangeView::midiClipAction (MidiClipRef ref, int action)
                     clearSelection();
             }
             else report (error);
+            edited();
+            return;
+        case 5:
+            if (refusedByRender()) return;
+            if (! editor.setMidiClipMute (ref.track, ref.clip, ! s.tracks[(size_t) ref.track].midiClips[(size_t) ref.clip].mute, error)) report (error);
+            edited();
+            return;
+        case 6:
+        {
+            const auto& mc = s.tracks[(size_t) ref.track].midiClips[(size_t) ref.clip];
+            juce::Component::SafePointer<ArrangeView> safe (this);
+            askText ("Rename MIDI clip", "The new name", mc.name, [safe, ref, start = mc.start, length = mc.length, name = mc.name] (const juce::String& text)
+            {
+                if (safe == nullptr || safe->refusedByRender()) return;
+                const auto now = safe->snapshot();
+                if (! juce::isPositiveAndBelow (ref.track, (int) now.tracks.size())
+                    || ! juce::isPositiveAndBelow (ref.clip, (int) now.tracks[(size_t) ref.track].midiClips.size()))
+                    return;
+                const auto& cur = now.tracks[(size_t) ref.track].midiClips[(size_t) ref.clip];
+                if (cur.start != start || cur.length != length || cur.name != name) return; // another clip has that number by now
+                juce::String e;
+                if (! safe->editor.renameMidiClip (ref.track, ref.clip, text, e)) safe->report (e);
+                safe->edited();
+            });
+            return;
+        }
+        case 7:
+            if (refusedByRender()) return;
+            if (! editor.setMidiClipLock (ref.track, ref.clip, ! s.tracks[(size_t) ref.track].midiClips[(size_t) ref.clip].beatLocked, error)) report (error);
             edited();
             return;
         default:
@@ -3699,6 +3933,10 @@ void ArrangeView::clipAction (ClipRef ref, int action)
         case 15:
             if (! editor.lowerClipToBottom (ref.track, ref.clip, error)) report (error);
             break;
+        case 16:
+            if (refusedByRender()) return;
+            if (! editor.setClipLock (ref.track, ref.clip, ! c.beatLocked, error)) report (error);
+            break;
         case 12:
             if (onLocateMissingAudio) onLocateMissingAudio (ref);
             return;
@@ -3711,12 +3949,129 @@ void ArrangeView::clipAction (ClipRef ref, int action)
     edited();
 }
 
+juce::PopupMenu ArrangeView::rulerMenuItems (const ArrangeSnapshot& s, const RulerSpot& spot) const
+{
+    const auto& map = s.tempo;
+    juce::PopupMenu menu;
+    if (juce::isPositiveAndBelow (spot.tempo, (int) map.points.size()))
+    {
+        const auto index = (size_t) spot.tempo;
+        menu.addItem (setTempoHere, "Tempo " + juce::String (map.points[index].bpm, 1) + "...");
+        menu.addItem (rampFromHere, "Glide to the next tempo", index + 1 < map.points.size(), map.rampsFrom (index));
+        menu.addItem (removeTempoHere, "Remove this tempo", index > 0);
+    }
+    else
+    {
+        const double bar0 = map.barStartBeatAt (spot.beat), unit = 4.0 / map.meterAtBeat (bar0).denominator;
+        menu.addItem (setTempoHere, "New tempo at bar " + juce::String (map.barBeatAt (map.beatsToSamples (bar0)).bar) + ", beat " + juce::String (juce::roundToInt ((spot.beat - bar0) / unit) + 1) + "...");
+    }
+    menu.addSeparator();
+    if (juce::isPositiveAndBelow (spot.meter, (int) map.meters.size()))
+    {
+        menu.addItem (setMeterHere, "Time signature " + meterText (map.meters[(size_t) spot.meter]) + " from bar " + juce::String (spot.bar) + "...");
+        menu.addItem (removeMeterHere, "Remove this time signature", spot.meter > 0);
+    }
+    else
+        menu.addItem (setMeterHere, "New time signature from bar " + juce::String (spot.bar) + "...");
+    return menu;
+}
+
+juce::PopupMenu ArrangeView::rulerMenuForTest (const RulerSpot& spot) const
+{
+    return rulerMenuItems (snapshot(), spot);
+}
+
+// An edit takes the session lock, which a render holds to its end: the window would stand still and Cancel could not be clicked.
+bool ArrangeView::refusedByRender()
+{
+    if (! session.renderRunning()) return false;
+    report ("A render is running: wait for it or cancel it first.");
+    return true;
+}
+
+void ArrangeView::rulerMenu (const RulerSpot& spot)
+{
+    if (dialogFlag() || refusedByRender()) return;
+    if (headlessDialogs)
+    {
+        rulerMenuAsked = std::make_unique<RulerSpot> (spot);
+        return;
+    }
+    dialogFlag() = true;
+    juce::Component::SafePointer<ArrangeView> safe (this);
+    rulerMenuItems (snapshot(), spot).showMenuAsync ({}, [safe, spot] (int result)
+    {
+        if (safe == nullptr) return;
+        safe->dialogFlag() = false;
+        if (result > 0) safe->rulerAction (spot, result);
+    });
+}
+
+void ArrangeView::rulerAction (const RulerSpot& spot, int action)
+{
+    if (refusedByRender()) return;
+    const auto s = snapshot();
+    const auto& map = s.tempo;
+    // an index of the map as it was at the click: not another point that took its place since
+    const auto tempoIsThere = [spot] (const TempoMap& now) { return juce::isPositiveAndBelow (spot.tempo, (int) now.points.size()) && std::abs (now.points[(size_t) spot.tempo].beat - spot.beat) < 1.0e-9; };
+    const auto meterIsThere = [spot] (const TempoMap& now) { return juce::isPositiveAndBelow (spot.meter, (int) now.meters.size()) && now.meters[(size_t) spot.meter].bar == spot.bar; };
+    if ((spot.tempo >= 0 && action <= rampFromHere && ! tempoIsThere (map)) || (spot.meter >= 0 && action >= setMeterHere && ! meterIsThere (map)))
+        return;
+    juce::String error;
+    juce::Component::SafePointer<ArrangeView> safe (this);
+    switch (action)
+    {
+        case setTempoHere:
+            askText (spot.tempo >= 0 ? "Tempo" : "New tempo", "Beats per minute, from 20 to 300", juce::String (map.bpmAtBeat (spot.beat), 2), [safe, spot, tempoIsThere, shown = juce::String (map.bpmAtBeat (spot.beat), 2)] (const juce::String& typed)
+            {
+                if (safe == nullptr || safe->refusedByRender() || (spot.tempo >= 0 && ! tempoIsThere (safe->snapshot().tempo))) return;
+                const auto text = typed.trim();
+                if (spot.tempo >= 0 && text == shown) return; // OK with nothing typed: a tempo of more decimals than are shown stays as it is
+                const double bpm = text.getDoubleValue();
+                juce::String e;
+                if (text.isEmpty() || ! text.containsOnly ("0123456789.") || bpm < TempoMap::kMinBpm || bpm > TempoMap::kMaxBpm)
+                    safe->report ("The tempo must be a number from 20 to 300 bpm.");
+                else if (! safe->editor.setTempo (spot.beat, bpm, e))
+                    safe->report (e);
+                safe->edited();
+            });
+            return;
+        case setMeterHere:
+            askText (spot.meter >= 0 ? "Time signature" : "New time signature", "From bar " + juce::String (spot.bar) + " on, for example 3/4 or 7/8",
+                     meterText (spot.meter >= 0 ? map.meters[(size_t) spot.meter] : map.meterAtBeat (map.beatOfBar (spot.bar))), [safe, spot, meterIsThere] (const juce::String& typed)
+            {
+                if (safe == nullptr || safe->refusedByRender() || (spot.meter >= 0 && ! meterIsThere (safe->snapshot().tempo))) return;
+                const auto parts = juce::StringArray::fromTokens (typed.removeCharacters (" "), "/", "");
+                const bool numbers = parts.size() == 2 && parts[0].isNotEmpty() && parts[1].isNotEmpty() && (parts[0] + parts[1]).containsOnly ("0123456789") && typed.length() <= 12;
+                juce::String e;
+                if (! numbers || parts[0].getIntValue() < 1 || parts[0].getIntValue() > 32)
+                    safe->report ("The time signature must be two numbers with a / between them, such as 3/4: 1 to 32 beats, of 1, 2, 4, 8, 16 or 32.");
+                else if (! safe->editor.setMeter (spot.bar, parts[0].getIntValue(), parts[1].getIntValue(), e))
+                    safe->report (e);
+                safe->edited();
+            });
+            return;
+        case removeTempoHere:
+            if (! editor.removeTempo (spot.tempo, error)) report (error);
+            break;
+        case rampFromHere:
+            if (! editor.setTempoRamp (spot.tempo, ! map.rampsFrom ((size_t) juce::jmax (0, spot.tempo)), error)) report (error);
+            break;
+        case removeMeterHere:
+            if (! editor.removeMeter (spot.meter, error)) report (error);
+            break;
+        default:
+            return;
+    }
+    edited();
+}
+
 void ArrangeView::markerMenu (int index)
 {
+    if (dialogFlag() || refusedByRender()) return;
     juce::PopupMenu menu;
     menu.addItem (1, "Rename...");
     menu.addItem (2, "Delete");
-    if (dialogFlag()) return;
     dialogFlag() = true;
     juce::Component::SafePointer<ArrangeView> safe (this);
     menu.showMenuAsync ({}, [safe, index] (int result)
@@ -3729,6 +4084,7 @@ void ArrangeView::markerMenu (int index)
 
 void ArrangeView::markerAction (int index, int action)
 {
+    if (refusedByRender()) return;
     const auto s = snapshot();
     if (! juce::isPositiveAndBelow (index, (int) s.markers.size())) return;
     juce::String error;
@@ -3743,7 +4099,7 @@ void ArrangeView::markerAction (int index, int action)
     juce::Component::SafePointer<ArrangeView> safe (this);
     askText ("Rename marker", "The new name", markerName, [safe, index, markerStart, markerName] (const juce::String& text)
     {
-        if (safe == nullptr) return;
+        if (safe == nullptr || safe->refusedByRender()) return;
         const auto now = safe->snapshot();
         if (! juce::isPositiveAndBelow (index, (int) now.markers.size())
             || now.markers[(size_t) index].start != markerStart || now.markers[(size_t) index].name != markerName)
@@ -3974,12 +4330,12 @@ void ArrangeView::filesDropped (const juce::StringArray& files, int x, int y)
         if (isImportFile (juce::File (f))) imports.add (f);
     if (! imports.isEmpty()) onFilesDropped (imports, track, at);
 }
-// The track's menu (the name's right-click): Colour (Auto and the palette), Polarity (Ø), and Group (None, each group, New group, Edit
+// The track's menu (the name's right-click): Move up and Move down, Colour (Auto and the palette), Polarity (Ø), and Group (None, each group, New group, Edit
 // group for the track's own group, Remove group).
-void ArrangeView::trackNameMenu (int track)
+juce::PopupMenu ArrangeView::trackNameMenuItems (int track) const
 {
     const auto s = snapshot();
-    if (! juce::isPositiveAndBelow (track, (int) s.tracks.size())) return;
+    if (! juce::isPositiveAndBelow (track, (int) s.tracks.size())) return {};
     const auto& t = s.tracks[(size_t) track];
     const auto palette = trackPalette();
     const bool inGroup = juce::isPositiveAndBelow (t.group, (int) s.groups.size());
@@ -4011,11 +4367,19 @@ void ArrangeView::trackNameMenu (int track)
     groupMenu.addItem (menuGroupRemove, "Remove group", inGroup);
 
     juce::PopupMenu menu;
+    menu.addItem (menuMoveUp, "Move up", track > 0);
+    menu.addItem (menuMoveDown, "Move down", track < (int) s.tracks.size() - 1);
+    menu.addSeparator();
     menu.addSubMenu ("Colour", colourMenu);
     menu.addItem (menuPolarity, juce::String (juce::CharPointer_UTF8 ("Polarity (\xC3\x98)")), true, t.polarity);
     menu.addSubMenu ("Group", groupMenu);
+    return menu;
+}
 
-    if (dialogFlag()) return;
+void ArrangeView::trackNameMenu (int track)
+{
+    auto menu = trackNameMenuItems (track);
+    if (menu.getNumItems() == 0 || dialogFlag()) return;
     dialogFlag() = true;
     juce::Component::SafePointer<ArrangeView> safe (this);
     menu.showMenuAsync ({}, [safe, track] (int result)
@@ -4035,6 +4399,12 @@ void ArrangeView::trackMenuAction (int track, int id)
     const bool inGroup = juce::isPositiveAndBelow (t.group, (int) s.groups.size());
     juce::String error;
 
+    if (id == menuMoveUp || id == menuMoveDown)
+    {
+        const int to = id == menuMoveUp ? track - 1 : track + 1;
+        if (juce::isPositiveAndBelow (to, (int) s.tracks.size()) && onMoveTrack) onMoveTrack (track, to);
+        return;
+    }
     if (id == menuGroupNew)
     {
         juce::Component::SafePointer<ArrangeView> safe (this);
@@ -4042,8 +4412,7 @@ void ArrangeView::trackMenuAction (int track, int id)
         {
             if (safe == nullptr) return;
             juce::String err;
-            const int g = safe->editor.addGroup (text, err);
-            if (g >= 0) safe->editor.setTrackGroup (track, g, err);
+            safe->editor.addGroup (text, err, {}, track);
             safe->report (err);
             safe->edited();
         });

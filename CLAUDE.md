@@ -4,9 +4,17 @@ Rules for the repository as a whole. Each plugin has its own CLAUDE.md in `plugi
 work in that folder); it owns that plugin's architecture, commands and invariants. This file owns only what crosses plugins.
 The same rule as in the plugins applies here: every fact lives in one place, the others link to it.
 
+## Quick commands (verify & prove a change works)
+
+```bash
+scripts/facts.sh repo && scripts/facts.sh suite   # single check for repo rules, links, licences, CI, agent mirror & shared deps
+scripts/build.sh <name> check                     # build & test one plugin or app (*Tests + *UiCheck)
+scripts/agents.sh check                           # verify .claude/agents and .agents/plugins/pantheon/agents match scripts/agents/
+```
+
 ## Start here (the map, top-down)
 
-Bigger picture: [docs/MODULES.md](docs/MODULES.md) (every plugin and app: role, chain stage, how they connect, where its detail is). Other reference: [docs/STATUS.md](docs/STATUS.md) (what is not yet in line, CI coverage), [docs/agents.md](docs/agents.md) (agent roster and chains).
+Bigger picture: [docs/MODULES.md](docs/MODULES.md) (every plugin and app: role, chain stage, how they connect, where its detail is). Other reference: [docs/STATUS.md](docs/STATUS.md) (what is not yet in line, CI coverage), [docs/agents.md](docs/agents.md) (agent roster and chains), [docs/crud-audit.md](docs/crud-audit.md) (open findings of the CRUD audit).
 
 Read in this order and stop when you have what the task needs; each level owns only its own facts and links up, never copies.
 
@@ -25,7 +33,16 @@ Read in this order and stop when you have what the task needs; each level owns o
 | docs, counts, captions | `## Documentation shows the plugin` | `doc-checker` |
 | commit, push, PR | only when asked: `## Sub-agents` (ship chain) | |
 
-Where the tools look: Claude Code reads `CLAUDE.md` in the folder you work in and its parents; other tools read [AGENTS.md](AGENTS.md), a link to this file. Skills are in [.claude/skills/](.claude/skills) (`.agents/skills.json` points at them; see `## Skills`) and agents in [.claude/agents/](.claude/agents) (mirrored in `.agents/`; see `## Sub-agents`).
+Where the tools look: **Claude Code** reads `CLAUDE.md` in the folder you work in and its parents, `.claude/skills/`, and `.claude/agents/`; **Antigravity** (and other tools) read [AGENTS.md](AGENTS.md) (a symlink to this file), `.agents/skills.json` (points at `.claude/skills`), and `.agents/plugins/pantheon/agents/` (mirrored by `scripts/agents.sh gen`).
+
+## Harness & governance rules
+
+- **Approval gates:** require explicit user approval before adding or removing dependencies (including `cmake/Juce.cmake` or third-party code), altering the dependency direction or shared architecture, or changing/removing parameter IDs.
+- **Done is written first:** before code, a feature gets a contract, a numbered list of what a user can then do and the check that proves each line; `builder` builds to it and the owner judges by it ([docs/agents.md](docs/agents.md#the-contract)).
+- **A new test is seen to fail** without the change it is for; a test that never failed proves nothing.
+- **Rules → scripts:** any convention corrected twice becomes a deterministic check in `scripts/facts.sh`, a hook or a test, not more prose. The hooks ([scripts/hooks/](scripts/hooks), set in `.claude/settings.json`) refuse an edit, commit or push on `main` and an edit of a generated agent file, and ask once for a clean `facts.sh` at the end of a turn; CI runs the same checks ([repo.yml](.github/workflows/repo.yml)).
+- **Bounded retries:** cap autonomous fix and CI retry loops at **2 rounds** before escalating to the user.
+- **Separate write from review:** an independent owner `check diff` (plus `scripts/facts.sh repo`) before commit or PR; never treat the writer's own summary as verification. A change a script fully checks (a typo, a link) needs no agent.
 
 ## Layout and dependency direction
 
@@ -48,10 +65,7 @@ apps/<name>/     one self-contained standalone application each (no plugin forma
 [scripts/build.sh](scripts/build.sh) is the one way to configure, build and check a plugin or app (`scripts/build.sh hestia`, `scripts/build.sh aegis ui snap`, `scripts/build.sh orpheus app`); its header says what it takes. Use it instead of typing `cmake` by hand: it builds every target asked for in one `cmake --build` on all cores, configures only when the build folder has no `CMakeCache.txt`, and uses Ninja and ccache when installed (each target compiles its own copy of JUCE, so ccache is the biggest saving; `brew install ninja ccache`). If the script's behaviour changes, update its header, not a copy here.
 
 - **After changing anything in `shared/`**, run `scripts/build.sh` for every consumer (for `shared/ui`, build every consumer and regenerate/inspect screenshots where not byte-identical; for `shared/dsp`, run the consumer tests and checks listed in [shared/dsp/CLAUDE.md](shared/dsp/CLAUDE.md)).
-- **Installing on build (`*_INSTALL_AFTER_BUILD` / `COPY_PLUGIN_AFTER_BUILD`):** A build folder made by `scripts/build.sh` does not install into `~/Library/Audio/Plug-Ins`, except:
-  - Themis on macOS (`THEMIS_INSTALL_AFTER_BUILD` defaults to `ON` there and the script does not change it; other `*_INSTALL_AFTER_BUILD` options stay `OFF`).
-  - Any build folder previously configured with `*_INSTALL_AFTER_BUILD=ON` (check `grep INSTALL_AFTER_BUILD build/CMakeCache.txt` before building a `vst3` or `au` target).
-  - Harmonia and Hephaestus, which set `COPY_PLUGIN_AFTER_BUILD TRUE` unconditionally (see [docs/STATUS.md](docs/STATUS.md)).
+- **Installing on build:** `scripts/build.sh` installs nothing into `~/Library/Audio/Plug-Ins`, with exceptions on macOS (Themis, Harmonia, Hephaestus, and a build folder once configured to install): [docs/conventions.md](docs/conventions.md#installing-on-build).
 
 ## Module conventions & defaults
 
@@ -74,25 +88,14 @@ Long, rarely needed procedures live in [.claude/skills/](.claude/skills) (`.agen
 Full roster, standing rule, chains and briefs: [docs/agents.md](docs/agents.md); procedure: skill `agent-routing` (**invoke it before spawning any agent**). Agents live in [.claude/agents/](.claude/agents), mirrored in `.agents/plugins/pantheon/agents/`; `scripts/agents.sh gen` writes them, so edit `scripts/agents/`, not the generated files.
 
 Rules that always hold:
-- The main session plans, routes (`scripts/facts.sh route`), briefs, decides, re-runs the checks itself and is the only one that talks to the user. Agents never call each other. Work goes to Haiku agents except reviewers and engineers whose file sets another model.
+- The main session plans, routes (`scripts/facts.sh route`), briefs, decides, re-runs the checks itself and is the only one that talks to the user. Agents never call each other. Each agent runs on the model that fits its task, Opus included ([docs/agents.md](docs/agents.md#models)).
 - Counts, names and lists come from `scripts/facts.sh`, never memory; a finding carries `path:line` plus proof, opened by the orchestrator before it changes code.
 - Chains: fix = owner finds → `fixer` → owner `check diff` (max 2 rounds); feature = design → `builder` → owners in parallel → `fixer`; ship (only when asked) = checks → `commit-writer` → `pr-writer open`.
 - **Branches:** every change gets its own branch (plain `git switch -c`, never a worktree) from an up-to-date `main`, created before the first edit; never edit, commit or push on `main`. Commit and push only when asked. Never claim "done" on an agent's word or an unrun or background build.
 
-## shared/ui and shared/dsp
-
-- The interface kit and the shared DSP each own their rules in their own folder, read when you work there: [shared/ui/CLAUDE.md](shared/ui/CLAUDE.md) (every pixel, the controls, presets, undo, A/B, window shape, the plugins that use it) and [shared/dsp/CLAUDE.md](shared/dsp/CLAUDE.md) (what is shared, which tests pin each file, `pdsp::link`).
-- What both folders keep in common stays here: the dependency direction (`## Layout and dependency direction`) and the check after any change (`## Building and checking`).
-
 ## Documentation shows the plugin
 
-- **Every plugin's and app's README embeds its visuals**, with `docs/showcase.gif` at the top and `docs/screenshot*.png` under `## See it`, each followed by an italic caption that says what the picture is (a headless render of the
-  editor), which settings and programme it shows, and what to look at in it. A `docs/` image that no README shows does not count: the README is where it is read. Atlas, Iris, Themis and Apollo have several
-  (a mode, a feature, a state): each is embedded with its own caption and the command that made it is in `## Build & develop` of the module's `README.md`.
-- The images are the output of the plugin's `Snapshot` target (arguments in the file's header), never edited by hand, and a caption states only what the picture shows. **A change to the interface, a parameter or a feature that
-  appears in a picture is not done until the pictures are regenerated, looked at, and the caption still says what they show** (`## Build & develop` in the module's `README.md` has the command). A new feature gets a picture of its own when one
-  screenshot cannot show it.
-- A new plugin or app starts with its screenshot in the README (the `new-plugin` skill's step 6).
+Every README embeds its pictures, made by the module's `Snapshot` target and never by hand, each with a caption that says what it shows. **A change to the interface, a parameter or a feature that appears in a picture is not done until the pictures are regenerated, looked at, and the captions still hold.** The full rule: [docs/conventions.md](docs/conventions.md).
 
 ## Licence and CI
 
@@ -107,5 +110,4 @@ Rules that always hold:
 - Third-party code needs a compatible licence and an entry in [NOTICE.md](NOTICE.md). Do not name other companies' products in
   a UI or in source comments; a README may mention one where it is factual and neutral, and NOTICE.md carries the trademark note.
 - CI runs per plugin; workflows are SHA-pinned with read-only tokens. Do not add a release or artifact upload.
-- **A workflow never filters by `paths:` on its `on:` triggers.** A workflow skipped that way reports no checks at all, so a required check (the per-plugin jobs are named `linux`) waits for ever on a pull request that touches none of its paths. The
-  per-plugin workflows start with a `changes` job that diffs against the base commit and passes `relevant` to the real job (`needs: changes`, `if:`): a job skipped by `if:` reports success. A new plugin's workflow copies that job, with its own paths.
+- **A workflow never filters by `paths:` on its `on:` triggers** (a required check would then wait for ever; `facts.sh` checks it). The per-plugin workflows start with a `changes` job instead; its comment says why. A new plugin's workflow copies that job, with its own paths.

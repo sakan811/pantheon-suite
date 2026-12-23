@@ -42,9 +42,9 @@ HestiaEditor::HestiaEditor (HestiaProcessor& p)
       outKnob (p.apvts, id::out, "OUTPUT", "Output gain, after everything."),
       scImportance (p.apvts, id::scImportance, "SC IMPORT", "How much the track on the sidechain matters, as IMPORTANCE does for a stem.", ui::Knob::Layout::beside),
       holdButton (p.apvts, id::hold, "HOLD", "Freezes the cut where it is now: the bands keep the cut they have, whatever the other stems do, until you switch it off. This stem is still seen by the others."),
-      presetBox (p, presets(), "The mix letter, the sidechain's role and importance, OUTPUT and HOLD are kept."),
+      presetBox (p, p.programs.user, presets(), "The mix letter, the sidechain's role and importance, OUTPUT and HOLD are kept."),
       view (p),
-      undoButtons (p.undo, *this),
+      undoButtons (p.apvts, *this),
       abButtons (p.ab),
       proc (p)
 {

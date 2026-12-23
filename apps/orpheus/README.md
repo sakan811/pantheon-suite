@@ -48,6 +48,7 @@ See [Quick launch](../../README.md#quick-launch) to build and run Orpheus (optio
 | **First pass** | Open audio (`~1 s/min` analysis), click **Detect key** (+ **Detect A4**), click **Correct all** | Pulls every note toward scale by **Amount** (live until hand edit/key change); `Tab` flips `ORIGINAL` seamlessly. |
 | **Fine-tune notes** | Drag blob (`Shift` `< 1 ct/px`, `Alt` toggles `SNAP`), or type `-23` / `+2st` in `Shift`; tweak `Drift`, `Vibrato` (`0–200%`), `Transition` (`40 ms`) | Rebuilds only touched stretches (`4 ms` crossfade, loudness matched); unedited notes stay bit-for-bit original. |
 | **Fix cuts / octave jumps** | Pick **Voice** (`wide 65–1100`, `low 65–400`, `mid 100–700`, `high 200–1100 Hz`) + **Re-analyse**, or `S` (Split) / `M` (Merge) | Narrow range blocks octave jumps; notes `< 100 ms` show an info hint in the foot strip. |
+| **Add a note the detector missed** | Double-click the gap (or right-click → *Add the note missed here*, or `N` at the playhead) | The tracker looks again there with laxer limits; the note it finds is edited, saved and undone like any other. |
 | **Copy, save & export** | `Cmd+C` / `Cmd+V` (relative shift + knobs), check `OUT PEAK`, `Cmd+S` (`.orpheus`), `Cmd+E` (**Export**) | `.orpheus` saves relative audio path + `4096`-sample fingerprint; Export writes atomic 24-bit WAV at source rate. |
 
 > [!TIP]
@@ -73,9 +74,9 @@ See [Quick launch](../../README.md#quick-launch) to build and run Orpheus (optio
 |---|---|---|
 | **Scale & Global** | `Key` (12) · `Scale` (major/minor/harmonic/melodic/modes/pentatonics/blues/Chromatic) · `Detect key` · `Tuning A4` / `Detect A4` · `Amount` · `Correct all` · `Glide` · `Voice` / `Re-analyse` | Scale grid (`Scales.h`), weighted key detection, A4 reference check (`kTuningStrengthNeeded`), global correction, note-to-note slide, tracker pitch band. |
 | **Selected Note** | `Correct` (`0–100%`) · `Shift` (`±12 st` knob, `±24 st` drag/keys) · `Drift` · `Vibrato` (`0–200%`) · `Formant` · `Gain` (`≤ +12 dB`) · `Transition` (`0–100%`, `40 ms` onset blend) | Per-note edits (`NoteModel.h`); `mixed` displays when multi-selected notes differ; `Copy / Paste`, `Select` (`> 5/10/15/25/50 ct`), `Sel (Z)`. |
-| **Transport & File** | `Play` (`Space`) · `Loop` (`L`) · `ORIGINAL` (`Tab`) · `Navigator` (`-`, `+`, `FIT`) · `Piano keys` · `Open` (last `8` in `recent.txt`) · `Save` / `Save as` · `Export` · `OUT PEAK` · `GUIDE` | Gapless playback, audition tones, `200`-step undo, star dirty title (`Session::dirty()`), atomic 24-bit WAV export. |
+| **Transport & File** | `Play` (`Space`) · `Loop` (`L`) · `ORIGINAL` (`Tab`) · `Navigator` (`-`, `+`, `FIT`) · `Piano keys` · `Open` (last `8` in `recent.txt`) · `Save` / `Save as` · `Export` · `OUT PEAK` · `GUIDE` | Gapless playback, audition tones, `200`-step undo, star dirty title (`Session::dirty()`), atomic 24-bit WAV export. A project whose audio has moved asks where it is now (the same recording only) and is then unsaved until **Save** stores the new place. |
 
-- **Keys & mouse:** `Left`/`Right` step notes; `Up`/`Down` move `1 st` (`Shift` `10 ct`, `Alt` `1 ct`); `Enter` snap; `Backspace` reset note; `S`/`M` split/merge; `F`/`Z` fit/zoom selection; `Cmd+A/Z/Shift+Z/O/S/Shift+S/E/C/V`; Wheel scrolls time (`Shift` pitch, `Cmd/Ctrl` zoom time, `Alt` zoom pitch).
+- **Keys & mouse:** `Left`/`Right` step notes; `Up`/`Down` move `1 st` (`Shift` `10 ct`, `Alt` `1 ct`); `Enter` snap; `Backspace` reset note; `S`/`M` split/merge; `N` add a missed note at the playhead; `F`/`Z` fit/zoom selection; `Cmd+A/Z/Shift+Z/O/S/Shift+S/E/C/V`; Wheel scrolls time (`Shift` pitch, `Cmd/Ctrl` zoom time, `Alt` zoom pitch).
 
 ### Signal flow
 
@@ -99,6 +100,7 @@ Measured by `Tests/Tests.cpp` and `Tests/UiCheck.cpp` on a synthetic two-formant
 | Level (`≤ 5 st`) · Vowel centroid (`+4 st`) · Formant (`+4 st`) | **`≤ 0.05 dB`** · **`0.1%`** shift (vs `26%` resampling) · centroid `+15%`, pitch **`0.00 ct`** |
 | Vibrato `0% / 200%` · Drift `100%` · Bit-exactness · Undo · 24-bit WAV | Range `88 → 19 / 156 ct`; wander `19 → 4 ct`; unedited/partial = bit-exact; WAV `≤ 1e-6` |
 | `TRANSITION` `0%` (`841` frames) · `60 ms` slide (`100%` vs `0%`) · Centres | `0%` bit-identical (test `10a`); `100%` start **`0.0000 ct`** (`0.0002 ct` worst) vs `52.4 ct`; centres **`0.0000 ct`** |
+| Missed note added by hand (`54 dB` down · breath `3 dB` over the voice) | Found within `4` frames (`20 ms`) at both ends, pitch within `6 ct`; moved `+2 st` it is `< 1 ct` · `< 20 ct` off; `0` notes invented in `20` noise takes; the other notes keep their marks |
 | Speed (`20 s` audio) · Hand-tried macOS synth voices (`+3 / −4 st`) | Track `0.26 s`, marks `0.10 s`, full render `0.04 s` · Singing/cello `1–3 ct` median; speech `~3 ct` median |
 
 ### Limits
@@ -106,6 +108,7 @@ Measured by `Tests/Tests.cpp` and `Tests/UiCheck.cpp` on a synthetic two-formant
 - **Monophonic only:** One note at a time; no chords, stacked backing vocals, or choruses.
 - **Pitch and loudness, not time:** Notes cannot move or stretch in time; no per-note envelope beyond `Gain`.
 - **Standalone app:** No DAW plugin or host integration — export a 24-bit WAV and import back.
+- **Adding a missed note needs a pitch:** where the second look finds none (silence, plain breath, a voice `6 dB` or more under its own breath) nothing is added and the note panel says so; the note starts and ends where the pitch does, not where you point. A build from before this feature opens such a project without the added notes' sound, and loses them on **Save**.
 - **Unvoiced audio & shift cap:** Sibilants/breaths copy untouched; shifts clamp to `±24 st` (`Shift` knob `±12 st`; resynthesis refuses `> 4` octaves); beyond `5–7 st` timbre changes.
 - **TRANSITION (`40 ms`) is a design recipe:** Smoothstep acts on the first `40 ms` (reaching target at `35 ms`) of note starts only, not ends; unverified by ear.
 - **Segmentation & macOS listening:** Notes `< 100 ms` or phrase fall-offs can merge into neighbours (`S` splits); CI runs on Linux ([orpheus.yml](../../.github/workflows/orpheus.yml)) and real-singer audio has not been blind-tested.

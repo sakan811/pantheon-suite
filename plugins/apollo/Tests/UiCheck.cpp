@@ -7,6 +7,7 @@
 #include "Advice.h"
 #include "Check.h"
 #include "PluginEditor.h"
+#include "../../../shared/ui/Tests/PresetChecks.h"
 #include <pantheon/ui/Scaled.h>
 #include <random>
 
@@ -17,6 +18,7 @@ using test::fmt;
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    const ui::checks::PresetSandbox presetSandbox; // the user's own presets are never read or written here
     std::printf ("Apollo UI check\n");
     ApolloProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
@@ -109,6 +111,20 @@ int main()
         check (proc.engine.listen.load() == 2 && ui::hasNote (editor.notes(), "LISTEN is on", ui::Severity::warning), "the LISTEN button plays the selected band alone, and a warning says so");
         view.select (5);
         check (proc.engine.listen.load() == 5 && proc.getParameters().size() == 4 + 7 * kBands, "LISTEN follows the selected band and is not a parameter");
+        view.mouseDoubleClick (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), view.nodeOf (5), juce::ModifierKeys(), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &view, &view,
+                                                  juce::Time::getCurrentTime(), view.nodeOf (5), juce::Time::getCurrentTime(), 1, false));
+        check (! readParams (proc.apvts).bands[5].on && proc.engine.listen.load() == -1 && view.listening == -1, "a double-click that switches the band off ends LISTEN");
+        setValue (proc.apvts, bandIds (5).on, 1.0f);
+        view.setListen (true);
+        view.tick();
+        setValue (proc.apvts, bandIds (5).on, 0.0f); // as its strip, a preset, undo or the host does
+        view.tick();
+        check (proc.engine.listen.load() == -1, "a band switched off elsewhere ends LISTEN too");
+        view.setListen (true);
+        view.tick();
+        view.tick();
+        check (proc.engine.listen.load() == 5, "... but a band that is off can be listened to on purpose");
+        setValue (proc.apvts, bandIds (5).on, 1.0f);
     }
 
     check (proc.engine.listen.load() == -1, "closing the editor ends LISTEN");
@@ -244,7 +260,7 @@ int main()
         std::unique_ptr<juce::AudioProcessorEditor> holder (q.createEditor());
         auto& editor = ui::innerOf<ApolloEditor> (*holder);
         editor.setVisible (true);
-        check (editor.presetBox.getNumItems() == q.getNumPrograms() && editor.presetBox.getSelectedId() == chosen + 1, "the editor's preset box lists the presets and shows the current one");
+        check (editor.presetBox.getNumItems() == q.getNumPrograms() + 1 && editor.presetBox.getSelectedId() == chosen + 1, "the editor's preset box lists the presets and shows the current one");
         check (editor.presetBox.getRight() < editor.getWidth() && ! editor.presetBox.getBounds().intersects (editor.guideButton.getBounds()), "the preset box fits the header beside the GUIDE button");
     }
 
@@ -392,8 +408,43 @@ int main()
         }
         const float traceAt1k = editor.view.inTrace.levelAtFrequency (1000.0), referenceAt1k = editor.view.referenceDisplayDb (1000.0);
         check (editor.view.referenceAnchored() && std::fabs (referenceAt1k - traceAt1k) < 4.0f, fmt ("with sound, a flat reference is drawn at this track's level: %.1f dB against the trace's %.1f dB at 1 kHz", referenceAt1k, traceAt1k));
+        {
+            // PASTE of bands with a curve is one undo step; a curve alone is one too.
+            ApolloProcessor u;
+            ApolloEditor ed (u);
+            u.undo.clearUndoHistory();
+            const auto plain = readParams (u.apvts);
+            ed.pasteFromClipboard (juce::String (text));
+            const bool there = ed.view.hasReference() && readParams (u.apvts).bands[2].on;
+            ed.undoButtons.undo();
+            ed.view.tick();
+            check (there && ! ed.view.hasReference() && readParams (u.apvts).bands[2].on == plain.bands[2].on && ! u.undo.canUndo(), "one UNDO takes PASTE's bands and its curve back");
+            ed.undoButtons.redo();
+            ed.view.tick();
+            check (ed.view.hasReference() && std::fabs (readParams (u.apvts).bands[2].gainDb + 2.5) < 0.01, "... and one REDO brings both");
+        }
+        {
+            // Sessions loaded while the window is open: the display takes the reference of each, or none.
+            juce::MemoryBlock with, without;
+            r.getStateInformation (with);
+            ApolloProcessor bare;
+            bare.apvts.state.setProperty ("analyzer", false, nullptr); // the display is quiet: the reference is read all the same
+            bare.getStateInformation (without);
+            r.setStateInformation (without.getData(), (int) without.getSize());
+            editor.view.tick();
+            check (! editor.view.hasReference(), "a session without a reference, loaded into the open window, takes the old one off the display");
+            r.setStateInformation (with.getData(), (int) with.getSize());
+            editor.view.tick();
+            check (editor.view.hasReference() && editor.view.referenceLabel() == "Modern Pop", "... and one with a reference puts it there");
+        }
         editor.view.clearReference();
         check (! editor.view.hasReference() && ! r.apvts.state.hasProperty ("referenceCurve"), "clearing the reference removes it from the display and from the session");
+        editor.undoButtons.undo();
+        editor.view.tick();
+        check (editor.view.hasReference() && editor.view.referenceLabel() == "Modern Pop", "UNDO brings the cleared reference back");
+        editor.undoButtons.redo();
+        editor.view.tick();
+        check (! editor.view.hasReference(), "REDO clears it again");
     }
 
     // Clearing and removing bands: CLEAR ALL is one undo step, Delete and Backspace switch the selected band off, and a preset is one undo step.
@@ -700,6 +751,13 @@ int main()
         }
         else
             check (false, "the saved session is readable as XML");
+    }
+
+    std::printf ("\nThe user's own presets\n");
+    {
+        const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
+        ui::checks::userPresets<ApolloProcessor, ApolloEditor> (say, [] (ApolloProcessor& p) -> ui::UserPresets& { return p.programs.user; },
+            [] (ApolloEditor& e) -> ui::PresetBox& { return e.presetBox; }, bandIds (0).gain, id::out);
     }
 
     return test::finish ("ApolloUiCheck");
