@@ -29,6 +29,8 @@ struct AnalysisSettings
     double maxHz = 1100.0;     // the highest (a soprano's top C is 1046 Hz)
     double silenceDb = -62.0;  // frames quieter than this are never voiced
     double frameMs = 5.0;
+    float candidateLimit = 0.45f; // a period is a candidate only below this normalised difference (0 = perfectly periodic, about 1 = noise)
+    float unvoicedCost = 0.32f;   // what "no pitch here" costs a frame: a candidate has to be cheaper
 };
 
 class PitchAnalyzer
@@ -107,7 +109,7 @@ public:
             for (int tau = tauMin; tau < tauMax; ++tau)
             {
                 const float v = cmnd[(size_t) tau];
-                if (v >= 0.45f || v > cmnd[(size_t) tau - 1] || v >= cmnd[(size_t) tau + 1])
+                if (v >= settings.candidateLimit || v > cmnd[(size_t) tau - 1] || v >= cmnd[(size_t) tau + 1])
                     continue;
                 const float a = cmnd[(size_t) tau - 1], b = v, d = cmnd[(size_t) tau + 1];
                 const float denom = a - 2.0f * b + d;
@@ -127,11 +129,11 @@ public:
         }
 
         // ---- 3: Viterbi ---------------------------------------------------------------------------------------------------
-        constexpr float unvoicedCost = 0.32f, switchCost = 0.12f, jumpCost = 0.12f;
+        constexpr float switchCost = 0.12f, jumpCost = 0.12f;
         std::vector<float> cost ((size_t) numFrames * states, 0.0f);
         std::vector<int8_t> back ((size_t) numFrames * states, -1);
         const auto stateCount = [&] (int f) { return (int) numCands[(size_t) f] + 1; }; // candidates, then unvoiced as the last
-        const auto observation = [&] (int f, int s) { return s == (int) numCands[(size_t) f] ? unvoicedCost : cands[(size_t) f][(size_t) s].cost; };
+        const auto observation = [&] (int f, int s) { return s == (int) numCands[(size_t) f] ? settings.unvoicedCost : cands[(size_t) f][(size_t) s].cost; };
         for (int s = 0; s < stateCount (0); ++s)
             cost[(size_t) s] = observation (0, s);
         for (int f = 1; f < numFrames; ++f)

@@ -722,6 +722,103 @@ int main()
         test::check (std::fabs (s.notes[4].transition - 0.4f) < 1e-6f, "COPY and PASTE carry TRANSITION with the other settings");
     }
 
+    // ---- a note the detector missed is added by hand
+    {
+        auto w = makeBare();
+        auto phrase = test::outOfTunePhrase();
+        const auto voice = test::sing (phrase, 7.0);
+        juce::AudioBuffer<float> audio (1, (int) voice.audio.size());
+        std::copy (voice.audio.begin(), voice.audio.end(), audio.getWritePointer (0));
+        const auto& quiet = phrase[5]; // 3.7 s, between two rests: 54 dB down, below what the detector listens to
+        for (int i = (int) (quiet.start * voice.rate); i < (int) ((quiet.start + quiet.duration) * voice.rate); ++i)
+            audio.getWritePointer (0)[i] *= 0.002f;
+        w->session.adoptAudio (std::move (audio), voice.rate, juce::File ("phrase.wav"));
+        w->analyseNow();
+        w->session.key.scale = kChromatic;
+        w->session.markSaved();
+        auto& s = w->session;
+        auto& roll = w->roll;
+        roll.fitToSession();
+        w->refreshInspector();
+        const auto placeOf = [&] (double seconds) { return juce::Point<float> ((float) roll.xOfSample (seconds * s.sampleRate), (float) roll.graphArea().getBottom() - 8.0f); };
+        const size_t had = s.notes.size();
+        const auto marksBefore = s.marks;
+        const auto contourBefore = s.contour.midi;
+        const double middle = quiet.start + quiet.duration / 2.0;
+        test::check (had == 8 && edit::noteAt (s.notes, s.contour.frameAtSample (middle * s.sampleRate)) < 0, test::fmt ("(the quiet note is missed: %zu notes)", had));
+
+        doubleClick (roll, placeOf (2.17));
+        test::check (s.notes.size() == had && ! s.canUndo() && ! s.dirty(), "a double-click where nothing was sung adds nothing and leaves no undo step");
+        test::check (w->noticeText().contains ("No pitch"), "... and the note panel says why");
+        doubleClick (roll, placeOf (middle));
+        test::check (s.notes.size() == had + 1 && s.canUndo() && s.dirty(), "a double-click in the gap adds the missed note, as one step to undo");
+        const int added = edit::noteAt (s.notes, s.contour.frameAtSample (middle * s.sampleRate));
+        test::check (added == 5 && std::fabs (s.notes[5].centre - quiet.midi) < 0.05, test::fmt ("it sits between its neighbours at the pitch that was sung (%.2f, sung %.2f)", added >= 0 ? s.notes[(size_t) added].centre : 0.0f, quiet.midi));
+        if (added == 5)
+        {
+            test::check (roll.selectedIndices() == std::vector<size_t> { 5 }, "and is the selected note");
+            bool apart = true;
+            for (size_t i = 1; i < s.notes.size(); ++i)
+                apart = apart && s.notes[i].start >= s.notes[i - 1].end;
+            test::check (apart && s.addMissedNote (s.notes[5].start) < 0 && s.addMissedNote (s.notes[5].end - 1) < 0 && s.notes.size() == had + 1, "no note overlaps another, and none is added where one is");
+            test::check (sameAudio (s.output, s.source), "adding it changes no audio");
+
+            const auto at = centreOf (*w, 5);
+            dragFrom (roll, at, at - juce::Point<float> (0.0f, (float) roll.rowH * 2.0f));
+            test::check (s.notes[5].shift() > 1.0f && ! sameAudio (s.output, s.source), "it is dragged like any other note, and the audio follows");
+            juce::AudioBuffer<float> edited;
+            edited.makeCopyOf (s.output);
+
+            const auto xml = s.toXml();
+            auto w2 = makeBare();
+            juce::AudioBuffer<float> again;
+            again.makeCopyOf (s.source);
+            w2->session.adoptAudio (std::move (again), s.sampleRate, juce::File ("phrase.wav"));
+            w2->analyseNow();
+            const bool opened = w2->session.applyXml (*xml);
+            test::check (opened && w2->session.notes.size() == had + 1 && w2->session.notes[5].identicalTo (s.notes[5]) && sameAudio (w2->session.output, edited), "a saved project opens with the added note, sounding the same");
+
+            w->undo();
+            w->undo();
+            test::check (s.notes.size() == had && s.marks == marksBefore && s.contour.midi == contourBefore && ! s.dirty() && sameAudio (s.output, s.source), "two UNDOs take the drag and the note back, the pitch found for it included");
+            w->redo();
+            w->redo();
+            test::check (s.notes.size() == had + 1 && sameAudio (s.output, edited), "and two REDOs bring both again, sounding the same");
+            w->undo();
+            w->undo();
+            w->seek ((juce::int64) (middle * s.sampleRate));
+            w->keyPressed (character ('n'));
+            test::check (s.notes.size() == had + 1, "N adds the note missed at the playhead");
+
+            // cut, joined with its neighbour, and all of it taken back
+            const auto whole = s.notes;
+            roll.select ({ 5 });
+            roll.splitAtSample ((juce::int64) (middle * s.sampleRate));
+            roll.select ({ 6 });
+            roll.mergeSelected(); // with the next detected one
+            test::check (s.notes.size() == had + 1 && ! s.notes[5].identicalTo (whole[5]), "an added note is split and merged like any other");
+            w->undo();
+            w->undo();
+            bool back = s.notes.size() == whole.size();
+            for (size_t i = 0; back && i < whole.size(); ++i)
+                back = s.notes[i].identicalTo (whole[i]);
+            test::check (back && sameAudio (s.output, s.source), "... and UNDO brings it back whole");
+
+            // a damaged project: the stretch is lost, or thousands of splinters are in its place
+            auto lost = s.toXml();
+            while (auto* e = lost->getChildByName ("Found"))
+                lost->removeChildElement (e, true);
+            test::check (s.applyXml (*lost) && s.notes.size() == had && s.contour.midi == contourBefore, "a project that lost the stretch of an added note opens without that note");
+            for (int i = 0; i < 1000; ++i)
+            {
+                auto* e = lost->createNewChildElement ("Found");
+                e->setAttribute ("start", i);
+                e->setAttribute ("end", i + 1);
+            }
+            test::check (s.applyXml (*lost) && s.found.empty() && s.contour.midi == contourBefore, "stretches too short to be a note are not read");
+        }
+    }
+
     // ---- [4] files, limits, and the tools of the editing session -----------------------------------------------------
     std::printf ("\n[4] files and tools\n");
     {

@@ -21,7 +21,7 @@ namespace orpheus::gui
 //   dashed blob  where the note was sung, shown while it has been moved
 //
 // Drag a blob up or down to move it (it snaps to the scale; Shift moves it at a tenth of the speed, Alt reverses the snapping), double-click to
-// snap it or to put it back, drag on empty space to select several, Cmd/Ctrl + wheel zooms time, Alt + wheel zooms pitch.
+// snap it or to put it back (in a gap: to add the note the detector missed there), drag on empty space to select several, Cmd/Ctrl + wheel zooms time, Alt + wheel zooms pitch.
 class PitchRoll : public juce::Component, public juce::SettableTooltipClient, private juce::Timer, private juce::ScrollBar::Listener
 {
 public:
@@ -40,6 +40,7 @@ public:
 
     std::function<void()> onSelectionChanged, onEdited;
     std::function<void (juce::int64)> onSeek;
+    std::function<void()> onNothingToAdd; // a note was asked for where no pitch can be found
     juce::String overlayText;     // shown over the display instead of the notes (analysing ...)
     float overlayProgress = -1.0f;
     bool snapToScale = true;      // dragging moves a note from scale note to scale note
@@ -314,6 +315,26 @@ public:
         selected.insert (session.notes[(size_t) i + 1].start);
         session.changed (session.notes[(size_t) i].start, session.notes[(size_t) i + 1].end);
         selectionChanged();
+        editedNow();
+        return true;
+    }
+
+    // Adds the note the detector missed in the gap at this place (Session::addMissedNote) and selects it.
+    bool addNoteAtSample (juce::int64 sample)
+    {
+        if (! session.isAnalysed())
+            return false;
+        const int frame = session.contour.frameAtSample ((double) sample);
+        if (edit::noteAt (session.notes, frame) >= 0)
+            return false;
+        const int i = session.addMissedNote (frame);
+        if (i < 0)
+        {
+            if (onNothingToAdd)
+                onNothingToAdd();
+            return false;
+        }
+        select ({ (size_t) i });
         editedNow();
         return true;
     }
@@ -703,7 +724,14 @@ public:
             return;
         const int hit = noteAtPoint (e.getPosition());
         if (hit < 0)
+        {
+            if (e.y >= kRulerHeight && e.y < getHeight() - kWaveHeight && ! e.mods.isPopupMenu())
+            {
+                marquee = {}; // the press began one: its release must not clear the selection again
+                addNoteAtSample ((juce::int64) sampleOfX ((double) e.x));
+            }
             return;
+        }
         auto& n = session.notes[(size_t) hit];
         select ({ (size_t) hit });
         session.pushUndo();
@@ -952,6 +980,7 @@ private:
         m.addSeparator();
         m.addItem (6, "Select all", true);
         const auto sampleAtClick = (juce::int64) sampleOfX ((double) pos.x);
+        m.addItem (7, "Add the note missed here", edit::noteAt (session.notes, session.contour.frameAtSample ((double) sampleAtClick)) < 0);
         m.showMenuAsync (juce::PopupMenu::Options(),
                          [this, sampleAtClick] (int id)
                          {
@@ -963,6 +992,7 @@ private:
                                  case 4: splitAtSample (sampleAtClick); break;
                                  case 5: mergeSelected(); break;
                                  case 6: selectAll(); break;
+                                 case 7: addNoteAtSample (sampleAtClick); break;
                                  default: break;
                              }
                          });

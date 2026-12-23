@@ -9,6 +9,7 @@
 
 #include "Check.h"
 #include "Dsp/Edits.h"
+#include "Dsp/Missed.h"
 #include "Dsp/PitchAnalysis.h"
 #include "Dsp/Plan.h"
 #include "Dsp/Psola.h"
@@ -650,6 +651,72 @@ int main()
         test::check (x.identicalTo (x) && ! x.identicalTo (y) && ! y.identicalTo (x), "(d) identicalTo sees a change of TRANSITION");
         y.reset();
         test::check (y.transition == 0.0f && y.identicalTo (x), "and reset() takes it back to 0");
+    }
+
+    // ---- [11] a note the detector missed ---------------------------------------------------------------------------------------
+    std::printf ("\n[11] a note the detector missed, looked for again where the user points\n");
+    {
+        // the middle one of three notes, very quiet or full of breath: the whole-file search leaves it out
+        const auto phraseWith = [] (double level, double breathDb)
+        {
+            auto v = test::sing ({ { 0.2, 0.6, 60.0 }, { 1.2, 0.5, 60.3 }, { 2.2, 0.6, 64.0 } }, 3.0);
+            const int a = (int) (1.2 * v.rate), b = (int) (1.7 * v.rate);
+            const double breath = test::rms (v.audio, a + 3000, b - 3000) * std::pow (10.0, breathDb / 20.0);
+            std::mt19937 random (3);
+            std::normal_distribution<float> noise (0.0f, (float) breath);
+            for (int i = a; i < b; ++i)
+                v.audio[(size_t) i] = (float) level * (v.audio[(size_t) i] + noise (random));
+            return v;
+        };
+        const auto tryIt = [] (const test::Voice& v, const char* what, double movedWithinCents)
+        {
+            const int n = (int) v.audio.size();
+            auto c = PitchAnalyzer::analyse (v.audio.data(), n, v.rate);
+            auto marks = Psola::findMarks (v.audio.data(), n, c);
+            const auto old = marks;
+            const auto notes = Segmenter::segment (c);
+            const int from = c.frameAtSample (1.2 * v.rate), to = c.frameAtSample (1.7 * v.rate);
+            test::check (notes.size() == 2 && notes[0].end <= from + 2 && notes[1].start >= to - 2, test::fmt ("(the detector misses the %s note: %zu notes)", what, notes.size()));
+            if (notes.size() != 2)
+                return;
+            const auto span = missed::findAt (v.audio.data(), n, c, notes[0].end, notes[1].start, (from + to) / 2, {});
+            test::check (std::abs (span.start - from) <= 4 && std::abs (span.end - to) <= 4, test::fmt ("a second look finds the %s one, to within 4 frames at both ends (%d..%d, sung %d..%d)", what, span.start, span.end, from, to));
+            missed::overlay (missed::measure (v.audio.data(), n, c, span, {}), span, c, marks);
+            const float centre = steadyCentre (c, span.start, span.end);
+            test::check (std::fabs (centre - 60.3f) < 0.06f, test::fmt ("and its pitch within 6 cents (%.1f off)", (centre - 60.3) * 100.0));
+            test::check (std::includes (marks.begin(), marks.end(), old.begin(), old.end()) && marks.size() > old.size() + 80 && std::is_sorted (marks.begin(), marks.end()), "with marks of its own, and every mark of the other notes where it was");
+
+            // moved like any other note: the pitch that comes out is the pitch asked for, and the rest is the recording
+            std::vector<Note> list { makeNote (c, notes[0].start, notes[0].end), makeNote (c, span.start, span.end), makeNote (c, notes[1].start, notes[1].end) };
+            list[1].target += 2.0f;
+            const auto plan = Plan::build (c, list);
+            const auto r = Psola::render ({ v.audio.data() }, n, c, marks, plan, 0, n);
+            const auto after = PitchAnalyzer::analyse (r.data[0].data(), n, v.rate, missed::laxer ({}));
+            const double off = 100.0 * (steadyCentre (after, span.start, span.end) - 62.3);
+            test::check (std::fabs (off) < movedWithinCents, test::fmt ("moved two semitones it sounds two semitones above what was sung (%.1f cents off, < %.0f)", off, movedWithinCents));
+            const int before = (from - 12) * c.hop, behind = (to + 12) * c.hop;
+            test::check (std::memcmp (r.data[0].data(), v.audio.data(), sizeof (float) * (size_t) before) == 0
+                             && std::memcmp (r.data[0].data() + behind, v.audio.data() + behind, sizeof (float) * (size_t) (n - behind)) == 0,
+                         "and the audio around it is untouched, bit for bit");
+        };
+        tryIt (phraseWith (0.002, -200.0), "quiet", 1.0);
+        tryIt (phraseWith (1.0, 3.0), "breathy", 20.0); // with more breath than voice the reading itself wanders: up to 17 cents over 36 other takes of noise
+
+        int invented = 0;
+        for (unsigned seed = 0; seed < 20; ++seed)
+        {
+            std::mt19937 random (seed);
+            std::normal_distribution<float> noise (0.0f, 0.05f);
+            std::vector<float> x (96000);
+            float y = 0.0f;
+            const float smooth = seed % 2 == 0 ? 1.0f : 0.2f; // white, and a darker hiss
+            for (auto& s : x)
+                s = y += smooth * (noise (random) - y);
+            const auto c = PitchAnalyzer::analyse (x.data(), (int) x.size(), 48000.0);
+            const auto span = missed::findAt (x.data(), (int) x.size(), c, 0, c.numFrames(), 200, {});
+            invented += span.end > span.start ? 1 : 0;
+        }
+        test::check (invented == 0, test::fmt ("no note is found in plain noise (%d of 20)", invented));
     }
 
     return test::finish ("OrpheusTests");

@@ -90,7 +90,7 @@ inline const char* guideText()
            "  - A voice it mis-hears by an octave: pick the VOICE range (low, mid, high) and RE-ANALYSE.\n"
            "  - Use in a DAW: it is a standalone app. Export a WAV and bring it back.\n"
            "  - Trusting the cut blindly: a very short note, or a fall-off at the end of a phrase, can be read as part of the "
-           "neighbour. SPLIT (S) cuts it.\n"
+           "neighbour. SPLIT (S) cuts it. A quiet or breathy note can be missed: double-click its gap, or press N at the playhead.\n"
            "\n"
            "BEFORE YOU START: DETECT KEY (and DETECT A4 if the song is not tuned to 440 Hz), then CORRECT ALL for a first pass and fix "
            "the rest by hand. SAVE (Cmd-S) keeps the project; Z zooms to the selection. UNDO (Cmd-Z) takes back any change. The strip at the foot of the window warns when a setting does not suit the job.";
