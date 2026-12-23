@@ -15,7 +15,7 @@ Nothing open: 12 to 31 are fixed.
 
 ## 3. Undo, and what is shown
 
-Nothing open: 32 to 44 are fixed.
+32 to 44 are fixed. Found since:
 - **Olympus:** the tempo field, the time signature box and the marker menu wait for the session lock during a render, so the window stands still until it ends (R); the ruler's menu refuses
   with a message instead (`ArrangeView::refusedByRender`).
 
