@@ -31,9 +31,7 @@ Nothing open: 32 to 44 are fixed.
 
 ## 5. Missing tests
 
-Automation after inserting a plugin or changing an instrument; removing one of several groups; Iris' reference saved and loaded; Harmonia's key, scale and notes, and Castor's Listen and Mix, in the state round trip.
-
-Olympus: the settings file's lock between two running programs, and the refusal to restore a snapshot whose audio is too long to convert. Themis: the panel's text for a reference that cannot be played, and that it is tried once for each rate.
+Nothing open.
 
 ## Checked and found in order
 
