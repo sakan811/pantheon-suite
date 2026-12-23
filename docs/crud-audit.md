@@ -11,20 +11,11 @@ Nothing open: 1 to 10 are fixed.
 
 ## 2. Wrong sound or wrong data
 
-Nothing open: 12 to 30 are fixed.
+Nothing open: 12 to 31 are fixed.
 
 ## 3. Undo, and what is shown
 
-| # | Where | What happens | |
-|---|---|---|---|
-| 37 | `apps/orpheus/Source/UI/MainComponent.cpp:260` | A click on a knob that changes nothing adds an undo step and erases redo. | V |
-| 38 | `apps/olympus/Source/UI/MainComponent.cpp:3495` | The window's Wet / Dry menu bypasses `Editor`: no undo step. | V |
-| 39 | `apps/olympus/Source/UI/Arrange.cpp:4045` | "New group..." is two undo steps. | R |
-| 40 | `apps/olympus/Source/UI/Arrange.cpp:1422` | Take lanes stay open, with no button to close them, when one take is left. | R |
-| 41 | `apps/orpheus/Source/UI/PitchRoll.h:63` | Fit drops the selection but the note knobs stay lit. | V |
-| 42 | `plugins/nemesis/Source/PluginEditor.cpp:234` | FIND sets FREQ without its own undo step (SET THRESH has one). | V |
-| 43 | `plugins/iris/Source/UI/EqView.h:171`, `:1195`; `plugins/apollo/Source/UI/CurveView.h:79` | Setting, pasting or clearing a reference is not undoable. | V |
-| 44 | `plugins/hephaestus/Source/PluginEditor.cpp:366` | When a user preset's file has gone, the box shows an unrelated factory preset. | V |
+Nothing open: 32 to 44 are fixed.
 
 ## 4. Missing operations
 
@@ -48,9 +39,6 @@ Nothing open: 12 to 30 are fixed.
 Automation after inserting a plugin or changing an instrument; removing one of several groups; Iris' reference saved and loaded; Harmonia's key, scale and notes, and Castor's Listen and Mix, in the state round trip.
 
 Olympus: the settings file's lock between two running programs, and the refusal to restore a snapshot whose audio is too long to convert. Themis: the panel's text for a reference that cannot be played, and that it is tried once for each rate.
-
-Olympus' check [82] ("with parallelTracks on, every thread made 1 allocations") failed twice in about sixty runs. Not traced: perhaps the object JUCE makes when a worker
-thread first runs, if that worker starts after the warm-up block. If it is made while a block is rendered, it is a fault in the program and not in the test.
 
 `scripts/facts.sh suite` also never lists Themis as a user of a `shared/` header (it looks only in `Source` and `Tests`), so a rebuild list taken from it misses Themis.
 
