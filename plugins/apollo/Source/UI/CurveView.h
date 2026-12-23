@@ -47,6 +47,9 @@ public:
     // The editor's timer calls this: it takes what the audio thread has sent and updates the two traces. Off, nothing is read (and nothing is computed).
     void tick()
     {
+        if (apvts.state != loadedState) // a session was loaded into the open window: another tree, and its own reference
+            loadReference();
+        endListenWithBand();
         if (! analyzerOn())
             return;
         const double fs = std::max (sampleRate(), 8000.0);
@@ -254,8 +257,11 @@ public:
             return;
         if (const int band = nodeNear (e.position); band >= 0)
         {
-            setWithGesture (bandIds (band).on, apvts.getParameter (bandIds (band).on)->getValue() > 0.5f ? 0.0f : 1.0f);
+            const bool wasOn = apvts.getParameter (bandIds (band).on)->getValue() > 0.5f;
+            setWithGesture (bandIds (band).on, wasOn ? 0.0f : 1.0f);
             select (band);
+            if (wasOn && listening >= 0)
+                setListen (false); // the band heard alone is off now
         }
         else if (plot().contains (e.position))
             addBandAt (e.position);
@@ -367,8 +373,21 @@ public:
     }
 
 private:
+    // The band heard alone was switched off somewhere else (its strip, a preset, undo, the host): LISTEN ends with it. A band that was off when it was chosen stays.
+    void endListenWithBand()
+    {
+        const bool on = listening >= 0 && apvts.getParameter (bandIds (listening).on)->getValue() > 0.5f;
+        if (listening >= 0 && listening == heardBand && heardOn && ! on)
+            setListen (false);
+        heardBand = listening;
+        heardOn = on;
+    }
+
     void loadReference()
     {
+        loadedState = apvts.state;
+        reference = {};
+        referenceName.clear();
         std::vector<pdsp::LinkBand> ignored;
         pdsp::LinkCurve c;
         if (pdsp::link::decode (apvts.state.getProperty (referenceProperty).toString().toStdString(), ignored, &c) && c.valid())
@@ -489,6 +508,9 @@ private:
     double analyzerRate = 0.0;
     inline static const juce::Identifier analyzerProperty { "analyzer" }, referenceProperty { "referenceCurve" };
     pdsp::LinkCurve reference;
+    int heardBand = -1; // what LISTEN played at the last tick, and whether that band was on
+    bool heardOn = false;
+    juce::ValueTree loadedState; // the session the reference was read from
     juce::String referenceName;
     double anchorDb = 0.0, referenceMean = 0.0;
     bool anchorValid = false;
