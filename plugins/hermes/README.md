@@ -82,7 +82,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 | **Auto Trim / Target / -1 dBTP** | Action / `-14`, `-16`, `-19`, `-23` / `Off`, `On` | `-14 Streaming` / `Off` | One-shot `TRIM` to integrated target (optionally capped at `-1 dBTP`) |
 | **Listen** | `Stereo`, `Mono` `(L+R)/2`, `Left`, `Right`, `Side` `(L-R)/2`, `Swap` | `Stereo` | Monitoring check only (meters still read full stereo sound) |
 | **Reset / Auto Reset** | Action / `Off`, `On` | `Off` | Clears integrated, range, maxima & peaks (`Auto Reset` on host play) |
-| **Load / Restart / Seek bar** | File / Action / `0–100 %` | Empty | Loads reference (`WAV, AIFF, FLAC, OGG, MP3`, `≤ 10 min`), restarts loop, scrubs |
+| **Load / Restart / Seek bar** | File / Action / `0–100 %` | Empty | Loads reference (`WAV, AIFF, FLAC, OGG, MP3`, `≤ 10 min`), restarts loop, scrubs; with a reference loaded (or named by the session and missing), **LOAD** is a menu that also removes it |
 | **REF (B) / Level Match / Ref Trim** | `Off`, `On` / `Off`, `On` / `-12.0` to `+12.0 dB` | `Off` / `On` / `0.0 dB` | Crossfades (`20 ms`) to reference matched to sound's integrated LUFS |
 | **Presets / Undo / A-B / Guide** | 8 presets, `Cmd+Z` / `Shift+Cmd+Z`, A/B | `Normal` / `A` | Monitoring presets, undo history (file loads excluded), `A/B` compare (slots unsaved), **GUIDE** |
 
