@@ -23,24 +23,17 @@ Nothing open: 32 to 44 are fixed.
   automation points and lanes cannot be read or changed; markers cannot be moved or renamed; no instrument can be set; clips cannot be duplicated, nor a missing file relinked; scenes cannot be renamed. (R)
 - **Olympus, window:** a second tempo or time-signature change cannot be added, edited or deleted (V: `UI/MainComponent.cpp:1602`); a MIDI clip cannot be renamed or muted; a clip's
   beat lock cannot be set; a newer autosave is offered only at start; recent projects cannot be cleared. (R)
-- **Olympus, both:** tracks cannot be reordered; a renamed group loses its saved scene offsets; pasting or duplicating onto a frozen track makes a clip that is never heard. (R)
+- **Olympus, both:** tracks cannot be reordered. (R)
 - **Orpheus:** a project whose audio has moved cannot be relinked; a note the detector missed cannot be added. (R)
-- **Themis:** a loaded reference cannot be unloaded (up to about 140 MB); LEARN and Load replace the only custom curve without asking; SNAP is lost when the editor closes; curve files accept absurd widths. (R)
+- **Themis:** a loaded reference cannot be unloaded (up to about 140 MB); LEARN and Load replace the only custom curve without asking; SNAP is lost when the editor closes. (R)
 - **Hermes:** a reference cannot be cleared from the window (V). **Atlas:** the level histogram cannot be reset (R). **Castor:** the MIN hold restarts when the editor closes (R).
 - **User presets** (save, rename, delete) exist only in Hephaestus, which has no rename. **Undo** is missing in Atlas, Dionysus and Themis; **A/B** also in Castor and Nemesis. No document says whether this is deliberate.
-- **Olympus, clipboard:** a MIDI clip copied before a tempo change is pasted with its old length, and an audio clip held only on the clipboard is not protected from a render over its file. (R)
-- **Olympus, automation:** `setAutomationLaneEnabled` and `addAutomationPoint` accept a plugin slot that does not exist (`setAutomationMode` refuses it). (R)
-- **Olympus, server:** `export_midi` replaces an existing file without asking. (R)
-- **Hermes:** `setStateInformation` writes the reference's name and path without a lock; a host that calls it off the message thread can race the editor. (R)
-- **Harmonia:** `HarmoniaDevTool selftest` fails on one text: the VOICE note (`plugins/harmonia/Source/Advice.h:51`) is 109 characters and a line holds 108. (V)
 
 ## 5. Missing tests
 
 Automation after inserting a plugin or changing an instrument; removing one of several groups; Iris' reference saved and loaded; Harmonia's key, scale and notes, and Castor's Listen and Mix, in the state round trip.
 
 Olympus: the settings file's lock between two running programs, and the refusal to restore a snapshot whose audio is too long to convert. Themis: the panel's text for a reference that cannot be played, and that it is tried once for each rate.
-
-`scripts/facts.sh suite` also never lists Themis as a user of a `shared/` header (it looks only in `Source` and `Tests`), so a rebuild list taken from it misses Themis.
 
 ## Checked and found in order
 
