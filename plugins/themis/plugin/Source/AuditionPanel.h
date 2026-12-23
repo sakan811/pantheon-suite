@@ -33,7 +33,7 @@ public:
                                              "target; a quieter master is left alone). Louder-than-target masters lose their level advantage here, so "
                                              "you hear what the limiting cost", [this] { proc.setStreamingPreview (!proc.streamingPreview()); update(); });
         setup (load, "LOAD", colours::warn, "Load a reference track (wav / aiff / flac / ogg; mp3 / m4a where the system decodes them; the first "
-                                            "6 minutes). It is measured once and played at the loudness the master is heard at", [this] { chooseReference(); });
+                                            "6 minutes). It is measured once and played at the loudness the master is heard at. With one loaded, a menu: another track, or remove it", [this] { loadClicked(); });
         setup (ab, "REF", colours::warn, "Switch between the master and the reference, loudness-matched, at the same place on the host's timeline", 
                [this] { proc.setReferenceOn (!proc.referenceOn()); update(); });
         refTip = ab.getTooltip();
@@ -148,6 +148,8 @@ public:
         }
     }
 
+    void removeReference() { proc.clearReference(); update(); }
+
     // Two lines: what the preview does, and which reference is loaded and how it is matched.
     juce::String compareText() const
     {
@@ -194,6 +196,27 @@ private:
         b.setTooltip (tip + ". Changes what you hear only; the measurements always see the input.");
         b.onClick = std::move (onClick);
         addAndMakeVisible (b);
+    }
+
+    // With a reference loaded LOAD is a menu, since it can also be removed.
+    void loadClicked()
+    {
+        if (!proc.hasReference())
+        {
+            chooseReference();
+            return;
+        }
+        juce::PopupMenu menu;
+        menu.addItem (1, "Choose another track...");
+        menu.addItem (2, "Remove the reference");
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&load), [safe = juce::Component::SafePointer<AuditionPanel> (this)] (int chosen) {
+            if (safe == nullptr)
+                return;
+            if (chosen == 1)
+                safe->chooseReference();
+            else if (chosen == 2)
+                safe->removeReference();
+        });
     }
 
     void chooseReference()

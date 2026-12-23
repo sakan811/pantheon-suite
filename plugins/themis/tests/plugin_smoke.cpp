@@ -841,6 +841,73 @@ int main (int argc, char** argv)
         pump (100);
         refProc.setReferenceOn (true);
         CHECK (refProc.whyReferenceIsOff().isEmpty() && refProc.referenceOn(), "... and back at the rate it was decoded for it plays again");
+
+        // Removed: off, unnamed, its memory gone once a block has passed, and a decode that was under way does not bring it back.
+        {
+            AuditionPanel panel (refProc);
+            juce::AudioBuffer<float> block (2, 512);
+            juce::MidiBuffer none;
+            block.clear();
+            refProc.processBlock (block, none);
+            refProc.updateListen();
+            CHECK (!refProc.holdsRetiredReference(), "(no older clip is waiting)");
+            panel.removeReference();
+            CHECK (!refProc.hasReference() && !refProc.referenceOn() && refProc.referenceName().isEmpty() && refProc.whyReferenceIsOff().isEmpty() && panel.compareText().endsWith ("--"),
+                   "the reference is removed, and the panel says so");
+            CHECK (refProc.holdsRetiredReference(), "its memory waits for the audio thread");
+            for (int i = 0; i < 2; ++i) // the first takes it off the audio thread, after the next it is freed
+            {
+                refProc.processBlock (block, none);
+                refProc.updateListen();
+            }
+            CHECK (!refProc.holdsRetiredReference(), "... and is freed after the next blocks");
+            writeTone (wav, 96000.0, 1000.0);
+            bool answered = false;
+            refProc.loadReference (wav, [&] (const juce::String&) { answered = true; });
+            refProc.clearReference();
+            for (int i = 0; i < 400 && !answered; ++i)
+                pump (50);
+            CHECK (answered && !refProc.hasReference(), "a file that was being read when the reference was removed is not taken");
+            CHECK (load (wav).isEmpty() && refProc.hasReference(), "another can be loaded after it");
+
+            // Removed while it is heard, turned down to a quiet master: it fades out from there, neither cut off nor louder on its way.
+            for (int i = 0, at = 0; i < 400; ++i) // past the 3 s the loudness needs
+            {
+                for (int k = 0; k < 512; ++k, ++at)
+                    for (int ch = 0; ch < 2; ++ch)
+                        block.setSample (ch, k, 0.03f * static_cast<float> (std::sin (0.14 * at)));
+                refProc.processBlock (block, none);
+                if (i % 20 == 0)
+                    pump (5);
+            }
+            refProc.updateListen();
+            refProc.setReferenceOn (true);
+            for (int i = 0; i < 4; ++i)
+            {
+                block.clear();
+                refProc.processBlock (block, none);
+            }
+            const float playing = block.getRMSLevel (0, 0, 512), loudest = block.getMagnitude (0, 512);
+            CHECK (loudest < 0.1f, "(the reference is turned down: 0.3 is heard as %.3f)", static_cast<double> (loudest));
+            refProc.clearReference();
+            block.clear();
+            refProc.processBlock (block, none);
+            CHECK (block.getMagnitude (0, 512) <= loudest * 1.02f, "a removed reference never gets louder: %.3f, then %.3f", static_cast<double> (loudest), static_cast<double> (block.getMagnitude (0, 512)));
+            CHECK (playing > 0.01f && block.getRMSLevel (0, 0, 100) > 0.5f * playing && block.getSample (0, 511) == 0.0f, "a removed reference fades out: %.3f playing, %.3f at the start of the next block",
+                   static_cast<double> (playing), static_cast<double> (block.getRMSLevel (0, 0, 100)));
+
+            // Removed while it is decoded again for a new rate: it stays away, and another can be chosen at once.
+            CHECK (load (wav).isEmpty(), "(loaded)");
+            refProc.setRateAndBufferSizeDetails (fs, 512);
+            refProc.prepareToPlay (fs, 512);
+            refProc.updateListen(); // starts the decode
+            refProc.clearReference();
+            CHECK (load (wav).isEmpty() && refProc.hasReference(), "another file is taken while the old one is still being read");
+            refProc.clearReference();
+            pump (500);
+            CHECK (!refProc.hasReference(), "... and the removed one does not come back");
+            wav.deleteFile();
+        }
         refProc.setReferenceOn (false);
         ultra.deleteFile();
     }
@@ -1036,6 +1103,46 @@ int main (int argc, char** argv)
                 auditionPanel = auditionPanel != nullptr ? auditionPanel : dynamic_cast<AuditionPanel*> (child);
             }
             CHECK (plan != nullptr && auditionPanel != nullptr);
+            if (plan != nullptr)
+            {
+                plan->toggleSnapshot();
+                std::unique_ptr<juce::AudioProcessorEditor> again (proc.createEditor()); // the window closed and opened again
+                AdvicePanel* reopened = nullptr;
+                for (auto* child : again->getChildren())
+                    reopened = reopened != nullptr ? reopened : dynamic_cast<AdvicePanel*> (child);
+                CHECK (plan->hasSnapshot() && reopened != nullptr && reopened->hasSnapshot(), "SNAP outlives the window");
+                plan->toggleSnapshot();
+            }
+            {
+                // LEARN and Load ask before they replace the custom curve, the only one there is.
+                ThemisProcessor own;
+                std::unique_ptr<juce::AudioProcessorEditor> ownEditor (own.createEditor());
+                auto* window = dynamic_cast<ThemisEditor*> (ownEditor.get());
+                CHECK (window != nullptr);
+                if (window != nullptr)
+                {
+                    int asked = 0, went = 0;
+                    bool yes = false;
+                    window->confirm = [&] (const juce::String&, std::function<void (bool)> answer) { ++asked; answer (yes); };
+                    window->beforeReplacingCurve ([&] { ++went; });
+                    CHECK (asked == 0 && went == 1, "without a custom curve nobody is asked");
+                    own.setCustomCurve (themis::TargetCurve::builtIns()[1], true);
+                    for (const auto* name : { "Learn from tracks...", "Load curve" })
+                        for (auto* child : ownEditor->getChildren())
+                            if (auto* b = dynamic_cast<juce::TextButton*> (child); b != nullptr && b->getButtonText() == name)
+                                b->onClick();
+                    CHECK (asked == 2 && !window->choosing() && own.activeTarget().name == themis::TargetCurve::builtIns()[1].name, "LEARN and Load ask first, and Cancel changes nothing (%d asked)", asked);
+                    yes = true;
+                    window->beforeReplacingCurve ([&] { ++went; });
+                    CHECK (asked == 3 && went == 2, "Replace goes on");
+                    window->installingCurve ([&] { ++went; });
+                    CHECK (asked == 3 && went == 3, "asked once, not again when the file is chosen");
+                    own.setCustomCurve (themis::TargetCurve::builtIns()[2], true); // a learned one arrives while the chooser is open
+                    yes = false;
+                    window->installingCurve ([&] { ++went; });
+                    CHECK (asked == 4 && went == 3, "a curve that came since the question is asked about too");
+                }
+            }
             {
                 // CLOSEST before 20 s of audio, and with no signal at all: it says so and changes nothing.
                 ThemisProcessor early;
