@@ -407,6 +407,21 @@ int main()
         const float traceAt1k = editor.view.inTrace.levelAtFrequency (1000.0), referenceAt1k = editor.view.referenceDisplayDb (1000.0);
         check (editor.view.referenceAnchored() && std::fabs (referenceAt1k - traceAt1k) < 4.0f, fmt ("with sound, a flat reference is drawn at this track's level: %.1f dB against the trace's %.1f dB at 1 kHz", referenceAt1k, traceAt1k));
         {
+            // PASTE of bands with a curve is one undo step; a curve alone is one too.
+            ApolloProcessor u;
+            ApolloEditor ed (u);
+            u.undo.clearUndoHistory();
+            const auto plain = readParams (u.apvts);
+            ed.pasteFromClipboard (juce::String (text));
+            const bool there = ed.view.hasReference() && readParams (u.apvts).bands[2].on;
+            ed.undoButtons.undo();
+            ed.view.tick();
+            check (there && ! ed.view.hasReference() && readParams (u.apvts).bands[2].on == plain.bands[2].on && ! u.undo.canUndo(), "one UNDO takes PASTE's bands and its curve back");
+            ed.undoButtons.redo();
+            ed.view.tick();
+            check (ed.view.hasReference() && std::fabs (readParams (u.apvts).bands[2].gainDb + 2.5) < 0.01, "... and one REDO brings both");
+        }
+        {
             // Sessions loaded while the window is open: the display takes the reference of each, or none.
             juce::MemoryBlock with, without;
             r.getStateInformation (with);
@@ -422,6 +437,12 @@ int main()
         }
         editor.view.clearReference();
         check (! editor.view.hasReference() && ! r.apvts.state.hasProperty ("referenceCurve"), "clearing the reference removes it from the display and from the session");
+        editor.undoButtons.undo();
+        editor.view.tick();
+        check (editor.view.hasReference() && editor.view.referenceLabel() == "Modern Pop", "UNDO brings the cleared reference back");
+        editor.undoButtons.redo();
+        editor.view.tick();
+        check (! editor.view.hasReference(), "REDO clears it again");
     }
 
     // Clearing and removing bands: CLEAR ALL is one undo step, Delete and Backspace switch the selected band off, and a preset is one undo step.

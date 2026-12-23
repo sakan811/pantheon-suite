@@ -49,6 +49,8 @@ public:
     {
         if (apvts.state != loadedState) // a session was loaded into the open window: another tree, and its own reference
             loadReference();
+        else if (apvts.state.getProperty (referenceProperty).toString() != referenceText) // UNDO or REDO of a reference
+            loadReference();
         endListenWithBand();
         if (! analyzerOn())
             return;
@@ -73,21 +75,27 @@ public:
     juce::String referenceLabel() const { return referenceName; }
     bool referenceAnchored() const noexcept { return anchorValid; }
 
-    void setReference (const pdsp::LinkCurve& curve)
+    // An undo step of its own, unless it belongs to the one that is open (PASTE, which sets bands too).
+    void setReference (const pdsp::LinkCurve& curve, bool ownStep = true)
     {
         if (! curve.valid())
             return;
+        if (ownStep)
+            ui::beginUndoStep (apvts, "Reference");
         reference = curve;
         referenceName = curve.name.empty() ? juce::String ("pasted") : juce::String (curve.name);
-        apvts.state.setProperty (referenceProperty, juce::String (pdsp::link::encode ({}, &curve)), nullptr);
+        referenceText = juce::String (pdsp::link::encode ({}, &curve));
+        apvts.state.setProperty (referenceProperty, referenceText, apvts.undoManager);
         repaint();
     }
 
     void clearReference()
     {
+        ui::beginUndoStep (apvts, "Clear the reference");
         reference = {};
         referenceName.clear();
-        apvts.state.removeProperty (referenceProperty, nullptr);
+        referenceText.clear();
+        apvts.state.removeProperty (referenceProperty, apvts.undoManager);
         repaint();
     }
 
@@ -386,6 +394,7 @@ private:
     void loadReference()
     {
         loadedState = apvts.state;
+        referenceText = apvts.state.getProperty (referenceProperty).toString();
         reference = {};
         referenceName.clear();
         std::vector<pdsp::LinkBand> ignored;
@@ -510,7 +519,8 @@ private:
     pdsp::LinkCurve reference;
     int heardBand = -1; // what LISTEN played at the last tick, and whether that band was on
     bool heardOn = false;
-    juce::ValueTree loadedState; // the session the reference was read from
+    juce::ValueTree loadedState; // the session the reference was read from, and its text there
+    juce::String referenceText;
     juce::String referenceName;
     double anchorDb = 0.0, referenceMean = 0.0;
     bool anchorValid = false;
