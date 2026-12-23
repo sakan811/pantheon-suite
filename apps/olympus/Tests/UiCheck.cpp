@@ -750,6 +750,12 @@ int main()
             view.duplicateSelected();
             test::check (clipCount (0) == 3 && session.tracks[0]->clips.back().start == 24000, "duplicateSelected: the copy starts where the original ends");
             editor.undo();
+            const int onOne = clipCount (1);
+            session.tracks[1]->frozen = true;
+            view.selectedClips = { ClipRef { 0, 0 }, ClipRef { 1, 0 } };
+            view.duplicateSelected();
+            session.tracks[1]->frozen = false;
+            test::check (clipCount (0) == 2 && clipCount (1) == onOne, "duplicateSelected with a frozen track in the selection copies nothing");
             view.refresh();
         }
 

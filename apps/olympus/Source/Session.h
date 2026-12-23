@@ -4133,7 +4133,7 @@ public:
 
     // False, with the reason, when one of `targets` is a file the session uses: the audio of a clip (in any playlist), the original a clip's
     // effects were rendered from, or a frozen track's audio. Writing there would replace the recording with the render. The files of the edits
-    // in the undo history and of the named snapshots count too: an undo or a restore would bring the clip back over the render.
+    // in the undo history, of the clipboard and of the named snapshots count too: an undo, a paste or a restore would bring the clip back over the render.
     bool canWriteOver (const std::vector<juce::File>& targets, juce::String& error) const
     {
         // the same file under another path (a link to the folder) counts too
