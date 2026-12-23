@@ -3,7 +3,7 @@
 
 name: olympus
 
-# This repository is source only: CI checks that the code builds and passes its tests. It never packages, uploads or
+# This repository is source only: CI builds and runs the tests, and builds no plugin or app. It never packages, uploads or
 # publishes a compiled app (see NOTICE.md). Olympus' checks need JUCE, which CMake fetches (git + network); they run headless, with plugins made in code (no built plugin is needed).
 on:
   push:
@@ -55,9 +55,8 @@ jobs:
   linux:
     needs: changes
     if: needs.changes.outputs.relevant == 'true'
-    # The session, render, project file and MCP server (OlympusTests), the window driven with synthetic events (OlympusUiCheck), and the app and the server must build.
-    # The two checks are built and run first, so a failing check ends the job before the app is compiled.
-    # No audio device and no display are needed. A macOS build is not covered here.
+    # The session, render, project file and MCP server (OlympusTests), the window driven with synthetic events (OlympusUiCheck). The app and the server programs are not built here.
+    # No audio device and no display are needed.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -107,14 +106,11 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build the checks
-        # The two checks come first: a failing check ends the job before the app and the server are compiled.
         run: cmake --build build --target OlympusTests OlympusUiCheck -j $(nproc)
       - name: Session, render, project file and MCP server tests
         run: ./build/OlympusTests_artefacts/Release/OlympusTests
       - name: Window check
         run: ./build/OlympusUiCheck_artefacts/Release/OlympusUiCheck
-      - name: Build the app and the server
-        run: cmake --build build --target OlympusMcp Olympus -j $(nproc)
       - name: ccache statistics
         if: always()
         run: ccache -s

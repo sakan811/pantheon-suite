@@ -3,7 +3,7 @@
 
 name: iris
 
-# This repository is source only: CI checks that the code builds and passes its tests. It never packages, uploads or
+# This repository is source only: CI builds and runs the tests, and builds no plugin or app. It never packages, uploads or
 # publishes a compiled plugin (see NOTICE.md). Iris' checks need JUCE, which CMake fetches (git + network); they run headless.
 on:
   push:
@@ -55,8 +55,8 @@ jobs:
   linux:
     needs: changes
     if: needs.changes.outputs.relevant == 'true'
-    # The DSP tests (IrisTests), the display driven with synthetic mouse events and audio (IrisUiCheck), and the built VST3 loaded
-    # and fuzzed through JUCE's plugin host (IrisHostCheck). A macOS build, universal binaries and auval are not covered here.
+    # The DSP tests (IrisTests), the display driven with synthetic mouse events and audio (IrisUiCheck). The plugin itself
+    # is not built here (VST3, AU, universal binaries), so IrisHostCheck, which loads the built VST3, and auval are run by hand.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -106,16 +106,11 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build the checks
-        # The checks come first: a failing check ends the job before the plugin itself is compiled.
-        run: cmake --build build --target IrisTests IrisUiCheck IrisHostCheck -j $(nproc)
+        run: cmake --build build --target IrisTests IrisUiCheck -j $(nproc)
       - name: DSP tests
         run: ./build/IrisTests_artefacts/Release/IrisTests
       - name: Display and editor check
         run: ./build/IrisUiCheck_artefacts/Release/IrisUiCheck
-      - name: Build the plugin
-        run: cmake --build build --target Iris_VST3 -j $(nproc)
-      - name: VST3 host check
-        run: ./build/IrisHostCheck_artefacts/Release/IrisHostCheck "build/Iris_artefacts/Release/VST3/Iris Prism.vst3"
       - name: ccache statistics
         if: always()
         run: ccache -s

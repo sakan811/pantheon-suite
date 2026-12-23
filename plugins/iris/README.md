@@ -138,7 +138,7 @@ in ─┬─► [band 1] ─► [band 2] ─► ... ─► [band 8] ─┬─►
 
 ## Build & develop
 
-See [root Build & develop](../../README.md#build--develop) for shared prerequisites and image-generation rules, and [CLAUDE.md](CLAUDE.md) for invariants. Linux CI runs `IrisTests`, `IrisUiCheck`, VST3, and `IrisHostCheck` via [.github/workflows/iris.yml](../../.github/workflows/iris.yml).
+See [root Build & develop](../../README.md#build--develop) for shared prerequisites and image-generation rules, and [CLAUDE.md](CLAUDE.md) for invariants. Linux CI runs `IrisTests` and `IrisUiCheck` via [.github/workflows/iris.yml](../../.github/workflows/iris.yml); `IrisHostCheck` needs the built VST3 and is run by hand.
 
 ```bash
 # Recommended from repository root:
