@@ -124,19 +124,19 @@ cmd_suite()
     bad=$(grep -rnE '#include\s+["<][^">]*(plugins|apps)/' shared 2>/dev/null | head -5)
     if [ -z "$bad" ]; then say ok shared-independent "shared/ includes nothing from plugins/ or apps/"; else say FAIL shared-independent "$bad"; fi
     for m in $(modules); do
-        bad=$(grep -rnE '#include\s+"[^"]*\.\./(\.\./)*(plugins|apps)/' "$m/Source" "$m/Tests" 2>/dev/null | grep -v "$m" | head -3)
+        bad=$(grep -rnE '#include\s+"[^"]*\.\./(\.\./)*(plugins|apps)/' "$m/Source" "$m/Tests" "$m/core" "$m/plugin" "$m/tests" 2>/dev/null | grep -v "$m" | head -3)
         [ -z "$bad" ] || say FAIL cross-module "$m: $(echo "$bad" | tr '\n' ' ')"
         bad=$(grep -rnE 'add_subdirectory\s*\([^)]*(plugins|apps)/' "$m/CMakeLists.txt" | head -2)
         [ -z "$bad" ] || say FAIL cross-module-cmake "$m: $bad"
     done
     say ok dependency "checked: shared/ -> plugins|apps includes, module -> module includes and add_subdirectory"
 
-    # who uses each shared header (by file name, in its Source and Tests)
+    # who uses each shared header (by file name, in its Source and Tests; Themis' are core, plugin and tests)
     echo "-- shared users (header: modules)"
     for f in $(git ls-files shared | grep -E '\.h$'); do
         local h users=""
         h=$(basename "$f")
-        for m in $(modules); do grep -rqF "$h" "$m/Source" "$m/Tests" 2>/dev/null && users="$users $(basename "$m")"; done
+        for m in $(modules); do grep -rqF "$h" "$m/Source" "$m/Tests" "$m/core" "$m/plugin" "$m/tests" 2>/dev/null && users="$users $(basename "$m")"; done
         echo "${f#shared/}:${users:- (none)}"
     done
 
@@ -148,7 +148,7 @@ cmd_suite()
         grep -q 'showcase.gif' "$m/README.md" || say FAIL readme-showcase "$m/README.md does not embed docs/showcase.gif"
         [ "$embedded" = "$total" ] || say FAIL docs-images "$m: $embedded of $total images embedded in README"
         grep -q '^## Build & develop' "$m/README.md" || say FAIL readme-build "$m/README.md has no '## Build & develop'"
-        tests=$(ls "$m"/Tests/*.cpp 2>/dev/null | wc -l | tr -d ' ')
+        tests=$(git ls-files "$m/Tests/*.cpp" "$m/tests/*.cpp" 2>/dev/null | wc -l | tr -d ' ')
         echo "$(basename "$m"): $tests test files, $total images, CLAUDE.md $(wc -l < "$m/CLAUDE.md" | tr -d ' ') lines"
     done
 }
@@ -169,7 +169,7 @@ cmd_module()
     last=$(grep -hoE '(// \[[0-9]{1,3}\]|printf \("\[[0-9]{1,3}\])' "$m"/Tests/*.cpp "$m"/tests/*.cpp 2>/dev/null | grep -oE '[0-9]+' | sort -n | tail -1)
     echo "highest test group number: ${last:-none found}"
     echo "docs: $(ls "$m"/docs 2>/dev/null | tr '\n' ' ')"
-    echo "shared used:$(for h in $(git ls-files shared | grep -E '\.h$'); do grep -rqF "$(basename "$h")" "$m/Source" 2>/dev/null && printf ' %s' "${h#shared/}"; done)"
+    echo "shared used:$(for h in $(git ls-files shared | grep -E '\.h$'); do grep -rqF "$(basename "$h")" $srcd 2>/dev/null && printf ' %s' "${h#shared/}"; done)"
     echo "recent: $(git log -3 --format='%h %s' -- "$m" | tr '\n' '|')"
     echo "-- $m/CLAUDE.md outline (line: heading) - read only the range you need"
     grep -nE '^#{1,3} ' "$m/CLAUDE.md" | head -30
