@@ -129,8 +129,8 @@ IrisEditor::IrisEditor (IrisProcessor& p)
     {
         int skipped = 0;
         const auto text = juce::SystemClipboard::getTextFromClipboard();
-        const bool curve = view.pasteReference (text); // Themis' Copy EQ hands over its target curve along with the bands
         const auto slots = pasteBands (proc.apvts, text, skipped);
+        const bool curve = view.pasteReference (text, slots.empty()); // Themis' Copy EQ hands over its target curve along with the bands: one undo step
         if (! slots.empty())
             view.setSelectedBand (slots.front());
         else if (! curve)

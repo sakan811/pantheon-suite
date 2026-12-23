@@ -495,6 +495,38 @@ int main()
         juce::MessageManager::getInstance()->runDispatchLoopUntil (150);
         check (restored.hasReference(), "... and one with a reference brings it");
 
+        // Clearing and pasting a reference are undo steps.
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (150); };
+        const auto was = b.apvts.state.getProperty ("referenceCurve").toString();
+        restored.clearReference();
+        settle();
+        const bool gone = ! restored.hasReference();
+        b.undo.undo();
+        settle();
+        check (gone && restored.hasReference() && b.apvts.state.getProperty ("referenceCurve").toString() == was, "UNDO brings a cleared reference back, on the display too");
+        b.undo.redo();
+        settle();
+        check (! restored.hasReference() && ! b.apvts.state.hasProperty ("referenceCurve"), "REDO clears it again");
+        b.undo.undo();
+        settle();
+
+        {
+            // As the PASTE button does it: the bands open the step, and the curve joins it.
+            IrisProcessor u;
+            gui::EqView uv (u.engine, u.apvts, u.currentSampleRate);
+            u.undo.clearUndoHistory();
+            std::string both = "pantheon-bands 1\nbell freq=270 gain=-2.5 q=1.40 place=mid\ncurve f0=20 oct=6 name=One db=";
+            for (int i = 0; i < 61; ++i)
+                both += (i ? "," : "") + std::to_string (3.0 - 0.1 * i).substr (0, 5);
+            int left = 0;
+            const auto slots = pasteBands (u.apvts, both, left);
+            const bool there = slots.size() == 1 && uv.pasteReference (both, slots.empty());
+            ui::flushUndo (u.apvts);
+            u.undo.undo();
+            settle();
+            check (there && ! uv.hasReference() && ! u.undo.canUndo() && u.undo.canRedo(), "one UNDO takes PASTE's bands and its curve back");
+        }
+
         // The display settings follow the session too, and one without them opens with the standard ones. LEARN does not go on into another session.
         const auto loadWithMarkers = [&] (bool stored)
         {

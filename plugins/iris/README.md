@@ -78,7 +78,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Group | Control | Range / Options | Default | Purpose |
 |---|---|---|---|---|
-| **Header** | **Undo / Redo** | `Cmd+Z` / `Shift+Cmd+Z` | — | Parameter, node, crossover, match, paste, and preset history |
+| **Header** | **Undo / Redo** | `Cmd+Z` / `Shift+Cmd+Z` | — | Parameter, node, crossover, match, paste, reference (learn, paste, clear), and preset history |
 | **Header** | **A / B** | Two complete slots | `A` | Instant comparison (slots unsaved; active slot saved) |
 | **Header** | **Presets** | 9 presets (`Init`, `Master Air`, `Mono Bass, Wide Air`, `Mud Duck`, `De-Esser`, `Open the Top`, `Tilt`, `Warm Tube Lift`, `Console Presence`) | `Init` | Starting points (leaves global settings intact) |
 | **Header** | **LEARN REF / MATCH EQ** | Toggle / Action | — | Learn `≥ 3 s` reference profile; place up to `6` stereo matching bands |
