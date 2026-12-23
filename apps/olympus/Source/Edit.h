@@ -1875,8 +1875,10 @@ public:
             {
                 TempoMap next = session.tempo;
                 applyMidiTimeInfo (next, time);
+                const auto sounding = session.soundingLocked();
                 session.relockBeats (next, true);   // the clips already here follow, as in every tempo edit
                 session.tempo = next;
+                session.releaseStoppedLocked (sounding);   // this step does not go through record()
             }
             const TempoMap& map = session.tempo;
 
@@ -2000,7 +2002,6 @@ public:
         if (midiClipAt (track, clip, error) == nullptr) return false;
         auto before = captureIfNeeded();
         auto& clips = session.tracks[(size_t) track]->midiClips;
-        session.releaseClipLocked (*session.tracks[(size_t) track], clips[(size_t) clip]);
         clips.erase (clips.begin() + clip);
         record (before, "Delete MIDI clip");
         return true;
@@ -2028,7 +2029,6 @@ public:
         if (mc == nullptr) return false;
         if (mc->mute == mute) return true;
         auto before = captureIfNeeded();
-        if (mute) session.releaseClipLocked (*session.tracks[(size_t) track], *mc);
         mc->mute = mute;
         record (before, mute ? "Mute MIDI clip" : "Unmute MIDI clip");
         return true;
@@ -4751,6 +4751,7 @@ private:
     bool gestureChanged = false;
     bool gestureInvalid = false;
     EditState gestureBefore;
+    std::vector<Session::Sounding> soundingBefore; // from captureIfNeeded to record
     int gestureTracks = 0;
     juce::String gestureLabel;
 
@@ -4816,8 +4817,10 @@ private:
         return true;
     }
 
-    std::optional<EditState> captureIfNeeded() const
+    // Called under the lock before a change. What the clips sound is taken inside a gesture too: every step of a drag can stop a note.
+    std::optional<EditState> captureIfNeeded()
     {
+        soundingBefore = session.soundingLocked();
         if (gestureDepth > 0)
             return std::nullopt;
         return session.captureEdit();
@@ -4827,6 +4830,8 @@ private:
     void record (std::optional<EditState>& before, const juce::String& label)
     {
         session.dirty = true;
+        session.releaseStoppedLocked (soundingBefore); // whatever the edit was, a note it took away while it sounded ends
+        soundingBefore.clear();
         session.publishPlaybackSnapshotLocked();
         session.bumpRevision();
         if (gestureDepth > 0)

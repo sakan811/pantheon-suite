@@ -291,6 +291,122 @@ inline void copiesAndFiles()
     test::check ((int) n["relinked"] == 2 && clips[0].audio != nullptr && clips[0].file == found && clips[1].audio != nullptr && clips[1].start == 48000, "both clips of the missing file play the other one, in their places");
 }
 
+// A note that an edit takes away while it sounds ends, whatever the edit is and by UNDO and REDO of it; one that the edit leaves sounding is not touched.
+inline void editedWhileItSounds()
+{
+    using Refs = std::vector<std::pair<int, int>>;
+    std::function<void (int)> play; // so many blocks, in the middle of an edit
+    const auto run = [&play] (const std::string& what, int expected, const std::function<void (Rig&, int)>& act, bool rebuilds = false)
+    {
+        Rig r;
+        auto& s = r.s;
+        const int k = r.ed.addMidiTrack ("Keys");
+        r.ed.addMidiClip (k, 0, 960000, "Held", r.err);
+        r.ed.addMidiNote (k, 0, 0.0, 30.0, 60, 100, r.err);
+        r.ed.addMidiClip (k, 1960000, 96000, "Other", r.err);
+        r.ed.setTrackInstrument (k, "Test Note", r.err);
+        {
+            const juce::ScopedLock sl (s.lock);
+            s.tracks[(size_t) k]->midiClips[0].controllers.push_back ({ 0.0, MidiController::Kind::Cc, 64, 127, 1 });
+        }
+        auto* plugin = dynamic_cast<insertcheck::NotePlugin*> (s.tracks[(size_t) k]->instrument->instance.get());
+        juce::AudioBuffer<float> block (2, 512);
+        juce::int64 at = 0;
+        const auto blocks = [&] (int n) { while (n-- > 0) { block.clear(); s.processBlock (block, at); at += 512; } };
+        const auto restart = [&] { at = 0; s.requestDelayClear (true); blocks (4); };
+        restart();
+        const int before = plugin->held, started = plugin->started;
+        play = blocks;
+        act (r, k);
+        blocks (4);
+        test::check (before == 1 && plugin->held == expected && plugin->started == started, what + test::fmt (" while its note sounds: held %d -> %d, struck again %d", before, plugin->held, plugin->started - started) + " " + r.err.toStdString());
+        if (expected != 0 || rebuilds) return; // UNDO of a structural step makes the tracks and their plugins anew, so nothing sounds after it (and `plugin` is gone)
+        r.ed.undo();
+        restart();
+        const int again = plugin->held;
+        r.ed.redo();
+        blocks (4);
+        test::check (again == 1 && plugin->held == 0, "... and REDO of it ends the note too");
+    };
+    const auto pedal = [] (Rig& r, int k) { return dynamic_cast<insertcheck::NotePlugin*> (r.s.tracks[(size_t) k]->instrument->instance.get())->pedal; };
+    int pedalBefore = -1;
+    run ("a clip cut", 0, [&] (Rig& r, int k) { pedalBefore = pedal (r, k); r.ed.cutClips (Refs {}, Refs { { k, 0 } }, r.err); });
+    test::check (pedalBefore == 127, "(its pedal was down)");
+    run ("two clips deleted at once", 0, [] (Rig& r, int k) { r.ed.deleteClips (Refs {}, Refs { { k, 0 }, { k, 1 } }, r.err); });
+    run ("a clip moved away", 0, [] (Rig& r, int k) { r.ed.moveMidiClip (k, 0, 3000000, r.err); });
+    run ("a clip moved to another track", 0, [] (Rig& r, int k) { r.ed.moveMidiClipToTrack (k, 0, r.ed.addMidiTrack ("Two"), 3000000, r.err); });
+    run ("a clip shortened to before the playhead", 0, [] (Rig& r, int k) { r.ed.resizeMidiClip (k, 0, 1000, r.err); });
+    run ("a clip's start moved past the playhead", 0, [] (Rig& r, int k) { r.ed.resizeMidiClipStart (k, 0, 480000, r.err); });
+    run ("a note deleted", 0, [] (Rig& r, int k) { r.ed.deleteMidiNote (k, 0, 0, r.err); });
+    run ("notes deleted", 0, [] (Rig& r, int k) { int n = 0; r.ed.deleteMidiNotes (k, 0, { 0 }, n, r.err); });
+    run ("a note transposed", 0, [] (Rig& r, int k) { r.ed.moveMidiNote (k, 0, 0, 0.0, 64, r.err); });
+    run ("a playlist switched", 0, [] (Rig& r, int k) { r.ed.newPlaylist (k, "B", false, r.err); });
+    run ("a clip dragged past the playhead", 0, [&] (Rig& r, int k)
+         {
+             Editor::Gesture drag (r.ed, "Move MIDI clip");
+             for (const juce::int64 to : { 512, 1024, 3000000 }) { r.ed.moveMidiClip (k, 0, to, r.err); play (1); }
+         });
+    run ("a note shortened by the tempo of an imported file", 0, [&] (Rig& r, int k)
+         {
+             r.ed.resizeMidiClip (k, 0, 6000, r.err); // to 0.25 beats; at 240 BPM it ends at 3000, before the playhead
+             play (4);
+             const auto fast = tempFolder().getChildFile ("crud-fast.mid");
+             {
+                 juce::MidiMessageSequence notes;
+                 notes.addEvent (juce::MidiMessage::tempoMetaEvent (250000), 0.0);
+                 notes.addEvent (juce::MidiMessage::noteOn (1, 72, (juce::uint8) 100), 9600.0);
+                 notes.addEvent (juce::MidiMessage::noteOff (1, 72), 10560.0);
+                 notes.updateMatchedPairs();
+                 juce::MidiFile file;
+                 file.setTicksPerQuarterNote (960);
+                 file.addTrack (notes);
+                 fast.deleteFile();
+                 juce::FileOutputStream out (fast);
+                 file.writeTo (out);
+             }
+             test::check (r.ed.importMidiFile (fast, 0, k, true, r.err), "(imported) " + r.err.toStdString());
+         }, true);
+    run ("a clip made longer", 1, [] (Rig& r, int k) { r.ed.resizeMidiClip (k, 0, 1200000, r.err); });
+    run ("a clip renamed", 1, [] (Rig& r, int k) { r.ed.renameMidiClip (k, 0, "New", r.err); });
+    run ("the other clip deleted", 1, [] (Rig& r, int k) { r.ed.deleteMidiClip (k, 1, r.err); });
+
+    // UNDO of an edit whose note has started since
+    {
+        Rig u;
+        const int t = u.ed.addMidiTrack ("Keys");
+        u.ed.addMidiClip (t, 0, 960000, "Clip", u.err);
+        u.ed.setTrackInstrument (t, "Test Note", u.err);
+        u.ed.addMidiNote (t, 0, 0.05, 30.0, 60, 100, u.err);
+        auto* plugin = dynamic_cast<insertcheck::NotePlugin*> (u.s.tracks[(size_t) t]->instrument->instance.get());
+        juce::AudioBuffer<float> audio (2, 512);
+        juce::int64 pos = 0;
+        const auto blocks = [&] (int n) { while (n-- > 0) { audio.clear(); u.s.processBlock (audio, pos); pos += 512; } };
+        blocks (6);
+        const int sounding = plugin->held;
+        u.ed.undo();
+        blocks (1);
+        test::check (sounding == 1 && plugin->held == 0 && u.s.tracks[(size_t) t]->midiClips[0].notes.empty(), "UNDO of a note that sounds by now ends it");
+    }
+
+    // the pedal goes up with the clip that held it down
+    Rig r;
+    const int k = r.ed.addMidiTrack ("Keys");
+    r.ed.addMidiClip (k, 0, 960000, "Held", r.err);
+    r.ed.setTrackInstrument (k, "Test Note", r.err);
+    {
+        const juce::ScopedLock sl (r.s.lock);
+        r.s.tracks[(size_t) k]->midiClips[0].controllers.push_back ({ 0.0, MidiController::Kind::Cc, 64, 127, 1 });
+    }
+    juce::AudioBuffer<float> block (2, 512);
+    juce::int64 at = 0;
+    for (int i = 0; i < 4; ++i, at += 512) { block.clear(); r.s.processBlock (block, at); }
+    const int down = pedal (r, k);
+    r.ed.cutClips (Refs {}, Refs { { k, 0 } }, r.err);
+    block.clear();
+    r.s.processBlock (block, at);
+    test::check (down == 127 && pedal (r, k) == 0, test::fmt ("a clip cut lets go of its pedal (%d -> %d)", down, pedal (r, k)));
+}
+
 // The new tools are in the list with a dry run, in a batch, and in the journal.
 inline void asTheOthers()
 {
@@ -465,5 +581,6 @@ inline void crudChecks()
     crudcheck::markersScenesInstrument();
     crudcheck::copiesAndFiles();
     crudcheck::asTheOthers();
+    crudcheck::editedWhileItSounds();
     crudcheck::mutedClip();
 }

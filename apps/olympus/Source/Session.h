@@ -804,7 +804,7 @@ struct Track
     bool delayDirty = false;                             // a line holds audio from a block that ran (cleared when the track is skipped)
     ActiveNoteMask activeNotes;
     bool pendingNoteFlush = false;
-    ActiveNoteMask releasedNotes;                        // notes of a clip that stopped playing while they sounded: ended in the next block (releaseClipLocked)
+    ActiveNoteMask releasedNotes;                        // notes of a clip that stopped playing while they sounded: ended in the next block (releaseStoppedLocked)
     juce::uint16 releasedChannels = 0;                   // channels whose sustain pedal or pitch bend that clip had set
     EngineNode engine;                                   // this track's engine stats (Session::engineStats): with the track, so a removed one takes them
 };
@@ -3399,33 +3399,71 @@ public:
         mixClipList (t.clips, start, n, dest, layered, crossfadeSamples);
     }
 
-    // The sustain pedal and the pitch bend of these channels (a bit each) as the clips that play have left them before `at`: up and centred
-    // when none has set them. For a clip that set them and stopped playing, so its own pedal-up never comes.
+    // The sustain pedal and the pitch bend of each channel as the clips that play have left them before `at`: up and centred when none has set them.
+    struct HeldControllers
+    {
+        std::array<int, 16> pedal {}, bend {};
+    };
+    static HeldControllers heldControllers (const std::vector<MidiClip>& midiClips, const TempoMap& map, juce::int64 at)
+    {
+        HeldControllers held;
+        std::array<double, 16> pedalAt, bendAt;
+        pedalAt.fill (-1.0);
+        bendAt.fill (-1.0);
+        for (const auto& mc : midiClips)
+        {
+            if (mc.mute || mc.length <= 0 || mc.start >= at || mc.controllers.empty()) continue;
+            const double clipStartBeats = map.samplesToBeats ((double) mc.start);
+            for (const auto& c : mc.controllers)
+            {
+                const bool isBend = c.kind == MidiController::Kind::Bend;
+                if (c.channel < 1 || c.channel > 16 || ! (isBend || c.number == 64) || ! std::isfinite (c.beat)) continue;
+                const double when = map.beatsToSamples (clipStartBeats + c.beat);
+                if (! std::isfinite (when) || when < (double) mc.start || when >= (double) mc.end() || when >= (double) at) continue;
+                const auto ch = (size_t) (c.channel - 1);
+                auto& latest = isBend ? bendAt[ch] : pedalAt[ch];
+                if (when < latest) continue;
+                latest = when;
+                (isBend ? held.bend : held.pedal)[ch] = c.value;
+            }
+        }
+        return held;
+    }
+
+    // Sends the pedal and the bend of these channels (a bit each) as heldControllers has them: for a clip that set them and stopped playing, so its
+    // own pedal-up never comes.
     static void restateControllers (const std::vector<MidiClip>& midiClips, const TempoMap& map, juce::int64 at, juce::uint16 channels, juce::MidiBuffer& dest)
     {
+        if (channels == 0) return;
+        const auto held = heldControllers (midiClips, map, at);
         for (int ch = 1; ch <= 16; ++ch)
         {
             if ((channels & (1u << (ch - 1))) == 0) continue;
-            int pedal = 0, bend = 0;
-            double pedalAt = -1.0, bendAt = -1.0;
-            for (const auto& mc : midiClips)
-            {
-                if (mc.mute || mc.length <= 0 || mc.start >= at) continue;
-                const double clipStartBeats = map.samplesToBeats ((double) mc.start);
-                for (const auto& c : mc.controllers)
-                {
-                    const bool isBend = c.kind == MidiController::Kind::Bend;
-                    if (c.channel != ch || ! (isBend || c.number == 64) || ! std::isfinite (c.beat)) continue;
-                    const double when = map.beatsToSamples (clipStartBeats + c.beat);
-                    if (! std::isfinite (when) || when < (double) mc.start || when >= (double) mc.end() || when >= (double) at) continue;
-                    auto& latest = isBend ? bendAt : pedalAt;
-                    if (when < latest) continue;
-                    latest = when;
-                    (isBend ? bend : pedal) = c.value;
-                }
-            }
-            dest.addEvent (juce::MidiMessage::controllerEvent (ch, 64, juce::jlimit (0, 127, pedal)), 0);
-            dest.addEvent (juce::MidiMessage::pitchWheel (ch, juce::jlimit (0, 16383, bend + 8192)), 0);
+            dest.addEvent (juce::MidiMessage::controllerEvent (ch, 64, juce::jlimit (0, 127, held.pedal[(size_t) ch - 1])), 0);
+            dest.addEvent (juce::MidiMessage::pitchWheel (ch, juce::jlimit (0, 16383, held.bend[(size_t) ch - 1] + 8192)), 0);
+        }
+    }
+
+    // Each note of the clip as it plays: fn (first sample, note-off sample, channel, pitch, velocity), cut to the clip.
+    template <class Fn>
+    static void forEachPlayedNote (const MidiClip& mc, const TempoMap& map, Fn&& fn)
+    {
+        const juce::int64 clipEnd = mc.end();
+        const double clipStartBeats = map.samplesToBeats ((double) mc.start);
+        for (const auto& note : mc.notes)
+        {
+            if (! std::isfinite (note.startBeat) || ! std::isfinite (note.durationBeats)
+                || note.durationBeats <= 0.0 || note.velocity <= 0)
+                continue;
+            const double onS = map.beatsToSamples (clipStartBeats + note.startBeat);
+            const double offS = map.beatsToSamples (clipStartBeats + note.startBeat + note.durationBeats);
+            if (! std::isfinite (onS) || ! std::isfinite (offS) || onS >= (double) clipEnd || offS <= (double) mc.start)
+                continue;
+            const juce::int64 onSample = onS <= (double) mc.start ? mc.start : (juce::int64) std::llround (onS);
+            const juce::int64 offSample = offS >= (double) clipEnd ? clipEnd : (juce::int64) std::llround (offS);
+            if (onSample >= clipEnd || offSample <= onSample)
+                continue;
+            fn (onSample, offSample, juce::jlimit (1, 16, note.channel), juce::jlimit (0, 127, note.pitch), (juce::uint8) juce::jlimit (1, 127, note.velocity));
         }
     }
 
@@ -3443,28 +3481,9 @@ public:
             {
                 if (mc.mute || mc.length <= 0)
                     continue;
-                const juce::int64 clipEnd = mc.end();
-                if (clipEnd < start || mc.start >= blockEnd)
+                if (mc.end() < start || mc.start >= blockEnd)
                     continue;
-                const double clipStartBeats = map.samplesToBeats ((double) mc.start);
-                for (const auto& note : mc.notes)
-                {
-                    if (! std::isfinite (note.startBeat) || ! std::isfinite (note.durationBeats)
-                        || note.durationBeats <= 0.0 || note.velocity <= 0)
-                        continue;
-                    const double onS = map.beatsToSamples (clipStartBeats + note.startBeat);
-                    const double offS = map.beatsToSamples (clipStartBeats + note.startBeat + note.durationBeats);
-                    if (! std::isfinite (onS) || ! std::isfinite (offS) || onS >= (double) clipEnd || offS <= (double) mc.start)
-                        continue;
-                    const juce::int64 onSample = onS <= (double) mc.start ? mc.start : (juce::int64) std::llround (onS);
-                    const juce::int64 offSample = offS >= (double) clipEnd ? clipEnd : (juce::int64) std::llround (offS);
-                    if (onSample >= clipEnd || offSample <= onSample)
-                        continue;
-                    const int ch = juce::jlimit (1, 16, note.channel);
-                    const int pitch = juce::jlimit (0, 127, note.pitch);
-                    const juce::uint8 vel = (juce::uint8) juce::jlimit (1, 127, note.velocity);
-                    fn (onSample, offSample, ch, pitch, vel);
-                }
+                forEachPlayedNote (mc, map, fn);
             }
         };
 
@@ -5205,22 +5224,53 @@ public:
         return e;
     }
 
-    // A MIDI clip of the track stops playing (muted or deleted): its note-offs and its pedal-up will never come, so the notes of it that sound
-    // now end in the next block, and its pedal and bend go back to what the other clips say (runChain). Nothing else on the track is touched,
-    // but a note that another clip holds at the same pitch starts again. Call it before the clip changes, under the lock.
-    void releaseClipLocked (Track& t, const MidiClip& mc) const
+    // What the clips of a track hold down where the last block ended: the notes that have started and whose note-off is still to come, and the pedal and bend.
+    struct Sounding
     {
-        const juce::int64 now = lastProcessedEnd;   // where the last block ended
-        if (mc.mute || mc.length <= 0 || now < 0 || mc.start >= now) return;
-        for (const auto& c : mc.controllers)
-            if (c.kind == MidiController::Kind::Bend || c.number == 64)
-                t.releasedChannels = (juce::uint16) (t.releasedChannels | (1u << (juce::jlimit (1, 16, c.channel) - 1)));
-        if (mc.end() < now) return;
-        const double clipStartBeats = tempo.samplesToBeats ((double) mc.start);
-        for (const auto& note : mc.notes)
-            if (tempo.beatsToSamples (clipStartBeats + note.startBeat) < (double) now + 1.0
-                && juce::jmin ((double) mc.end(), tempo.beatsToSamples (clipStartBeats + note.startBeat + note.durationBeats)) > (double) now - 1.0)
-                t.releasedNotes.set (note.channel, note.pitch);
+        std::vector<int> notes; // (channel - 1) * 128 + pitch, sorted; a pitch two clips hold is there twice
+        HeldControllers controllers;
+    };
+    std::vector<Sounding> soundingLocked() const
+    {
+        std::vector<Sounding> all;
+        const juce::int64 now = lastProcessedEnd;
+        if (now < 0) return all;   // nothing has played
+        all.resize (tracks.size());
+        for (size_t i = 0; i < tracks.size(); ++i)
+        {
+            for (const auto& mc : tracks[i]->midiClips)
+                if (! mc.mute && mc.length > 0 && mc.start < now && mc.end() >= now)
+                    forEachPlayedNote (mc, tempo, [&] (juce::int64 on, juce::int64 off, int ch, int pitch, juce::uint8)
+                    {
+                        if (on < now && off >= now) all[i].notes.push_back ((ch - 1) * 128 + pitch);
+                    });
+            std::sort (all[i].notes.begin(), all[i].notes.end());
+            all[i].controllers = heldControllers (tracks[i]->midiClips, tempo, now);
+        }
+        return all;
+    }
+
+    // After an edit of the clips, with what sounded before it: a note no clip holds any more (its clip was cut, moved or muted, the note deleted or
+    // transposed) will never get its note-off, so it ends in the next block, and a pedal or bend whose clip went goes back to what the clips say now
+    // (runChain). Nothing else on the track is touched, but a note that another clip holds at the same pitch starts again. Under the lock.
+    void releaseStoppedLocked (const std::vector<Sounding>& before)
+    {
+        if (before.size() != tracks.size() || before.empty()) return;
+        const auto after = soundingLocked();
+        if (after.size() != before.size()) return;
+        for (size_t i = 0; i < before.size(); ++i)
+        {
+            auto& t = *tracks[i];
+            std::vector<int> stopped;
+            std::set_difference (before[i].notes.begin(), before[i].notes.end(), after[i].notes.begin(), after[i].notes.end(), std::back_inserter (stopped));
+            for (const int n : stopped)
+                t.releasedNotes.set (n / 128 + 1, n % 128);
+            const auto& was = before[i].controllers;
+            const auto& is = after[i].controllers;
+            for (size_t ch = 0; ch < 16; ++ch)
+                if ((was.pedal[ch] != 0 && was.pedal[ch] != is.pedal[ch]) || (was.bend[ch] != 0 && was.bend[ch] != is.bend[ch]))
+                    t.releasedChannels = (juce::uint16) (t.releasedChannels | (1u << ch));
+        }
     }
 
     // Puts an edit back. Ignored when the number of tracks is not the one the edit was taken with (tracks are not undone).
@@ -5230,13 +5280,11 @@ public:
         if (e.clips.size() != tracks.size() || e.midiClips.size() != tracks.size() || e.mix.size() != tracks.size()
             || e.playlists.size() != tracks.size() || e.activePlaylist.size() != tracks.size())
             return;
+        const auto sounding = soundingLocked();
         for (size_t i = 0; i < tracks.size(); ++i)
         {
             auto& t = *tracks[i];
             t.clips = e.clips[i];
-            for (size_t m = 0; m < t.midiClips.size(); ++m)
-                if (t.midiClips.size() != e.midiClips[i].size() || e.midiClips[i][m].mute)   // a clip more or less: the others' notes go on (see there)
-                    releaseClipLocked (t, t.midiClips[m]);
             t.midiClips = e.midiClips[i];
             t.playlists = e.playlists[i];
             t.activePlaylist = e.activePlaylist[i];
@@ -5278,6 +5326,7 @@ public:
         punchStart = e.punchStart;
         punchEnd = e.punchEnd;
         metronomeOn = e.metronomeOn;
+        releaseStoppedLocked (sounding);
         publishPlaybackSnapshotLocked();
         dirty = true;
         bumpRevision();
