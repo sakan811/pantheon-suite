@@ -205,11 +205,17 @@ struct TargetCurve
         }
         if (!parseArray (json, "\"median\":[", c.medianDb) || !parseArray (json, "\"width\":[", c.halfWidthDb))
             return false;
+        // A tolerance of 0 or less (also once written with three decimals), or levels no analysis gives, make every verdict meaningless: not a curve.
+        for (size_t i = 0; i < c.medianDb.size(); ++i)
+            if (std::fabs (c.medianDb[i]) > kMaxFileDb || c.halfWidthDb[i] < 0.001f || c.halfWidthDb[i] > kMaxFileDb)
+                return false;
         out = c;
         return true;
     }
 
 private:
+    static constexpr float kMaxFileDb = 400.0f; // above any level or spread the analysis can give (its floor is -200 dB)
+
     static bool parseArray (const std::string& json, const char* key, BandArray& dst)
     {
         const auto k = json.find (key);
