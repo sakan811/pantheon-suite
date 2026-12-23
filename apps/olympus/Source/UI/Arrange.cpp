@@ -294,7 +294,7 @@ public:
         nameLabel.setFont (ui::font (12.5f, juce::Font::bold));
         nameLabel.setColour (juce::Label::textColourId, colours::text);
         nameLabel.setEditable (false, true);
-        nameLabel.setTooltip ("Double-click to rename the track");
+        nameLabel.setTooltip ("Double-click to rename the track, drag it up or down to move the track, right-click for its menu");
         nameLabel.onEditorShow = [this] { editingName = true; };
         nameLabel.onEditorHide = [this] { editingName = false; };
         nameLabel.addMouseListener (this, false);   // its right-click is the track menu (mouseDown)
@@ -474,9 +474,22 @@ public:
     // the name's right-click opens the track menu; a click on a switch or fader with Alt (Option) acts on this track alone, not its group
     void mouseDown (const juce::MouseEvent& e) override
     {
-        if (e.eventComponent == &nameLabel && e.mods.isPopupMenu())
-            view.trackNameMenu (index);
+        if (e.mods.isPopupMenu())
+        {
+            if (e.eventComponent == &nameLabel)
+                view.trackNameMenu (index);
+            return;
+        }
+        view.headerPressed (index, e.getEventRelativeTo (&view).getPosition());   // the name or the header's empty area: the start of a drag
     }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        beginDragAutoRepeat (40);   // a pointer held past the lanes' edge goes on scrolling them
+        view.headerDragged (e.getEventRelativeTo (&view).getPosition());
+    }
+
+    void mouseUp (const juce::MouseEvent&) override { view.headerReleased(); }
 
     // the header's colour, painted as a strip down its left edge
     void setStripColour (juce::Colour c)
@@ -659,6 +672,7 @@ public:
     ArrangeLamp takesButton { "TAKES" };   // shown for a track with a take group of two or more takes, and while the lanes are open (F8)
     juce::Slider& fader() { return faderSlider; }
     juce::Button& solo() { return soloButton; }
+    juce::Component& nameComponent() { return nameLabel; }
     // The TAKES switch and the take sub-lanes under the main lane: `laneHeight` is their height in pixels, which moves the automation controls.
     void setTakes (bool available, bool on, int laneHeight)
     {
@@ -771,7 +785,7 @@ juce::Rectangle<int> ArrangeView::autoLaneBounds (int track) const
 
 bool ArrangeView::isInteracting() const
 {
-    if (mode != Mode::none || gesture != nullptr || hasOpenDialog())
+    if (mode != Mode::none || gesture != nullptr || hasOpenDialog() || headerDropGap >= 0)
         return true;
     for (const auto& h : headers)
         if (h->isInteracting())
@@ -833,8 +847,90 @@ void ArrangeView::clearSelection()
     selectedMidi = {};
     marqueeRect = {};
     marqueeBaseSelection.clear();
+    headerDragTrack = headerDropGap = -1;   // a track is held by its number too: an undo during the drag may give it to another
     repaint();
 }
+
+void ArrangeView::trackMoved (int from, int to)
+{
+    for (auto& r : selectedClips)
+        r.track = Session::movedIndex (r.track, from, to);
+    selected.track = Session::movedIndex (selected.track, from, to);
+    selectedMidi.track = Session::movedIndex (selectedMidi.track, from, to);
+    repaint();
+}
+
+// ---- a drag of a track's header -------------------------------------------------------------------------------------------------
+void ArrangeView::headerPressed (int track, juce::Point<int> p)
+{
+    headerDragTrack = track;
+    headerDragPressY = p.y;
+    headerDropGap = -1;
+}
+
+void ArrangeView::headerDragged (juce::Point<int> p)
+{
+    if (headerDragTrack < 0 || (headerDropGap < 0 && std::abs (p.y - headerDragPressY) < kHeaderDragStart))
+        return;
+    const auto sp = snapshotPtr();
+    const auto& s = *sp;
+    const int bottom = getHeight() - kScrollStripHeight;
+    if (p.y < laneTop() || p.y >= bottom)
+    {
+        scrollY += p.y < laneTop() ? -16 : 16;
+        layoutHeaders (s);   // limits scrollY
+        repaint();
+    }
+    int gap = 0;
+    while (gap < (int) s.tracks.size() && p.y >= trackTop (s, gap) + trackHeight (s, gap) / 2)
+        ++gap;
+    if (gap != headerDropGap)
+    {
+        headerDropGap = gap;
+        repaint();
+    }
+}
+
+int ArrangeView::headerDropTarget() const
+{
+    if (headerDragTrack < 0 || headerDropGap < 0) return -1;
+    const int to = headerDropGap > headerDragTrack ? headerDropGap - 1 : headerDropGap;   // the track itself leaves the list first
+    return to != headerDragTrack ? to : -1;
+}
+
+void ArrangeView::headerReleased()
+{
+    const int from = headerDragTrack, to = headerDropTarget();
+    const bool dragged = headerDropGap >= 0;
+    headerDragTrack = headerDropGap = -1;
+    if (dragged) repaint();
+    if (to >= 0 && onMoveTrack) onMoveTrack (from, to);
+}
+
+int ArrangeView::headerDropLineY (const ArrangeSnapshot& s) const
+{
+    if (headerDropTarget() < 0) return -1;
+    return juce::jlimit (laneTop() + 1, juce::jmax (laneTop() + 1, getHeight() - kScrollStripHeight - 2), trackTop (s, headerDropGap));
+}
+
+void ArrangeView::paintOverChildren (juce::Graphics& g)
+{
+    if (headerDropTarget() < 0) return;
+    g.setColour (colours::amber);
+    g.fillRect (0, headerDropLineY (*snapshotPtr()) - 1, getWidth(), 3);
+}
+
+juce::Component* ArrangeView::trackHeaderForTest (int track)
+{
+    return juce::isPositiveAndBelow (track, (int) headers.size()) ? headers[(size_t) track].get() : nullptr;
+}
+
+juce::Component* ArrangeView::trackNameForTest (int track)
+{
+    return juce::isPositiveAndBelow (track, (int) headers.size()) ? &headers[(size_t) track]->nameComponent() : nullptr;
+}
+
+int ArrangeView::headerDropLineForTest() const { return headerDropLineY (*snapshotPtr()); }
 
 void ArrangeView::selectSingleClip (ClipRef ref)
 {
@@ -1378,6 +1474,8 @@ void ArrangeView::syncHeaders (bool readMeters)
 void ArrangeView::syncHeaders (const ArrangeSnapshot& s, bool readMeters)
 {
     const int n = (int) s.tracks.size();
+    if ((int) headers.size() != n)
+        headerDragTrack = headerDropGap = -1;   // the pressed header may be another track's now, or gone with its mouse-up
     while ((int) headers.size() > n)
     {
         headerPort.removeChildComponent (headers.back().get());
@@ -3977,12 +4075,12 @@ void ArrangeView::filesDropped (const juce::StringArray& files, int x, int y)
         if (isImportFile (juce::File (f))) imports.add (f);
     if (! imports.isEmpty()) onFilesDropped (imports, track, at);
 }
-// The track's menu (the name's right-click): Colour (Auto and the palette), Polarity (Ø), and Group (None, each group, New group, Edit
+// The track's menu (the name's right-click): Move up and Move down, Colour (Auto and the palette), Polarity (Ø), and Group (None, each group, New group, Edit
 // group for the track's own group, Remove group).
-void ArrangeView::trackNameMenu (int track)
+juce::PopupMenu ArrangeView::trackNameMenuItems (int track) const
 {
     const auto s = snapshot();
-    if (! juce::isPositiveAndBelow (track, (int) s.tracks.size())) return;
+    if (! juce::isPositiveAndBelow (track, (int) s.tracks.size())) return {};
     const auto& t = s.tracks[(size_t) track];
     const auto palette = trackPalette();
     const bool inGroup = juce::isPositiveAndBelow (t.group, (int) s.groups.size());
@@ -4014,11 +4112,19 @@ void ArrangeView::trackNameMenu (int track)
     groupMenu.addItem (menuGroupRemove, "Remove group", inGroup);
 
     juce::PopupMenu menu;
+    menu.addItem (menuMoveUp, "Move up", track > 0);
+    menu.addItem (menuMoveDown, "Move down", track < (int) s.tracks.size() - 1);
+    menu.addSeparator();
     menu.addSubMenu ("Colour", colourMenu);
     menu.addItem (menuPolarity, juce::String (juce::CharPointer_UTF8 ("Polarity (\xC3\x98)")), true, t.polarity);
     menu.addSubMenu ("Group", groupMenu);
+    return menu;
+}
 
-    if (dialogFlag()) return;
+void ArrangeView::trackNameMenu (int track)
+{
+    auto menu = trackNameMenuItems (track);
+    if (menu.getNumItems() == 0 || dialogFlag()) return;
     dialogFlag() = true;
     juce::Component::SafePointer<ArrangeView> safe (this);
     menu.showMenuAsync ({}, [safe, track] (int result)
@@ -4038,6 +4144,12 @@ void ArrangeView::trackMenuAction (int track, int id)
     const bool inGroup = juce::isPositiveAndBelow (t.group, (int) s.groups.size());
     juce::String error;
 
+    if (id == menuMoveUp || id == menuMoveDown)
+    {
+        const int to = id == menuMoveUp ? track - 1 : track + 1;
+        if (juce::isPositiveAndBelow (to, (int) s.tracks.size()) && onMoveTrack) onMoveTrack (track, to);
+        return;
+    }
     if (id == menuGroupNew)
     {
         juce::Component::SafePointer<ArrangeView> safe (this);

@@ -165,6 +165,26 @@ public:
         return true;
     }
 
+    // Moves a track to another place in the list, one undo step (none when it is already there). The clipboard remembers its clips' track by
+    // number, so it is cleared, here and when the step is undone or redone (applyStep).
+    bool moveTrack (int from, int to, juce::String& error)
+    {
+        {
+            const juce::ScopedLock sl (session.lock);
+            for (int index : { from, to })
+                if (! isTrack (index)) { error = "No track " + juce::String (index); return false; }
+            if (from == to)
+                return true;
+        }
+        auto before = captureStructuralXml();
+        if (! session.moveTrack (from, to, error))
+            return false;
+        clearClipboard();
+        ++trackMoves;
+        recordStructural (std::move (before), "Move track", true);
+        return true;
+    }
+
     bool freezeTrack (int track, const juce::File& targetWav, juce::String& error)
     {
         auto before = captureStructuralXml();
@@ -2261,7 +2281,9 @@ public:
             error = "The snapshot could not be restored: " + (why.isNotEmpty() ? why : juce::String ("it was written by a newer version of Olympus."));
             return false;
         }
-        recordStructural (std::move (before), label);
+        // The snapshot may hold the tracks in another order: what remembers one by number lets go, as after a move (here, and at undo and redo).
+        clearClipboard();
+        recordStructural (std::move (before), label, true);
         return true;
     }
 
@@ -2278,6 +2300,7 @@ public:
         const auto undoCopy = undoSteps;
         const auto redoCopy = redoSteps;
         const bool wasDirty = session.dirty;
+        const int movesBefore = trackMoves;
         const bool ok = calls (error);
         const auto after = captureStructuralXml();
         changed = ok && (before == nullptr || after == nullptr || ! after->isEquivalentTo (before.get(), true));
@@ -2292,6 +2315,7 @@ public:
                 step.structural = true;
                 step.beforeXml = before;
                 step.afterXml = after;
+                step.reorders = trackMoves != movesBefore;
                 push (std::move (step));
                 session.dirty = true;
             }
@@ -3443,17 +3467,18 @@ private:
         const Scene now = session.captureSceneLocked ({});
         Scene mix = now;
         const int recorded = (int) scene.strips.size();
-        const int n = juce::jmin (recorded, (int) session.tracks.size());
+        const int n = juce::jmin (recorded, (int) session.tracks.size());   // a strip that is not recorded among them is passed over
 
         mix.masterDb = scene.masterDb;
         planInserts (scene.masterInserts, mix.masterInserts, -1, "Master", out);
         for (int i = n; i < recorded; ++i)
-            out.skipped.push_back ({ i, sceneTrackName (i), "the whole track", "there is no track " + juce::String (i) + " now" });
+            if (scene.records (i))
+                out.skipped.push_back ({ i, sceneTrackName (i), "the whole track", "there is no track " + juce::String (i) + " now" });
 
         // the sends are added one by one onto the recorded tracks emptied of theirs, so a cycle is judged against the routing the recall leaves
         std::vector<std::vector<AuxSend>> live;
         for (int i = 0; i < n; ++i)
-            live.push_back (std::exchange (session.tracks[(size_t) i]->sends, {}));
+            live.push_back (scene.records (i) ? std::exchange (session.tracks[(size_t) i]->sends, {}) : session.tracks[(size_t) i]->sends);
         for (int i = 0; i < n; ++i)
             for (const auto& send : scene.strips[(size_t) i].sends)
             {
@@ -3474,6 +3499,7 @@ private:
 
         for (int i = 0; i < n; ++i)
         {
+            if (! scene.records (i)) continue;
             const auto& wanted = scene.strips[(size_t) i];
             auto& strip = mix.strips[(size_t) i];
             const auto& t = *session.tracks[(size_t) i];
@@ -3637,10 +3663,11 @@ private:
         {
             const int track = (int) i;
             const auto where = sceneTrackName (track);
-            if (i >= a.strips.size() || i >= b.strips.size())
+            const bool inA = a.records (track), inB = b.records (track);
+            if (! inA || ! inB)
             {
-                addSceneChange (out, track, where, "strip", "the track is", i < a.strips.size() ? "recorded" : "not recorded",
-                                i < b.strips.size() ? "recorded" : "not recorded");
+                if (inA != inB)
+                    addSceneChange (out, track, where, "strip", "the track is", inA ? "recorded" : "not recorded", inB ? "recorded" : "not recorded");
                 continue;
             }
             const auto& x = a.strips[i];
@@ -4436,6 +4463,10 @@ public:
     // The label of the edit that redo would make again, or "" when there is none.
     juce::String redoLabel() const { return redoSteps.empty() ? juce::String() : redoSteps.back().label; }
 
+    // Whether undo (redo) puts the tracks in another order: whoever holds a track's number then has to let go of it.
+    bool undoReorders() const { return ! undoSteps.empty() && undoSteps.back().reorders; }
+    bool redoReorders() const { return ! redoSteps.empty() && redoSteps.back().reorders; }
+
     // Groups every edit made while it lives into ONE undo step, labelled `label`. Gestures nest: only the outermost one counts. The step
     // is pushed when the outermost one ends, and only if something in it changed.
     struct Gesture
@@ -4488,6 +4519,7 @@ private:
         bool structural = false;
         std::shared_ptr<juce::XmlElement> beforeXml, afterXml;
         size_t bytes = 0; // what the step's two XML snapshots hold (see trimSteps)
+        bool reorders = false; // a structural step after which a track number may be another track's (moveTrack, a batch with one, a restored snapshot)
     };
 
     // The audio files of the clips and the frozen tracks in the undo and redo steps, and of the clipboard (Session::canWriteOver). Called with the lock held.
@@ -4529,6 +4561,7 @@ private:
     std::vector<Step> undoSteps, redoSteps;
     std::vector<ClipboardClip> clipboardClips; // what copy/cut put there (see the clipboard section)
     int clipboardFrom = -1;
+    int trackMoves = 0;                   // the tracks moved so far: runBatch reads whether its calls moved one
     double clipboardRate = 0.0;           // the session's rate when it was copied: a paste at another rate is refused
     int gestureDepth = 0;
     bool gestureChanged = false;
@@ -4633,7 +4666,7 @@ private:
         return xml;
     }
 
-    void recordStructural (std::shared_ptr<juce::XmlElement> before, const juce::String& label)
+    void recordStructural (std::shared_ptr<juce::XmlElement> before, const juce::String& label, bool reorders = false)
     {
         auto after = captureStructuralXml();
         const juce::ScopedLock sl (session.lock);
@@ -4645,6 +4678,7 @@ private:
         Step step;
         step.label = label;
         step.structural = true;
+        step.reorders = reorders;
         step.beforeXml = std::move (before);
         step.afterXml = std::move (after);
         push (std::move (step));
@@ -4683,6 +4717,9 @@ private:
         Step opposite;
         opposite.label = step.label;
         opposite.structural = true;
+        opposite.reorders = step.reorders;
+        if (step.reorders)
+            clearClipboard();
         opposite.beforeXml = undoing ? std::move (step.beforeXml) : std::move (currentXml);
         opposite.afterXml = undoing ? std::move (currentXml) : std::move (step.afterXml);
         const juce::ScopedLock sl (session.lock);

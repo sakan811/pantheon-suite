@@ -35,7 +35,7 @@ inline void midiToolChecks()
     using olympus::Editor;
     using olympus::Session;
     std::printf ("[106] MIDI tools: describe_midi's table, units, names, select and paging; transform_notes: quantize by strength, selection, "
-                 "velocity, legato, one undo step, a dry run that changes nothing, refusals that change nothing; 89 tools\n");
+                 "velocity, legato, one undo step, a dry run that changes nothing, refusals that change nothing; 90 tools\n");
     juce::String err;
 
     // 1. describe_midi: the table, the names and the paging
@@ -252,7 +252,7 @@ inline void midiToolChecks()
         test::check ((bool) v["reindexed"] && (int) v["note_count_before"] == 3 && (int) v["note_count_after"] == 2 && v["changes"].size() == 0, "when the count differs the answer says reindexed and lists no changes");
     }
 
-    // 8. the server lists 89 tools, the two among them
+    // 8. the server lists 90 tools, the two among them
     {
         Session s;
         olympus::McpServer server (s);
@@ -263,6 +263,6 @@ inline void midiToolChecks()
         if (tools.getArray() != nullptr)
             for (const auto& t : *tools.getArray())
                 named += t["name"].toString() == "describe_midi" || t["name"].toString() == "transform_notes";
-        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 89 && named == 2, "the server lists 89 tools, describe_midi and transform_notes among them");
+        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 90 && named == 2, "the server lists 90 tools, describe_midi and transform_notes among them");
     }
 }

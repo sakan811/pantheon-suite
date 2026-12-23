@@ -705,6 +705,8 @@ private:
                           { "kind", prop ("string", "Track kind: 'audio' (default), 'midi', or 'bus'") },
                           { "empty", prop ("boolean", "true: an audio track with no clip (no 'file' needed); clips are placed with add_clip") } }));
         list.add (tool ("remove_track", "Removes a track.", { { "track", trackRef } }, { "track" }));
+        list.add (tool ("move_track", "Moves a track to another place in the list, one undo step. Outputs, sends, sidechains and mixer scenes keep naming the same tracks and the sound does not change. Answers with the new order (index and name): the numbers of the tracks between the two places change.",
+                        { { "track", trackRef }, { "to", prop ("string", "The place it takes: a track number (from 0), or the name of the track whose place it takes") } }, { "track", "to" }));
         list.add (tool ("set_track", "Fader (dB), pan, stereo width, mute, mute point (mute_pre_sends), solo, solo-isolate, solo-safe, name, frozen state, output bus routing, aux sends, colour, polarity (Ø), group or input monitoring of a track.",
                         { { "track", trackRef }, { "gain_db", prop ("number", "Fader in dB") }, { "pan", prop ("number", "-1 (left) .. 1 (right)") },
                           { "width", prop ("number", "Stereo width -1 .. 1: 1 (default) as is, 0 mono, -1 channels swapped") },
@@ -2745,7 +2747,7 @@ private:
             const juce::ScopedLock sl (session.lock);
             juce::Array<juce::var> list;
             for (const auto& scene : session.scenes)
-                list.add (object ({ { "name", scene->name }, { "track_count", (int) scene->strips.size() }, { "master_db", (double) scene->masterDb } }));
+                list.add (object ({ { "name", scene->name }, { "track_count", scene->recordedCount() }, { "master_db", (double) scene->masterDb } }));
             return object ({ { "scenes", juce::var (list) } });
         }
         if (name == "save_scene")
@@ -2806,7 +2808,7 @@ private:
                                  || name == "get_plugin_state" || name == "set_plugin_state"
                                  || name == "list_presets" || name == "load_preset";
         const bool isTrackTool = isCopyChain || isChainTool
-                                 || name == "remove_track" || name == "set_track" || name == "set_automation_mode"
+                                 || name == "remove_track" || name == "move_track" || name == "set_track" || name == "set_automation_mode"
                                  || name == "add_clip" || name == "move_clip" || name == "split_clip"
                                  || name == "trim_clip" || name == "delete_clip" || name == "set_clip"
                                  || name == "comp_take" || name == "promote_take"
@@ -2871,6 +2873,19 @@ private:
             if (! editor.removeTrack (track, error)) return {};
             editor.clearClipboard(); // as the window does: the clipboard remembers the copy's track by number, and the tracks after this one have moved up
             return session.describe();
+        }
+        if (name == "move_track")
+        {
+            const auto place = a["to"];
+            if (place.isVoid() || (place.isString() && place.toString().trim().isEmpty()))
+            { error = "Give 'to' (the place it takes: a track number from 0, or a track name)."; return {}; }
+            const int to = session.findTrack (place, error);
+            if (to < 0 || ! editor.moveTrack (track, to, error)) return {};
+            const juce::ScopedLock sl (session.lock);
+            juce::Array<juce::var> order;
+            for (int i = 0; i < (int) session.tracks.size(); ++i)
+                order.add (object ({ { "index", i }, { "name", session.tracks[(size_t) i]->name } }));
+            return object ({ { "moved", track != to }, { "from", track }, { "to", to }, { "tracks", juce::var (order) } });
         }
         if (name == "set_track")
         {

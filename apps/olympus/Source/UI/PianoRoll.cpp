@@ -271,6 +271,14 @@ void PianoRollView::clearTarget()
     repaint();
 }
 
+void PianoRollView::trackMoved (int from, int to)
+{
+    targetRef.track = Session::movedIndex (targetRef.track, from, to);
+    lastSnapshotRevision = 0;
+    lastSnapshot.reset();
+    repaint();
+}
+
 std::shared_ptr<const PianoRollSnapshot> PianoRollView::snapshotPtr() const
 {
     if (! targetRef.valid())

@@ -36,6 +36,7 @@ public:
 
     void setTarget (MidiClipRef ref);
     void clearTarget();
+    void trackMoved (int from, int to);   // the target stays the clip it is, with the view and the selected notes
     MidiClipRef target() const { return targetRef; }
     void refresh();
     // Centres the note grid on a pitch (the Snapshot picture shows the drums, which sit below C4 when the grid opens).

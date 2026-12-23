@@ -833,6 +833,7 @@ MainComponent::MainComponent (Options options) : opts (options)
     arrange.onStructure = [this] { syncTransport(); updateTitle(); updateTransport(); if (pianoRoll.isVisible()) pianoRoll.refresh(); if (mixer.isVisible()) mixer.refresh(); repaint (noteStrip); };
     arrange.onTrackMenu = [this] (int track) { showTrackMenu (track); };
     arrange.onRemoveTrack = [this] (int track) { removeTrack (track); };
+    arrange.onMoveTrack = [this] (int from, int to) { moveTrack (from, to); };
     arrange.onFilesDropped = [this] (const juce::StringArray& files, int track, juce::int64 at)
     {
         if (! refuseWhileBusy()) importFiles (files, track, at);
@@ -1528,6 +1529,7 @@ bool MainComponent::restoreSnapshotNamed (const juce::String& name)
     if (! editor.restoreSnapshot (*sn.xml, "Restore snapshot '" + sn.name + "'", error)) { showError (error); return false; }
     lastEditorHash = 0;
     arrange.clearSelection();
+    tracksReordered();   // the snapshot may hold the tracks in another order
     refreshNow();
     return true;
 }
@@ -2639,14 +2641,18 @@ void MainComponent::addBusTrack()
 void MainComponent::undoEdit()
 {
     if (recorder.isRecording() || closingTake || session.renderRunning()) return;   // a take being written is placed by track index; a render holds the session lock
-    editor.undo();
+    const bool reorders = editor.undoReorders();
+    if (reorders && dialogOpen) return;   // as moveTrack
+    if (editor.undo() && reorders) tracksReordered();
     refreshNow();
 }
 
 void MainComponent::redoEdit()
 {
     if (recorder.isRecording() || closingTake || session.renderRunning()) return;   // a take being written is placed by track index; a render holds the session lock
-    editor.redo();
+    const bool reorders = editor.redoReorders();
+    if (reorders && dialogOpen) return;   // as moveTrack
+    if (editor.redo() && reorders) tracksReordered();
     refreshNow();
 }
 
@@ -2773,6 +2779,57 @@ void MainComponent::removeTrack (int index)
     }
     else showError (error);
     requestRefresh();
+}
+
+void MainComponent::moveTrack (int from, int to)
+{
+    if (recorder.isRecording())
+    {
+        showError ("Stop the recording before you move a track.");
+        return;
+    }
+    if (closingTake || loadingProject)
+        return;   // the take is placed by its track's number, and a project being opened has no tracks to move yet
+    if (dialogOpen)
+        return;   // as removeTrack: a chooser that holds a track's number must find the same track when it answers
+    if (session.renderRunning())
+    {
+        showError ("A render is running: wait for it or cancel it first.");
+        return;
+    }
+    if (from == to)
+        return;
+    automation.forgetTracks();   // an open automation pass ends as its own undo step, before the move's
+    closeTrackEditors();
+    juce::String error;
+    if (editor.moveTrack (from, to, error))
+    {
+        closePluginPicker();
+        arrange.trackMoved (from, to);
+        pianoRoll.trackMoved (from, to);
+    }
+    else showError (error);
+    requestRefresh();
+}
+
+// An undo or a redo put the tracks in another order: what holds a track's number lets go of it (the selection and the clipboard already have).
+void MainComponent::tracksReordered()
+{
+    automation.forgetTracks();
+    closePluginPicker();
+    if (pianoRoll.isVisible())
+    {
+        pianoRoll.clearTarget();
+        pianoRoll.setVisible (false);
+        resized();
+    }
+}
+
+void MainComponent::closePluginPicker()
+{
+    if (pickerBox == nullptr) return;
+    pickerBox->exitModalState (0);
+    pickerBox = nullptr;
 }
 
 // editorsClosed: the caller (chooseAndRender) has already closed the tracks' windows on the message thread, so this may run on the progress
@@ -3634,11 +3691,7 @@ void MainComponent::openPluginPicker (juce::Rectangle<int> anchor, PluginPicker:
         emptyMenu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (anchor)));
         return;
     }
-    if (pickerBox != nullptr)
-    {
-        pickerBox->exitModalState (0);
-        pickerBox = nullptr;
-    }
+    closePluginPicker();
     auto picker = std::make_unique<PluginPicker> (session.catalog, filter, std::move (onPick));
     auto& box = juce::CallOutBox::launchAsynchronously (std::move (picker), anchor, this);
     pickerBox = &box;

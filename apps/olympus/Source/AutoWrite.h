@@ -168,6 +168,14 @@ public:
         havePos = false;
     }
 
+    // The tracks are about to change places, or just did: a lane is known by its track's number, so the pass ends and nothing is held on.
+    void forgetTracks()
+    {
+        stop();
+        entries.clear();
+        heldPlugins.clear();
+    }
+
     // True while the lane's segment is being written (the lane's lamp is lit).
     bool isWriting (int track, const juce::String& targetId) const
     {
