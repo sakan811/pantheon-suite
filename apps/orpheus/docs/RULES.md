@@ -45,7 +45,7 @@ once let a stale result through when a new job was allocated at the old one's ad
 (`Session::fingerprintOf`). `loadFile` reads the audio and checks the fingerprint *before* it touches the open session (a refused or unreadable file changes nothing, a running analysis
 included); `applyXml` also refuses another fingerprint or frame count (an older project has no fingerprint), recomputes each note's centre from the contour so a target that was an exact pitch
 stays one, sorts the notes, drops overlaps and holds every value to what the editor can make. A key written into the file keeps its old meaning (add attributes, never change one). Analysis is
-deterministic: do not make it depend on anything that can differ between runs. The voice range (`Session::voiceRange`, saved as `range`) is part of what the notes are.
+deterministic: do not make it depend on anything that can differ between runs. Audio that is not where the project says is asked for (`locateAudio`) and passes the same checks; the project then counts as unsaved. The voice range (`Session::voiceRange`, saved as `range`) is part of what the notes are.
 
 **"Unsaved" is a comparison, not a flag.** `Session::dirty()` compares notes, key and glide with the state at the last `markSaved()` (called by load, analysis, applyXml and every save), so undoing
 back to the saved state is clean. Everything that would lose edits (Open, drop, Re-analyse, Quit) goes through `MainComponent::askToDiscard`, and the questions and errors go through the

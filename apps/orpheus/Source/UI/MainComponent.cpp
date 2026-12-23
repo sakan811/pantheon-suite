@@ -38,7 +38,8 @@ struct MainComponent::Job : public juce::Thread
 
 namespace
 {
-const char* const kAudioWildcard = "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.m4a;*.ogg;*.caf;*.orpheus";
+const juce::String kAudioOnly { "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.m4a;*.ogg;*.caf" };
+const juce::String kAudioWildcard = kAudioOnly + ";*.orpheus";
 
 void styleToggle (juce::TextButton& b)
 {
@@ -48,6 +49,7 @@ void styleToggle (juce::TextButton& b)
 
 MainComponent::MainComponent (bool withAudioDevice)
 {
+    locateAudio = [this] (const juce::File& missing, std::function<void (const juce::File&)> found) { chooseAudioOf (missing, std::move (found)); };
     setLookAndFeel (&look);
     setWantsKeyboardFocus (true);
 
@@ -353,6 +355,21 @@ void MainComponent::loadFile (const juce::File& f)
     askToDiscard ("Open " + f.getFileName() + " and lose them?", [this, f] { openNow (f); });
 }
 
+void MainComponent::chooseAudioOf (const juce::File& missing, std::function<void (const juce::File&)> found)
+{
+    ask ("The audio of this project is not where it was:\n" + missing.getFullPathName() + "\nShow where it is now?", "Locate...",
+         [this, missing, found = std::move (found)]
+         {
+             chooser = std::make_unique<juce::FileChooser> ("Where is " + missing.getFileName() + " now?", missing, kAudioOnly);
+             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                   [found] (const juce::FileChooser& fc)
+                                   {
+                                       if (fc.getResult().existsAsFile())
+                                           found (fc.getResult());
+                                   });
+         });
+}
+
 void MainComponent::reopenLast()
 {
     if (const auto f = recent.last(); f != juce::File())
@@ -361,7 +378,7 @@ void MainComponent::reopenLast()
 
 // Everything that can fail is done before the open recording is touched: a bad file dropped on the window, or a project for another take,
 // must not cancel the analysis that is running or stop the playback.
-void MainComponent::openNow (const juce::File& f)
+void MainComponent::openNow (const juce::File& f, const juce::File& located)
 {
     juce::File audio = f;
     std::unique_ptr<juce::XmlElement> project;
@@ -374,10 +391,19 @@ void MainComponent::openNow (const juce::File& f)
             showError (f.getFileName() + " is not an Orpheus project.");
             return;
         }
-        audio = Session::sourceOf (*project, f);
+        audio = located != juce::File() ? located : Session::sourceOf (*project, f);
         if (! audio.existsAsFile())
         {
-            showError ("The audio of this project is not where it was:\n" + audio.getFullPathName());
+            // The answer comes later: one for a window that has opened something else since, or has edits it did not have, must not take that away.
+            locateAudio (audio, [safe = juce::Component::SafePointer<MainComponent> (this), f, serial = analysisSerial, dirty = session.dirty()] (const juce::File& found)
+            {
+                if (safe == nullptr || safe->analysisSerial != serial)
+                    return;
+                if (dirty)
+                    safe->openNow (f, found); // these edits the user has given up already
+                else
+                    safe->askToDiscard ("Open " + f.getFileName() + " and lose them?", [safe, f, found] { if (safe != nullptr) safe->openNow (f, found); });
+            });
             return;
         }
     }
@@ -392,7 +418,9 @@ void MainComponent::openNow (const juce::File& f)
     if (isProject)
     {
         const auto fingerprint = project->getStringAttribute ("fingerprint");
-        if (fingerprint.isNotEmpty() && fingerprint != Session::fingerprintOf (Session::mixDown (samples)))
+        // A file the user pointed out is judged before it takes the place of the open recording, so for a project from before the fingerprint by its length.
+        const bool otherLength = located != juce::File() && project->getIntAttribute ("frames") != PitchAnalyzer::framesIn (samples.getNumSamples(), rate);
+        if (otherLength || (fingerprint.isNotEmpty() && fingerprint != Session::fingerprintOf (Session::mixDown (samples))))
         {
             showError (f.getFileName() + " was made for a different recording than\n" + audio.getFullPathName() + "\n(the audio is not the same any more). Nothing was opened.");
             return;
@@ -404,6 +432,7 @@ void MainComponent::openNow (const juce::File& f)
     session.adoptAudio (std::move (samples), rate, audio);
     pendingProject = std::move (project);
     reanalysing = false;
+    relocated = isProject && located != juce::File();
     projectFile = isProject ? f : juce::File();
     recent.add (f);
     copied.reset();
@@ -445,6 +474,9 @@ void MainComponent::analysisDone (Session::Analysis&& result)
             updateTitle();
             showError ("This project does not belong to that recording. The audio was opened without it.");
         }
+        else if (relocated)
+            session.markUnsaved(); // the project on disk still names the old place
+        relocated = false;
         pendingProject.reset();
     }
     else if (reanalysing && projectFile != juce::File())
