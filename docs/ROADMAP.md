@@ -18,17 +18,12 @@ scripts/build.sh olympus app && scripts/build.sh orpheus app
 - [ ] `ThemisSmoke` passes.
 - [ ] Olympus and Orpheus build as apps and open.
 
-## 2. Themis' plugin formats: the `macos` job of `build.yml`
+## 2. The `macos` job of #99 and #101
 
-GitHub had no Mac free for this job on pull requests #99 and #101. On a Mac this **replaces the Themis in `~/Library/Audio/Plug-Ins`** (`THEMIS_INSTALL_AFTER_BUILD` is on there); the skill `install-and-validate` has the details.
+The job (`build.yml`: Themis as VST3 and AU, with `auval`) passed on #102, which contains #99, #100 and #101. On #99 and #101 themselves GitHub had no Mac free, and `macos` is a required check.
 
-```bash
-scripts/build.sh themis vst3 au
-killall -9 AudioComponentRegistrar; auval -v aufx Thms Thmi
-```
-
-- [ ] VST3 and AU build, and `auval` says `AU VALIDATION SUCCEEDED`.
-- [ ] The job itself is green on GitHub. `macos` is a required check, so a run on your own Mac does not unblock #99: use "Re-run failed jobs" on its Checks tab. #101 is not checked on macOS until its job has run too.
+- [ ] #99: "Re-run failed jobs" on its Checks tab until the job has run. Nothing run on your own Mac unblocks it.
+- [ ] #101: the same, if it is still open.
 
 ## 3. By hand, in the window
 
