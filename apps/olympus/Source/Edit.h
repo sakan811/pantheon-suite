@@ -282,7 +282,8 @@ public:
     std::shared_ptr<juce::XmlElement> capturePluginEdit() const { return captureStructuralXml(); }
     void recordPluginEdit (std::shared_ptr<juce::XmlElement> before, const juce::String& label) { recordStructural (std::move (before), label); }
 
-    bool setTrackInstrument (int track, const juce::String& pluginName, juce::String& error)
+    // `lanesRemoved`: the automation lanes of the instrument before, which go with it in the same step.
+    bool setTrackInstrument (int track, const juce::String& pluginName, juce::String& error, int* lanesRemoved = nullptr)
     {
         {
             const juce::ScopedLock sl (session.lock);
@@ -292,13 +293,13 @@ public:
             if (trk.frozen) { error = "Track '" + trk.name + "' is frozen: unfreeze track to edit plugins."; return false; }
         }
         auto before = captureStructuralXml();
-        if (! session.setTrackInstrument (track, pluginName, error, [this] { if (onBeforeStructureChange) onBeforeStructureChange(); }))
+        if (! session.setTrackInstrument (track, pluginName, error, [this] { if (onBeforeStructureChange) onBeforeStructureChange(); }, lanesRemoved))
             return false;
         recordStructural (std::move (before), "Set instrument");
         return true;
     }
 
-    bool removeTrackInstrument (int track, juce::String& error)
+    bool removeTrackInstrument (int track, juce::String& error, int* lanesRemoved = nullptr)
     {
         {
             const juce::ScopedLock sl (session.lock);
@@ -309,7 +310,7 @@ public:
         }
         auto before = captureStructuralXml();
         if (onBeforeStructureChange) onBeforeStructureChange();
-        if (! session.removeTrackInstrument (track, error))
+        if (! session.removeTrackInstrument (track, error, lanesRemoved))
             return false;
         recordStructural (std::move (before), "Remove instrument");
         return true;
@@ -341,10 +342,10 @@ public:
         return true;
     }
 
-    bool copyChain (int from, const std::vector<int>& to, juce::String& error)
+    bool copyChain (int from, const std::vector<int>& to, juce::String& error, juce::StringArray* dropped = nullptr)
     {
         auto before = captureStructuralXml();
-        if (! session.copyChain (from, to, error))
+        if (! session.copyChain (from, to, error, dropped))
             return false;
         recordStructural (std::move (before), "Copy chain");
         return true;
@@ -656,6 +657,7 @@ public:
         copy.fadeIn = 0;
         copy.fadeOut = 0;
         copy.comp = true;
+        copy.mute = false; // takes are muted to try others; the range picked from one is picked to be heard
         copy.layer = session.nextLayerLocked (track);
         auto& clips = session.tracks[(size_t) track]->clips;
         clips.push_back (std::move (copy));
@@ -1693,7 +1695,8 @@ public:
         return index;
     }
 
-    // Moves point `point` of the line to another source sample and dB (clamped as addClipGainPoint). Returns its new index, or -1.
+    // Moves point `point` of the line to another source sample and dB (clamped as addClipGainPoint). Returns its new index, or -1. A sample
+    // that has another point is not taken: the moved one stops beside it, on the side it came from, so a drag across a point never eats it.
     int moveClipGainPoint (int track, int clip, int point, juce::int64 at, float db, juce::String& error)
     {
         if (! std::isfinite (db)) { error = "A gain point must be a finite dB value."; return -1; }
@@ -1706,14 +1709,22 @@ public:
         const float value = juce::jlimit (-60.0f, 12.0f, db);
         if (pts[(size_t) point].at == at && same (pts[(size_t) point].db, value))
             return point;
+        const auto from = pts[(size_t) point].at;
+        const auto taken = [&pts, point] (juce::int64 sample)
+        {
+            for (size_t i = 0; i < pts.size(); ++i)
+                if ((int) i != point && pts[i].at == sample) return true;
+            return false;
+        };
+        while (at != from && taken (at)) // ends at `from` at the latest, which is the point's own sample
+            at += from < at ? -1 : 1;
+        if (pts[(size_t) point].at == at && same (pts[(size_t) point].db, value))
+            return point;
         auto before = captureIfNeeded();
         pts.erase (pts.begin() + point);
         const auto it = gainPointPosition (pts, at);
-        int index = (int) (it - pts.begin());
-        if (it != pts.end() && it->at == at)
-            it->db = value;
-        else
-            pts.insert (it, ClipGainPoint { at, value });
+        const int index = (int) (it - pts.begin());
+        pts.insert (it, ClipGainPoint { at, value });
         record (before, "Move gain point");
         return index;
     }
@@ -1978,6 +1989,38 @@ public:
         return true;
     }
 
+    // Moves the controllers `deltaBeats` earlier with the clip's left edge. Those that fall before the edge go, but the last value of each
+    // one (its kind, number and channel) is still in force there, so it is set on the edge: a pedal held over the cut stays held.
+    static void trimControllersStart (std::vector<MidiController>& list, double deltaBeats)
+    {
+        constexpr double kEdge = 1e-6;
+        const auto sameControl = [] (const MidiController& a, const MidiController& b) { return a.kind == b.kind && a.number == b.number && a.channel == b.channel; };
+        std::vector<MidiController> held, kept;
+        for (auto c : list)
+        {
+            c.beat -= deltaBeats;
+            if (c.beat >= -kEdge)
+            {
+                c.beat = juce::jmax (0.0, c.beat);
+                kept.push_back (c);
+                continue;
+            }
+            const auto found = std::find_if (held.begin(), held.end(), [&] (const MidiController& h) { return sameControl (h, c); });
+            if (found == held.end()) held.push_back (c);
+            else if (c.beat >= found->beat) *found = c;
+        }
+        std::vector<MidiController> out;
+        for (auto h : held)
+        {
+            if (std::any_of (kept.begin(), kept.end(), [&] (const MidiController& k) { return k.beat <= kEdge && sameControl (k, h); }))
+                continue;   // it is set again on the edge itself
+            h.beat = 0.0;
+            out.push_back (h);
+        }
+        out.insert (out.end(), kept.begin(), kept.end());
+        list = std::move (out);
+    }
+
     bool resizeMidiClipStart (int track, int clip, juce::int64 newStart, juce::String& error, const MidiClip* baseClip = nullptr)
     {
         const juce::ScopedLock sl (session.lock);
@@ -1994,7 +2037,11 @@ public:
         mc->length = baseEnd - placed;
         mc->start = placed;
         if (baseClip != nullptr && baseClip != mc)
+        {
             mc->notes = baseClip->notes;
+            mc->controllers = baseClip->controllers;
+        }
+        trimControllersStart (mc->controllers, deltaBeats);
         for (auto it = mc->notes.begin(); it != mc->notes.end();)
         {
             it->startBeat -= deltaBeats;
@@ -2207,9 +2254,10 @@ public:
         auto before = captureStructuralXml();
         if (onBeforeStructureChange)
             onBeforeStructureChange();
-        if (! session.restoreEditXml (xml))
+        juce::String why;
+        if (! session.restoreEditXml (xml, nullptr, &why))
         {
-            error = "The snapshot could not be restored: it was written by a newer version of Olympus.";
+            error = "The snapshot could not be restored: " + (why.isNotEmpty() ? why : juce::String ("it was written by a newer version of Olympus."));
             return false;
         }
         recordStructural (std::move (before), label);
@@ -3953,14 +4001,16 @@ public:
     }
 
     // Moves a marker; the list stays sorted and the marker keeps its name.
-    bool moveMarker (int index, juce::int64 at, juce::String& error)
+    // `movedTo` is its place in the list afterwards (a drag follows it by that: two markers can share a name and a position).
+    bool moveMarker (int index, juce::int64 at, juce::String& error, int* movedTo = nullptr)
     {
         const juce::ScopedLock sl (session.lock);
         if (! isMarker (index)) { error = "No marker " + juce::String (index); return false; }
+        if (movedTo != nullptr) *movedTo = index;
         const juce::int64 start = juce::jmax ((juce::int64) 0, at);
         if (start == session.markers[(size_t) index].start) return true;
         auto before = captureIfNeeded();
-        session.moveMarker (index, start, error);
+        session.moveMarker (index, start, error, movedTo);
         record (before, "Move marker");
         return true;
     }
@@ -4156,6 +4206,12 @@ public:
         AutomationLane* existing = nullptr;
         for (auto& l : t.automation)
             if (l.targetId == targetId) { existing = &l; break; }
+        if (slotIdx >= (int) t.chain.size())
+        {
+            error = "No plugin " + juce::String (slotIdx) + " on track " + juce::String (track) + " (its chain has " + juce::String ((int) t.chain.size()) + ").";
+            return false;
+        }
+        if (slotIdx == -1 && paramIdx >= 0 && t.instrument == nullptr) { error = "No instrument on track " + juce::String (track) + "."; return false; }
         if (existing != nullptr ? existing->mode == mode : mode == AutoMode::Read) return true;
         auto before = captureIfNeeded();
         auto& lane = existing != nullptr ? *existing : findOrCreateLane (t, targetId, slotIdx, paramIdx);

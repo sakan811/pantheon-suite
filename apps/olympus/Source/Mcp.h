@@ -552,20 +552,28 @@ private:
     void recordRecent (const juce::File& file)
     {
         if (file == juce::File()) return;
-        recent.removeString (file.getFullPathName());
-        recent.insert (0, file.getFullPathName());
-        while (recent.size() > Settings::kMaxRecent) recent.remove (recent.size() - 1);
-        persistSettings();
+        changeShared ([&file] (Settings& st) { st.addRecent (file.getFullPathName()); });
     }
 
-    // Writes the recent list and the template folder into the settings file, beside what the window keeps there. Nothing when none is set.
-    void persistSettings()
+    // Changes the recent list or the template folder. With a settings file set, on what the file holds now: the window writes them there too.
+    void changeShared (const std::function<void (Settings&)>& change)
     {
-        if (settingsFile == juce::File()) return;
-        auto st = Settings::load (settingsFile);
+        Settings st;
         st.recentProjects = recent;
         st.templateFolder = templateFolder;
-        st.save (settingsFile);
+        if (settingsFile != juce::File()) st.updateShared (settingsFile, change);
+        else change (st);
+        recent = st.recentProjects;
+        templateFolder = st.templateFolder;
+    }
+
+    // Reads the two again before a tool answers from them: the window may have changed them since.
+    void refreshShared()
+    {
+        Settings st;
+        if (settingsFile == juce::File() || ! st.refreshShared (settingsFile)) return;
+        recent = st.recentProjects;
+        templateFolder = st.templateFolder;
     }
 
     // Where a journal's replay starts: the entry after the last 'event' (a save, an open or a new project), or 0.
@@ -718,7 +726,7 @@ private:
                           { "position", prop ("integer", "Place in the chain (default: the end)") },
                           { "point", prop ("string", "\"pre\" (default) or \"post\": before or after the track's fader and pan; the master chain has no insert point") },
                           { "sidechainTrack", prop ("integer", "Optional sidechain source track index (-1 = none)") } }, { "track", "plugin" }));
-        list.add (tool ("remove_plugin", "Takes a plugin out of a chain.", { { "track", chainTargetRef }, { "slot", slotRef } }, { "track", "slot" }));
+        list.add (tool ("remove_plugin", "Takes a plugin out of a chain, with its automation. With slot -1 it takes out the track's instrument; `automation_lanes_removed` then says how many of its lanes went with it.", { { "track", chainTargetRef }, { "slot", slotRef } }, { "track", "slot" }));
         list.add (tool ("move_plugin", "Moves a plugin to another place in the same chain.", { { "track", chainTargetRef }, { "from", prop ("integer", "") }, { "to", prop ("integer", "") } }, { "track", "from", "to" }));
         list.add (tool ("bypass_plugin", "Switches a plugin of a chain off or on.", { { "track", chainTargetRef }, { "slot", slotRef }, { "bypass", prop ("boolean", "") } }, { "track", "slot", "bypass" }));
         list.add (tool ("set_plugin_point", "Puts a plugin of a track's or bus's chain before the fader (\"pre\", the default) or after the fader and pan (\"post\"). "
@@ -737,7 +745,7 @@ private:
                         { "track", "slot", "source" }));
         list.add (tool ("set_chain", "Replaces a track's or master bus's chain with these plugins (at their defaults), in order.",
                         { { "track", chainTargetRef }, { "plugins", object ({ { "type", "array" }, { "items", object ({ { "type", "string" } }) } }) } }, { "track", "plugins" }));
-        list.add (tool ("copy_chain", "Gives other tracks the same chain, with the same settings, as one track.",
+        list.add (tool ("copy_chain", "Gives other tracks the same chain, with the same settings and sidechain sources, as one track. A source that would be the target itself or make a loop is left off there and named in `sidechains_dropped`.",
                         { { "from_track", trackRef }, { "to_tracks", object ({ { "type", "array" }, { "items", object ({ { "type", "string" } }) } }) } }, { "from_track", "to_tracks" }));
         list.add (tool ("list_parameters", "The settings of a plugin: id, name, value (0..1), default (0..1) and the text the plugin shows. Use 'query' (substring of id or name) or 'changed_only' to keep context small on large plugins.",
                         { { "track", chainTargetRef }, { "slot", slotRef },
@@ -793,7 +801,7 @@ private:
         list.add (tool ("split_clip", "Cuts a clip in two at a position inside it. The left piece keeps its number; the right piece is the next one.",
                         { { "track", trackRef }, { "clip", clipRef }, { "at_seconds", pos ("Where to cut, in seconds") }, { "at_beats", pos ("Where to cut, in quarter notes") } },
                         { "track", "clip" }));
-        list.add (tool ("trim_clip", "Moves the left and/or the right edge of a clip; the audio stays where it is on the timeline.",
+        list.add (tool ("trim_clip", "Moves the left and/or the right edge of a clip; the audio stays where it is on the timeline. An edge stops where the clip's audio does. A start at or past the end (the new one when it is given) is refused and changes nothing.",
                         { { "track", trackRef }, { "clip", clipRef },
                           { "start_seconds", pos ("New left edge, in seconds") }, { "start_beats", pos ("New left edge, in quarter notes") },
                           { "end_seconds", pos ("New right edge, in seconds") }, { "end_beats", pos ("New right edge, in quarter notes") } }, { "track", "clip" }));
@@ -834,7 +842,7 @@ private:
                                                        { "description", "The clip's gain line, replacing the whole line: [[seconds_from_clip_start, db], ...], each db -60 to +12, linear in dB between the points and held at the ends. [] clears it." },
                                                        { "items", object ({ { "type", "array" } }) } }) },
                           { "layer", prop ("string", "'top' raises the clip above the others on its track, 'bottom' lowers it below them") } }, { "track", "clip" }));
-        list.add (tool ("set_automation_mode", "The mode of an automation lane (created if missing): read plays it; touch records while the control is held; latch records from the first touch until playback stops and holds the last value; write records from the start of a pass until playback stops, then the lane becomes touch. Writing needs live playback in the window: this server cannot play, so it only sets the mode, and the window writes the points while the transport plays.",
+        list.add (tool ("set_automation_mode", "The mode of an automation lane (created if missing; a plugin slot that does not exist is refused): read plays it; touch records while the control is held; latch records from the first touch until playback stops and holds the last value; write records from the start of a pass until playback stops, then the lane becomes touch. Writing needs live playback in the window: this server cannot play, so it only sets the mode, and the window writes the points while the transport plays.",
                         { { "track", trackRef }, { "target", prop ("string", "\"volume\", \"pan\" or \"plugin:<slot>:<param>\"") },
                           { "mode", prop ("string", "read, touch, latch or write") } }, { "track", "target", "mode" }));
         list.add (tool ("comp_take", "Comps a range out of a take (a clip of a take group, from record): a new clip of the take's audio from start to end, on top of the track, so it plays there with the layering's crossfade at its edges. The range must lie inside the take and be at least 1 ms. One undo step.",
@@ -1035,6 +1043,7 @@ private:
         }
         if (name == "list_recent")
         {
+            refreshShared();
             juce::Array<juce::var> items;
             for (const auto& r : recent)
             {
@@ -1048,18 +1057,17 @@ private:
         {
             if (! a.hasProperty ("path") || a["path"].isVoid() || (a["path"].isString() && a["path"].toString().trim().isEmpty()))
             {
-                templateFolder = {};
-                persistSettings();
+                changeShared ([] (Settings& st) { st.templateFolder = {}; });
                 return object ({ { "template_folder", "" } });
             }
             const auto f = a["path"].isString() ? resolvePath (a["path"].toString().trim()) : juce::File();
             if (! f.isDirectory()) { error = "'path' must be an existing folder (got '" + a["path"].toString() + "'). Make it, or give another."; return {}; }
-            templateFolder = f.getFullPathName();
-            persistSettings();
+            changeShared ([&f] (Settings& st) { st.templateFolder = f.getFullPathName(); });
             return object ({ { "template_folder", templateFolder } });
         }
         if (name == "list_templates")
         {
+            refreshShared();
             const auto dir = a["folder"].isString() && a["folder"].toString().trim().isNotEmpty() ? resolvePath (a["folder"].toString().trim()) : juce::File (templateFolder);
             if (dir == juce::File() || ! dir.isDirectory()) { error = "No template folder: give 'folder', or set_template_folder first."; return {}; }
             juce::Array<juce::var> items;
@@ -1074,6 +1082,7 @@ private:
         }
         if (name == "new_from_template")
         {
+            refreshShared();
             auto path = a["path"].isString() ? a["path"].toString().trim() : juce::String();
             if (path.isEmpty() && a["template"].isString() && a["template"].toString().trim().isNotEmpty())
             {
@@ -2828,8 +2837,13 @@ private:
                 if (i < 0) return {};
                 to.push_back (i);
             }
-            if (! editor.copyChain (from, to, error)) return {};
-            return session.describe();
+            juce::StringArray dropped;
+            if (! editor.copyChain (from, to, error, &dropped)) return {};
+            auto d = session.describe();
+            juce::Array<juce::var> lines;
+            for (const auto& line : dropped) lines.add (line);
+            d.getDynamicObject()->setProperty ("sidechains_dropped", lines);
+            return d;
         }
         const bool isMaster = isChainTool && trackArg.isString() && trackArg.toString().trim().equalsIgnoreCase ("master");
         const int track = isMaster ? -1 : session.findTrack (trackArg, error);
@@ -3401,8 +3415,36 @@ private:
                 if (! end) return {};
             }
             Gesture g (editor, "Trim clip");
-            if (start && ! editor.trimStart (track, clip, *start, error)) return {};
-            if (end && ! editor.trimEnd (track, clip, *end, error)) return {};
+            juce::int64 oldEnd = 0;
+            {
+                // the two edges are checked together before either moves: each trim alone clamps to the other edge as it is now
+                const juce::ScopedLock sl (session.lock);
+                const auto& clips = session.tracks[(size_t) track]->clips;
+                if (! juce::isPositiveAndBelow (clip, (int) clips.size())) { error = "No clip " + juce::String (clip) + " on track " + juce::String (track); return {}; }
+                const auto& c = clips[(size_t) clip];
+                oldEnd = c.end();
+                const juce::int64 first = juce::jmax ((juce::int64) 0, c.start - c.offset);
+                const juce::int64 last = c.audio != nullptr ? c.start - c.offset + c.audio->getNumSamples() : std::numeric_limits<juce::int64>::max();
+                const juce::int64 newStart = start ? juce::jmax (first, *start) : c.start;
+                const juce::int64 newEnd = end ? juce::jmin (last, *end) : oldEnd;
+                if (newStart >= newEnd)
+                {
+                    const auto at = [this] (juce::int64 sample) { return juce::String ((double) sample / (session.sampleRate > 0.0 ? session.sampleRate : 48000.0), 3) + " s"; };
+                    error = "The start (" + at (newStart) + ") must be before the clip's end (" + at (newEnd) + ")"
+                            + (end && *end > last ? juce::String (": the clip's audio ends there.") : end ? juce::String (".") : juce::String (": give a later end too."));
+                    return {};
+                }
+            }
+            // a start past the present end needs the new end first; the other way round the start goes first, as an end before it would clamp
+            const bool endFirst = start && end && *start >= oldEnd;
+            if (endFirst && ! editor.trimEnd (track, clip, *end, error)) return {};
+            if (start && ! editor.trimStart (track, clip, *start, error))
+            {
+                juce::String ignored;
+                if (endFirst) editor.trimEnd (track, clip, oldEnd, ignored); // the end only grew, so this is the clip as it was
+                return {};
+            }
+            if (end && ! endFirst && ! editor.trimEnd (track, clip, *end, error)) return {};
             return session.describe();
         }
         if (name == "delete_clip")
@@ -3631,11 +3673,14 @@ private:
         if (! isInstrumentSlot && slot < 0) return {};
         if (name == "remove_plugin")
         {
-            const bool ok = isInstrumentSlot ? editor.removeTrackInstrument (track, error)
+            int lanesRemoved = 0;
+            const bool ok = isInstrumentSlot ? editor.removeTrackInstrument (track, error, &lanesRemoved)
                           : isMaster         ? editor.removeMasterPlugin (slot, error)
                                              : editor.removePlugin (track, slot, error);
             if (! ok) return {};
-            return session.describe();
+            auto d = session.describe();
+            if (isInstrumentSlot) d.getDynamicObject()->setProperty ("automation_lanes_removed", lanesRemoved);
+            return d;
         }
         if (name == "bypass_plugin")
         {
