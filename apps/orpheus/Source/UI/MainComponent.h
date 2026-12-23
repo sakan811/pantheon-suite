@@ -38,9 +38,12 @@ public:
     // Saves to the project file the session has (silently), or asks where if it has none yet. Save As always asks.
     bool save();
     void saveAs();
+    void saveChosen (const juce::File& chosen); // what Save As does with the name typed in its dialog
     bool saveTo (const juce::File& f);
     // Writes the corrected WAV; warns first (through `ask`) when the result is past full scale and the file would clip.
     void exportTo (const juce::File& f);
+    void askToReplace (const juce::File& chosen, const juce::File& target, std::function<void()> write);
+    std::function<void()> forThisRecording (std::function<void()> write); // `write`, unless another recording is open by then
     // Runs `proceed` now if nothing would be lost, else after the user agrees (for Open, a drop, Re-analyse and Quit).
     void askToDiscard (const juce::String& action, std::function<void()> proceed);
     // How the question is put: message, the text of the button that goes ahead, what to do then. Replaceable, so the checks need no dialog.

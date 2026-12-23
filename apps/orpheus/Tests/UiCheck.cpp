@@ -1098,6 +1098,96 @@ int main()
             test::check (finite, "and the audio stays finite");
         }
 
+        // Export never writes over the recording, and a name with a dot keeps all of it
+        {
+            const auto take = dir.getChildFile ("take.wav");
+            const auto voice = test::sing (test::outOfTunePhrase(), 7.0);
+            juce::AudioBuffer<float> audio (1, (int) voice.audio.size());
+            for (size_t i = 0; i < voice.audio.size(); ++i)
+                audio.setSample (0, (int) i, voice.audio[i] * 0.3f);
+            {
+                juce::WavAudioFormat wav;
+                std::unique_ptr<juce::OutputStream> stream (take.createOutputStream());
+                auto writer = wav.createWriterFor (stream, juce::AudioFormatWriter::Options {}.withSampleRate (voice.rate).withNumChannels (1).withBitsPerSample (24));
+                writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples());
+            }
+            juce::MemoryBlock original, now; // bytes: as text a WAV ends at its first zero
+            take.loadFileAsData (original);
+            auto w = makeBare();
+            w->session.adoptAudio (std::move (audio), voice.rate, take);
+            w->analyseNow();
+            for (auto& n : w->session.notes)
+                n.gainDb = 3.0f;
+            w->session.changedAll();
+            const auto untouched = [&] { now.reset(); take.loadFileAsData (now); return original.getSize() > 100000 && now == original; };
+            const auto link = dir.getChildFile ("link.wav");
+            const bool linked = take.createSymbolicLink (link, true);
+            gErrors.clear();
+            w->exportTo (take);
+            w->exportTo (dir.getChildFile ("take"));
+            w->exportTo (link);
+            test::check (linked && gErrors.size() == 3 && gErrors[0].contains ("destroy the original") && untouched(), "EXPORT onto the recording, by its name, without the extension or through a link, is refused and the take is left as it was");
+
+            const auto other = dir.getChildFile ("Mix 1.wav"), dotted = dir.getChildFile ("Mix 1.5.wav");
+            other.replaceWithText ("someone else's");
+            gErrors.clear();
+            gAsked.clear();
+            gAnswer = false;
+            w->exportTo (dir.getChildFile ("Mix 1.5"));
+            const auto first = dotted.getSize();
+            test::check (first > 100000 && gAsked.empty() && gErrors.empty() && other.loadFileAsString() == "someone else's", "'Mix 1.5' is exported as 'Mix 1.5.wav', and 'Mix 1.wav' is left alone");
+            dotted.replaceWithText ("in the way");
+            w->exportTo (dir.getChildFile ("Mix 1.5"));
+            test::check (gAsked.size() == 1 && gAsked[0].contains ("Mix 1.5.wav") && dotted.loadFileAsString() == "in the way", "a file the dialog could not ask about, as the extension was added after it, is asked about; 'cancel' writes nothing");
+            gAnswer = true;
+            w->exportTo (dir.getChildFile ("Mix 1.5"));
+            test::check (dotted.getSize() == first, "... and 'replace' writes it");
+
+            // An answer that comes after another recording was opened writes nothing: here the file to replace is that recording
+            for (auto& n : w->session.notes)
+                n.gainDb = 3.0f;
+            w->session.changedAll();
+            dotted.replaceWithData (original.getData(), original.getSize());
+            const auto usual = w->ask;
+            std::function<void()> late, lateSave;
+            const auto inTheWay = dir.getChildFile ("Late 1.5.orpheus");
+            inTheWay.replaceWithText ("in the way");
+            w->ask = [&late] (const juce::String&, const juce::String&, std::function<void()> onOk) { late = std::move (onOk); };
+            w->saveChosen (dir.getChildFile ("Late 1.5"));
+            lateSave = std::move (late);
+            late = nullptr;
+            w->exportTo (dir.getChildFile ("Mix 1.5"));
+            w->ask = usual;
+            gAnswer = true;
+            gErrors.clear();
+            w->loadFile (dotted);
+            waitIdle (*w);
+            const bool opened = w->session.file == dotted && late != nullptr && lateSave != nullptr;
+            if (opened)
+            {
+                for (auto& n : w->session.notes)
+                    n.gainDb = 3.0f; // else the export is the same bytes again
+                w->session.changedAll();
+                late();
+                lateSave();
+            }
+            now.reset(); // loadFileAsData adds to what is there
+            dotted.loadFileAsData (now);
+            test::check (opened && now == original, "'replace' answered after that file was opened as the recording does not write over it");
+            test::check (opened && inTheWay.loadFileAsString() == "in the way" && gErrors.size() == 2, "... nor is a project saved under a name chosen for another recording, and both are said");
+
+            const auto otherProject = dir.getChildFile ("Song 1.orpheus"), project = dir.getChildFile ("Song 1.5.orpheus");
+            otherProject.replaceWithText ("someone else's");
+            gAsked.clear();
+            gAnswer = false;
+            w->saveChosen (dir.getChildFile ("Song 1.5"));
+            const auto saved = project.loadFileAsString();
+            test::check (saved.isNotEmpty() && gAsked.empty() && otherProject.loadFileAsString() == "someone else's", "Save As keeps 'Song 1.5' too");
+            project.replaceWithText ("in the way");
+            w->saveChosen (dir.getChildFile ("Song 1.5"));
+            test::check (gAsked.size() == 1 && project.loadFileAsString() == "in the way", "... and asks before it replaces a file the dialog did not ask about");
+        }
+
         // peak, clip warning, export
         {
             auto w = makeBare();
@@ -1125,11 +1215,43 @@ int main()
             gAnswer = true;
             w->exportTo (target);
             test::check (target.existsAsFile(), "and 'export anyway' writes it");
+            // Past full scale and in the way: two questions, and yes to the first is not yes to the second
+            const auto inTheWay = dir.getChildFile ("Loud 1.5.wav");
+            inTheWay.replaceWithText ("in the way");
+            const auto usual = w->ask;
+            std::vector<juce::String> asked;
+            w->ask = [&asked] (const juce::String& message, const juce::String&, std::function<void()> onOk)
+            {
+                asked.push_back (message);
+                if (asked.size() == 1)
+                    onOk();
+            };
+            w->exportTo (dir.getChildFile ("Loud 1.5"));
+            w->ask = usual;
+            test::check (asked.size() == 2 && asked[0].contains ("peaks at +") && asked[1].contains ("Loud 1.5.wav") && inTheWay.loadFileAsString() == "in the way", "'export anyway' still asks before it replaces a file");
             gAnswer = false;
             w->session.resetNotes();
             gAsked.clear();
             w->exportTo (dir.getChildFile ("quiet.wav"));
             test::check (gAsked.empty() && dir.getChildFile ("quiet.wav").existsAsFile(), "a result that does not clip is exported without a question");
+
+            // 'export anyway' answered after another recording was opened: that one is not written under the name chosen for this one
+            for (auto& n : w->session.notes)
+                n.gainDb = 12.0f;
+            w->session.changedAll();
+            const auto never = dir.getChildFile ("late.wav"), next = dir.getChildFile ("quiet.wav");
+            std::function<void()> late;
+            w->ask = [&late] (const juce::String&, const juce::String&, std::function<void()> onOk) { late = std::move (onOk); };
+            w->exportTo (never);
+            w->ask = usual;
+            gAnswer = true;
+            w->loadFile (next);
+            waitIdle (*w);
+            const bool opened = w->session.file == next && late != nullptr;
+            if (opened)
+                late();
+            test::check (opened && ! never.exists(), "'export anyway' answered after another recording was opened writes nothing");
+            gAnswer = false;
         }
 
         // the voice range

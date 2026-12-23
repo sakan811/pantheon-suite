@@ -611,6 +611,24 @@ bool MainComponent::save()
     return ok;
 }
 
+namespace
+{
+// The file a name typed in the dialog means. The extension is added, not put in place of what follows the last dot: "Mix 1.5" is "Mix 1.5.wav".
+juce::File withExtension (const juce::File& typed, const juce::String& extension)
+{
+    return typed.hasFileExtension (extension) ? typed : typed.getSiblingFile (typed.getFileName() + "." + extension);
+}
+
+// Two paths to one file: the same path, a link, or another name of it on the disk.
+bool isSameFile (const juce::File& a, const juce::File& b)
+{
+    if (a == b || a.getLinkedTarget() == b.getLinkedTarget())
+        return true;
+    return a.existsAsFile() && b.existsAsFile() && a.getFileIdentifier() == b.getFileIdentifier()
+           && a.getSize() == b.getSize() && a.getLastModificationTime() == b.getLastModificationTime();
+}
+} // namespace
+
 void MainComponent::saveAs()
 {
     if (! session.isAnalysed() || job != nullptr)
@@ -620,10 +638,37 @@ void MainComponent::saveAs()
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
                           [this] (const juce::FileChooser& fc)
                           {
-                              auto f = fc.getResult();
-                              if (f != juce::File())
-                                  saveTo (f.withFileExtension ("orpheus"));
+                              if (fc.getResult() != juce::File())
+                                  saveChosen (fc.getResult());
                           });
+}
+
+void MainComponent::saveChosen (const juce::File& chosen)
+{
+    const auto target = withExtension (chosen, "orpheus");
+    askToReplace (chosen, target, [this, target] { saveTo (target); });
+}
+
+// A file can be opened from outside while a question is up: the answer was about the recording that was open then, and must not write another one,
+// nor write over the one just opened.
+std::function<void()> MainComponent::forThisRecording (std::function<void()> write)
+{
+    return [this, serial = analysisSerial, write = std::move (write)]
+    {
+        if (analysisSerial == serial)
+            write();
+        else
+            showError ("Another recording was opened, or its notes were found again, before you answered. Nothing was written.");
+    };
+}
+
+// The dialog asks before it replaces the file it was given. When the extension makes that another file, only this can ask.
+void MainComponent::askToReplace (const juce::File& chosen, const juce::File& target, std::function<void()> write)
+{
+    if (target != chosen && target.exists())
+        ask ("There is already a file called \"" + target.getFileName() + "\" there. Replace it?", "Replace", forThisRecording (std::move (write)));
+    else
+        write();
 }
 
 // Written to a temporary file and moved over the project, so a failed save does not destroy the last good one.
@@ -659,7 +704,12 @@ void MainComponent::chooseAndExport()
 
 void MainComponent::exportTo (const juce::File& chosen)
 {
-    const auto target = chosen.withFileExtension ("wav");
+    const auto target = withExtension (chosen, "wav");
+    if (isSameFile (target, session.file))
+    {
+        showError ("\"" + target.getFileName() + "\" is the recording this project corrects. Exporting over it would destroy the original: choose another name.");
+        return;
+    }
     const auto write = [this, target]
     {
         juce::String error;
@@ -668,13 +718,14 @@ void MainComponent::exportTo (const juce::File& chosen)
         else
             showError (error);
     };
+    const auto checked = [this, chosen, target, write] { askToReplace (chosen, target, write); };
     const float peak = session.outputPeak();
     if (peak > 1.0001f)
         ask ("The corrected audio peaks at +" + numberText (20.0 * std::log10 ((double) peak), 1) + " dB. A WAV cannot hold more than 0 dB, so the loudest parts "
              "would be clipped. Turn GAIN down on the loud notes first, or export it as it is.",
-             "Export anyway", write);
+             "Export anyway", forThisRecording (checked));
     else
-        write();
+        checked();
 }
 
 // ---- transport ------------------------------------------------------------------------------------------------------------
