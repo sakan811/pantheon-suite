@@ -38,8 +38,8 @@ replaces or writes them (`adoptAudio`, `renderRange`) takes the same lock for th
 `juce::Thread` (`MainComponent::Job`); its result is adopted on the message thread, and a result is accepted only if its serial number is the current job's (a pointer compare
 once let a stale result through when a new job was allocated at the old one's address).
 
-**Undo is whole-state.** `pushUndo()` copies notes, key and glide; call it once before a change (at `onGestureStart` for a knob, at the first move of a drag), then change, then
-`session.changed (firstFrame, lastFrame)`, which rebuilds the plan and the stretches in range. `undo` re-renders only the frames where the two note lists differ.
+**Undo is whole-state.** `pushUndo()` copies notes, key and glide; call it once before a change (at the first move of a drag on the roll), then change, then
+`session.changed (firstFrame, lastFrame)`, which rebuilds the plan and the stretches in range. `undo` re-renders only the frames where the two note lists differ. A knob calls `holdUndo()` before every change and `endHold()` at the end of its gesture instead, so a click or a move back to where it was adds no step; `pushUndo`, undo and redo end a held move first.
 
 **A project file is notes plus where the audio is.** The audio is named by an absolute path, a path relative to the project (`Session::sourceOf` tries it first) and a fingerprint
 (`Session::fingerprintOf`). `loadFile` reads the audio and checks the fingerprint *before* it touches the open session (a refused or unreadable file changes nothing, a running analysis

@@ -146,17 +146,19 @@ MainComponent::MainComponent (bool withAudioDevice)
         addAndMakeVisible (*k);
 
     setupKnob (tuningKnob, "Tuning A4", kMinA4Hz, kMaxA4Hz, 0.1, 440.0, " Hz", 1, "The reference pitch of the song. Detect A4 reads it from the notes (a song recorded at 432 Hz, or a singer who is flat all the way through).");
-    tuningKnob.onGestureStart = [this] { session.pushUndo(); };
-    tuningKnob.onChange = [this] (double v) { session.key.a4Hz = v; ++session.version; roll.repaint(); };
+    tuningKnob.onGestureStart = [this] { endKnobMove(); };
+    tuningKnob.onGestureEnd = [this] { endKnobMove(); };
+    tuningKnob.onChange = [this] (double v) { session.holdUndo(); session.key.a4Hz = v; ++session.version; roll.repaint(); };
 
     setupKnob (glideKnob, "Glide", 0.0, 120.0, 1.0, 30.0, " ms", 0, "How long two neighbouring notes take to slide into each other when they are moved by different amounts. 0 = a step.");
-    glideKnob.onGestureStart = [this] { session.pushUndo(); glidePending = false; };
-    glideKnob.onChange = [this] (double v) { session.glideMs = v; glidePending = true; };
+    glideKnob.onGestureStart = [this] { endKnobMove(); glidePending = false; };
+    glideKnob.onChange = [this] (double v) { session.holdUndo(); session.glideMs = v; glidePending = true; };
     glideKnob.onGestureEnd = [this]
     {
         if (glidePending)
             session.changedAll();
         glidePending = false;
+        endKnobMove();
         roll.repaint();
     };
 
@@ -165,21 +167,20 @@ MainComponent::MainComponent (bool withAudioDevice)
                "Correct all again at the new amount (one undo step per move) until a note is edited by hand.");
     // While the last Correct all is live, AMOUNT re-applies it from the notes before it. The state before a drag is taken on its first change, so the
     // whole drag is one undo step (a typed value is a gesture too, from ValueKnob).
-    amountKnob.onGestureStart = [this] { amountUndo.reset(); };
+    amountKnob.onGestureStart = [this] { endKnobMove(); };
     amountKnob.onChange = [this] (double v)
     {
         correctAmount = v;
         if (! session.correctLive())
             return;
-        if (! amountUndo.has_value())
-            amountUndo = session.state();
+        session.holdUndo();
         session.recorrect ((float) (v / 100.0));
         refreshInspector();
         roll.repaint();
     };
     amountKnob.onGestureEnd = [this]
     {
-        endAmountMove();
+        endKnobMove();
         refreshInspector();
         roll.repaint();
     };
@@ -255,15 +256,18 @@ MainComponent::MainComponent (bool withAudioDevice)
                      "Where the note is, in cents from where it was sung. Type an exact value; 100 cents = one semitone. \"+2st\" works too.");
 
     for (auto* k : { &correctKnob, &shiftKnob, &driftKnob, &vibratoKnob, &formantKnob, &gainKnob, &transitionKnob })
-        k->onGestureStart = [this] { session.pushUndo(); };
+    {
+        k->onGestureStart = [this] { endKnobMove(); };
+        k->onGestureEnd = [this] { endKnobMove(); };
+    }
 
-    correctKnob.onChange = [this] (double v) { applyToSelection ([&, v] (Note& n) { edit::snap (n, session.key, (float) (v / 100.0)); }); };
-    shiftKnob.onChange = [this] (double v) { applyToSelection ([v] (Note& n) { n.target = n.centre + (float) (v / 100.0); }); };
-    driftKnob.onChange = [this] (double v) { applyToSelection ([v] (Note& n) { n.drift = (float) (v / 100.0); }); };
-    vibratoKnob.onChange = [this] (double v) { applyToSelection ([v] (Note& n) { n.vibrato = (float) (v / 100.0); }); };
-    formantKnob.onChange = [this] (double v) { applyToSelection ([v] (Note& n) { n.formant = (float) v; }); };
-    gainKnob.onChange = [this] (double v) { applyToSelection ([v] (Note& n) { n.gainDb = (float) v; }); };
-    transitionKnob.onChange = [this] (double v) { applyToSelection ([v] (Note& n) { n.transition = (float) (v / 100.0); }); };
+    correctKnob.onChange = [this] (double v) { session.holdUndo(); applyToSelection ([&, v] (Note& n) { edit::snap (n, session.key, (float) (v / 100.0)); }); };
+    shiftKnob.onChange = [this] (double v) { session.holdUndo(); applyToSelection ([v] (Note& n) { n.target = n.centre + (float) (v / 100.0); }); };
+    driftKnob.onChange = [this] (double v) { session.holdUndo(); applyToSelection ([v] (Note& n) { n.drift = (float) (v / 100.0); }); };
+    vibratoKnob.onChange = [this] (double v) { session.holdUndo(); applyToSelection ([v] (Note& n) { n.vibrato = (float) (v / 100.0); }); };
+    formantKnob.onChange = [this] (double v) { session.holdUndo(); applyToSelection ([v] (Note& n) { n.formant = (float) v; }); };
+    gainKnob.onChange = [this] (double v) { session.holdUndo(); applyToSelection ([v] (Note& n) { n.gainDb = (float) v; }); };
+    transitionKnob.onChange = [this] (double v) { session.holdUndo(); applyToSelection ([v] (Note& n) { n.transition = (float) (v / 100.0); }); };
 
     snapNoteButton.setTooltip ("Snap the selected notes onto the scale (Enter)");
     straightenButton.setTooltip ("Remove drift and vibrato from the selected notes");
@@ -681,12 +685,11 @@ void MainComponent::updateLoop()
     roll.repaint();
 }
 
-// The whole move is one undo step: at the end of the gesture, or before an undo or redo that comes while the knob is still held.
-void MainComponent::endAmountMove()
+void MainComponent::endKnobMove()
 {
-    if (amountUndo.has_value() && ! (session.state() == *amountUndo))
-        session.recordUndo (*amountUndo);
-    amountUndo.reset();
+    session.endHold();
+    undoButton.setEnabled (session.canUndo());
+    redoButton.setEnabled (session.canRedo());
 }
 
 // The knob shows the amount the notes on screen were corrected by, when they still are what Correct all made.
@@ -699,7 +702,6 @@ void MainComponent::followAmount()
 void MainComponent::undo()
 {
     roll.endDrag();
-    endAmountMove();
     if (session.undo())
     {
         followAmount();
@@ -713,7 +715,6 @@ void MainComponent::undo()
 void MainComponent::redo()
 {
     roll.endDrag();
-    endAmountMove();
     if (session.redo())
     {
         followAmount();

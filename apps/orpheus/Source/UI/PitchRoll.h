@@ -61,7 +61,10 @@ public:
     // Shows the first part of the recording at a readable zoom, and the pitches the singer used.
     void fitToSession()
     {
+        const bool hadSelection = ! selected.empty();
         selected.clear();
+        if (hadSelection)
+            selectionChanged(); // the note knobs go off with it
         scrollSec = 0.0;
         pxPerSec = std::clamp ((double) std::max (200, graphArea().getWidth()) / std::min (std::max (1.0, session.seconds()), 14.0), 8.0, 600.0);
         double lo = 1.0e9, hi = -1.0e9;

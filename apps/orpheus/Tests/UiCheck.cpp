@@ -322,18 +322,24 @@ int main()
         test::check (std::fabs (w->shiftKnob.getValue() - 37.0) < 1e-3, "SHIFT shows the offset of the selected note in cents");
         w->shiftKnob.onGestureStart();
         w->shiftKnob.onChange (-80.0);
+        w->shiftKnob.onGestureEnd();
         test::check (std::fabs (s.notes[2].target - (s.notes[2].centre - 0.8f)) < 1e-5f, "turning SHIFT moves the note to centre - 80 cents");
         w->driftKnob.onGestureStart();
         w->driftKnob.onChange (100.0);
+        w->driftKnob.onGestureEnd();
         w->vibratoKnob.onGestureStart();
         w->vibratoKnob.onChange (0.0);
+        w->vibratoKnob.onGestureEnd();
         w->gainKnob.onGestureStart();
         w->gainKnob.onChange (-6.0);
+        w->gainKnob.onGestureEnd();
         w->formantKnob.onGestureStart();
         w->formantKnob.onChange (2.0);
+        w->formantKnob.onGestureEnd();
         test::check (s.notes[2].drift == 1.0f && s.notes[2].vibrato == 0.0f && s.notes[2].gainDb == -6.0f && s.notes[2].formant == 2.0f, "DRIFT, VIBRATO, GAIN and FORMANT set the note");
         w->correctKnob.onGestureStart();
         w->correctKnob.onChange (100.0);
+        w->correctKnob.onGestureEnd();
         test::check (std::fabs (s.notes[2].target - std::round (s.notes[2].centre)) < 1e-4f && std::fabs (w->shiftKnob.getValue() - 100.0 * s.notes[2].shift()) <= 0.5, "CORRECT 100 % lands on the grid, and SHIFT follows (to the cent)");
         {
             // A knob that shows "mixed" holds one value: setting that very value, typed or by a double-click, still tells its owner.
@@ -629,11 +635,83 @@ int main()
 
         w->transitionKnob.onGestureStart();
         w->transitionKnob.onChange (60.0);
+        w->transitionKnob.onGestureEnd();
         test::check (std::fabs (s.notes[2].transition - 0.6f) < 1e-6f && s.notes[3].transition == 0.0f, "TRANSITION 60 % sets the selected note, and no other");
         w->refreshInspector();
         test::check (std::fabs (w->transitionKnob.getValue() - 60.0) < 1e-6, "the knob shows it when the note is selected again");
         w->undo();
         test::check (s.notes[2].transition == 0.0f, "one undo takes it back");
+
+        // a knob that is clicked, or moved and put back, is no edit: no undo step, and REDO is still there
+        for (auto* k : { &w->tuningKnob, &w->glideKnob, &w->amountKnob, &w->correctKnob, &w->shiftKnob, &w->driftKnob, &w->vibratoKnob, &w->formantKnob, &w->gainKnob, &w->transitionKnob })
+        {
+            k->onGestureStart();
+            k->onGestureEnd();
+        }
+        w->gainKnob.onGestureStart();
+        w->gainKnob.onChange (-3.0);
+        w->gainKnob.onChange (0.0);
+        w->gainKnob.onGestureEnd();
+        test::check (! s.canUndo() && s.canRedo(), "a click on a knob, or a move back to where it was, adds no undo step and keeps REDO");
+        w->redo();
+        test::check (std::fabs (s.notes[2].transition - 0.6f) < 1e-6f, "... which still works");
+        w->undo();
+        for (auto* k : { &w->tuningKnob, &w->glideKnob })
+        {
+            const auto was = s.state();
+            k->onGestureStart();
+            k->onChange (k == &w->tuningKnob ? 432.0 : 60.0);
+            k->onChange (k == &w->tuningKnob ? 435.0 : 80.0);
+            k->onGestureEnd();
+            const bool moved = ! (s.state() == was);
+            w->undo();
+            test::check (moved && s.state() == was && ! s.canUndo(), k == &w->tuningKnob ? "a move of TUNING is one undo step" : "a move of GLIDE is one undo step");
+        }
+
+        // a step held by a knob does not mix with what comes while it is held
+        {
+            const auto was = s.state();
+            w->roll.select ({ 2 });
+            w->gainKnob.onGestureStart();
+            w->gainKnob.onChange (-3.0);
+            const auto turned = s.state();
+            s.pushUndo(); // as every other edit does
+            s.notes[4].drift = 1.0f;
+            s.changedNote (4);
+            w->gainKnob.onChange (-5.0);
+            w->gainKnob.onGestureEnd();
+            test::check (w->undoButton.isEnabled(), "UNDO lights when a knob's move ends");
+            w->undo();
+            const bool knobBack = s.notes[2].gainDb == -3.0f && s.notes[4].drift == 1.0f;
+            w->undo();
+            const bool editBack = s.state() == turned;
+            w->undo();
+            test::check (knobBack && editBack && s.state() == was && ! s.canUndo(), "an edit made while a knob is held is a step of its own, and three undos take the three back in order");
+        }
+        {
+            const auto was = s.state();
+            w->roll.select ({ 2 });
+            s.notes[2].vibrato = 0.5f;
+            w->copyButton.onClick();
+            s.notes[2].vibrato = was.notes[2].vibrato;
+            w->roll.select ({ 4 });
+            w->pasteButton.onClick();
+            const bool pasted = s.notes[4].vibrato == 0.5f;
+            w->undo();
+            test::check (pasted && s.state() == was && ! s.canUndo(), "PASTE is one undo step, and leaves nothing held");
+            w->gainKnob.onGestureStart();
+            w->gainKnob.onChange (-3.0);
+            w->analyseNow(); // new notes while the knob is held
+            w->gainKnob.onGestureEnd();
+            test::check (! s.canUndo(), "new notes drop a move that is held: the old ones cannot come back by UNDO");
+            w->undo();
+        }
+
+        // Fit drops the selection, and the note knobs know it
+        w->roll.select ({ 2 });
+        const bool lit = w->snapNoteButton.isEnabled();
+        w->fitButton.onClick();
+        test::check (lit && w->roll.selectedIndices().empty() && ! w->snapNoteButton.isEnabled(), "Fit drops the selection, and the note panel goes off with it");
 
         s.notes[2].transition = 0.4f;
         s.changedAll();

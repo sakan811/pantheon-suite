@@ -15,6 +15,7 @@
 #include <memory>
 #include <functional>
 #include <optional>
+#include <utility>
 
 // One recording and everything done to it. No interface in here: the editor, the tests and the player all talk to this.
 //
@@ -210,6 +211,7 @@ public:
         notes.clear();
         plan = {};
         undoStack.clear();
+        held.reset();
         redoStack.clear();
         key = {};
         glideMs = 30.0;
@@ -252,6 +254,7 @@ public:
         analysedRange = a.range;
         correction.reset();
         undoStack.clear();
+        held.reset();
         redoStack.clear();
         changedAll();
         markSaved();
@@ -277,7 +280,25 @@ public:
     std::optional<float> liveAmount() const { return correctLive() ? std::optional<float> (correction->amount) : std::nullopt; }
 
     // Call before changing anything: what undo returns to. A change in several steps (a drag) calls it once, at the start.
-    void pushUndo() { recordUndo (state()); }
+    void pushUndo()
+    {
+        endHold();
+        recordUndo (state());
+    }
+
+    // A knob's move is one undo step, and none when it changes nothing (a click, or a drag back to where it was). holdUndo() before every change of the move
+    // keeps the state before the first; endHold() puts it on the stack when the move ends. Any other edit, an undo or a redo that comes in between ends it
+    // first, so the steps stay in order, and new notes (a file, an analysis) drop it with the rest of the history.
+    void holdUndo()
+    {
+        if (! held.has_value())
+            held = state();
+    }
+    void endHold()
+    {
+        if (const auto before = std::exchange (held, std::nullopt); before.has_value() && ! (state() == *before))
+            recordUndo (*before);
+    }
 
     // Puts `before` on the undo stack (and clears redo): for a change that is made in steps, where the state before it is taken first.
     void recordUndo (const EditState& before)
@@ -296,8 +317,16 @@ public:
     bool canUndo() const noexcept { return ! undoStack.empty(); }
     bool canRedo() const noexcept { return ! redoStack.empty(); }
 
-    bool undo() { return step (undoStack, redoStack); }
-    bool redo() { return step (redoStack, undoStack); }
+    bool undo()
+    {
+        endHold();
+        return step (undoStack, redoStack);
+    }
+    bool redo()
+    {
+        endHold();
+        return step (redoStack, undoStack);
+    }
 
     // The notes (or the key) have been changed by the caller: rebuild the plan and the audio for frames [first, last].
     void changed (int firstFrame, int lastFrame)
@@ -350,7 +379,7 @@ public:
     }
 
     // AMOUNT moved while the last Correct all is live: it is applied again from the notes before it. Each call is one change of the notes; the
-    // caller takes one undo step for a drag (recordUndo, with the state from before the first call). False, and nothing changes, when not live.
+    // caller takes one undo step for a drag (holdUndo before each call, endHold after the last). False, and nothing changes, when not live.
     bool recorrect (float amount)
     {
         if (! correctLive())
@@ -565,6 +594,7 @@ public:
         glideMs = number (xml, "glide", 30.0, 0.0, 200.0);
         correction.reset();
         undoStack.clear();
+        held.reset();
         redoStack.clear();
         changedAll();
         markSaved();
@@ -599,6 +629,7 @@ private:
     }
 
     std::vector<EditState> undoStack, redoStack;
+    std::optional<EditState> held; // holdUndo
     std::shared_ptr<const CorrectAll> correction; // the last Correct all; see EditState::correction
     EditState saved;                    // what the notes were when last saved or loaded
     mutable float peakCache = 0.0f;
