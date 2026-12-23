@@ -149,12 +149,15 @@ int main()
         setValue (proc.apvts, id::width (3), 150.0f);
         setValue (proc.apvts, id::monoBelow, 90.0f);
         setValue (proc.apvts, id::balance, -25.0f);
+        setValue (proc.apvts, id::listen, (float) (int) Listen::side);
+        setValue (proc.apvts, id::mix, 65.0f);
         juce::MemoryBlock saved;
         proc.getStateInformation (saved);
         CastorProcessor other;
         other.setStateInformation (saved.getData(), (int) saved.getSize());
         const auto o = readParams (other.apvts);
         check (std::fabs (o.width[3] - 1.5f) < 0.01f && std::fabs (o.monoBelowHz - 90.0f) < 1.0f && std::fabs (o.balance + 0.25f) < 0.01f, "the state of a session comes back as it was saved");
+        check (o.listen == Listen::side && std::fabs (o.mix - 0.65f) < 0.01f, "... LISTEN and MIX too");
     }
 
     // PASTE of a Themis width line: the bands it names are set and the others are not, the paste is one UNDO step, and text without a width line changes nothing.
