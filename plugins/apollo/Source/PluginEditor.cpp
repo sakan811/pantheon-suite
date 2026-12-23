@@ -194,7 +194,7 @@ void ApolloEditor::pasteFromClipboard (const juce::String& text)
         std::vector<pdsp::LinkBand> ignored;
         pdsp::LinkCurve curve;
         if (pdsp::link::decode (text.toStdString(), ignored, &curve))
-            view.setReference (curve);
+            view.setReference (curve, result.slots.empty()); // with bands it joins their undo step
     }
     if (! result.slots.empty())
         view.select (result.slots.front());
