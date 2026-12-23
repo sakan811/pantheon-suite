@@ -226,18 +226,23 @@ void NemesisEditor::timerCallback()
     std::copy (history.begin() + 1, history.end(), history.begin());
     history.back() = now;
     shownReduction = now >= shownReduction ? now : std::max (now, shownReduction - gui::kReductionRangeDb / (float) kTimerHz);
-    if (awaiting && proc.engine.findCount.load (std::memory_order_acquire) != findCountAtClick)
+    // An answer that comes while a control is held waits until it is let go: its undo step would cut the drag in two.
+    const bool held = juce::Component::isMouseButtonDownAnywhere();
+    if (awaiting && ! held && proc.engine.findCount.load (std::memory_order_acquire) != findCountAtClick)
     {
         awaiting = false;
         const float found = proc.engine.foundHz.load (std::memory_order_relaxed);
         if (found > 0.0f)
+        {
+            ui::beginUndoStep (proc.apvts, "FIND"); // one undo step of its own, as SET THRESH
             setValue (proc.apvts, id::freq, found);
+        }
     }
     if (! awaiting)
         findButton.setButtonText ("FIND");
     findButton.setEnabled (readParams (proc.apvts).listen && ! awaiting);
 
-    if (setAwaiting && proc.engine.setCount.load (std::memory_order_acquire) != setCountAtClick)
+    if (setAwaiting && ! held && proc.engine.setCount.load (std::memory_order_acquire) != setCountAtClick)
     {
         setAwaiting = false;
         const auto status = (SetStatus) proc.engine.setStatus.load (std::memory_order_relaxed);

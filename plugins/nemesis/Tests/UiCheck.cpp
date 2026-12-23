@@ -141,6 +141,9 @@ int main()
         editor.findButton.triggerClick();
         juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
         check (editor.findPending() && editor.findButton.getButtonText() == "FINDING", "pressing FIND starts listening");
+        const float freqBefore = readParams (q.apvts).freqHz;
+        ui::beginUndoStep (q.apvts, "RANGE"); // a control moved just before the answer comes
+        setValue (q.apvts, id::range, 11.0f);
         juce::AudioBuffer<float> buffer (2, 512);
         juce::MidiBuffer midi;
         for (int block = 0; block < 200; ++block)
@@ -152,6 +155,9 @@ int main()
         }
         editor.tickDisplay();
         check (! editor.findPending() && std::fabs (readParams (q.apvts).freqHz - 8200.0f) < 330.0f, fmt ("FIND set FREQ to %.0f Hz for an 8.2 kHz sound", readParams (q.apvts).freqHz));
+        editor.undoControls().undo();
+        check (std::fabs (readParams (q.apvts).freqHz - freqBefore) < 0.5f && std::fabs (readParams (q.apvts).rangeDb - 11.0f) < 0.01f, "UNDO takes FIND back, and not the control moved before it");
+        editor.undoControls().redo();
         setValue (q.apvts, id::delta, 1.0f);
         check (ui::hasNote (editor.notes(), "DELTA is on", ui::Severity::warning) && ! ui::hasNote (editor.notes(), "LISTEN is on", ui::Severity::warning), "DELTA on is flagged (and replaces LISTEN's note)");
     }
