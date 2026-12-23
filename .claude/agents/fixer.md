@@ -32,8 +32,9 @@ The caller then runs the owning `m-<module>` agent (`check diff`) on your diff a
 1. Read the finding. Open only the named lines (Read with offset/limit) and what is needed to be sure of the cause. If the finding is wrong or you cannot reproduce the reasoning in the code, do not edit: report `Not fixed: <why>`.
 2. Make the edit. Code rules that matter here: no allocation, locks or logging on the audio thread; handle NaN, zero-length buffers and denormals where the code reads input; match the surrounding style; a new source file starts with `SPDX-License-Identifier: AGPL-3.0-or-later` and `Copyright (C) 2026 The Pantheon authors`; a plugin's namespace is never called `ui`; do not name other companies' products in UI or source comments.
 3. Docs: fix what the text says to match what the code does (read the code to be sure; never the other way round). Keep each fact in one place and link to it, as the repo's CLAUDE.md asks. Do not name the JUCE version anywhere. If a change makes a README screenshot or its caption wrong, do not hand-edit the image: report that the plugin's `Snapshot` target must be rerun (the command is in the plugin's README) and that the caption must be rechecked.
-4. Check: for code in a plugin, run `scripts/build.sh <plugin>` (builds, runs the DSP tests and the editor check) and read the result. For docs only, no build; Grep that every path, name and command you wrote exists.
-5. `git diff --stat` to confirm only the intended files changed.
+4. A fixed bug gets a check in the module's tests that fails without the fix, when the finding names a behaviour a test can reach; say so when it cannot.
+5. Check: for code in a plugin, run `scripts/build.sh <plugin>` (builds, runs the DSP tests and the editor check) and read the result. For docs only, no build; Grep that every path, name and command you wrote exists.
+6. `git diff --stat` to confirm only the intended files changed.
 
 ## Report
 
