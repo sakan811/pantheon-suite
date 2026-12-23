@@ -109,6 +109,20 @@ int main()
         check (proc.engine.listen.load() == 2 && ui::hasNote (editor.notes(), "LISTEN is on", ui::Severity::warning), "the LISTEN button plays the selected band alone, and a warning says so");
         view.select (5);
         check (proc.engine.listen.load() == 5 && proc.getParameters().size() == 4 + 7 * kBands, "LISTEN follows the selected band and is not a parameter");
+        view.mouseDoubleClick (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), view.nodeOf (5), juce::ModifierKeys(), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &view, &view,
+                                                  juce::Time::getCurrentTime(), view.nodeOf (5), juce::Time::getCurrentTime(), 1, false));
+        check (! readParams (proc.apvts).bands[5].on && proc.engine.listen.load() == -1 && view.listening == -1, "a double-click that switches the band off ends LISTEN");
+        setValue (proc.apvts, bandIds (5).on, 1.0f);
+        view.setListen (true);
+        view.tick();
+        setValue (proc.apvts, bandIds (5).on, 0.0f); // as its strip, a preset, undo or the host does
+        view.tick();
+        check (proc.engine.listen.load() == -1, "a band switched off elsewhere ends LISTEN too");
+        view.setListen (true);
+        view.tick();
+        view.tick();
+        check (proc.engine.listen.load() == 5, "... but a band that is off can be listened to on purpose");
+        setValue (proc.apvts, bandIds (5).on, 1.0f);
     }
 
     check (proc.engine.listen.load() == -1, "closing the editor ends LISTEN");
@@ -392,6 +406,20 @@ int main()
         }
         const float traceAt1k = editor.view.inTrace.levelAtFrequency (1000.0), referenceAt1k = editor.view.referenceDisplayDb (1000.0);
         check (editor.view.referenceAnchored() && std::fabs (referenceAt1k - traceAt1k) < 4.0f, fmt ("with sound, a flat reference is drawn at this track's level: %.1f dB against the trace's %.1f dB at 1 kHz", referenceAt1k, traceAt1k));
+        {
+            // Sessions loaded while the window is open: the display takes the reference of each, or none.
+            juce::MemoryBlock with, without;
+            r.getStateInformation (with);
+            ApolloProcessor bare;
+            bare.apvts.state.setProperty ("analyzer", false, nullptr); // the display is quiet: the reference is read all the same
+            bare.getStateInformation (without);
+            r.setStateInformation (without.getData(), (int) without.getSize());
+            editor.view.tick();
+            check (! editor.view.hasReference(), "a session without a reference, loaded into the open window, takes the old one off the display");
+            r.setStateInformation (with.getData(), (int) with.getSize());
+            editor.view.tick();
+            check (editor.view.hasReference() && editor.view.referenceLabel() == "Modern Pop", "... and one with a reference puts it there");
+        }
         editor.view.clearReference();
         check (! editor.view.hasReference() && ! r.apvts.state.hasProperty ("referenceCurve"), "clearing the reference removes it from the display and from the session");
     }
