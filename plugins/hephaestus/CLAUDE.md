@@ -25,7 +25,6 @@ Source/DSP/        no GUI dependencies; everything here is covered by Tests/Test
   Engine.h           BandParams, latency alignment, band mixing, M/S, gain match, delta, meters, analyzer taps
 ../../shared/dsp/  Biquad.h, AnalyzerTap.h, SpectrumAnalyzer.h (calibration pinned by test [10]), MusicBands.h (band solo strip; test [12b]), namespace `pdsp`, shared with Iris (and Themis)
 Source/Parameters.h  presets, band helpers, legacy migration
-Source/UserPresets.h the user's own presets: one XML file each (0..1 values by id, all but the session-wide ones) in `UserPresets::defaultFolder()`; the processor owns one, tests point it at a temp folder
 Source/UI/HephaestusUi.h  words and mode colours
 Tests/               HostCheck.cpp (loads the VST3), TestSignals.h
 ```

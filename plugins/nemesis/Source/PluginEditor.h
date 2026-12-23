@@ -8,6 +8,7 @@
 #include "UI/NemesisUi.h"
 #include <array>
 #include <pantheon/ui/Advice.h>
+#include <pantheon/ui/AbCompare.h>
 #include <pantheon/ui/Undo.h>
 
 // The band the detector listens to and the reduction of the last seconds on glass, five knobs, two selectors and LISTEN. Everything drawn is the shared kit's (shared/ui).
@@ -35,6 +36,8 @@ public:
     juce::TextButton& guide() noexcept { return guideButton; }
     ui::UndoButtons undoButtons; // UNDO / REDO, in the header's top strip (shared/ui Undo.h)
     ui::UndoButtons& undoControls() noexcept { return undoButtons; } // for UiCheck
+    ui::AbButtons abButtons; // A / B, beside them (shared/ui AbCompare.h)
+    ui::AbButtons& abControls() noexcept { return abButtons; }
     std::vector<ui::Note> notes() const { return nemesis::adviceFor (adviceInput()); } // what the strip under the controls says, for the checks
     float heldReductionDb() const noexcept { return *std::max_element (history.begin(), history.end()); }
 

@@ -39,12 +39,16 @@ DionysusEditor::DionysusEditor (DionysusProcessor& p)
       adaa (p.apvts, id::adaa, "ADAA",
             "Antiderivative anti-aliasing at 1x: the curve is averaged over each sample step, so the tones a hard curve folds back (clip, fold, transformer) are quieter. "
             "It also dulls the top of the whole sound a little (a gentle lowpass: -2 dB at 10 kHz), so it is not the default. Ignored at 2x, 4x and 8x (the oversampler does that). It adds no latency."),
-      presetBox (p, presets(), "Everything is set by a preset, oversampling included."),
+      presetBox (p, p.programs.user, presets(), "Everything is set by a preset, oversampling included."),
+      undoButtons (p.apvts, *this),
+      abButtons (p.ab),
       proc (p)
 {
     setLookAndFeel (&look);
     for (auto* c : std::initializer_list<juce::Component*> { &drive, &bias, &tone, &lowCut, &mix, &out, &shape, &oversampling, &autoGain, &adaa, &deltaButton, &setDriveButton, &presetBox, &guideButton })
         addAndMakeVisible (*c);
+    addAndMakeVisible (undoButtons);
+    addAndMakeVisible (abButtons);
     deltaButton.setClickingTogglesState (true);
     deltaButton.setTooltip ("Listen to only what the saturator adds (output minus input, delayed like it). Not saved with the project, and it ends when the window closes.");
     deltaButton.onClick = [this] { proc.engine.delta = deltaButton.getToggleState(); };
@@ -79,6 +83,10 @@ void DionysusEditor::resized()
     auto presetRow = header.withTrimmedTop (28).withHeight (28);
     presetLabel = { presetRow.getX() + 2, presetRow.getY() - 15, 120, 12 };
     presetBox.setBounds (presetRow.removeFromLeft (190));
+    // UNDO / REDO and A / B in the top strip of the header, which the label of the preset leaves free.
+    const auto strip = header.withHeight (16).translated (0, -6);
+    undoButtons.setBounds (strip.getX(), strip.getY(), ui::UndoButtons::kWidth, strip.getHeight());
+    abButtons.setBounds (strip.getX() + ui::UndoButtons::kWidth + 10, strip.getY(), ui::AbButtons::kWidth, strip.getHeight());
 
     bounds.removeFromTop (10);
     auto display = bounds.removeFromTop (displayHeight);
@@ -231,6 +239,7 @@ void DionysusEditor::finishSetDrive()
     if (heard)
     {
         auto* p = proc.apvts.getParameter (id::drive);
+        ui::beginUndoStep (proc.apvts, "SET DRIVE");
         p->beginChangeGesture();
         p->setValueNotifyingHost (p->convertTo0to1 (next));
         p->endChangeGesture();
@@ -255,7 +264,10 @@ void DionysusEditor::timerCallback()
         // Back to before DRIVE: the peak at the curve divided by the DRIVE it was measured at (the editor reads DRIVE now; a move during the second is read as it is).
         const double gain = std::pow (10.0, (double) readParams (proc.apvts).driveDb / 20.0);
         measuredPeak = std::max (measuredPeak, (float) (driven / gain));
-        if (--measureTicks == 0)
+        // The answer waits until a control that is held is let go: its undo step would cut the drag in two.
+        if (measureTicks > 1 || ! juce::Component::isMouseButtonDownAnywhere())
+            --measureTicks;
+        if (measureTicks == 0)
             finishSetDrive();
     }
     else if (statusTicks > 0 && --statusTicks == 0)

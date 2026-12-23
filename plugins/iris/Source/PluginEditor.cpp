@@ -43,6 +43,7 @@ IrisEditor::IrisEditor (IrisProcessor& p)
                                     "For tracking, live, and mixing.\nLINEAR: no phase shift at all, so a boost and a cut leave the waveform's shape alone and parallel or "
                                     "stem processing stays in phase; the whole sound is delayed (the host compensates) and a sharp boost can ring before the beat. For mastering.\n"
                                     "LINEAR HQ: the same with four times the resolution for narrow bass bands, at four times the delay. SAT works in Zero Latency only."),
+      presetBox (p, p.userPresets, presets(), "Output gain, Gain Match and the region crossovers are kept."),
       undoButtons (p.apvts, *this),
       abButtons (p.ab),
       matchButton (p.apvts, id::match, "GAIN MATCH", "Matches the output loudness to the input, so a boost that is merely louder doesn't sound better. Slow, and never more than 12 dB.")
@@ -141,11 +142,6 @@ IrisEditor::IrisEditor (IrisProcessor& p)
     addAndMakeVisible (pasteButton);
 
     // Header.
-    for (int i = 0; i < (int) presets().size(); ++i)
-        presetBox.addItem (presets()[(size_t) i].name, i + 1);
-    presetBox.setSelectedId (proc.getCurrentProgram() + 1, juce::dontSendNotification);
-    presetBox.onChange = [this] { proc.setCurrentProgram (presetBox.getSelectedId() - 1); };
-    presetBox.setTooltip ("Presets. Output gain, Gain Match and the region crossovers are kept.");
 
     learnRefButton.setClickingTogglesState (false);
     learnRefButton.setColour (juce::TextButton::buttonOnColourId, colours::amber);
@@ -643,9 +639,5 @@ void IrisEditor::timerCallback()
     }
     repaint();
 
-    if (const int prog = proc.getCurrentProgram(); prog != lastProgram)
-    {
-        lastProgram = prog;
-        presetBox.setSelectedId (prog + 1, juce::dontSendNotification);
-    }
+    presetBox.sync();
 }

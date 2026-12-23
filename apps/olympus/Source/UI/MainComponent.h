@@ -264,7 +264,8 @@ public:
     juce::File autosaveFile() const;
     // At start, after the last project: unsaved work of the last session (an autosave newer than its project, or an untitled one) is offered;
     // "Open it" loads it as the session with changes, its project file kept, and "Ignore" deletes it. Returns true when an autosave was found.
-    bool offerRecovery();
+    // `opened`: after an OPEN by the user, where only that project's own autosave is offered, and "Ignore" keeps it (declinedAutosave).
+    bool offerRecovery (bool opened = false);
     // Notices when the project file on disk was saved outside this window (by the MCP server, say): reloads it at once when this window has
     // no unsaved changes, or asks (`askReload`) when it has. Returns true when the project was reloaded. Called by the timer, and by checks.
     bool checkExternalProjectChange();
@@ -353,6 +354,8 @@ public:
     void askToDiscard (const juce::String& action, std::function<void()> proceed);
     // True (and shows the reason when a render runs) when NEW, OPEN or Quit must wait: a render is running or a dialog is open.
     bool refuseWhileBusy();
+    // True, with the reason shown, while a render runs: for an edit that a dialog need not stop.
+    bool refusedByRender();
 
     // ---- the library: the recent projects, the templates and the project's snapshots (the Lib button) ----------------------------------
     // The menu the button shows: what each entry does is one of the methods below, so a check can call them without a menu.
@@ -360,6 +363,7 @@ public:
     // A choice in a plugin's Wet / Dry menu (track -1: the monitor chain, -2: the master). One undo step, but for the monitor chain, which is not the project's.
     void chooseWet (int track, int slotIndex, float wet);
     void showLibraryMenu();
+    void clearRecentProjects();
     // Starts a new project from `file` (a saved project used as a template): it has no file, so Save asks for one and the template is never overwritten.
     bool newFromTemplate (const juce::File& file);
     // Keeps the project as it is under `name` (also as a file beside the project when it has one); false and an error shown when it cannot.
@@ -621,8 +625,11 @@ private:
     // Autosave and recovery (the file names are in autosaveFile and offerRecovery).
     juce::File autosaveFileFor (const juce::File& project) const;
     juce::File untitledAutosaveFile() const;
+    void deleteUnlessDeclined (const juce::File& autosave);
+    void openInPlace (const juce::File& file);
+    juce::File declinedAutosave;                    // the project's autosave when it was offered and not opened (OPEN and "no", or it could not be read): kept until a save or this session's own autosave
     void deleteAutosaves();                         // after a save, NEW, or a quit / open that drops the changes
-    void recoverFrom (const juce::File& autosave, const juce::File& project);
+    bool recoverFrom (const juce::File& autosave, const juce::File& project);   // false when the file cannot be read: nothing is changed
     void showPluginsMenu();
     void showMixerSlotMenu (int track, int slot, juce::Rectangle<int> anchor);
     void toggleMixer();

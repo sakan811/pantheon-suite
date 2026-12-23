@@ -11,6 +11,7 @@ AegisProcessor::AegisProcessor()
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, &undo, "STATE", aegis::createLayout())
 {
+    programs.user.listening = aegis::keepsParameter; // DELTA and MATCH
 }
 
 bool AegisProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const

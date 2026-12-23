@@ -13,6 +13,7 @@
 #include "Advice.h"
 #include "PluginProcessor.h"
 #include "UI/SpectrumView.h"
+#include "../../../shared/ui/Tests/PresetChecks.h"
 #include <pantheon/ui/Aspect.h>
 #include <pantheon/ui/Controls.h>
 
@@ -53,6 +54,7 @@ void dragFrom (juce::Component& view, float fromX, float toX)
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    const ui::checks::PresetSandbox presetSandbox; // the user's own presets are never read or written here
     HephaestusProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
     proc.prepareToPlay (48000.0, 512);
@@ -505,8 +507,9 @@ int main()
     {
         const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("hephaestus-uicheck-presets");
         folder.deleteRecursively();
+        const auto rootBefore = ui::UserPresets::rootForChecks();
+        ui::UserPresets::rootForChecks() = folder;
         HephaestusProcessor host;
-        host.userPresets = hep::UserPresets (folder);
         host.setPlayConfigDetails (2, 2, 48000.0, 512);
         host.prepareToPlay (48000.0, 512);
 
@@ -514,16 +517,16 @@ int main()
         applyPreset (host.apvts, 1);
         setParameterValue (host.apvts, id::outGain, -3.0f); // a session-wide control: not part of a preset
         const float tone = value (host, bandIds (0).tone), amount = value (host, bandIds (0).amount);
-        check (host.saveUserPreset ("  My bass: warm/thick  ") && host.userPresets.names().size() == 1 && host.userPresets.names()[0] == "My bass: warm/thick",
+        check (host.userPresets.save ("  My bass: warm/thick  ") && host.userPresets.names().size() == 1 && host.userPresets.names()[0] == "My bass: warm/thick",
                "a preset is saved under the name typed (trimmed, any characters)");
-        check (! host.saveUserPreset ("   "), "an empty name is refused");
+        check (! host.userPresets.save ("   "), "an empty name is refused");
 
         const float drive = value (host, bandIds (0).drive);
         applyPreset (host.apvts, 0);
         host.apvts.getParameter (bandIds (0).drive)->setValueNotifyingHost (1.0f - host.apvts.getParameter (bandIds (0).drive)->getValue());
         setParameterValue (host.apvts, id::outGain, -9.0f);
         check (std::fabs (value (host, bandIds (0).drive) - drive) > 1.0e-3f, "(setup) the settings differ from the saved ones");
-        host.applyUserPreset ("My bass: warm/thick");
+        host.userPresets.apply ("My bass: warm/thick");
         check (std::fabs (value (host, bandIds (0).tone) - tone) < 1.0e-3f && std::fabs (value (host, bandIds (0).amount) - amount) < 1.0e-3f
                    && std::fabs (value (host, bandIds (0).drive) - drive) < 1.0e-3f && std::fabs (value (host, id::outGain) + 9.0f) < 1.0e-3f,
                "applying it brings the band settings back and leaves the output gain alone");
@@ -531,9 +534,8 @@ int main()
         juce::MemoryBlock state;
         host.getStateInformation (state);
         HephaestusProcessor other;
-        other.userPresets = hep::UserPresets (folder);
         other.setStateInformation (state.getData(), (int) state.getSize());
-        check (other.getCurrentUserPreset() == "My bass: warm/thick", "the chosen user preset is kept with the session");
+        check (other.userPresets.current() == "My bass: warm/thick", "the chosen user preset is kept with the session");
 
         HephaestusEditor editor (other);
         check (editor.presetSelector().getText() == "My bass: warm/thick", "the preset box shows it");
@@ -545,35 +547,48 @@ int main()
         {
             // The same session where that file is not there (another computer, or it was deleted).
             HephaestusProcessor away;
-            away.userPresets = hep::UserPresets (folder.getChildFile ("empty"));
+            ui::UserPresets::rootForChecks() = folder.getChildFile ("empty");
             away.setStateInformation (state.getData(), (int) state.getSize());
             HephaestusEditor there (away);
             check (there.presetSelector().getText() == "(file gone) My bass: warm/thick" && there.presetSelector().getSelectedId() == 0, "a user preset whose file has gone is named as that, not shown as a factory preset");
             there.presetSelector().setSelectedId (1, juce::sendNotificationSync);
-            check (away.getCurrentUserPreset().isEmpty() && there.presetSelector().getSelectedId() == 1, "... and a factory preset can be chosen from there");
+            check (away.userPresets.current().isEmpty() && there.presetSelector().getSelectedId() == 1, "... and a factory preset can be chosen from there");
+            ui::UserPresets::rootForChecks() = folder;
         }
 
         other.setCurrentProgram (2);
-        check (other.getCurrentUserPreset().isEmpty(), "choosing a factory preset clears the user preset");
-        host.deleteUserPreset ("My bass: warm/thick");
-        check (host.userPresets.names().isEmpty() && host.getCurrentUserPreset().isEmpty(), "deleting removes the file and forgets the name");
+        check (other.userPresets.current().isEmpty(), "choosing a factory preset clears the user preset");
+        host.userPresets.remove ("My bass: warm/thick");
+        check (host.userPresets.names().isEmpty() && host.userPresets.current().isEmpty(), "deleting removes the file and forgets the name");
+
+        // A file as Hephaestus wrote it before the presets moved to the shared kit, in the folder it used.
+        {
+            const auto dir = folder.getChildFile ("Hephaestus Forge").getChildFile ("Presets");
+            dir.createDirectory();
+            const auto* drive = host.apvts.getParameter (bandIds (0).drive);
+            const auto old = dir.getChildFile ("Old_one.xml");
+            old.replaceWithText ("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\n<HephaestusPreset name=\"Old one\">\n  <P id=\"" + bandIds (0).drive + "\" v=\"0.25\"/>\n</HephaestusPreset>\n");
+            check (host.userPresets.names() == juce::StringArray { "Old one" } && host.userPresets.apply ("Old one") && std::fabs (drive->getValue() - 0.25f) < 0.01f,
+                   "a preset file from before the shared kit is listed and loads");
+            host.userPresets.remove ("Old one");
+        }
 
         // Names that make the same file name are still two presets.
         const auto drive0 = bandIds (0).drive;
-        const auto saveWith = [&] (const char* name, float plain) { setParameterValue (host.apvts, drive0, plain); return host.saveUserPreset (name); };
-        const auto recall = [&] (const char* name) { host.applyUserPreset (name); return value (host, drive0); };
+        const auto saveWith = [&] (const char* name, float plain) { setParameterValue (host.apvts, drive0, plain); return host.userPresets.save (name); };
+        const auto recall = [&] (const char* name) { host.userPresets.apply (name); return value (host, drive0); };
         check (saveWith ("My bass", 3.0f) && saveWith ("My_bass", 9.0f) && saveWith ("My: bass", 5.0f) && host.userPresets.names().size() == 3, "three names that make one file name are three presets");
         check (std::fabs (recall ("My bass") - 3.0f) < 0.05f && std::fabs (recall ("My_bass") - 9.0f) < 0.05f && std::fabs (recall ("My: bass") - 5.0f) < 0.05f, "... each with its own settings");
         check (saveWith ("My_bass", 7.0f) && host.userPresets.names().size() == 3 && std::fabs (recall ("My_bass") - 7.0f) < 0.05f && std::fabs (recall ("My bass") - 3.0f) < 0.05f,
                "saving under a name again replaces that preset and no other");
-        host.deleteUserPreset ("My_bass");
+        host.userPresets.remove ("My_bass");
         check (host.userPresets.names().size() == 2 && ! host.userPresets.names().contains ("My_bass") && std::fabs (recall ("My bass") - 3.0f) < 0.05f, "deleting one leaves the others");
 
         // A name cut in the middle of a space is still found.
         const juce::String longName = juce::String::repeatedString ("a", 39) + " and more";
-        check (host.saveUserPreset (longName) && host.userPresets.names().contains (juce::String::repeatedString ("a", 39)) && host.getCurrentUserPreset() == juce::String::repeatedString ("a", 39),
+        check (host.userPresets.save (longName) && host.userPresets.names().contains (juce::String::repeatedString ("a", 39)) && host.userPresets.current() == juce::String::repeatedString ("a", 39),
                "a name is cut to 40 characters without a space at its end");
-        host.deleteUserPreset (host.getCurrentUserPreset());
+        host.userPresets.remove (host.userPresets.current());
         check (host.userPresets.names().size() == 2, "... and that preset can be deleted");
         recall ("My bass");
 
@@ -581,11 +596,12 @@ int main()
         HephaestusEditor again (host);
         host.setCurrentProgram (2);
         again.undoControls().undo();
-        check (host.getCurrentUserPreset() == "My bass" && std::fabs (value (host, drive0) - 3.0f) < 0.05f, "UNDO of a factory preset brings back the user preset, name and settings");
+        check (host.userPresets.current() == "My bass" && std::fabs (value (host, drive0) - 3.0f) < 0.05f, "UNDO of a factory preset brings back the user preset, name and settings");
         host.setCurrentProgram (2);
-        host.saveUserPreset ("From the factory");
+        host.userPresets.save ("From the factory");
         again.undoControls().undo();
-        check (host.getCurrentUserPreset() == "My bass", "... also when that was saved under a name of its own in between");
+        check (host.userPresets.current() == "My bass", "... also when that was saved under a name of its own in between");
+        ui::UserPresets::rootForChecks() = rootBefore;
         folder.deleteRecursively();
     }
 
@@ -759,6 +775,13 @@ int main()
         um.undo();
         settle();
         check (onCount() == 1, "one UNDO takes back the whole paste");
+    }
+
+    std::printf ("\nThe user's own presets\n");
+    {
+        const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
+        ui::checks::userPresets<HephaestusProcessor, HephaestusEditor> (say, [] (HephaestusProcessor& p) -> ui::UserPresets& { return p.userPresets; },
+            [] (HephaestusEditor& e) -> ui::PresetBox& { return e.presetSelector(); }, bandIds (0).drive, id::outGain);
     }
 
     return finish ("UI CHECK");

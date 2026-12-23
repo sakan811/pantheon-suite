@@ -36,7 +36,9 @@ public:
         for (const auto e : m)
         {
             const auto msg = e.getMessage();
-            if (msg.isNoteOn()) ++held;
+            if (msg.isNoteOn()) { ++held; ++started; }
+            else if (msg.isController() && msg.getControllerNumber() == 64) pedal = msg.getControllerValue();
+            else if (msg.isPitchWheel()) bend = msg.getPitchWheelValue() - 8192;
             else if (msg.isNoteOff()) held = juce::jmax (0, held - 1);
         }
         if (held > 0)
@@ -44,7 +46,7 @@ public:
                 juce::FloatVectorOperations::add (b.getWritePointer (ch), 0.1f, b.getNumSamples());
     }
     using juce::AudioProcessor::processBlock;
-    int held = 0;
+    int held = 0, started = 0, pedal = 0, bend = 0;
 };
 
 inline void prepare (olympus::Session& s)
@@ -439,6 +441,6 @@ inline void insertPointChecks()
         juce::var req;
         juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":101,\"method\":\"tools/list\"}", req);
         const auto tools = server.handle (req)["result"]["tools"];
-        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 90, "the server lists 90 tools");
+        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 99, "the server lists 99 tools");
     }
 }

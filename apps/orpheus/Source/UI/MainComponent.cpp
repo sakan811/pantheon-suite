@@ -60,6 +60,7 @@ MainComponent::MainComponent (bool withAudioDevice)
     roll.onSelectionChanged = [this] { refreshInspector(); updateLoop(); };
     roll.onEdited = [this] { refreshInspector(); };
     roll.onSeek = [this] (juce::int64 s) { seek (s); };
+    roll.onNothingToAdd = [this] { say ("No pitch can be found here: nothing was added."); };
 
     for (auto* b : { &openButton, &saveButton, &saveAsButton, &exportButton, &undoButton, &redoButton, &playButton, &rewindButton, &loopButton, &originalButton, &snapButton, &correctAllButton,
                      &detectKeyButton, &detectTuneButton, &resetAllButton, &snapNoteButton, &straightenButton, &splitButton, &mergeButton, &resetNoteButton,
@@ -965,6 +966,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         }
         return true;
     }
+    if (character == 'n' && ! mods.isAnyModifierKeyDown()) { roll.addNoteAtSample (playback.position()); return true; }
     if (character == 'm') { roll.mergeSelected(); return true; }
     if (character == 'l') { loopButton.setToggleState (! loopButton.getToggleState(), juce::sendNotification); return true; }
     return false;

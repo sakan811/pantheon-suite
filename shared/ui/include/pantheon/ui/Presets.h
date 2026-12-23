@@ -5,6 +5,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <pantheon/ui/Undo.h>
+#include <pantheon/ui/UserPresets.h>
 
 #include <functional>
 #include <utility>
@@ -18,16 +19,15 @@ namespace ui
 //   processor:  ui::Programs programs { apvts, myPresets(), keeps };   // after apvts
 //               int getNumPrograms() override { return programs.count(); }   int getCurrentProgram() override { return programs.current(); }
 //               void setCurrentProgram (int i) override { programs.set (i); }   const juce::String getProgramName (int i) override { return programs.name (i); }
+//               void setCurrentProgram begins an undo step first when the plugin has UNDO.   programs.user holds the user's own presets (UserPresets.h).
 //               getStateInformation: programs.saveTo (apvts.state) before copyState();   setStateInformation: programs.loadFrom (apvts.state) after replaceState().
-//   editor:     ui::PresetBox presetBox { processor, myPresets(), "what is kept" };   call presetBox.sync() from the timer.
+//   editor:     ui::PresetBox presetBox { processor, processor.programs.user, myPresets(), "what is kept" };   call presetBox.sync() from the timer.
 struct Preset
 {
     const char* name;
     std::vector<std::pair<juce::String, float>> values; // parameter id, real value (not 0..1); everything not listed goes back to its default
     const char* purpose;                                 // one line: what it is for, and what it is not
 };
-
-using Keeps = std::function<bool (const juce::String&)>; // true for a parameter a preset leaves alone (the session's own controls)
 
 inline void applyPreset (juce::AudioProcessorValueTreeState& state, const std::vector<Preset>& list, int index, const Keeps& keeps = {})
 {
@@ -54,7 +54,8 @@ inline void applyPreset (juce::AudioProcessorValueTreeState& state, const std::v
 class Programs
 {
 public:
-    Programs (juce::AudioProcessorValueTreeState& s, const std::vector<Preset>& presetList, Keeps keepsFn = {}) : state (s), list (presetList), keeps (std::move (keepsFn)) {}
+    Programs (juce::AudioProcessorValueTreeState& s, const std::vector<Preset>& presetList, Keeps keepsFn = {})
+        : user (s, keepsFn), state (s), list (presetList), keeps (std::move (keepsFn)) {}
 
     int count() const { return (int) list.size(); }
     int current() const { return currentIndex; }
@@ -65,10 +66,21 @@ public:
             return;
         applyPreset (state, list, index, keeps);
         setWithUndo (state, currentIndex, index); // UNDO brings back the name with the settings
+        user.clearCurrent();
     }
     // The chosen preset is kept with the session, so the box shows it again when the session is opened (the settings themselves are parameters).
-    void saveTo (juce::ValueTree& tree) const { tree.setProperty ("program", currentIndex, nullptr); }
-    void loadFrom (const juce::ValueTree& tree) { currentIndex = juce::jlimit (0, std::max (count() - 1, 0), (int) tree.getProperty ("program", 0)); }
+    void saveTo (juce::ValueTree& tree) const
+    {
+        tree.setProperty ("program", currentIndex, nullptr);
+        user.saveTo (tree);
+    }
+    void loadFrom (const juce::ValueTree& tree)
+    {
+        currentIndex = juce::jlimit (0, std::max (count() - 1, 0), (int) tree.getProperty ("program", 0));
+        user.loadFrom (tree);
+    }
+
+    UserPresets user;
 
 private:
     juce::AudioProcessorValueTreeState& state;
@@ -110,44 +122,194 @@ public:
     }
 };
 
-// The box that chooses a preset. Its tooltip says what is kept and what the chosen one is for.
+// The box that chooses a preset: the factory ones, the user's own, and what can be done with those (save, rename, delete). Its tooltip says what is kept and what the
+// chosen one is for. The list is read again when the menu opens, so a preset saved in another instance is there.
 class PresetBox : public RechooseBox
 {
 public:
-    PresetBox (juce::AudioProcessor& p, const std::vector<Preset>& presetList, juce::String whatIsKept) : processor (p), list (presetList), kept (std::move (whatIsKept))
+    // Item ids: 1 .. N are the factory presets.
+    static constexpr int kUserBase = 1000, kSaveId = 9001, kRenameId = 9002, kDeleteId = 9003, kUnreadableId = 9004;
+
+    // `list` is the plugin's factory presets: anything with a `name`, and a `purpose` if it has one.
+    template <class List>
+    PresetBox (juce::AudioProcessor& p, UserPresets& userPresets, const List& list, juce::String whatIsKept) : processor (p), users (userPresets), kept (std::move (whatIsKept))
     {
-        for (int i = 0; i < (int) list.size(); ++i)
-            addItem (list[(size_t) i].name, i + 1);
-        setSelectedId (processor.getCurrentProgram() + 1, juce::dontSendNotification);
-        onChange = [this]
+        for (const auto& preset : list)
         {
-            processor.setCurrentProgram (getSelectedId() - 1);
-            describe();
+            factoryNames.add (preset.name);
+            purposes.add (purposeOf (preset, 0));
+        }
+        onChange = [this] { chosen (getSelectedId()); };
+
+        askName = [this] (const juce::String& title, const juce::String& initial, std::function<void (juce::String)> done) { openNameWindow (title, initial, std::move (done)); };
+        askYes = [this] (const juce::String& question, const juce::String& yes, std::function<void()> done)
+        {
+            juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Presets", question, yes, "Cancel", this,
+                                                juce::ModalCallbackFunction::create ([done = std::move (done)] (int result) { if (result != 0) done(); }));
         };
-        describe();
+        report = [this] (const juce::String& text) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Presets", text, "OK", this); };
+        fill();
     }
 
-    // The editor's timer calls this: a host can change the program too.
+    // The editor's timer calls this: a host can change the program too, and UNDO the user preset.
     void sync()
     {
-        if (const int wanted = processor.getCurrentProgram() + 1; wanted != getSelectedId())
-        {
-            setSelectedId (wanted, juce::dontSendNotification);
-            describe();
-        }
+        if (key() != shownKey)
+            fill();
     }
 
-private:
-    void describe()
+    void showPopup() override
     {
-        juce::String text = "Presets: starting points, not finished settings. " + kept;
-        if (const int i = getSelectedId() - 1; juce::isPositiveAndBelow (i, (int) list.size()))
-            text << "\n\n" << list[(size_t) i].name << ": " << list[(size_t) i].purpose;
+        fill();
+        RechooseBox::showPopup();
+    }
+
+    // How it asks and tells (a check answers for the user: it has no window to click in).
+    std::function<void (const juce::String& title, const juce::String& initial, std::function<void (juce::String)> done)> askName;
+    std::function<void (const juce::String& question, const juce::String& yes, std::function<void()> done)> askYes;
+    std::function<void (const juce::String& text)> report;
+
+private:
+    // The kit is C++17: the first one is taken when there is a `purpose`.
+    template <class Item>
+    static auto purposeOf (const Item& preset, int) -> decltype (juce::String (preset.purpose)) { return preset.purpose; }
+    template <class Item>
+    static juce::String purposeOf (const Item&, long) { return {}; }
+
+    void chosen (int itemId)
+    {
+        const auto now = users.current();
+        if (itemId >= 1 && itemId <= factoryNames.size())
+            processor.setCurrentProgram (itemId - 1);
+        else if (juce::isPositiveAndBelow (itemId - kUserBase - 1, userNames.size()))
+        {
+            if (const auto name = userNames[itemId - kUserBase - 1]; ! users.apply (name))
+                report ("The preset \"" + name + "\" cannot be read: its file is gone or damaged. Nothing was changed.");
+        }
+        else if (itemId == kSaveId)
+            askName ("Save preset", now, later ([] (PresetBox& box, const juce::String& typed) { box.saveAs (UserPresets::tidy (typed)); }));
+        else if (itemId == kRenameId)
+            askName ("Rename preset", now, later ([now] (PresetBox& box, const juce::String& typed) { box.renameTo (now, UserPresets::tidy (typed)); }));
+        else if (itemId == kDeleteId)
+            askYes ("Delete the preset \"" + now + "\"? Its file is removed for every session. The settings stay as they are.", "Delete",
+                    [box = juce::Component::SafePointer<PresetBox> (this), now]
+                    {
+                        if (box == nullptr)
+                            return;
+                        if (! box->users.remove (now))
+                            box->report ("The preset \"" + now + "\" could not be deleted: its file is gone or protected.");
+                        box->fill();
+                    });
+        fill(); // an action is not a preset: what is loaded is shown again
+    }
+
+    // An answer that comes when the editor may be gone.
+    template <class Action>
+    std::function<void (juce::String)> later (Action action)
+    {
+        return [box = juce::Component::SafePointer<PresetBox> (this), action] (juce::String typed)
+        {
+            if (box != nullptr)
+                action (*box, typed);
+        };
+    }
+
+    void saveAs (const juce::String& name)
+    {
+        if (name.isEmpty())
+            return report ("A preset needs a name. Nothing was saved.");
+        const auto write = [box = juce::Component::SafePointer<PresetBox> (this), name]
+        {
+            if (box == nullptr)
+                return;
+            if (! box->users.save (name))
+                box->report ("The preset could not be written to " + box->users.folder().getFullPathName() + ".");
+            box->fill();
+        };
+        if (users.exists (name))
+            askYes ("There is already a preset called \"" + name + "\". Replace it with the settings as they are now?", "Replace", write);
+        else
+            write();
+    }
+
+    void renameTo (const juce::String& from, const juce::String& name)
+    {
+        if (name.isEmpty())
+            return report ("A preset needs a name. Nothing was changed.");
+        if (name != from && users.exists (name))
+            return report ("There is already a preset called \"" + name + "\". Nothing was changed.");
+        if (! users.rename (from, name))
+            report ("The preset \"" + from + "\" could not be renamed: its file is gone or cannot be written.");
+        fill();
+    }
+
+    void openNameWindow (const juce::String& title, const juce::String& initial, std::function<void (juce::String)> done)
+    {
+        auto* window = new juce::AlertWindow (title, "Name for the preset.", juce::MessageBoxIconType::NoIcon, this);
+        window->addTextEditor ("name", initial, "");
+        window->getTextEditor ("name")->setInputRestrictions (UserPresets::kMaxNameChars); // cut where it is seen, not when it is saved
+        window->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        window->enterModalState (true, juce::ModalCallbackFunction::create ([window, done = std::move (done)] (int result)
+                                                                             {
+                                                                                 if (result == 1)
+                                                                                     done (window->getTextEditorContents ("name"));
+                                                                             }),
+                                 true);
+    }
+
+    juce::String key() const { return juce::String (processor.getCurrentProgram()) + "|" + users.current(); }
+
+    void fill()
+    {
+        userNames = users.names();
+        clear (juce::dontSendNotification);
+        for (int i = 0; i < factoryNames.size(); ++i)
+            addItem (factoryNames[i], i + 1);
+        if (! userNames.isEmpty())
+        {
+            addSeparator();
+            addSectionHeading ("User");
+            for (int i = 0; i < userNames.size(); ++i)
+                addItem (userNames[i], kUserBase + i + 1);
+        }
+        if (const int bad = users.numUnreadable(); bad > 0)
+        {
+            addItem (bad == 1 ? juce::String ("(1 preset file cannot be read)") : "(" + juce::String (bad) + " preset files cannot be read)", kUnreadableId);
+            setItemEnabled (kUnreadableId, false);
+        }
+        addSeparator();
+        addItem ("Save current settings as...", kSaveId);
+        const auto now = users.current();
+        const int index = userNames.indexOf (now);
+        if (index >= 0)
+        {
+            addItem ("Rename \"" + now + "\"...", kRenameId);
+            addItem ("Delete \"" + now + "\"...", kDeleteId);
+        }
+        if (now.isNotEmpty() && index < 0)
+            setText ("(file gone) " + now, juce::dontSendNotification); // the settings are still its own: no factory preset is what is loaded
+        else
+            setSelectedId (index >= 0 ? kUserBase + index + 1 : processor.getCurrentProgram() + 1, juce::dontSendNotification);
+        shownKey = key();
+        describe (now, index);
+    }
+
+    void describe (const juce::String& user, int index)
+    {
+        juce::String text = "Presets: starting points, not finished settings. " + kept + " \"Save current settings as...\" keeps yours under a name of your own, for every session.";
+        if (index >= 0)
+            text << "\n\n" << user << ": your own preset.";
+        else if (user.isNotEmpty())
+            text << "\n\nThe file of your preset \"" << user << "\" is gone. Its settings are still loaded: save them again to keep them.";
+        else if (const int i = getSelectedId() - 1; juce::isPositiveAndBelow (i, factoryNames.size()) && purposes[i].isNotEmpty())
+            text << "\n\n" << factoryNames[i] << ": " << purposes[i];
         setTooltip (text);
     }
 
     juce::AudioProcessor& processor;
-    const std::vector<Preset>& list;
-    juce::String kept;
+    UserPresets& users;
+    juce::StringArray factoryNames, purposes, userNames;
+    juce::String kept, shownKey;
 };
 } // namespace ui

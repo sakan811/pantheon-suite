@@ -71,8 +71,8 @@ Six-band stereo imager for mixing and mastering with per-band side width, Mid/Si
 | **Balance** | `L 100` to `R 100` / `C` (`0`) | Attenuates opposite channel (`-100..+100`); ignored on a mono bus. |
 | **Output** | `-12.0` to `+12.0 dB` / `0.0 dB` | Final post-Balance output trim. |
 | **Listen** | `Stereo`, `Mono`, `Side` / `Stereo` | Post-Output monitor check: `(L+R)/2` (`Mono`) or `(L-R)/2` (`Side`) in both channels. Goniometer & correlation read the un-monitored output. |
-| **Paste / Undo / Redo** | Header (`Cmd+Z` / `Shift+Cmd+Z`) | **PASTE** applies Themis' width line and/or side `lowcut` (`Mono Below`) as one undo step; **UNDO/REDO** covers every control change. |
-| **Presets & Min** | 7 presets (`Init`) + **MIN** button | *Init*, *Mono Bass*, *Club Safe*, *Widen Highs*, *Wide Master*, *Narrow Mix*, *Vocal Forward* (keeps Balance & Output); click **MIN** to reset lowest correlation hold. |
+| **Paste / Undo / Redo / A-B** | Header (`Cmd+Z` / `Shift+Cmd+Z`) | **PASTE** applies Themis' width line and/or side `lowcut` (`Mono Below`) as one undo step; **UNDO/REDO** covers every control change; `A` / `B` hold two complete settings (active one saved). |
+| **Presets & Min** | 7 presets (`Init`) · [your own](../../README.md#your-own-presets-undo-and-ab) + **MIN** button | *Init*, *Mono Bass*, *Club Safe*, *Widen Highs*, *Wide Master*, *Narrow Mix*, *Vocal Forward* (keeps Balance & Output); click **MIN** to reset lowest correlation hold. |
 
 ### Signal Flow
 

@@ -45,6 +45,7 @@ public:
     void askToDiscard (const juce::String& action, std::function<void()> proceed);
     // How the question is put: message, the text of the button that goes ahead, what to do then. Replaceable, so the checks need no dialog.
     std::function<void (const juce::String&, const juce::String&, std::function<void()>)> ask;
+    juce::String noticeText() const { return notice; } // the line of say(), for the checks
     // How a refusal or a failure is told to the user (a message box by default); replaceable for the checks.
     std::function<void (const juce::String&)> reportError;
     // Asks where the audio of a project is now that it is not at `missing`, and calls `found` with the answer, or not at all (the checks replace it).

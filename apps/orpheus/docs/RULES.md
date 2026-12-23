@@ -11,6 +11,11 @@ Each is read by `Plan::build` (the only use), set by a knob in `MainComponent`, 
 the attribute opens at the default), compared by `Note::identicalTo` (undo and "unsaved"), reset by `Note::reset()` and carried by COPY / PASTE (`NoteSettings`).
 A field added later is in all of these, or undo, saved state or paste will miss it. The default of every field must plan exactly as before the field existed.
 
+**A missed note is a span, not a pitch.** `Session::addMissedNote` keeps only which frames were found (`EditState::found`, `<Found>` in the project). `setFound` is the
+one place that changes the contour after the analysis: it starts from `detected` / `detectedMarks` and lays each span over them with `missed::overlay`; `missed::measure` reads its pitch
+once, from the span's own frames only, so undo, redo and a reopened project give the same samples. Frames that had a pitch keep it, and the marks of other notes stay where they were.
+The limits of `missed::laxer` and `kMinConfidence` were set by measurement (test [11]: found with the breath 3 dB over the voice, nothing found in noise); do not loosen one without the other half of the test.
+
 **Untouched is bit-exact.** A frame is `active` (resynthesised) only if its planned shift is above `Plan::activeCents` or its formant moved; everything else is copied
 from the source. Do not "simplify" this to running the PSOLA everywhere with a ratio of 1: it would change every sample of the take and the tests [3] and the UiCheck
 would (rightly) fail. Gain is a separate multiplication (`applyGain`), not a reason to resynthesise.

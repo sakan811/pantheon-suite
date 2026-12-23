@@ -804,6 +804,8 @@ struct Track
     bool delayDirty = false;                             // a line holds audio from a block that ran (cleared when the track is skipped)
     ActiveNoteMask activeNotes;
     bool pendingNoteFlush = false;
+    ActiveNoteMask releasedNotes;                        // notes of a clip that stopped playing while they sounded: ended in the next block (releaseClipLocked)
+    juce::uint16 releasedChannels = 0;                   // channels whose sustain pedal or pitch bend that clip had set
     EngineNode engine;                                   // this track's engine stats (Session::engineStats): with the track, so a removed one takes them
 };
 
@@ -3397,9 +3399,39 @@ public:
         mixClipList (t.clips, start, n, dest, layered, crossfadeSamples);
     }
 
+    // The sustain pedal and the pitch bend of these channels (a bit each) as the clips that play have left them before `at`: up and centred
+    // when none has set them. For a clip that set them and stopped playing, so its own pedal-up never comes.
+    static void restateControllers (const std::vector<MidiClip>& midiClips, const TempoMap& map, juce::int64 at, juce::uint16 channels, juce::MidiBuffer& dest)
+    {
+        for (int ch = 1; ch <= 16; ++ch)
+        {
+            if ((channels & (1u << (ch - 1))) == 0) continue;
+            int pedal = 0, bend = 0;
+            double pedalAt = -1.0, bendAt = -1.0;
+            for (const auto& mc : midiClips)
+            {
+                if (mc.mute || mc.length <= 0 || mc.start >= at) continue;
+                const double clipStartBeats = map.samplesToBeats ((double) mc.start);
+                for (const auto& c : mc.controllers)
+                {
+                    const bool isBend = c.kind == MidiController::Kind::Bend;
+                    if (c.channel != ch || ! (isBend || c.number == 64) || ! std::isfinite (c.beat)) continue;
+                    const double when = map.beatsToSamples (clipStartBeats + c.beat);
+                    if (! std::isfinite (when) || when < (double) mc.start || when >= (double) mc.end() || when >= (double) at) continue;
+                    auto& latest = isBend ? bendAt : pedalAt;
+                    if (when < latest) continue;
+                    latest = when;
+                    (isBend ? bend : pedal) = c.value;
+                }
+            }
+            dest.addEvent (juce::MidiMessage::controllerEvent (ch, 64, juce::jlimit (0, 127, pedal)), 0);
+            dest.addEvent (juce::MidiMessage::pitchWheel (ch, juce::jlimit (0, 16383, bend + 8192)), 0);
+        }
+    }
+
     static void collectMidiEvents (const std::vector<MidiClip>& midiClips, const TempoMap& map,
                                    juce::int64 start, int n, juce::MidiBuffer& dest,
-                                   bool triggerSpanning = false, const BasicSynth* activeSynth = nullptr)
+                                   bool triggerSpanning = false, const BasicSynth* activeSynth = nullptr, const ActiveNoteMask* resume = nullptr)
     {
         if (n <= 0 || ! std::isfinite (map.sampleRate) || map.sampleRate <= 0.0)
             return;
@@ -3469,7 +3501,7 @@ public:
         {
             if (onSample >= start && onSample < start + n)
                 dest.addEvent (juce::MidiMessage::noteOn (ch, pitch, vel), (int) (onSample - start));
-            else if (triggerSpanning && onSample < start && offSample > start
+            else if ((triggerSpanning || (resume != nullptr && resume->isActive (ch, pitch))) && onSample < start && offSample > start
                      && (activeSynth == nullptr || ! activeSynth->isNoteActive (ch, pitch)))
                 dest.addEvent (juce::MidiMessage::noteOn (ch, pitch, vel), 0);
         });
@@ -4071,12 +4103,13 @@ public:
         {
             if (t.synth != nullptr)
                 t.synth->reset();
-            if (t.activeNotes.any())
+            if (t.activeNotes.any() || t.releasedChannels != 0)
             {
                 if (t.scratch.getNumChannels() >= 2)
                 {
                     t.midi.clear();
                     t.activeNotes.appendNoteOffs (t.midi, 0);
+                    restateControllers (t.midiClips, tempo, c.blockStart, t.releasedChannels, t.midi);
                     t.scratch.clear (0, c.count);
                     juce::AudioBuffer<float> instView (t.scratch.getArrayOfWritePointers(), t.scratch.getNumChannels(), c.count);
                     if (t.instrument != nullptr && t.instrument->instance != nullptr && ! t.instrument->bypass)
@@ -4088,6 +4121,8 @@ public:
                 t.activeNotes.reset();
             }
             t.pendingNoteFlush = false;
+            t.releasedNotes.reset();
+            t.releasedChannels = 0;
             // skipped: its delays must not come back with stale audio when it plays again
             if (t.delayDirty)
                 clearDelayLines (t);
@@ -5170,6 +5205,24 @@ public:
         return e;
     }
 
+    // A MIDI clip of the track stops playing (muted or deleted): its note-offs and its pedal-up will never come, so the notes of it that sound
+    // now end in the next block, and its pedal and bend go back to what the other clips say (runChain). Nothing else on the track is touched,
+    // but a note that another clip holds at the same pitch starts again. Call it before the clip changes, under the lock.
+    void releaseClipLocked (Track& t, const MidiClip& mc) const
+    {
+        const juce::int64 now = lastProcessedEnd;   // where the last block ended
+        if (mc.mute || mc.length <= 0 || now < 0 || mc.start >= now) return;
+        for (const auto& c : mc.controllers)
+            if (c.kind == MidiController::Kind::Bend || c.number == 64)
+                t.releasedChannels = (juce::uint16) (t.releasedChannels | (1u << (juce::jlimit (1, 16, c.channel) - 1)));
+        if (mc.end() < now) return;
+        const double clipStartBeats = tempo.samplesToBeats ((double) mc.start);
+        for (const auto& note : mc.notes)
+            if (tempo.beatsToSamples (clipStartBeats + note.startBeat) < (double) now + 1.0
+                && juce::jmin ((double) mc.end(), tempo.beatsToSamples (clipStartBeats + note.startBeat + note.durationBeats)) > (double) now - 1.0)
+                t.releasedNotes.set (note.channel, note.pitch);
+    }
+
     // Puts an edit back. Ignored when the number of tracks is not the one the edit was taken with (tracks are not undone).
     void restoreEdit (const EditState& e)
     {
@@ -5181,6 +5234,9 @@ public:
         {
             auto& t = *tracks[i];
             t.clips = e.clips[i];
+            for (size_t m = 0; m < t.midiClips.size(); ++m)
+                if (t.midiClips.size() != e.midiClips[i].size() || e.midiClips[i][m].mute)   // a clip more or less: the others' notes go on (see there)
+                    releaseClipLocked (t, t.midiClips[m]);
             t.midiClips = e.midiClips[i];
             t.playlists = e.playlists[i];
             t.activePlaylist = e.activePlaylist[i];
@@ -5467,6 +5523,7 @@ public:
                 mco->setProperty ("start_seconds", seconds (mc.start));
                 mco->setProperty ("length_seconds", seconds (mc.length));
                 mco->setProperty ("mute", mc.mute);
+                mco->setProperty ("lock", mc.beatLocked ? "beats" : "samples");
                 mco->setProperty ("note_count", (int) mc.notes.size());
                 midiClips.add (juce::var (mco));
             }
@@ -7362,6 +7419,8 @@ private:
             }
             t->activeNotes.reset();
             t->pendingNoteFlush = false;
+            t->releasedNotes.reset();
+            t->releasedChannels = 0;
             if (t->instrument != nullptr)
             {
                 ensureSlotDryScratch (*t->instrument);
@@ -8113,8 +8172,21 @@ private:
                     t.activeNotes.reset();
                     t.pendingNoteFlush = false;
                 }
+                ActiveNoteMask resumed;   // notes another clip holds too: they go on
+                if (! rendering() && (t.releasedChannels != 0 || t.releasedNotes.any()))
+                {
+                    for (size_t w = 0; w < resumed.words.size(); ++w)
+                    {
+                        resumed.words[w] = t.releasedNotes.words[w] & t.activeNotes.words[w];
+                        t.activeNotes.words[w] &= ~resumed.words[w];
+                    }
+                    resumed.appendNoteOffs (t.midi, 0);
+                    restateControllers (t.midiClips, tempo, start, t.releasedChannels, t.midi);
+                    t.releasedNotes.reset();
+                    t.releasedChannels = 0;
+                }
                 if (rolling)   // the stopped pass plays no clip MIDI (its clips are not played either)
-                    collectMidiEvents (t.midiClips, tempo, start, n, t.midi, resumeSpanning);
+                    collectMidiEvents (t.midiClips, tempo, start, n, t.midi, resumeSpanning, nullptr, &resumed);
                 if (liveMidi != nullptr)
                     appendLiveMidiSlice (*liveMidi, liveOffset, n, t.midi);
                 if (! rendering())

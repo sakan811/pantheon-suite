@@ -28,7 +28,9 @@ ThemisEditor::ThemisEditor (ThemisProcessor& p)
       resetOnPlayButton (p.apvts, params::resetOnPlay, "Auto reset",
                          "On by default: each time the host starts playing from the beginning of its timeline, the measurement restarts (as Reset does), "
                          "so a fresh pass of the track is measured on its own. Turn it off to let the measurement run on across stops and starts until you "
-                         "press Reset. Playing on from a stop part-way never resets.")
+                         "press Reset. Playing on from a stop part-way never resets."),
+      undoButtons (p.apvts, *this),
+      abButtons (p.ab)
 {
     setLookAndFeel (&laf);
 
@@ -39,7 +41,7 @@ ThemisEditor::ThemisEditor (ThemisProcessor& p)
     addAndMakeVisible (advicePanel);
     addAndMakeVisible (auditionPanel);
     for (auto* c : std::initializer_list<juce::Component*> { &targetBox, &avgKnob, &deviceBox, &deviceLabel, &loudnessBox, &loudnessLabel, &learnButton, &closestButton, &saveButton, &loadButton,
-                                                              &copyEqButton, &holdButton, &resetButton, &statusLabel, &toleranceKnob, &ceilingKnob, &resetOnPlayButton, &guideButton })
+                                                              &copyEqButton, &holdButton, &resetButton, &statusLabel, &toleranceKnob, &ceilingKnob, &resetOnPlayButton, &guideButton, &undoButtons, &abButtons })
         addAndMakeVisible (c);
 
     deviceBox.setTooltip ("Preview how the balance would translate to a typical playback device (approximate response; "
@@ -410,6 +412,12 @@ void ThemisEditor::resized()
 
     auto judge = rowB.removeFromLeft (kJudgeWidth);
     captionJudge = captionRowB.removeFromLeft (kJudgeWidth);
+    // UNDO / REDO and A / B at the right end of the group's caption line, which is free there: they act on the settings of both groups of selectors and knobs.
+    auto steps = captionJudge.withTop (captionJudge.getY() - 2);
+    steps.removeFromRight (24); // clear of the SESSION caption
+    abButtons.setBounds (steps.removeFromRight (ui::AbButtons::kWidth));
+    steps.removeFromRight (10);
+    undoButtons.setBounds (steps.removeFromRight (ui::UndoButtons::kWidth));
     avgKnob.setBounds (judge.removeFromLeft (kKnobWidth));
     judge.removeFromLeft (8);
     toleranceKnob.setBounds (judge.removeFromLeft (kKnobWidth));

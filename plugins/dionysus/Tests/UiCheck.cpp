@@ -7,6 +7,7 @@
 #include "Advice.h"
 #include "Check.h"
 #include "PluginEditor.h"
+#include "../../../shared/ui/Tests/PresetChecks.h"
 #include <pantheon/ui/Scaled.h>
 
 using namespace dionysus;
@@ -16,6 +17,7 @@ using test::fmt;
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    const ui::checks::PresetSandbox presetSandbox; // the user's own presets are never read or written here
     std::printf ("Dionysus UI check\n");
     DionysusProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
@@ -226,6 +228,9 @@ int main()
         }
         check (std::fabs (readParams (q.apvts).driveDb - 12.0f) < 0.15f && editor.setDriveButton.getButtonText() == "DRIVE SET",
                fmt ("SET DRIVE on a -12 dBFS sine at +24 dB sets DRIVE to %.1f dB (12.0) and says DRIVE SET", readParams (q.apvts).driveDb));
+        editor.undoControls().undo();
+        check (std::fabs (readParams (q.apvts).driveDb - 24.0f) < 0.01f, fmt ("one UNDO takes SET DRIVE back (%.1f dB)", readParams (q.apvts).driveDb));
+        editor.undoControls().redo();
     }
 
     // ADAA: a toggle in the toggle column, off in a new instance, a note while it is set above 1x, and it is kept with the session.
@@ -296,8 +301,17 @@ int main()
         std::unique_ptr<juce::AudioProcessorEditor> holder (q.createEditor());
         auto& editor = ui::innerOf<DionysusEditor> (*holder);
         editor.setVisible (true);
-        check (editor.presetBox.getNumItems() == q.getNumPrograms() && editor.presetBox.getSelectedId() == chosen + 1, "the editor's preset box lists the presets and shows the current one");
+        check (editor.presetBox.getNumItems() == q.getNumPrograms() + 1 && editor.presetBox.getSelectedId() == chosen + 1, "the editor's preset box lists the presets and shows the current one");
         check (editor.presetBox.getRight() < editor.getWidth() && ! editor.presetBox.getBounds().intersects (editor.guideButton.getBounds()), "the preset box fits the header beside the GUIDE button");
+    }
+
+    std::printf ("\nThe user's own presets\n");
+    {
+        const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
+        ui::checks::userPresets<DionysusProcessor, DionysusEditor> (say, [] (DionysusProcessor& p) -> ui::UserPresets& { return p.programs.user; },
+            [] (DionysusEditor& e) -> ui::PresetBox& { return e.presetBox; }, "drive", "");
+        std::printf ("\nUNDO / REDO and A / B\n");
+        ui::checks::undoAndAb<DionysusProcessor, DionysusEditor> (say, "drive");
     }
 
     return test::finish ("DionysusUiCheck");

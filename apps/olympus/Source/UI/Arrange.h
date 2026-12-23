@@ -178,6 +178,7 @@ public:
     bool hasOpenDialog() const { return activeDialog != nullptr || (bool) pendingDialogEnd; }
     void openClipActionForTest (ClipRef ref, int action) { clipAction (ref, action); }
     void openMidiClipActionForTest (MidiClipRef ref, int action) { midiClipAction (ref, action); }
+    juce::PopupMenu clipMenuForTest (ClipRef ref) const;   // what a right-click on the clip shows (audio or MIDI), not opened
     void openLaneActionForTest (int track, juce::int64 at, int action) { laneAction (track, at, action); }
     void openMarkerActionForTest (int index, int action) { markerAction (index, action); }
     double scrollSamplesForTest() const { return scrollSamples; }
@@ -344,6 +345,8 @@ private:
     void autoTargetMenu (int track);
     void autoPointMenu (int track, const juce::String& targetId, int pointIndex);
     void autoPointAction (int track, const juce::String& targetId, int pointIndex, int action);
+    juce::PopupMenu clipMenuItems (const Clip& c) const;
+    juce::PopupMenu midiClipMenuItems (const MidiClip& mc) const;
     void clipMenu (ClipRef ref);
     void clipAction (ClipRef ref, int action);
     void midiClipMenu (MidiClipRef ref);

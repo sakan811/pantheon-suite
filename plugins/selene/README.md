@@ -63,7 +63,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Group / Module | Control | Range / Options | Default | Purpose |
 |---|---|---|---|---|
-| **Header / Analog** | **Preset** | 24 City Pop presets (`<` / `>` wrap) | `Init` | Loads all 38 parameters (unspecified return to defaults) |
+| **Header / Analog** | **Preset** | 24 City Pop presets (`<` / `>` wrap) · [your own](../../README.md#your-own-presets-undo-and-ab) | `Init` | Loads all 38 parameters (unspecified return to defaults) |
 | **Header / Analog** | **Voice Mode** / **Glide** | `Poly, Mono, Unison` · `0 – 500 ms` | `Poly` · `0 ms` | 16-voice poly, mono legato, or 4-voice stereo unison (`4` notes max); glide time |
 | **Header / Analog** | **Analog Drift** / **Master Gain** | `0 – 100%` · `-24.0 – +12.0 dB` | `20%` · `-3.0 dB` | Per-voice slow pitch/filter drift; master stereo output level |
 | **OSC 1** | **Wave** / **PWM** / **Sub** | `Saw, Pulse, Triangle, Sine` · `5 – 95%` · `0 – 100%` | `Saw` · `50%` · `35%` | PolyBLEP/PolyBLAMP Osc 1 + pulse width + `-1 oct` sub |

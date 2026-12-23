@@ -2071,7 +2071,7 @@ void ArrangeView::paintMidiClip (juce::Graphics& g, const ArrangeSnapshot& s, do
 
     if (clip.mute)
     {
-        g.setColour (juce::Colours::black.withAlpha (0.4f));
+        g.setColour (juce::Colours::black.withAlpha (0.45f));   // as a muted audio clip
         g.fillRoundedRectangle (r, 3.0f);
     }
 
@@ -3636,12 +3636,8 @@ void ArrangeView::addMarkerAtPlayhead()
     edited();
 }
 
-void ArrangeView::clipMenu (ClipRef ref)
+juce::PopupMenu ArrangeView::clipMenuItems (const Clip& c) const
 {
-    const auto s = snapshot();
-    if (! ref.valid() || ref.track >= (int) s.tracks.size()) return;
-    const auto& c = s.tracks[(size_t) ref.track].clips[(size_t) ref.clip];
-
     juce::PopupMenu menu;
     if (c.audio == nullptr)
     {
@@ -3658,12 +3654,28 @@ void ArrangeView::clipMenu (ClipRef ref)
     menu.addItem (7, "Rename...");
     menu.addItem (14, "Raise to top");
     menu.addItem (15, "Lower to bottom");
+    menu.addItem (16, "Lock to beats", true, c.beatLocked);
     menu.addSeparator();
     menu.addItem (9, "Fade in (0.5 s)");
     menu.addItem (10, "Fade out (0.5 s)");
     menu.addItem (11, "Clear fades");
     menu.addSeparator();
     menu.addItem (8, "Delete");
+    return menu;
+}
+
+juce::PopupMenu ArrangeView::clipMenuForTest (ClipRef ref) const
+{
+    const auto s = snapshot();
+    return ref.isMidi ? midiClipMenuItems (s.tracks[(size_t) ref.track].midiClips[(size_t) ref.clip])
+                      : clipMenuItems (s.tracks[(size_t) ref.track].clips[(size_t) ref.clip]);
+}
+
+void ArrangeView::clipMenu (ClipRef ref)
+{
+    const auto s = snapshot();
+    if (! ref.valid() || ref.track >= (int) s.tracks.size() || ref.clip >= (int) s.tracks[(size_t) ref.track].clips.size()) return;
+    auto menu = clipMenuItems (s.tracks[(size_t) ref.track].clips[(size_t) ref.clip]);
     if (dialogFlag()) return;
     dialogFlag() = true; // an open menu is a dialog: the timer's external reload must not replace the session under the captured index
     juce::Component::SafePointer<ArrangeView> safe (this);
@@ -3734,17 +3746,26 @@ void ArrangeView::createMidiClipAt (int track, juce::int64 at)
     edited();
 }
 
+juce::PopupMenu ArrangeView::midiClipMenuItems (const MidiClip& mc) const
+{
+    juce::PopupMenu menu;
+    menu.addItem (1, "Edit in Piano Roll");
+    menu.addItem (2, "Quantize");
+    menu.addItem (5, mc.mute ? "Unmute" : "Mute");
+    menu.addItem (6, "Rename...");
+    menu.addItem (7, "Lock to beats", true, mc.beatLocked);
+    menu.addItem (4, "Export MIDI clip...");
+    menu.addSeparator();
+    menu.addItem (3, "Delete");
+    return menu;
+}
+
 void ArrangeView::midiClipMenu (MidiClipRef ref)
 {
     const auto s = snapshot();
     if (! ref.valid() || ref.track >= (int) s.tracks.size()
         || ref.clip >= (int) s.tracks[(size_t) ref.track].midiClips.size()) return;
-    juce::PopupMenu menu;
-    menu.addItem (1, "Edit in Piano Roll");
-    menu.addItem (2, "Quantize");
-    menu.addItem (4, "Export MIDI clip...");
-    menu.addSeparator();
-    menu.addItem (3, "Delete");
+    auto menu = midiClipMenuItems (s.tracks[(size_t) ref.track].midiClips[(size_t) ref.clip]);
     if (dialogFlag()) return;
     dialogFlag() = true;
     juce::Component::SafePointer<ArrangeView> safe (this);
@@ -3781,6 +3802,35 @@ void ArrangeView::midiClipAction (MidiClipRef ref, int action)
                     clearSelection();
             }
             else report (error);
+            edited();
+            return;
+        case 5:
+            if (refusedByRender()) return;
+            if (! editor.setMidiClipMute (ref.track, ref.clip, ! s.tracks[(size_t) ref.track].midiClips[(size_t) ref.clip].mute, error)) report (error);
+            edited();
+            return;
+        case 6:
+        {
+            const auto& mc = s.tracks[(size_t) ref.track].midiClips[(size_t) ref.clip];
+            juce::Component::SafePointer<ArrangeView> safe (this);
+            askText ("Rename MIDI clip", "The new name", mc.name, [safe, ref, start = mc.start, length = mc.length, name = mc.name] (const juce::String& text)
+            {
+                if (safe == nullptr || safe->refusedByRender()) return;
+                const auto now = safe->snapshot();
+                if (! juce::isPositiveAndBelow (ref.track, (int) now.tracks.size())
+                    || ! juce::isPositiveAndBelow (ref.clip, (int) now.tracks[(size_t) ref.track].midiClips.size()))
+                    return;
+                const auto& cur = now.tracks[(size_t) ref.track].midiClips[(size_t) ref.clip];
+                if (cur.start != start || cur.length != length || cur.name != name) return; // another clip has that number by now
+                juce::String e;
+                if (! safe->editor.renameMidiClip (ref.track, ref.clip, text, e)) safe->report (e);
+                safe->edited();
+            });
+            return;
+        }
+        case 7:
+            if (refusedByRender()) return;
+            if (! editor.setMidiClipLock (ref.track, ref.clip, ! s.tracks[(size_t) ref.track].midiClips[(size_t) ref.clip].beatLocked, error)) report (error);
             edited();
             return;
         default:
@@ -3882,6 +3932,10 @@ void ArrangeView::clipAction (ClipRef ref, int action)
             break;
         case 15:
             if (! editor.lowerClipToBottom (ref.track, ref.clip, error)) report (error);
+            break;
+        case 16:
+            if (refusedByRender()) return;
+            if (! editor.setClipLock (ref.track, ref.clip, ! c.beatLocked, error)) report (error);
             break;
         case 12:
             if (onLocateMissingAudio) onLocateMissingAudio (ref);
@@ -4014,10 +4068,10 @@ void ArrangeView::rulerAction (const RulerSpot& spot, int action)
 
 void ArrangeView::markerMenu (int index)
 {
+    if (dialogFlag() || refusedByRender()) return;
     juce::PopupMenu menu;
     menu.addItem (1, "Rename...");
     menu.addItem (2, "Delete");
-    if (dialogFlag()) return;
     dialogFlag() = true;
     juce::Component::SafePointer<ArrangeView> safe (this);
     menu.showMenuAsync ({}, [safe, index] (int result)
@@ -4030,6 +4084,7 @@ void ArrangeView::markerMenu (int index)
 
 void ArrangeView::markerAction (int index, int action)
 {
+    if (refusedByRender()) return;
     const auto s = snapshot();
     if (! juce::isPositiveAndBelow (index, (int) s.markers.size())) return;
     juce::String error;
@@ -4044,7 +4099,7 @@ void ArrangeView::markerAction (int index, int action)
     juce::Component::SafePointer<ArrangeView> safe (this);
     askText ("Rename marker", "The new name", markerName, [safe, index, markerStart, markerName] (const juce::String& text)
     {
-        if (safe == nullptr) return;
+        if (safe == nullptr || safe->refusedByRender()) return;
         const auto now = safe->snapshot();
         if (! juce::isPositiveAndBelow (index, (int) now.markers.size())
             || now.markers[(size_t) index].start != markerStart || now.markers[(size_t) index].name != markerName)

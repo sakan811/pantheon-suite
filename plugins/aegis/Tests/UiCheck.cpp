@@ -7,6 +7,7 @@
 #include "Advice.h"
 #include "Check.h"
 #include "PluginEditor.h"
+#include "../../../shared/ui/Tests/PresetChecks.h"
 #include <pantheon/ui/Scaled.h>
 
 using namespace aegis;
@@ -16,6 +17,7 @@ using test::fmt;
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    const ui::checks::PresetSandbox presetSandbox; // the user's own presets are never read or written here
     std::printf ("Aegis UI check\n");
     AegisProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
@@ -281,7 +283,7 @@ int main()
         std::unique_ptr<juce::AudioProcessorEditor> holder (q.createEditor());
         auto& editor = ui::innerOf<AegisEditor> (*holder);
         editor.setVisible (true);
-        check (editor.presetBox.getNumItems() == q.getNumPrograms() && editor.presetBox.getSelectedId() == chosen + 1, "the editor's preset box lists the presets and shows the current one");
+        check (editor.presetBox.getNumItems() == q.getNumPrograms() + 1 && editor.presetBox.getSelectedId() == chosen + 1, "the editor's preset box lists the presets and shows the current one");
         check (editor.presetBox.getRight() < editor.getWidth() && ! editor.presetBox.getBounds().intersects (editor.guideButton.getBounds()), "the preset box fits the header beside the GUIDE button");
     }
 
@@ -634,6 +636,13 @@ int main()
                 defaults = defaults && std::fabs (param->getValue() - param->getDefaultValue()) < 1e-3f;
             check (defaults, fmt ("a session with no parameters in it opens with every one at its default (from all at %.0f)", extreme));
         }
+    }
+
+    std::printf ("\nThe user's own presets\n");
+    {
+        const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
+        ui::checks::userPresets<AegisProcessor, AegisEditor> (say, [] (AegisProcessor& p) -> ui::UserPresets& { return p.programs.user; },
+            [] (AegisEditor& e) -> ui::PresetBox& { return e.presetBox; }, "gain", ""); // DELTA and MATCH are set by a preset too: it switches them off
     }
 
     return test::finish ("AegisUiCheck");

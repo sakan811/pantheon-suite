@@ -14,7 +14,7 @@ ThemisProcessor::ThemisProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "THEMIS", params::createLayout()),
+      apvts (*this, &undo, "THEMIS", params::createLayout()),
       paramReader (apvts)
 {
 }
@@ -312,6 +312,7 @@ void ThemisProcessor::getStateInformation (juce::MemoryBlock& destData)
         if (customCurveValid)
             state.setProperty ("customCurve", juce::String (customCurve.toJson()), nullptr);
     }
+    ab.saveTo (state);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -331,6 +332,7 @@ void ThemisProcessor::setStateInformation (const void* data, int sizeInBytes)
         tree.appendChild (stored, nullptr);
     }
     apvts.replaceState (tree);
+    ab.loadFrom (tree); // a session from before A / B has no abSlot: it opens on slot 0
 
     // The loaded state replaces the custom curve; one without a (valid) curve must not keep the previous one.
     themis::TargetCurve c;
@@ -525,14 +527,34 @@ void ThemisProcessor::setParameterValue (const juce::String& id, float plainValu
     }
 }
 
+void ThemisProcessor::putCustomCurve (const themis::TargetCurve& c, bool valid)
+{
+    const juce::ScopedLock sl (curveLock);
+    customCurve = c;
+    customCurveValid = valid;
+    ++curveCount;
+}
+
+// There is one custom curve and it is not a parameter: without this UNDO would bring the target choice back but not the curve that was replaced.
+struct ThemisProcessor::CurveChange : juce::UndoableAction
+{
+    CurveChange (ThemisProcessor& p, const themis::TargetCurve& c, const juce::ScopedLock&) : owner (p), before (p.customCurve), after (c), hadOne (p.customCurveValid) {}
+    bool perform() override { owner.putCustomCurve (after, true); return true; }
+    bool undo() override { owner.putCustomCurve (before, hadOne); return true; }
+    ThemisProcessor& owner;
+    const themis::TargetCurve before, after;
+    const bool hadOne;
+};
+
 void ThemisProcessor::setCustomCurve (const themis::TargetCurve& c, bool selectIt)
 {
+    ui::beginUndoStep (apvts, "Custom curve");
+    std::unique_ptr<CurveChange> change;
     {
-        const juce::ScopedLock sl (curveLock);
-        customCurve = c;
-        customCurveValid = true;
-        ++curveCount;
+        const juce::ScopedLock sl (curveLock); // a host may load a session off this thread
+        change = std::make_unique<CurveChange> (*this, c, sl);
     }
+    undo.perform (change.release());
     if (selectIt)
         setParameterValue (params::target, static_cast<float> (params::customTargetIndex()));
 }

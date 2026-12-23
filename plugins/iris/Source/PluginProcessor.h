@@ -44,6 +44,7 @@ public:
     iris::Engine engine;
     juce::UndoManager undo; // UNDO / REDO of the parameters (shared/ui Undo.h); declared before the state that records into it
     juce::AudioProcessorValueTreeState apvts;
+    ui::UserPresets userPresets { apvts, iris::isGlobalParameter }; // the user's own presets (shared/ui UserPresets.h); after apvts
     ui::AbCompare ab { apvts }; // A/B compare (shared/ui AbCompare.h): two settings, one live
     // What arrives at the sidechain input (another track), for the masking view only: it never reaches the audio.
     pdsp::StereoTap sidechainTap;

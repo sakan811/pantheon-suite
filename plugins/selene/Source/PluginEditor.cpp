@@ -182,7 +182,7 @@ SeleneEditor::SeleneEditor (SeleneProcessor& p)
     : AudioProcessorEditor (&p),
       undoButtons (p.apvts, *this),
       abButtons (p.ab),
-      presetBox (p, presets(), "Every parameter is set by a preset; parameters not listed return to defaults."),
+      presetBox (p, p.programs.user, presets(), "Every parameter is set by a preset; parameters not listed return to defaults."),
       voiceMode (p.apvts, id::voiceMode, "Poly: up to 16 voices.\nMono: single voice with last-note priority and legato glide.\nUnison: 4 detuned, panned voices per note (up to 4 notes)."),
 
       osc1Wave (p.apvts, id::osc1Wave, "Oscillator 1 waveform: Saw, Pulse (with PWM), Triangle, or Sine."),

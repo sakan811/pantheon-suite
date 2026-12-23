@@ -1082,6 +1082,12 @@ MainComponent::MainComponent (Options options) : opts (options)
     {
         const int index = signatureBox.getSelectedItemIndex();
         if (! juce::isPositiveAndBelow (index, signatures.size())) return;
+        if (session.renderRunning())
+        {
+            updateTransport();   // the box shows the project's again
+            refusedByRender();
+            return;
+        }
         const auto parts = juce::StringArray::fromTokens (signatures[index], "/", "");
         editor.setSignature (parts[0].getIntValue(), parts[1].getIntValue());
         updateTransport();
@@ -1318,7 +1324,7 @@ void MainComponent::askToDiscard (const juce::String& action, std::function<void
 // ---- the library ----------------------------------------------------------------------------------------------------------------
 namespace
 {
-enum LibraryId { recentBase = 1, templateBase = 100, chooseTemplateFolder = 300, importDawprojectId = 310, saveSnapshotId = 400, restoreBase = 500, deleteBase = 600 };
+enum LibraryId { recentBase = 1, templateBase = 100, chooseTemplateFolder = 300, importDawprojectId = 310, clearRecentId = 320, saveSnapshotId = 400, restoreBase = 500, deleteBase = 600 };
 }
 
 // Says that the automation of an instrument went with it (UNDO brings both back). Nothing for no lanes.
@@ -1343,6 +1349,7 @@ juce::PopupMenu MainComponent::buildLibraryMenu()
     }
     if (shown == 0)
         menu.addItem (-1, "(none yet)", false);
+    menu.addItem (clearRecentId, "Clear the recent projects", settings.recentProjects.size() > 0);
 
     menu.addSeparator();
     menu.addSectionHeader ("New from a template");
@@ -1379,6 +1386,12 @@ juce::PopupMenu MainComponent::buildLibraryMenu()
     menu.addSubMenu ("Restore a snapshot", restore, store.size() > 0);
     menu.addSubMenu ("Delete a snapshot", remove, store.size() > 0);
     return menu;
+}
+
+// The list is in the settings file, which the MCP server reads again before it answers list_recent.
+void MainComponent::clearRecentProjects()
+{
+    settings.saveShared (opts.settingsFile, [] (Settings& s) { s.recentProjects.clear(); });
 }
 
 void MainComponent::showLibraryMenu()
@@ -1420,6 +1433,10 @@ void MainComponent::showLibraryMenu()
                 safe->settings.saveShared (safe->opts.settingsFile, [folder = fc.getResult().getFullPathName()] (Settings& s) { s.templateFolder = folder; });
             });
         }
+        else if (id == clearRecentId)
+        {
+            self.clearRecentProjects();
+        }
         else if (id == importDawprojectId)
         {
             self.chooseAndImportDawproject();
@@ -1459,7 +1476,8 @@ bool MainComponent::newFromTemplate (const juce::File& file)
     // the template is read and let go: the new project has no file, and the recent list and the last project do not name the template
     if (! openProject (file, false))
         return false;
-    discarded.deleteFile();
+    deleteUnlessDeclined (discarded);
+    declinedAutosave = juce::File();
     {
         const juce::ScopedLock sl (session.lock);
         session.projectFile = juce::File();
@@ -1544,13 +1562,18 @@ bool MainComponent::deleteSnapshotNamed (const juce::String& name)
     return true;
 }
 
+// An edit takes the session lock, which a render holds to its end (as ArrangeView::refusedByRender).
+bool MainComponent::refusedByRender()
+{
+    if (! session.renderRunning()) return false;
+    showError ("A render is running: wait for it or cancel it first.");
+    return true;
+}
+
 bool MainComponent::refuseWhileBusy()
 {
-    if (session.renderRunning())
-    {
-        showError ("A render is running: wait for it or cancel it first.");
+    if (refusedByRender())
         return true;
-    }
     if (loadingProject)
         return true;     // a project is being opened: its plugins are still being made
     if (closingTake)
@@ -1635,6 +1658,14 @@ void MainComponent::applyBpm()
 {
     if (session.tempo.points.size() > 1) { updateTransport(); return; }   // read-only: the tempo at the playhead
     const auto text = bpmField.getText().trim();
+    if (session.renderRunning())
+    {
+        // the field also applies when it loses the focus: nothing was typed then, so there is nothing to refuse
+        const auto shown = bpmText (session.tempo.bpmAtBeat (0.0));
+        bpmField.setText (shown, juce::dontSendNotification);
+        if (text != shown) refusedByRender();
+        return;
+    }
     const double bpm = text.getDoubleValue();
     if (! text.containsOnly ("0123456789.") || text.isEmpty() || bpm < TempoMap::kMinBpm || bpm > TempoMap::kMaxBpm)
     {
@@ -2514,10 +2545,19 @@ void MainComponent::openProjectRequested (const juce::File& file)
     askToDiscard ("Open another project and lose them?", [safe = juce::Component::SafePointer<MainComponent> (this), file]
     {
         if (safe == nullptr) return;
-        const auto discarded = safe->autosaveFile();
-        if (safe->openProject (file))
-            discarded.deleteFile();
+        safe->openInPlace (file);
     });
+}
+
+// OPEN, once the session it replaces was saved or discarded. A failed open keeps that session's autosave: only an open that happened
+// discards the work. The autosave of the project itself is offered after it, as the start does.
+void MainComponent::openInPlace (const juce::File& file)
+{
+    const auto discarded = autosaveFile();
+    if (! openProject (file)) return;
+    deleteUnlessDeclined (discarded);
+    declinedAutosave = juce::File();
+    offerRecovery (true);
 }
 
 bool MainComponent::saveProject()
@@ -2558,9 +2598,12 @@ bool MainComponent::saveTo (const juce::File& file)
     loadedProjectMtime = file.getLastModificationTime();
     settings.lastProject = file.getFullPathName();
     settings.saveShared (opts.settingsFile, [&file] (Settings& s) { s.addRecent (file.getFullPathName()); });
+    const auto kept = declinedAutosave;
+    declinedAutosave = juce::File();
     deleteAutosaves();   // the project is on disk: its autosave is no longer news
     // Save As: the old project's autosave holds this session's work too, so it goes; an untitled session's autosave goes with its first save
-    if (before != juce::File() && before != file) autosaveFileFor (before).deleteFile();
+    // (one that OPEN offered and the user declined is other work: it stays with the old project)
+    if (before != juce::File() && before != file && autosaveFileFor (before) != kept) autosaveFileFor (before).deleteFile();
     if (before == juce::File()) untitledAutosaveFile().deleteFile();
     updateTitle();
     return true;
@@ -2944,11 +2987,7 @@ void MainComponent::chooseAndOpen()
                               if (file == juce::File()) return;
                               juce::MessageManager::callAsync ([safe, file]
                               {
-                                  if (safe == nullptr) return;
-                                  const auto discarded = safe->autosaveFile();   // the session the answer discarded (still open until now)
-                                  // a failed open keeps it: only an open that happened discards the work
-                                  if (safe->openProject (file))
-                                      discarded.deleteFile();
+                                  if (safe != nullptr) safe->openInPlace (file);
                               });
                           });
 }
@@ -4669,16 +4708,24 @@ bool MainComponent::autosaveNow()
         return false;
     }
     autosaveFailing = false;
+    declinedAutosave = juce::File();   // the file is this session's work now
     return true;
 }
 
 // Deletes the autosave of the session as it is now (its project's, or the untitled one). Another project's autosave is never touched.
 void MainComponent::deleteAutosaves()
 {
-    autosaveFile().deleteFile();
+    deleteUnlessDeclined (autosaveFile());
 }
 
-bool MainComponent::offerRecovery()
+// Deletes the autosave of work that was discarded, but not one that OPEN offered and the user declined: that was never this session's.
+void MainComponent::deleteUnlessDeclined (const juce::File& autosave)
+{
+    if (autosave != declinedAutosave)
+        autosave.deleteFile();
+}
+
+bool MainComponent::offerRecovery (bool opened)
 {
     // a named project's autosave counts when it is newer than the project; an untitled one counts when it exists
     juce::File autosave, project;
@@ -4691,17 +4738,24 @@ bool MainComponent::offerRecovery()
             project = session.projectFile;
         }
     }
-    if (autosave == juce::File() && untitledAutosaveFile().existsAsFile())
+    // (after an OPEN only the project's own one is about what was opened)
+    if (autosave == juce::File() && ! opened && untitledAutosaveFile().existsAsFile())
         autosave = untitledAutosaveFile();
     if (autosave == juce::File())
         return false;
     bool open = false;
     {
         const DialogBusy busy (dialogOpen);
-        open = askRecover && askRecover ("Olympus found unsaved work from the last session. Open it?");
+        open = askRecover && askRecover (opened ? "Olympus found unsaved work on " + project.getFileName() + " that is newer than the project. Open it?"
+                                                : juce::String ("Olympus found unsaved work from the last session. Open it?"));
     }
     if (open)
-        recoverFrom (autosave, project);
+    {
+        if (! recoverFrom (autosave, project))
+            declinedAutosave = autosave;   // it could not be read, but it is still the user's only copy of that work
+    }
+    else if (opened)
+        declinedAutosave = autosave;   // kept, and offered again at the next open
     else
         autosave.deleteFile();   // Ignore: the work is dropped
     return true;
@@ -4709,7 +4763,7 @@ bool MainComponent::offerRecovery()
 
 // Loads an autosave as the session, with changes, and the project file it belongs to (none for an untitled one), so the next Save writes
 // the real file. The settings keep the project as the last one opened.
-void MainComponent::recoverFrom (const juce::File& autosave, const juce::File& project)
+bool MainComponent::recoverFrom (const juce::File& autosave, const juce::File& project)
 {
     stopRecording();
     closeTrackEditors();
@@ -4722,7 +4776,7 @@ void MainComponent::recoverFrom (const juce::File& autosave, const juce::File& p
     if (! session.load (autosave, error))
     {
         showError (error);
-        return;
+        return false;
     }
     lastEditorHash = 0;
     loadedProjectMtime = project != juce::File() ? project.getLastModificationTime() : juce::Time();
@@ -4745,6 +4799,7 @@ void MainComponent::recoverFrom (const juce::File& autosave, const juce::File& p
     arrange.repaint();
     if (session.warnings.size() > 0)
         showError ("Recovered with notes:\n\n" + session.warnings.joinIntoString ("\n"));
+    return true;
 }
 
 bool MainComponent::hasOpenTrackEditor() const
@@ -4834,7 +4889,7 @@ bool MainComponent::checkExternalProjectChange()
         return false;
     }
     loadedProjectMtime = mtime;
-    discarded.deleteFile();
+    deleteUnlessDeclined (discarded);
     return true;
 }
 

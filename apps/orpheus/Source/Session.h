@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Dsp/Edits.h"
+#include "Dsp/Missed.h"
 #include "Dsp/PitchAnalysis.h"
 #include "Dsp/Plan.h"
 #include "Dsp/Psola.h"
@@ -12,6 +13,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <functional>
 #include <optional>
@@ -20,7 +22,7 @@
 // One recording and everything done to it. No interface in here: the editor, the tests and the player all talk to this.
 //
 //   source    the audio as loaded, never changed
-//   contour   the detected pitch of every 5 ms frame, found once (analyse)
+//   contour   the detected pitch of every 5 ms frame, found once (analyse), and the stretches the user pointed at (found)
 //   notes     the cut of the contour into notes, and what has been done to each: the only thing an edit changes
 //   output    source with the edited stretches replaced; rebuilt for the part an edit touches (changed), so a drag is cheap
 //
@@ -39,6 +41,7 @@ struct CorrectAll
 struct EditState
 {
     std::vector<Note> notes;
+    std::vector<NoteSpan> found; // the stretches a pitch was found in by hand (Missed.h), in order
     Key key;
     double glideMs = 30.0;
     std::shared_ptr<const CorrectAll> correction; // null, or the last Correct all: live while the notes are still its result
@@ -52,7 +55,11 @@ struct EditState
         for (size_t i = 0; i < notes.size(); ++i)
             if (! notes[i].identicalTo (o.notes[i]))
                 return false;
-        return true;
+        return sameSpans (found, o.found);
+    }
+    static bool sameSpans (const std::vector<NoteSpan>& a, const std::vector<NoteSpan>& b) noexcept
+    {
+        return std::equal (a.begin(), a.end(), b.begin(), b.end(), [] (const NoteSpan& p, const NoteSpan& q) { return p.start == q.start && p.end == q.end; });
     }
 };
 
@@ -94,9 +101,10 @@ public:
     std::vector<float> mono;            // the channels averaged: what is analysed
     std::vector<float> peakMin, peakMax; // the waveform for drawing, one pair per kPeakBlock samples
 
-    Contour contour;
+    Contour contour;                    // the detected pitch, with the stretches of `found` laid over it
     std::vector<double> marks;
     std::vector<Note> notes;
+    std::vector<NoteSpan> found;        // see EditState::found; setFound changes it
     Key key;
     double glideMs = 30.0;
     int voiceRange = 0;                 // the range the next analysis uses (kVoiceRangeNames)
@@ -208,6 +216,10 @@ public:
         file = from;
         contour = {};
         marks.clear();
+        detected = {};
+        detectedMarks.clear();
+        pieces.clear();
+        found.clear();
         notes.clear();
         plan = {};
         undoStack.clear();
@@ -248,6 +260,10 @@ public:
     {
         contour = std::move (a.contour);
         marks = std::move (a.marks);
+        detected = contour;
+        detectedMarks = marks;
+        pieces.clear();
+        found.clear();
         notes = std::move (a.notes);
         key = a.key;
         glideMs = 30.0;
@@ -261,7 +277,7 @@ public:
     }
 
     // ---- editing ----------------------------------------------------------------------------------------------------
-    EditState state() const { return { notes, key, glideMs, correction }; }
+    EditState state() const { return { notes, found, key, glideMs, correction }; }
 
     // The last Correct all is live while the notes are still exactly what it made and the key is still the one it was made with. A hand
     // edit (any change to a note, a split, a key or tuning change) ends it, and undoing that edit brings it back.
@@ -345,6 +361,40 @@ public:
 
     // Frames touched by notes[i], for `changed`.
     void changedNote (size_t i) { changed (notes[i].start, notes[i].end); }
+
+    // Adds a note the detector missed, in the gap between notes at `frame`: the tracker looks again there with laxer limits (Missed.h). The note is
+    // an ordinary one from then on. Returns its index, or -1, and nothing changes, when a note is there already or no pitch can be found.
+    int addMissedNote (int frame)
+    {
+        if (! isAnalysed() || frame < 0 || frame >= contour.numFrames() || edit::noteAt (notes, frame) >= 0)
+            return -1;
+        size_t at = 0;
+        while (at < notes.size() && notes[at].start <= frame)
+            ++at;
+        const int gapStart = at > 0 ? notes[at - 1].end : 0, gapEnd = at < notes.size() ? notes[at].start : contour.numFrames();
+        const auto span = missed::findAt (mono.data(), (int) mono.size(), contour, gapStart, gapEnd, frame, analysisSettingsFor (analysedRange));
+        if (span.end <= span.start)
+            return -1;
+        endHold();
+        const auto before = state();
+        auto spans = found;
+        // a project written by hand can hold a stretch without a note: the new one replaces what it touches
+        spans.erase (std::remove_if (spans.begin(), spans.end(), [&span] (const NoteSpan& s) { return s.start < span.end && s.end > span.start; }), spans.end());
+        spans.insert (std::find_if (spans.begin(), spans.end(), [&span] (const NoteSpan& s) { return s.start > span.start; }), span);
+        setFound (std::move (spans));
+        int voiced = 0;
+        for (int f = span.start; f < span.end; ++f)
+            voiced += contour.isVoiced (f) ? 1 : 0;
+        if (voiced < missed::kMinFrames) // seen from the wider search, gone when measured on its own
+        {
+            setFound (before.found);
+            return -1;
+        }
+        recordUndo (before);
+        notes.insert (notes.begin() + (long) at, makeNote (contour, span.start, span.end));
+        changedNote (at);
+        return (int) at;
+    }
 
     static std::vector<Note> snappedTo (const std::vector<Note>& source, const Key& key, float amount)
     {
@@ -522,6 +572,12 @@ public:
         xml->setAttribute ("scale", key.scale);
         xml->setAttribute ("a4", key.a4Hz);
         xml->setAttribute ("glide", glideMs);
+        for (const auto& s : found)
+        {
+            auto* e = xml->createNewChildElement ("Found");
+            e->setAttribute ("start", s.start);
+            e->setAttribute ("end", s.end);
+        }
         for (const auto& n : notes)
         {
             auto* e = xml->createNewChildElement ("Note");
@@ -562,12 +618,24 @@ public:
             const double v = e.getDoubleAttribute (name, fallback);
             return std::isfinite (v) ? juce::jlimit (lo, hi, v) : fallback;
         };
+        for (const auto* e : xml.getChildWithTagNameIterator ("Note"))
+            if (const int s = e->getIntAttribute ("start"), t = e->getIntAttribute ("end"); s < 0 || t <= s || t > contour.numFrames())
+                return false; // before anything is changed
+        std::vector<NoteSpan> spans; // a project from before notes could be added has none
+        for (const auto* e : xml.getChildWithTagNameIterator ("Found"))
+            if (const int s = e->getIntAttribute ("start"), t = e->getIntAttribute ("end"); s >= (spans.empty() ? 0 : spans.back().end) && t - s >= missed::kMinFrames && t - s <= 2 * missed::reachFrames (contour)
+                                                                                                && t <= contour.numFrames()) // what findAt can give
+                spans.push_back ({ s, t });
+        setFound (std::move (spans)); // first: the centre of a note is measured on the contour
         std::vector<Note> loaded;
         for (const auto* e : xml.getChildWithTagNameIterator ("Note"))
         {
             const int s = e->getIntAttribute ("start"), t = e->getIntAttribute ("end");
-            if (s < 0 || t <= s || t > contour.numFrames())
-                return false;
+            bool sung = false;
+            for (int f = s; f < t && ! sung; ++f)
+                sung = contour.isVoiced (f);
+            if (! sung)
+                continue; // an added note whose <Found> is lost: there is nothing to play
             Note n = makeNote (contour, s, t);
             n.target = (float) number (*e, "target", n.centre, -1.0e6, 1.0e6);
             n.clampTarget();
@@ -602,6 +670,23 @@ public:
     }
 
 private:
+    // The contour and the marks are the detected ones with these stretches laid over them.
+    void setFound (std::vector<NoteSpan> spans)
+    {
+        if (EditState::sameSpans (spans, found))
+            return;
+        found = std::move (spans);
+        contour = detected;
+        marks = detectedMarks;
+        for (const auto& s : found)
+        {
+            auto it = pieces.find ({ s.start, s.end });
+            if (it == pieces.end())
+                it = pieces.emplace (std::pair { s.start, s.end }, missed::measure (mono.data(), (int) mono.size(), detected, s, analysisSettingsFor (analysedRange))).first;
+            missed::overlay (it->second, s, contour, marks);
+        }
+    }
+
     bool step (std::vector<EditState>& from, std::vector<EditState>& to)
     {
         if (from.empty())
@@ -612,6 +697,7 @@ private:
         int first = 0, last = 0;
         const bool differ = differingFrames (notes, target.notes, first, last);
         notes = target.notes;
+        setFound (target.found);
         key = target.key;
         correction = target.correction;
         const bool glideMoved = std::fabs (glideMs - target.glideMs) > 1.0e-9;
@@ -628,6 +714,9 @@ private:
         return true;
     }
 
+    Contour detected;                   // as the analysis found it, before `found`
+    std::vector<double> detectedMarks;
+    std::map<std::pair<int, int>, missed::Piece> pieces; // what each span of this analysis gave: measured once, so adding or undoing one does not read the others again
     std::vector<EditState> undoStack, redoStack;
     std::optional<EditState> held; // holdUndo
     std::shared_ptr<const CorrectAll> correction; // the last Correct all; see EditState::correction

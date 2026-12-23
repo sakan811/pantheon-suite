@@ -87,13 +87,20 @@ public:
         target.removeKeyListener (&keys);
     }
 
+    // Called before an UNDO or a REDO, for something in progress that would write over what it brings back (a LEARN that is still listening).
+    std::function<void()> onUse;
+
     bool undo()
     {
+        if (onUse)
+            onUse();
         flushUndo (state);
         return um.undo();
     }
     bool redo()
     {
+        if (onUse)
+            onUse();
         flushUndo (state); // a change not yet written down ends the redo list, as any change does
         return um.redo();
     }

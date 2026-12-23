@@ -7,6 +7,7 @@
 #include "Advice.h"
 #include "Check.h"
 #include "PluginEditor.h"
+#include "../../../shared/ui/Tests/PresetChecks.h"
 #include <cmath>
 #include <cstring>
 #include <pantheon/ui/Scaled.h>
@@ -19,6 +20,7 @@ using test::fmt;
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    const ui::checks::PresetSandbox presetSandbox; // the user's own presets are never read or written here
     std::printf ("Selene Poly UI check\n");
 
     SeleneProcessor proc;
@@ -119,7 +121,7 @@ int main()
         auto& editor = ui::innerOf<SeleneEditor> (*holder);
         editor.setVisible (true);
 
-        check (editor.presetBox.getNumItems() == (int) presets().size() && presets().size() == 24 && q.getNumPrograms() == 24,
+        check (editor.presetBox.getNumItems() == (int) presets().size() + 1 && presets().size() == 24 && q.getNumPrograms() == 24,
                fmt ("presetBox lists all %d presets", q.getNumPrograms()));
 
         const auto findPreset = [&] (const juce::String& name)
@@ -282,6 +284,13 @@ int main()
         check (b.getCurrentProgram() == 2 && b.ab.active() == 1
                    && std::fabs (bp.cutoffHz - 2750.0f) < 5.0f && std::fabs (bp.echoMix - 0.44f) < 0.01f,
                "state save/restore preserves preset index, A/B slot, and parameters");
+    }
+
+    std::printf ("\nThe user's own presets\n");
+    {
+        const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
+        ui::checks::userPresets<SeleneProcessor, SeleneEditor> (say, [] (SeleneProcessor& p) -> ui::UserPresets& { return p.programs.user; },
+            [] (SeleneEditor& e) -> ui::PresetBox& { return e.presetBox; }, "drift", "");
     }
 
     return test::finish ("SeleneUiCheck");

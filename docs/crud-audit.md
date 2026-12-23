@@ -16,17 +16,14 @@ Nothing open: 12 to 31 are fixed.
 ## 3. Undo, and what is shown
 
 32 to 44 are fixed. Found since:
-- **Olympus:** the tempo field, the time signature box and the marker menu wait for the session lock during a render, so the window stands still until it ends (R); the ruler's menu refuses
-  with a message instead (`ArrangeView::refusedByRender`).
+- **Olympus:** dragging a marker, the `M` key and the older actions of the clip menu wait for the session lock during a render, so the window stands still until it ends (R); the tempo field, the
+  time signature box and the marker menu refuse with a message instead (`ArrangeView::refusedByRender`).
+- **Olympus:** moving a MIDI clip or deleting its notes while it plays can leave a note sounding until the next stop or seek; muting and deleting the clip do not (`Session::releaseClipLocked`). (R)
 
 ## 4. Missing operations
 
-- **Olympus, server (`Mcp.h`):** MIDI clips cannot be created, moved, resized, renamed, muted or deleted; notes cannot be deleted; controllers cannot be emptied, or read past 500;
-  automation points and lanes cannot be read or changed; markers cannot be moved or renamed; no instrument can be set; clips cannot be duplicated, nor a missing file relinked; scenes cannot be renamed. (R)
-- **Olympus, window:** a MIDI clip cannot be renamed or muted; a clip's
-  beat lock cannot be set; a newer autosave is offered only at start; recent projects cannot be cleared. (R)
-- **Orpheus:** a note the detector missed cannot be added. (R)
-- **User presets** (save, rename, delete) exist only in Hephaestus, which has no rename. **Undo** is missing in Atlas, Dionysus and Themis; **A/B** also in Castor and Nemesis. No document says whether this is deliberate.
+- **Olympus:** a MIDI clip cannot be split, and the clip menu's Duplicate takes audio clips only (`duplicate_clip` takes both). (R)
+- **User presets:** Harmonia and Themis have none, because they have no factory presets and no preset box. (R)
 
 ## 5. Missing tests
 

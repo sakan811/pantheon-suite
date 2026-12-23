@@ -52,7 +52,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 > **Master/bus workflow:** Put Hephaestus **before the limiter**, double-click the spectrum to add a band (or load 1 of 10 factory presets), and audition with **Delta** + **Gain Match**.
 
 > [!NOTE]
-> **Analyzer, Solos & Paste:** 8192-point FFT (`+4.5 dB/oct`, `90 dB` range; right-click for Range/Speed/Tilt). Solos fade over `10 ms`, never save; **PASTE** imports Themis bass bands; user presets save in `~/Library/Application Support/Pantheon/Hephaestus Forge/Presets`.
+> **Analyzer, Solos & Paste:** 8192-point FFT (`+4.5 dB/oct`, `90 dB` range; right-click for Range/Speed/Tilt). Solos fade over `10 ms`, never save; **PASTE** imports Themis bass bands; save [your own presets](../../README.md#your-own-presets-undo-and-ab) from the preset box.
 
 > [!IMPORTANT]
 > **Latency & Mid/Side:** Oversampling (`0 / 49 / 61 / 65` samples at `48 kHz`) and **Octave** (`+2047` samples, `~43 ms`) report latency to the host; set Octave before rendering. In **Mid/Side**, Saturate shapes M+S while Fill acts on **Mid only**.
@@ -159,7 +159,7 @@ cmake --build build --target HephaestusSnapshot && ./build/HephaestusSnapshot_ar
 
 ```text
 Source/DSP/        Band, Waveshaper, Saturator, FundamentalEngine, PartialTracker, OctaveGenerator, Engine
-Source/            Parameters, UserPresets, PluginProcessor.*, Advice.h
+Source/            Parameters, PluginProcessor.*, Advice.h
 Source/UI/         SpectrumView, HephaestusUi.h (kit is shared/ui; shared/dsp provides Biquad, AnalyzerTap, SpectrumAnalyzer, MusicBands)
 Tests/             HephaestusTests, HephaestusUiCheck, HephaestusHostCheck, HephaestusSnapshot
 docs/              screenshot.png, showcase.gif

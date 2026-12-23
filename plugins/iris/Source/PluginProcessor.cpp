@@ -81,6 +81,7 @@ void IrisProcessor::setCurrentProgram (int index)
         return;
     iris::applyPreset (apvts, index); // opens the undo step
     ui::setWithUndo (apvts, currentProgram, index);
+    userPresets.clearCurrent();
 }
 
 const juce::String IrisProcessor::getProgramName (int index)
@@ -93,6 +94,7 @@ void IrisProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto state = apvts.copyState();
     state.setProperty ("program", currentProgram, nullptr);
+    userPresets.saveTo (state);
     ab.saveTo (state);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
@@ -105,6 +107,7 @@ void IrisProcessor::setStateInformation (const void* data, int size)
         {
             auto tree = juce::ValueTree::fromXml (*xml);
             currentProgram = juce::jlimit (0, (int) iris::presets().size() - 1, (int) tree.getProperty ("program", 0));
+            userPresets.loadFrom (tree);
             ab.loadFrom (tree);
             apvts.replaceState (tree);
         }
