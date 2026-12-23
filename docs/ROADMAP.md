@@ -4,7 +4,7 @@ The fixes of the CRUD audit ([crud-audit.md](crud-audit.md)) were built and test
 
 ## 1. Builds and tests
 
-Run from the last branch of the stack (it contains the ones before it). None of these commands installs a plugin.
+Run from `main`. None of these commands installs a plugin.
 
 ```bash
 for m in olympus orpheus themis hermes apollo iris hephaestus nemesis aegis atlas castor dionysus harmonia hera hestia selene; do
@@ -18,12 +18,11 @@ scripts/build.sh olympus app && scripts/build.sh orpheus app
 - [ ] `ThemisSmoke` passes.
 - [ ] Olympus and Orpheus build as apps and open.
 
-## 2. The `macos` job of #99 and #101
+## 2. The `macos` job
 
-The job (`build.yml`: Themis as VST3 and AU, with `auval`) passed on #102, which contains #99, #100 and #101. On #99 and #101 themselves GitHub had no Mac free, and `macos` is a required check.
+The job (`build.yml`: Themis as VST3 and AU, with `auval`) passed on #102, which contains #99, #100 and #101. GitHub often has no Mac free for it, and it is a required check for `main`.
 
-- [ ] #99: "Re-run failed jobs" on its Checks tab until the job has run. Nothing run on your own Mac unblocks it.
-- [ ] #101: the same, if it is still open.
+- [ ] The pull request that brings all of them into `main`: "Re-run failed jobs" on its Checks tab until the job has run. Nothing run on your own Mac unblocks it.
 
 ## 3. By hand, in the window
 
