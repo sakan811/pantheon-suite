@@ -152,6 +152,33 @@ int main()
         other.setStateInformation (withGone.getData(), (int) withGone.getSize());
         juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
         check (editor.status.isEmpty() && other.whyNoReference().startsWith (gone.getFileName()), "a session loaded after a failed LOAD shows its own message");
+
+        // Removing the reference: one that is missing, then one that plays.
+        const auto pathSaved = [&other] { juce::MemoryBlock m; other.getStateInformation (m); auto xml = juce::AudioProcessor::getXmlFromBinary (m.getData(), (int) m.getSize()); return xml->getStringAttribute ("refPath"); };
+        check (editor.loadOpensMenu(), "LOAD offers to remove a reference the session names and cannot find");
+        editor.removeReference();
+        check (! editor.loadOpensMenu() && other.whyNoReference().isEmpty() && pathSaved().isEmpty(), "removed, the message is gone and the session no longer names it; LOAD is the chooser again");
+        editor.loadFile (wav);
+        check (editor.loadOpensMenu() && other.referenceName().isNotEmpty() && pathSaved() == wav.getFullPathName(), "(a reference is loaded)");
+        setValue (other.apvts, id::reference, 1.0f);
+        const auto heard = [&other]
+        {
+            juce::AudioBuffer<float> silence (2, 512);
+            juce::MidiBuffer none;
+            float peak = 0.0f;
+            for (int block = 0; block < 60; ++block)
+            {
+                silence.clear();
+                other.processBlock (silence, none);
+                if (block >= 40)
+                    peak = std::max (peak, silence.getMagnitude (0, 512));
+            }
+            return peak;
+        };
+        const float with = heard();
+        editor.removeReference();
+        const float without = heard();
+        check (with > 1e-3f && without == 0.0f && other.referenceName().isEmpty() && pathSaved().isEmpty(), fmt ("a reference that plays (%.3f) is silent once it is removed (%.3f), and is not saved", with, without));
     }
 
     // A host may load sessions on a thread of its own while the window reads the reference's name. The last session wins.
