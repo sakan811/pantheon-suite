@@ -1067,8 +1067,8 @@ MainComponent::MainComponent (Options options) : opts (options)
     zoomInButton.setTooltip ("Zoom in (+).");
     zoomFitButton.setTooltip ("Zoom so the whole session fits.");
     mixerButton.setTooltip ("Show or hide the console Mixer view.");
-    bpmField.setTooltip ("The tempo in beats per minute (20 to 300). Type a number and press Return. With tempo changes in the project, the field shows the tempo at the playhead.");
-    signatureBox.setTooltip ("The time signature of the project.");
+    bpmField.setTooltip ("The tempo in beats per minute (20 to 300). Type a number and press Return. Right-click the ruler to change the tempo further on; with tempo changes in the project, this field shows the tempo at the playhead.");
+    signatureBox.setTooltip ("The time signature of the project. Right-click the ruler to change it from a later bar on.");
     gridBox.setTooltip ("The grid that snap and the lines of the ruler follow.");
 
     styleField (bpmField);

@@ -18,6 +18,14 @@ namespace olympus::gui
 {
 namespace
 {
+constexpr int kRulerReach = 4;    // pixels to a tempo or a time signature that a click on the ruler still means
+constexpr int kMeterFlagTop = 23; // the ruler, from the top: tempo flags, the bars' numbers, the time signature flags
+
+juce::String meterText (const MeterPoint& m)
+{
+    return juce::String (m.numerator) + "/" + juce::String (m.denominator);
+}
+
 
 // Alt (Option on the Mac) held: the change is for this track alone, not for its group.
 inline bool altHeld()
@@ -1356,6 +1364,60 @@ int ArrangeView::markerAtForTest (juce::Point<int> p) const
     return markerAt (s, p, pxPerSample (s.rate));
 }
 
+ArrangeView::RulerSpot ArrangeView::rulerSpotAt (const ArrangeSnapshot& s, juce::Point<int> p, double pps) const
+{
+    const auto& map = s.tempo;
+    RulerSpot spot;
+    const double beat = juce::jmax (0.0, map.samplesToBeats (xToSample (p.x, pps)));
+    const double bar0 = map.barStartBeatAt (beat);
+    const double unit = 4.0 / map.meterAtBeat (bar0).denominator; // the beat of the meter: an eighth in 6/8
+    spot.beat = bar0 + std::round ((beat - bar0) / unit) * unit;
+    spot.bar = map.barBeatAt (map.beatsToSamples (bar0)).bar + (beat - bar0 > 0.5 * map.beatsPerBarAt (bar0) ? 1 : 0);
+    // what is at that beat or bar line, and before it the flag that is drawn under the pointer (the last one drawn is on top)
+    const auto xOf = [&] (double at) { return sampleToX (map.beatsToSamples (at), pps); };
+    const auto onFlag = [&] (double flagBeat, bool row)
+    {
+        const int x = xOf (flagBeat);
+        return row && x >= kHeaderWidth && p.x >= x - 2 && p.x < x + 36; // one scrolled off is not drawn, so it takes no click
+    };
+    // zoomed out, a beat is narrower than a click: what is within a few pixels is meant, the first ones too, which have no flag
+    int under = -1, near = -1, nearest = kRulerReach + 1;
+    const auto isNearer = [&] (double at)
+    {
+        const int away = std::abs (xOf (at) - p.x);
+        if (away >= nearest) return false;
+        nearest = away;
+        return true;
+    };
+    for (int i = 0; i < (int) map.points.size(); ++i)
+    {
+        if (i > 0 && onFlag (map.points[(size_t) i].beat, p.y < 12)) under = i;
+        if (isNearer (map.points[(size_t) i].beat)) near = i;
+        if (std::abs (map.points[(size_t) i].beat - spot.beat) < 1.0e-6) spot.tempo = i;
+    }
+    if (near >= 0) spot.tempo = near;
+    if (under >= 0) spot.tempo = under;
+    if (spot.tempo >= 0) spot.beat = map.points[(size_t) spot.tempo].beat;
+    under = near = -1;
+    nearest = kRulerReach + 1;
+    for (int i = 0; i < (int) map.meters.size(); ++i)
+    {
+        if (i > 0 && onFlag (map.meterStartBeat ((size_t) i), p.y >= kMeterFlagTop)) under = i;
+        if (isNearer (map.meterStartBeat ((size_t) i))) near = i;
+        if (map.meters[(size_t) i].bar == spot.bar) spot.meter = i;
+    }
+    if (near >= 0) spot.meter = near;
+    if (under >= 0) spot.meter = under;
+    if (spot.meter >= 0) spot.bar = map.meters[(size_t) spot.meter].bar;
+    return spot;
+}
+
+ArrangeView::RulerSpot ArrangeView::rulerSpotForTest (juce::Point<int> p) const
+{
+    const auto s = snapshot();
+    return rulerSpotAt (s, p, pxPerSample (s.rate));
+}
+
 int ArrangeView::markerAt (const ArrangeSnapshot& s, juce::Point<int> p, double pps) const
 {
     const auto font = ui::labelFont (9.5f);
@@ -2367,20 +2429,36 @@ void ArrangeView::paint (juce::Graphics& g)
             g.setColour (colours::dim.withAlpha (bar ? 0.9f : 0.5f));
             g.drawVerticalLine (x, (float) (kRulerHeight - (bar ? 14 : 7)), (float) kRulerHeight);
             if (bar)
-                g.drawText (juce::String (line.bar), x + 3, 4, 60, 16, juce::Justification::centredLeft);
+            {
+                // under the tempo flag's number when there is one on this bar line
+                bool flagged = false;
+                for (size_t i = s.tempo.rampsFrom (0) ? 0 : 1; i < s.tempo.points.size(); ++i)
+                    flagged = flagged || std::abs (s.tempo.points[i].beat - b) < 1.0e-6;
+                g.drawText (juce::String (line.bar), x + 3, flagged ? 11 : 4, 60, flagged ? 13 : 16, juce::Justification::centredLeft);
+            }
             else if (wholeBeat && step < s.tempo.beatsPerBarAt (b))
                 g.drawText (juce::String (line.beatInBar), x + 3, 20, 40, 14, juce::Justification::centredLeft);
         }
     }
-    // tempo flags: each change of tempo after the start
-    for (size_t i = 1; i < s.tempo.points.size(); ++i)
+    // tempo flags: each change of tempo after the start, and the start when it glides
+    for (size_t i = s.tempo.rampsFrom (0) ? 0 : 1; i < s.tempo.points.size(); ++i)
     {
         const int x = sampleToX (s.tempo.beatsToSamples (s.tempo.points[i].beat), pps);
         if (x < kHeaderWidth || x > width) continue;
         g.setColour (colours::amber);
         g.fillRect (x, 0, 2, kRulerHeight);
         g.setFont (ui::lcdFont (10.0f));
-        g.drawText (juce::String (s.tempo.points[i].bpm, 1), x + 4, 0, 60, 12, juce::Justification::centredLeft);
+        g.drawText (juce::String (s.tempo.points[i].bpm, 1) + (s.tempo.rampsFrom (i) ? " >" : ""), x + 4, 0, 60, 12, juce::Justification::centredLeft); // ">": it glides to the next
+    }
+    // time signature flags, under the bar's number: each change after the start
+    for (size_t i = 1; i < s.tempo.meters.size(); ++i)
+    {
+        const int x = sampleToX (s.tempo.beatsToSamples (s.tempo.meterStartBeat (i)), pps);
+        if (x < kHeaderWidth || x > width) continue;
+        g.setColour (colours::accent);
+        g.fillRect (x, kMeterFlagTop, 2, kRulerHeight - kMeterFlagTop);
+        g.setFont (ui::lcdFont (10.0f));
+        g.drawText (meterText (s.tempo.meters[i]), x + 4, kMeterFlagTop, 40, 14, juce::Justification::centredLeft);
     }
 
     // the loop strip
@@ -2616,6 +2694,11 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
 
     if (p.y < kRulerHeight)
     {
+        if (e.mods.isPopupMenu())
+        {
+            rulerMenu (rulerSpotAt (s, p, pps));
+            return;
+        }
         mode = Mode::ruler;
         seekTo ((juce::int64) xToSample (p.x, pps));
         return;
@@ -3806,6 +3889,123 @@ void ArrangeView::clipAction (ClipRef ref, int action)
         case 13:
             if (onRescanMissingAudio) onRescanMissingAudio();
             return;
+        default:
+            return;
+    }
+    edited();
+}
+
+juce::PopupMenu ArrangeView::rulerMenuItems (const ArrangeSnapshot& s, const RulerSpot& spot) const
+{
+    const auto& map = s.tempo;
+    juce::PopupMenu menu;
+    if (juce::isPositiveAndBelow (spot.tempo, (int) map.points.size()))
+    {
+        const auto index = (size_t) spot.tempo;
+        menu.addItem (setTempoHere, "Tempo " + juce::String (map.points[index].bpm, 1) + "...");
+        menu.addItem (rampFromHere, "Glide to the next tempo", index + 1 < map.points.size(), map.rampsFrom (index));
+        menu.addItem (removeTempoHere, "Remove this tempo", index > 0);
+    }
+    else
+    {
+        const double bar0 = map.barStartBeatAt (spot.beat), unit = 4.0 / map.meterAtBeat (bar0).denominator;
+        menu.addItem (setTempoHere, "New tempo at bar " + juce::String (map.barBeatAt (map.beatsToSamples (bar0)).bar) + ", beat " + juce::String (juce::roundToInt ((spot.beat - bar0) / unit) + 1) + "...");
+    }
+    menu.addSeparator();
+    if (juce::isPositiveAndBelow (spot.meter, (int) map.meters.size()))
+    {
+        menu.addItem (setMeterHere, "Time signature " + meterText (map.meters[(size_t) spot.meter]) + " from bar " + juce::String (spot.bar) + "...");
+        menu.addItem (removeMeterHere, "Remove this time signature", spot.meter > 0);
+    }
+    else
+        menu.addItem (setMeterHere, "New time signature from bar " + juce::String (spot.bar) + "...");
+    return menu;
+}
+
+juce::PopupMenu ArrangeView::rulerMenuForTest (const RulerSpot& spot) const
+{
+    return rulerMenuItems (snapshot(), spot);
+}
+
+// An edit takes the session lock, which a render holds to its end: the window would stand still and Cancel could not be clicked.
+bool ArrangeView::refusedByRender()
+{
+    if (! session.renderRunning()) return false;
+    report ("A render is running: wait for it or cancel it first.");
+    return true;
+}
+
+void ArrangeView::rulerMenu (const RulerSpot& spot)
+{
+    if (dialogFlag() || refusedByRender()) return;
+    if (headlessDialogs)
+    {
+        rulerMenuAsked = std::make_unique<RulerSpot> (spot);
+        return;
+    }
+    dialogFlag() = true;
+    juce::Component::SafePointer<ArrangeView> safe (this);
+    rulerMenuItems (snapshot(), spot).showMenuAsync ({}, [safe, spot] (int result)
+    {
+        if (safe == nullptr) return;
+        safe->dialogFlag() = false;
+        if (result > 0) safe->rulerAction (spot, result);
+    });
+}
+
+void ArrangeView::rulerAction (const RulerSpot& spot, int action)
+{
+    if (refusedByRender()) return;
+    const auto s = snapshot();
+    const auto& map = s.tempo;
+    // an index of the map as it was at the click: not another point that took its place since
+    const auto tempoIsThere = [spot] (const TempoMap& now) { return juce::isPositiveAndBelow (spot.tempo, (int) now.points.size()) && std::abs (now.points[(size_t) spot.tempo].beat - spot.beat) < 1.0e-9; };
+    const auto meterIsThere = [spot] (const TempoMap& now) { return juce::isPositiveAndBelow (spot.meter, (int) now.meters.size()) && now.meters[(size_t) spot.meter].bar == spot.bar; };
+    if ((spot.tempo >= 0 && action <= rampFromHere && ! tempoIsThere (map)) || (spot.meter >= 0 && action >= setMeterHere && ! meterIsThere (map)))
+        return;
+    juce::String error;
+    juce::Component::SafePointer<ArrangeView> safe (this);
+    switch (action)
+    {
+        case setTempoHere:
+            askText (spot.tempo >= 0 ? "Tempo" : "New tempo", "Beats per minute, from 20 to 300", juce::String (map.bpmAtBeat (spot.beat), 2), [safe, spot, tempoIsThere, shown = juce::String (map.bpmAtBeat (spot.beat), 2)] (const juce::String& typed)
+            {
+                if (safe == nullptr || safe->refusedByRender() || (spot.tempo >= 0 && ! tempoIsThere (safe->snapshot().tempo))) return;
+                const auto text = typed.trim();
+                if (spot.tempo >= 0 && text == shown) return; // OK with nothing typed: a tempo of more decimals than are shown stays as it is
+                const double bpm = text.getDoubleValue();
+                juce::String e;
+                if (text.isEmpty() || ! text.containsOnly ("0123456789.") || bpm < TempoMap::kMinBpm || bpm > TempoMap::kMaxBpm)
+                    safe->report ("The tempo must be a number from 20 to 300 bpm.");
+                else if (! safe->editor.setTempo (spot.beat, bpm, e))
+                    safe->report (e);
+                safe->edited();
+            });
+            return;
+        case setMeterHere:
+            askText (spot.meter >= 0 ? "Time signature" : "New time signature", "From bar " + juce::String (spot.bar) + " on, for example 3/4 or 7/8",
+                     meterText (spot.meter >= 0 ? map.meters[(size_t) spot.meter] : map.meterAtBeat (map.beatOfBar (spot.bar))), [safe, spot, meterIsThere] (const juce::String& typed)
+            {
+                if (safe == nullptr || safe->refusedByRender() || (spot.meter >= 0 && ! meterIsThere (safe->snapshot().tempo))) return;
+                const auto parts = juce::StringArray::fromTokens (typed.removeCharacters (" "), "/", "");
+                const bool numbers = parts.size() == 2 && parts[0].isNotEmpty() && parts[1].isNotEmpty() && (parts[0] + parts[1]).containsOnly ("0123456789") && typed.length() <= 12;
+                juce::String e;
+                if (! numbers || parts[0].getIntValue() < 1 || parts[0].getIntValue() > 32)
+                    safe->report ("The time signature must be two numbers with a / between them, such as 3/4: 1 to 32 beats, of 1, 2, 4, 8, 16 or 32.");
+                else if (! safe->editor.setMeter (spot.bar, parts[0].getIntValue(), parts[1].getIntValue(), e))
+                    safe->report (e);
+                safe->edited();
+            });
+            return;
+        case removeTempoHere:
+            if (! editor.removeTempo (spot.tempo, error)) report (error);
+            break;
+        case rampFromHere:
+            if (! editor.setTempoRamp (spot.tempo, ! map.rampsFrom ((size_t) juce::jmax (0, spot.tempo)), error)) report (error);
+            break;
+        case removeMeterHere:
+            if (! editor.removeMeter (spot.meter, error)) report (error);
+            break;
         default:
             return;
     }

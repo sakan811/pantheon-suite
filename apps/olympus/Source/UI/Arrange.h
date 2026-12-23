@@ -182,6 +182,18 @@ public:
     void openMarkerActionForTest (int index, int action) { markerAction (index, action); }
     double scrollSamplesForTest() const { return scrollSamples; }
     int markerAtForTest (juce::Point<int> p) const;
+    // What a right-click on the ruler is about: the nearest beat and bar line, and the tempo and meter of the map that are there (-1: none).
+    struct RulerSpot
+    {
+        double beat = 0.0;
+        int bar = 1;
+        int tempo = -1, meter = -1;
+    };
+    enum RulerAction { setTempoHere = 1, removeTempoHere, rampFromHere, setMeterHere, removeMeterHere };
+    std::unique_ptr<RulerSpot> rulerMenuAsked; // checks only (headlessDialogs): what a right-click asked the menu for, which is then not opened
+    RulerSpot rulerSpotForTest (juce::Point<int> p) const;
+    juce::PopupMenu rulerMenuForTest (const RulerSpot& spot) const;
+    void openRulerActionForTest (const RulerSpot& spot, int action) { rulerAction (spot, action); }
     const ArrangeSnapshot* snapshotPtrForTest (bool takePeaks = false) const;
     void finishOpenDialogForTest (bool accept, const juce::String& text = {});
 
@@ -339,6 +351,11 @@ private:
     void laneMenu (int track, juce::int64 at);
     void laneAction (int track, juce::int64 at, int action);
     void createMidiClipAt (int track, juce::int64 at);
+    RulerSpot rulerSpotAt (const ArrangeSnapshot& s, juce::Point<int> p, double pps) const;
+    juce::PopupMenu rulerMenuItems (const ArrangeSnapshot& s, const RulerSpot& spot) const;
+    bool refusedByRender();
+    void rulerMenu (const RulerSpot& spot);
+    void rulerAction (const RulerSpot& spot, int action);
     void markerMenu (int index);
     void markerAction (int index, int action);
     void nudgeSelected (int dx, int dy, bool bar);

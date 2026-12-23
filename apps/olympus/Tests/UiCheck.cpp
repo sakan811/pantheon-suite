@@ -6929,6 +6929,145 @@ int main()
         test::check (w->session.tracks[0]->clips.size() == 2, "and the take is on the track it was armed for");
     }
 
+    // [72] The ruler's menu: a tempo at the nearest beat, a time signature at the nearest bar line, and what is there edited, removed or made to glide.
+    std::printf ("[72] The ruler's menu adds, edits and removes tempos and time signatures and turns a glide on; the first ones stay; a refusal says why and changes nothing; each change is one undo step\n");
+    {
+        using View = ArrangeView;
+        juce::String error;
+        auto w = makeCleanWindow();
+        auto& view = w->arrange;
+        w->addTracks ({ makeWav ("ruler.wav", 48000 * 60).getFullPathName() });
+        auto& map = w->session.tempo;
+        const auto xOf = [&] (double beat) { return view.sampleXForTest ((juce::int64) std::llround (map.beatsToSamples (beat))); };
+        const auto spotAt = [&] (double beat, int y) { return view.rulerSpotForTest ({ xOf (beat) + 1, y }); };
+        const auto answer = [&] (const View::RulerSpot& spot, int action, const char* text) { view.openRulerActionForTest (spot, action); view.finishOpenDialogForTest (true, text); };
+        const auto item = [&] (const View::RulerSpot& spot, int action, bool& enabled, bool& ticked)
+        {
+            const auto menu = view.rulerMenuForTest (spot);
+            juce::PopupMenu::MenuItemIterator it (menu);
+            while (it.next())
+                if (it.getItem().itemID == action) { enabled = it.getItem().isEnabled; ticked = it.getItem().isTicked; return true; }
+            return false;
+        };
+        const auto offers = [&] (const View::RulerSpot& spot, int action) { bool on = false, tick = false; return item (spot, action, on, tick) && on; };
+        const auto describe = [&] { return juce::String (map.describe()); };
+        const auto start = describe();
+        gErrors.clear();
+
+        // a right-click opens the menu and leaves the playhead alone
+        view.playhead = 12000.0;
+        view.mouseDown (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), juce::Point<int> (xOf (2.0), 10).toFloat(), juce::ModifierKeys::rightButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                          &view, &view, juce::Time::getCurrentTime(), juce::Point<int> (xOf (2.0), 10).toFloat(), juce::Time::getCurrentTime(), 1, false));
+        test::check (view.rulerMenuAsked != nullptr && std::abs (view.rulerMenuAsked->beat - 2.0) < 1.0e-9 && std::abs (view.playhead - 12000.0) < 1.0e-9, "a right-click on the ruler asks for the menu of that beat and does not move the playhead");
+
+        // S1: a tempo at the nearest beat
+        auto spot = spotAt (3.2, 30);
+        test::check (spot.tempo == -1 && std::abs (spot.beat - 3.0) < 1.0e-9 && offers (spot, View::setTempoHere) && ! offers (spot, View::removeTempoHere), "a click near beat 3 is about a new tempo at beat 3");
+        answer (spot, View::setTempoHere, "90");
+        test::check (map.points.size() == 2 && map.points[1].beat == 3.0 && map.points[1].bpm == 90.0, "the tempo is added there");
+        spot = view.rulerSpotForTest ({ xOf (3.0) + 20, 5 });
+        test::check (spot.tempo == 1, "a click on the flag's number is about that tempo");
+        answer (spot, View::setTempoHere, "95.5");
+        test::check (map.points.size() == 2 && map.points[1].bpm == 95.5, "and edits it");
+        bool on = false, ticked = false;
+        test::check (item (spot, View::rampFromHere, on, ticked) && ! on, "the last tempo has nothing to glide to");
+        const auto first = spotAt (0.0, 5);
+        view.openRulerActionForTest (first, View::rampFromHere);
+        test::check (map.rampsFrom (0) && item (first, View::rampFromHere, on, ticked) && on && ticked, "the first tempo glides to the next, and the menu ticks it");
+        view.openRulerActionForTest (first, View::rampFromHere);
+        test::check (! map.rampsFrom (0), "and no longer");
+
+        // S2: the first ones stay
+        test::check (first.tempo == 0 && first.meter == 0 && offers (first, View::setTempoHere) && offers (first, View::setMeterHere) && ! offers (first, View::removeTempoHere) && ! offers (first, View::removeMeterHere),
+                     "the first tempo and time signature can be edited and not removed");
+        answer (first, View::setTempoHere, "100");
+        answer (first, View::setMeterHere, "6/8");
+        test::check (map.points[0].bpm == 100.0 && map.meters.size() == 1 && map.meters[0].numerator == 6 && map.meters[0].denominator == 8, "edited");
+        test::check (std::abs (spotAt (1.4, 30).beat - 1.5) < 1.0e-9, "in 6/8 the beat is an eighth");
+
+        // S3: a time signature at the nearest bar line, with a flag
+        spot = spotAt (3.4, 30);
+        test::check (spot.bar == 2 && spot.meter == -1, "a click a little after bar 2 is about bar 2");
+        const auto pictureOf = [&view, &xOf]
+        {
+            const juce::Rectangle<int> flag (xOf (3.0), 24, 30, 12);
+            const auto image = view.createComponentSnapshot (flag);
+            int lit = 0;
+            for (int y = 0; y < image.getHeight(); ++y)
+                for (int x = 0; x < image.getWidth(); ++x)
+                    if (const auto c = image.getPixelAt (x, y); c.getSaturation() > 0.4f && c.getBrightness() > 0.5f) ++lit;
+            return lit;
+        };
+        const int unlit = pictureOf();
+        answer (spot, View::setMeterHere, "3/4");
+        test::check (map.meters.size() == 2 && map.meters[1].bar == 2 && map.meters[1].numerator == 3, "the time signature is added there");
+        test::check (pictureOf() > unlit + 20, "and its flag is drawn");
+        spot = view.rulerSpotForTest ({ xOf (map.meterStartBeat (1)) + 20, 30 });
+        test::check (spot.meter == 1 && spot.bar == 2 && offers (spot, View::removeMeterHere), "a click on its flag is about it");
+
+        // S4: refusals, and one undo step each
+        const auto kept = describe();
+        const int undoable = w->editor.undoDepthForTest();
+        for (const char* bad : { "", "fast", "19", "301", "-90" }) answer (first, View::setTempoHere, bad);
+        for (const char* bad : { "", "3", "3/5", "0/4", "33/4", "3/4/4", "a/b", "/4" }) answer (spot, View::setMeterHere, bad);
+        test::check (gErrors.size() == 13 && describe() == kept && w->editor.undoDepthForTest() == undoable, "a tempo or a time signature that cannot be is refused with a message, and nothing changes");
+        gErrors.clear();
+        view.openRulerActionForTest (spot, View::removeMeterHere);
+        test::check (map.meters.size() == 1 && w->editor.undoDepthForTest() == undoable + 1, "the time signature is removed in one step");
+        view.openRulerActionForTest (spot, View::removeMeterHere);
+        test::check (map.meters.size() == 1 && gErrors.empty(), "a menu's answer for one that has gone does nothing");
+        view.openRulerActionForTest (spotAt (3.0, 5), View::removeTempoHere);
+        test::check (map.points.size() == 1 && w->editor.undoDepthForTest() == undoable + 2, "the tempo too");
+        int steps = 0;
+        while (w->editor.undo() && steps < 50) if (++steps; describe() == start && map.points.size() == 1) break;
+        test::check (describe() == start && steps == 9, "nine changes, nine steps back to the start: " + juce::String (steps));
+
+        // a glide goes with the tempo it led to, and does not come back with a later one
+        answer (spotAt (4.0, 30), View::setTempoHere, "90");
+        view.openRulerActionForTest (spotAt (0.0, 5), View::rampFromHere);
+        view.openRulerActionForTest (spotAt (4.0, 5), View::removeTempoHere);
+        answer (spotAt (6.0, 30), View::setTempoHere, "90");
+        test::check (map.points.size() == 2 && ! map.rampsFrom (0), "a removed glide does not come back with a tempo added later");
+
+        // zoomed out, a click beside a tempo is about it; one scrolled off the left edge takes no click
+        const int px = xOf (6.0);
+        for (int i = 0; i < 40; ++i) view.zoomBy (0.7);
+        test::check (view.rulerSpotForTest ({ xOf (0.0) + 3, 30 }).tempo == 0 && view.rulerSpotForTest ({ xOf (6.0) - 2, 30 }).tempo >= 0 && xOf (6.0) < px, "zoomed out, a click a few pixels beside a tempo is about it");
+        view.zoomToFit();
+        view.scrollTo (0);
+        w->editor.setTempo (2.0, 100.0, error);
+        view.zoomBy (20.0 * 100.0 / (view.sampleXForTest (24000 * 100) - view.sampleXForTest (0))); // 20 px to a beat: the click below is nearest to the next one
+        const double perPixel = 48000.0 / (view.sampleXForTest (48000) - view.sampleXForTest (0));
+        view.scrollTo ((juce::int64) (map.beatsToSamples (2.0) + 10.0 * perPixel));
+        const int gone = xOf (2.0);
+        test::check (gone < View::kHeaderWidth && view.rulerSpotForTest ({ View::kHeaderWidth + 6, 5 }).tempo == -1, "a flag scrolled off the edge takes no click (" + juce::String (gone) + ")");
+        view.zoomToFit();
+        w->editor.removeTempo (1, error);
+
+        // OK with nothing typed keeps a tempo of more decimals than the box shows; a render refuses
+        w->editor.setTempo (6.0, 93.4567, error);
+        const int depth = w->editor.undoDepthForTest();
+        auto fine = spotAt (6.0, 5);
+        answer (fine, View::setTempoHere, "93.46");
+        test::check (fine.tempo == 1 && map.points[1].bpm == 93.4567 && w->editor.undoDepthForTest() == depth, "OK with nothing typed changes nothing");
+        gErrors.clear();
+        view.openRulerActionForTest (fine, View::setTempoHere);
+        w->session.renderBusy = true;
+        view.finishOpenDialogForTest (true, "70");
+        view.openRulerActionForTest (fine, View::removeTempoHere);
+        w->session.renderBusy = false;
+        test::check (gErrors.size() == 2 && gErrors[0].contains ("render is running") && map.points.size() == 2 && map.points[1].bpm == 93.4567, "during a render the ruler's menu refuses with a message");
+        gErrors.clear();
+        view.openRulerActionForTest (fine, View::removeTempoHere);
+
+        // a frozen track with a beat-locked clip refuses the tempo that would move it
+        test::check (w->editor.setClipLock (0, 0, true, error) && w->editor.moveClip (0, 0, 48000, error), "(a beat-locked clip away from the start)");
+        w->session.tracks[0]->frozen = true;
+        answer (spotAt (0.0, 5), View::setTempoHere, "80");
+        test::check (gErrors.size() == 1 && describe() == start, "a tempo that would move a frozen track's clip says why and changes nothing");
+        w->session.tracks[0]->frozen = false;
+    }
+
     tempFolder().deleteRecursively();
     return test::finish ("OlympusUiCheck");
 }
