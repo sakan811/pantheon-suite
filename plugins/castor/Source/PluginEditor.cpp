@@ -218,7 +218,7 @@ void CastorEditor::timerCallback()
     }
     live = n > 0;
     correlation += 0.3f * (proc.engine.correlation.load (std::memory_order_relaxed) - correlation);
-    minHold = std::min (minHold, proc.engine.correlationMin.exchange (1.0f, std::memory_order_relaxed));
+    minHold = proc.engine.correlationMin.load (std::memory_order_relaxed);
     minButton.setButtonText (minHold >= 1.0f ? juce::String ("MIN --") : "MIN " + juce::String (minHold, 2));
     presetBox.sync();
     if (stripTicks > 0)
