@@ -3375,6 +3375,12 @@ void ArrangeView::duplicateSelected()
         edited();
         return;
     }
+    for (const auto& r : sel) // all or none, as a paste
+        if (! r.isMidi && session.tracks[(size_t) r.track]->frozen)
+        {
+            report ("Track '" + session.tracks[(size_t) r.track]->name + "' is frozen: a copy on it would never be heard. Unfreeze it, or leave its clips out. Nothing was duplicated.");
+            return;
+        }
     std::vector<ClipRef> copies;
     beginGesture ("Duplicate clips");
     for (const auto& r : sel)

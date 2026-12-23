@@ -760,11 +760,11 @@ private:
         list.add (tool ("set_plugin_state", "Restores a state from get_plugin_state into a plugin of the same kind (it replaces all the plugin's settings).",
                         { { "track", chainTargetRef }, { "slot", slotRef }, { "state", prop ("string", "Base64 text from get_plugin_state") } }, { "track", "slot", "state" }));
         list.add (tool ("plugin_notes", "What Olympus is for and not for (the GUIDE text), and the notes it gives about this session (warnings first).", {}));
-        list.add (tool ("render_stems", "Writes one WAV per audible track (after its chain and fader, aligned to the audio) and mix.wav, into a folder. Earlier files of the same names are replaced when the whole render succeeded; a file the session uses (a clip, a frozen track, the undo history or a snapshot) is refused, not replaced, and nothing is written.",
+        list.add (tool ("render_stems", "Writes one WAV per audible track (after its chain and fader, aligned to the audio) and mix.wav, into a folder. Earlier files of the same names are replaced when the whole render succeeded; a file the session uses (a clip, a frozen track, the undo history, the clipboard or a snapshot) is refused, not replaced, and nothing is written.",
                         { { "folder", prop ("string", "Absolute path of the folder (made if needed)") }, { "tail_seconds", prop ("number", "Extra time at the end for tails; default 0") },
                           { "mix", prop ("boolean", "Also write mix.wav; default true") }, { "bits", prop ("integer", "16, 24 or 32 (float, default)") } }, { "folder" }));
         list.add (tool ("export_mix", "Writes the mix as named, measured files: a profile (float, master_24, cd_16, streaming) sets the bit depth, dither and level target, and each can be overridden. The session is rendered once as float, cut into 'ranges' (one file each, named by the range; without ranges one file, mix.wav), set to 'normalise_to' (integrated loudness in LUFS, never past the true-peak ceiling, or a true peak), quantised (dither only when asked) and written; every file is measured again from disk and its 'analysis' (integrated and short-term loudness, range, true peak, sample peak, clipped samples) comes back with the 'gain_db' applied. Nothing is written unless every file can be: a refusal says why and what would work, and a failure leaves the folder as it was. dry_run lists the files and ranges without rendering.",
-                        { { "folder", prop ("string", "Absolute path of the folder (made if needed); a file of the same name is replaced, but one the session uses (a clip, a frozen track, the undo history or a snapshot) is refused and nothing is written") },
+                        { { "folder", prop ("string", "Absolute path of the folder (made if needed); a file of the same name is replaced, but one the session uses (a clip, a frozen track, the undo history, the clipboard or a snapshot) is refused and nothing is written") },
                           { "profile", prop ("string", "float, master_24 (default), cd_16 or streaming") },
                           { "bits", prop ("integer", "16, 24 or 32 (float): overrides the profile") },
                           { "format", prop ("string", "\"wav\" (default), \"flac\" or \"aiff\"; FLAC and AIFF hold 16 or 24 bits") },
@@ -945,10 +945,11 @@ private:
                           { "start_beats", prop ("number", "Where the pattern starts, in beats from the clip's start; default 0") }, { "repeat", prop ("integer", "How many times the pattern is written, 1 to 64; default 1") },
                           { "velocity", prop ("integer", "Velocity of a hit, 1-127; default 100") }, { "accent_velocity", prop ("integer", "Velocity of an accent, 1-127; default 127") },
                           { "gate", prop ("number", "How much of a step a hit lasts, above 0 and up to 1; default 0.5") } }, { "track", "clip", "lanes" }));
-        list.add (tool ("export_midi", "Writes MIDI clips to a Standard MIDI File (type 1, 960 ticks per quarter note; the tempo map and time signature on track 0). Not an undo step.",
+        list.add (tool ("export_midi", "Writes MIDI clips to a Standard MIDI File (type 1, 960 ticks per quarter note; the tempo map and time signature on track 0). An existing file is refused, with nothing written, unless 'overwrite' is true. Not an undo step.",
                         { { "path", prop ("string", "Absolute path ending in .mid, or relative to the working directory") },
                           { "track", prop ("string", "A MIDI track (number from 0 or name). Default: every MIDI track") },
-                          { "clip", prop ("integer", "A MIDI clip number from 0 on 'track': exported alone, from beat 0. Default: all unmuted clips of the track") } }, { "path" }));
+                          { "clip", prop ("integer", "A MIDI clip number from 0 on 'track': exported alone, from beat 0. Default: all unmuted clips of the track") },
+                          { "overwrite", prop ("boolean", "True to replace an existing file; default false") } }, { "path" }));
         list.add (tool ("add_group", "Adds a group of tracks (its links: gain, mute, solo and arm, all on by default, move the members together; a VCA offset is set with set_group). One undo step.",
                         { { "name", prop ("string", "Group name") },
                           { "links", object ({ { "type", "object" },
@@ -1570,6 +1571,12 @@ private:
                 const auto parsed = parseNonNegativeInt (a["clip"].toString());
                 if (! parsed) { error = "'clip' must be a MIDI clip number from 0."; return {}; }
                 clip = *parsed;
+            }
+            if (a.hasProperty ("overwrite") && ! a["overwrite"].isVoid() && ! a["overwrite"].isBool()) { error = "'overwrite' must be true or false."; return {}; }
+            if (file.exists() && ! (bool) a["overwrite"])
+            {
+                error = file.getFullPathName() + " exists. Give another path, or \"overwrite\": true to replace it.";
+                return {};
             }
             if (! editor.exportMidi (file, track, clip, error)) return {};
             return object ({ { "exported", file.getFullPathName() } });

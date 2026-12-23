@@ -6515,6 +6515,13 @@ void midiFileChecks()
                      "export_midi to 'Song v1.2' writes 'Song v1.2.mid', not 'Song v1.mid'");
         const auto exportOk = toolCall (server, "export_midi", "{\"path\":\"" + dir.getChildFile ("mcp.mid").getFullPathName().replace ("\\", "\\\\") + "\"}");
         test::check (! exportOk["isError"] && dir.getChildFile ("mcp.mid").existsAsFile(), "export_midi writes every MIDI track");
+        const auto mcpMid = dir.getChildFile ("mcp.mid");
+        mcpMid.replaceWithText ("somebody's file");
+        const auto mcpPath = mcpMid.getFullPathName().replace ("\\", "\\\\");
+        const auto exportOver = toolCall (server, "export_midi", "{\"path\":\"" + mcpPath + "\"}");
+        test::check (bool (exportOver["isError"]) && toolText (exportOver).contains ("overwrite") && mcpMid.loadFileAsString() == "somebody's file", "export_midi refuses a file that is there, and leaves it");
+        const auto exportReplace = toolCall (server, "export_midi", "{\"path\":\"" + mcpPath + "\",\"overwrite\":true}");
+        test::check (! exportReplace["isError"] && mcpMid.getSize() > 0 && mcpMid.loadFileAsString() != "somebody's file", "... and replaces it with overwrite");
     }
 
     dir.deleteRecursively();
@@ -9817,6 +9824,68 @@ void parallelTrackChecks()
 #include "ReaperImportTests.h"
 #include "EditDataTests.h"
 
+// [124] Edits that used to go through and be lost: automation of a plugin that is not there, clips copied onto a frozen track, a MIDI clip pasted after a
+// tempo change, a render over a file that only the clipboard holds, and the scenes of a renamed group.
+void smallEditChecks()
+{
+    std::printf ("[124] Automation targets, frozen tracks, the clipboard after a tempo change, renamed groups in scenes\n");
+    juce::String err;
+    Session s;
+    Editor ed (s);
+    const auto wav = makeWav ("small-124-tone.wav", 48000.0, 2, 48000, 0.5f, 440.0);
+    test::check (s.addTrack (wav, "Audio", err) && s.addMidiTrack ("Midi") == 1, "an audio track and a MIDI track");
+
+    test::check (ed.addAutomationPoint (0, "plugin:0:0", 0, 0.5f, AutoCurveType::Linear, err) < 0 && err.contains ("No plugin 0"), "an automation point for a plugin that is not there is refused: " + err);
+    test::check (! ed.setAutomationLaneEnabled (0, "plugin:3:0", true, err) && ! ed.setAutomationLaneEnabled (0, "plugin:-1:0", true, err) && err.contains ("No instrument") && s.tracks[0]->automation.empty(),
+                 "... and so is a lane, for a plugin or an instrument");
+    test::check (ed.addAutomationPoint (0, "volume", 0, 0.5f, AutoCurveType::Linear, err) == 0, "the volume can always be automated");
+
+    test::check (ed.copyClip ({ 0, 0 }, err), "an audio clip is copied");
+    s.tracks[0]->frozen = true;
+    test::check (! ed.pasteClip (0, 0, err).valid() && err.contains ("frozen") && ! ed.duplicateClip (0, 0, err).valid() && err.contains ("frozen") && s.tracks[0]->clips.size() == 1,
+                 "a paste or a duplicate on a frozen track is refused: it would never be heard");
+    s.tracks[0]->frozen = false;
+
+    test::check (ed.addMidiClip (1, 48000, 96000, "Notes", err).valid() && ed.copyClip ({ 1, 0, true }, err), "a MIDI clip of 4 beats at 120 bpm is copied");
+    const auto same = ed.pasteClip (1, 480000, err);
+    test::check (same.valid() && s.tracks[1]->midiClips[(size_t) same.clip].length == 96000, "pasted at the same tempo it is as long");
+    test::check (ed.setTempo (0.0, 60.0, err) && s.tracks[1]->midiClips[0].length == 192000, "at half the tempo the clip is twice as long");
+    const auto later = ed.pasteClip (1, 960000, err);
+    test::check (later.valid() && s.tracks[1]->midiClips[(size_t) later.clip].length == 192000, "... and so is one pasted from the copy made before the change");
+
+    {
+        Session t;
+        Editor et (t);
+        test::check (t.adoptRate (48000.0, err) && t.addMidiTrack ("M") == 0 && et.addMidiClip (0, 0, 96000, "a", err).valid() && et.addMidiClip (0, 96000, 96000, "b", err).valid()
+                         && et.setMidiClipLock (0, 0, true, err) && et.setMidiClipLock (0, 1, true, err) && et.copyClips ({ ClipRef { 0, 0, true }, ClipRef { 0, 1, true } }, err),
+                     "two beat-locked MIDI clips side by side are copied");
+        test::check (et.setTempo (0.0, 60.0, err), "the tempo halves");
+        const auto two = et.pasteClips (0, 960000, err);
+        const auto& m = t.tracks[0]->midiClips;
+        test::check (two.size() == 2 && m[2].start == 960000 && m[2].end() == m[3].start && m[3].length == 192000, "pasted, they are still side by side: " + juce::String (m[2].start) + " + " + juce::String (m[2].length) + ", " + juce::String (m[3].start) + " + " + juce::String (m[3].length));
+    }
+    {
+        Session t;
+        Editor et (t);
+        const auto held = makeWav ("small-124-held.wav", 48000.0, 2, 4800, 0.5f, 440.0);
+        juce::String why;
+        test::check (t.addTrack (held, "A", err) && et.copyClip ({ 0, 0 }, err), "a clip is copied");
+        t.tracks[0]->clips.clear();
+        et.clearUndo();
+        test::check (! t.canWriteOver ({ held }, why) && why.contains ("clipboard"), "a file only the clipboard holds is not written over: " + why);
+        et.clearClipboard();
+        test::check (t.canWriteOver ({ held }, why), "... and may be once the clipboard is empty");
+    }
+
+    test::check (ed.addGroup ("Drums", err) == 0 && ed.addGroup ("Old", err) == 1 && ed.setGroupVca (0, -6.0f, err) && ed.setGroupVca (1, -20.0f, err) && ed.saveScene ("Quiet", false, err), "a scene with two groups' offsets");
+    test::check (ed.removeGroup (1, err) && ed.setGroupVca (0, 0.0f, err), "one group goes, the other's fader moves");
+    auto renamed = s.groups[0];
+    renamed.name = "Old";
+    test::check (ed.setGroup (0, renamed, err), "the one that is left takes the other's name");
+    Editor::SceneRecall out;
+    test::check (ed.recallScene ("Quiet", false, out, err) && s.groups[0].vcaDb == -6.0f, "its own offset comes back with the scene, not that of the group that had the name");
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -9944,6 +10013,7 @@ int main()
     liveLoudnessChecks();
     profileChecks();
     editDataChecks();
+    smallEditChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }
