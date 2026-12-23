@@ -8,6 +8,7 @@
 #include "OrpheusUi.h"
 
 #include <set>
+#include <utility>
 
 namespace orpheus::gui
 {
@@ -569,7 +570,7 @@ public:
             drag.primary = (size_t) hit;
             drag.fine = e.mods.isShiftDown();
             for (const auto i : selectedIndices())
-                drag.origin.emplace_back (i, session.notes[i].target);
+                drag.origin.push_back ({ i, session.notes[i].start, session.notes[i].end, session.notes[i].target, session.notes[i].target });
             drag.primaryOrigin = n.target;
         }
         else
@@ -591,6 +592,8 @@ public:
             seekTo (pos.x);
             return;
         }
+        if (! dragHolds())
+            return;
         if (drag.active)
         {
             if (! drag.started)
@@ -610,10 +613,12 @@ public:
             double delta = raw;
             if (snapping)
                 delta = session.key.snap (drag.primaryOrigin + raw) - drag.primaryOrigin;
-            for (const auto& [i, target] : drag.origin)
+            for (auto& d : drag.origin)
             {
-                session.notes[i].target = target + (float) delta;
-                session.notes[i].clampTarget();
+                auto& n = session.notes[d.index];
+                n.target = d.target + (float) delta;
+                n.clampTarget();
+                d.last = n.target;
             }
             const auto& primary = session.notes[drag.primary];
             dragText = noteText (primary.target, session.key.gridOffset()) + juce::String::formatted ("   moved %+.0f ct", (primary.target - primary.centre) * 100.0)
@@ -647,6 +652,12 @@ public:
             playback.stopTone();
         }
         seeking = false;
+        if (! dragHolds())
+        {
+            drag = {};
+            marquee = {};
+            return;
+        }
         if (drag.started)
         {
             stopTimer();
@@ -775,6 +786,18 @@ public:
         return { (float) x0, (float) (yOfMidi (n.target) - bh * 0.5), (float) std::max (3.0, x1 - x0), (float) bh };
     }
 
+    // Ends a drag in progress where it is: before an undo or redo, which would otherwise change the notes under it.
+    void endDrag()
+    {
+        if (! drag.active || ! dragHolds())
+            return;
+        const bool moved = drag.started;
+        flushRender();
+        loseDrag();
+        if (moved)
+            editedNow();
+    }
+
     // Applies a pending dragged change to the audio (the drag does it every 30 ms and at the end).
     void flushRender()
     {
@@ -782,10 +805,10 @@ public:
             return;
         renderPending = false;
         int first = std::numeric_limits<int>::max(), last = 0;
-        for (const auto& [i, target] : drag.origin)
+        for (const auto& d : drag.origin)
         {
-            first = std::min (first, session.notes[i].start);
-            last = std::max (last, session.notes[i].end);
+            first = std::min (first, d.start);
+            last = std::max (last, d.end);
         }
         if (first <= last)
             session.changed (first, last);
@@ -799,13 +822,20 @@ private:
         std::set<int> before;
         juce::Rectangle<float> rect() const { return juce::Rectangle<float> (a, b); }
     };
+    struct DraggedNote
+    {
+        size_t index;
+        int start, end;     // which note it is: the number alone may name another one after a split or a new analysis
+        float target, last; // where the drag began, and where it has put the note
+    };
     struct Drag
     {
         bool active = false, started = false, fine = false, toggleOff = false;
         juce::Point<int> down;
         size_t primary = 0;
         float primaryOrigin = 0;
-        std::vector<std::pair<size_t, float>> origin;
+        std::vector<DraggedNote> origin;
+        bool lost = false; // the notes were replaced under it: nothing more until the button is let go
     };
     struct Hover
     {
@@ -824,7 +854,37 @@ private:
         return 300.0;
     }
 
-    void timerCallback() override { flushRender(); }
+    void timerCallback() override
+    {
+        if (dragHolds())
+            flushRender();
+    }
+
+    // A drag goes on over many messages, and an undo, a split or a finished analysis may come between two of them. False once the notes it holds are not the
+    // ones it began with; it is dropped then, and nothing it still had to do is done to the notes that are there now.
+    bool dragHolds()
+    {
+        if (drag.lost)
+            return false;
+        for (const auto& d : drag.origin)
+            if (d.index >= session.notes.size() || session.notes[d.index].start != d.start || session.notes[d.index].end != d.end
+                || std::fabs (session.notes[d.index].target - d.last) > 1.0e-6f)
+            {
+                loseDrag();
+                return false;
+            }
+        return true;
+    }
+
+    void loseDrag()
+    {
+        stopTimer();
+        if (std::exchange (renderPending, false))
+            session.changedAll(); // the last move was not heard yet, and which frames it was in is not known any more
+        drag = {};
+        drag.lost = true;
+        repaint();
+    }
 
     void clampView()
     {
