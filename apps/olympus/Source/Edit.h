@@ -3170,10 +3170,11 @@ public:
     }
 
     // Adds a group at the end, with the given links (all on by default), and returns its index, or -1 with the reason (an empty name).
-    // One undo step, so a new group with its links is one step.
-    int addGroup (juce::String name, juce::String& error, TrackGroup links = {})
+    // One undo step, so a new group with its links, and with the track `member` in it (-1: none), is one step.
+    int addGroup (juce::String name, juce::String& error, TrackGroup links = {}, int member = -1)
     {
         const juce::ScopedLock sl (session.lock);
+        if (member != -1 && ! isTrack (member)) { error = "No track " + juce::String (member); return -1; }
         const auto text = name.trim();
         if (text.isEmpty()) { error = "The group needs a name."; return -1; }
         if (! std::isfinite (links.vcaDb)) { error = "The VCA offset must be a finite number."; return -1; }
@@ -3183,6 +3184,8 @@ public:
         g.vcaDb = juce::jlimit (-100.0f, 12.0f, g.vcaDb);
         session.groups.push_back (g);
         const int index = (int) session.groups.size() - 1;
+        if (member != -1)
+            session.tracks[(size_t) member]->group = index;
         publishDirect();
         recordStructural (std::move (before), "Add group");
         return index;

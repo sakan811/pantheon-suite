@@ -354,6 +354,8 @@ public:
     // ---- the library: the recent projects, the templates and the project's snapshots (the Lib button) ----------------------------------
     // The menu the button shows: what each entry does is one of the methods below, so a check can call them without a menu.
     juce::PopupMenu buildLibraryMenu();
+    // A choice in a plugin's Wet / Dry menu (track -1: the monitor chain, -2: the master). One undo step, but for the monitor chain, which is not the project's.
+    void chooseWet (int track, int slotIndex, float wet);
     void showLibraryMenu();
     // Starts a new project from `file` (a saved project used as a template): it has no file, so Save asks for one and the template is never overwritten.
     bool newFromTemplate (const juce::File& file);

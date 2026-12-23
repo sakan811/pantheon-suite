@@ -4040,6 +4040,10 @@ int main()
 
         juce::String err;
         test::check (w->session.addMasterPlugin ("Test Gain", -1, err), "add Test Gain to masterChain");
+        w->chooseWet (-2, 0, 0.25f);
+        const bool wetSet = w->session.masterChain[0]->wet == 0.25f && w->editor.undoLabel() == "Plugin wet/dry";
+        w->editor.undo();
+        test::check (wetSet && w->session.masterChain.size() == 1 && w->session.masterChain[0]->wet == 1.0f, "a choice in the Wet / Dry menu is one undo step");
         w->refreshNow();
         test::check (w->masterFxButton.getButtonText() == "FX (1)"
                      && w->masterFxButton.getToggleState()
@@ -4983,6 +4987,10 @@ int main()
         w->arrange.finishOpenDialogForTest (true, "Drums");
         test::check (w->session.groups.size() == 1 && w->session.groups[0].name == "Drums" && w->session.tracks[0]->group == 0,
                      "the menu's New group names a group and puts the track in it");
+        w->editor.undo();
+        test::check (w->session.groups.empty() && w->session.tracks[0]->group == -1, "one undo takes the new group and the track's place in it back");
+        w->editor.redo();
+        test::check (w->session.groups.size() == 1 && w->session.tracks[0]->group == 0, "and one redo brings both");
         w->arrange.trackMenuAction (1, ArrangeView::menuGroupFirst + 0);
         test::check (w->session.tracks[1]->group == 0, "the menu's group entry puts another track in that group");
 
@@ -5715,6 +5723,17 @@ int main()
 
             const auto img = view.createComponentSnapshot (view.getLocalBounds());
             test::check (img.isValid(), "the arrangement with the take lanes paints");
+
+            // one take left: its lane is still open, so the switch that closes it is still there
+            while (w->session.tracks[0]->clips.size() > 1)
+                if (! w->editor.deleteClip (0, (int) w->session.tracks[0]->clips.size() - 1, error))
+                    break;
+            view.refresh();
+            test::check (w->session.tracks[0]->clips.size() == 1 && view.trackRowHeightForTest (0) == rowBefore + ArrangeView::kTakeLaneHeight && view.takesButton (0)->isVisible(),
+                         "with one take left the lane is open and the TAKES switch is still shown");
+            press (*view.takesButton (0));
+            view.refresh();
+            test::check (view.trackRowHeightForTest (0) == rowBefore && ! view.takesButton (0)->isVisible(), "TAKES closes it, and then there is nothing to switch");
         }
         {
             // layered clips off: REC with the loop on is refused with the reason, and the playhead is where it was

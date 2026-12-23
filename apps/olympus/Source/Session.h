@@ -3826,6 +3826,10 @@ public:
                 if (started)
                     workers.push_back (std::move (w));
             }
+            // A thread that has just been made may run much later on a busy machine, and a block that woke it would wait for that. Bounded: a pool that is
+            // not ready by then works as it did, with that wait.
+            for (int ms = 0; ms < 500 && readyWorkers.load (std::memory_order_acquire) < (int) workers.size(); ++ms)
+                juce::Thread::sleep (1);
         }
 
         ~NodeWorkers()
@@ -3877,6 +3881,7 @@ public:
             juce::WorkgroupToken token;
             if (workgroup != nullptr && *workgroup)
                 workgroup->join (token);
+            readyWorkers.fetch_add (1, std::memory_order_release);
             for (;;)
             {
                 wake.wait();
@@ -3905,6 +3910,7 @@ public:
         const juce::AudioWorkgroup* workgroup;
         std::vector<std::unique_ptr<Worker>> workers;
         std::atomic<bool> stopping { false };
+        std::atomic<int> readyWorkers { 0 };
         const int* levelNodes = nullptr;
         int levelTotal = 0;
         const BlockChunk* levelChunk = nullptr;

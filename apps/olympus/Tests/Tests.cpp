@@ -42,7 +42,8 @@ namespace
 {
 juce::File tempFolder()
 {
-    static auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("olympus-tests-" + juce::String (juce::Time::currentTimeMillis()));
+    static auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("olympus-tests-" + juce::String (juce::Time::currentTimeMillis())
+                                                                                                           + "-" + juce::Uuid().toString().substring (0, 8)); // two runs may start in the same millisecond
     folder.createDirectory();
     return folder;
 }
