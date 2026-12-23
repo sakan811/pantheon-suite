@@ -36,5 +36,5 @@ One page for an agent that needs to know what exists and how it fits before open
 
 - What does it do, what was measured: the module's `README.md`.
 - What must stay true, where code lives: its `CLAUDE.md` (index of rules; search the title in the full-text file before editing).
-- What is missing or planned: [STATUS.md](STATUS.md) (suite), Olympus `docs/NOT_DONE.md` and `docs/ROADMAP.md`.
+- What is missing or planned: [STATUS.md](STATUS.md) (suite), [ROADMAP.md](ROADMAP.md) (what is still to be run on a Mac), Olympus `docs/NOT_DONE.md` and `docs/ROADMAP.md`.
 - Counts, names, who owns a changed file: `scripts/facts.sh` (`repo`, `suite`, `module <name>`, `route`).
