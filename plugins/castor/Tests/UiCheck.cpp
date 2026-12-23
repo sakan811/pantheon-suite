@@ -136,6 +136,12 @@ int main()
         editor.tickDisplay();
         check (editor.correlationMinHold() < -0.5f, fmt ("the correlation minimum shows the out-of-phase passage after it is over: %.2f", editor.correlationMinHold()));
         check (editor.minButton.getButtonText().startsWith ("MIN -"), "the MIN button reads it");
+        {
+            std::unique_ptr<juce::AudioProcessorEditor> again (q.createEditor());
+            auto& reopened = ui::innerOf<CastorEditor> (*again);
+            reopened.tickDisplay();
+            check (reopened.correlationMinHold() < -0.5f, fmt ("the window opened again still shows it (%.2f)", reopened.correlationMinHold()));
+        }
         editor.minButton.triggerClick();
         juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
         play (false, 10);

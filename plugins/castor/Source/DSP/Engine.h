@@ -167,7 +167,7 @@ public:
             correlationMin.store (c, std::memory_order_relaxed);
     }
 
-    std::atomic<float> correlationMin { 1.0f }; // the lowest block reading since the editor last took it (it sets it back to 1): the editor keeps the minimum
+    std::atomic<float> correlationMin { 1.0f }; // the lowest block reading since MIN was last clicked (which sets it back to 1), whether or not the window is open
     std::atomic<float> correlation { 1.0f }; // of the output, over 0.3 s: +1 mono, 0 wide, -1 out of phase
 
 private:
