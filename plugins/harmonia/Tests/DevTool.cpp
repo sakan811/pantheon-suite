@@ -132,6 +132,21 @@ static int selftest()
         setParam (proc, ids::speed, 5.0f);
         proc.setStateInformation (mb.getData(), (int) mb.getSize());
         check (std::fabs (proc.apvts.getRawParameterValue (ids::speed)->load() - 123.0f) < 0.5f, "state save/restore", proc.apvts.getRawParameterValue (ids::speed)->load());
+
+        // The key, the scale and the notes of the keyboard, in an instance of their own.
+        HarmoniaProcessor sung, opened;
+        setParam (sung, ids::key, 9.0f);
+        setParam (sung, ids::scale, (float) harmonia::kMinorScale);
+        const auto minorMask = sung.currentNoteMask();
+        sung.getStateInformation (mb);
+        opened.setStateInformation (mb.getData(), (int) mb.getSize());
+        check (minorMask != 0 && opened.paramValue (ids::key) == 9.0f && opened.currentNoteMask() == minorMask, "the key and the scale come back with the session", opened.currentNoteMask());
+        setParam (sung, ids::scale, (float) harmonia::kCustomScale);
+        for (int i = 0; i < 12; ++i)
+            setParam (sung, ids::note (i), i % 5 == 0 ? 1.0f : 0.0f);
+        sung.getStateInformation (mb);
+        opened.setStateInformation (mb.getData(), (int) mb.getSize());
+        check (sung.currentNoteMask() == 0x421 && opened.currentNoteMask() == 0x421, "... and so do the notes of a scale of one's own", opened.currentNoteMask());
     }
     {
         // Key detection: sing a C major arpeggio-ish melody and ask for the key.
