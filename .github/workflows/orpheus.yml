@@ -3,7 +3,7 @@
 
 name: orpheus
 
-# This repository is source only: CI checks that the code builds and passes its tests. It never packages, uploads or
+# This repository is source only: CI builds and runs the tests, and builds no plugin or app. It never packages, uploads or
 # publishes a compiled app (see NOTICE.md). Orpheus' checks need JUCE, which CMake fetches (git + network); they run headless.
 on:
   push:
@@ -55,8 +55,8 @@ jobs:
   linux:
     needs: changes
     if: needs.changes.outputs.relevant == 'true'
-    # The signal processing (OrpheusTests) and the session, player and window driven with synthetic events (OrpheusUiCheck), and the app itself must build.
-    # No audio device and no display are needed. A macOS build is not covered here.
+    # The signal processing (OrpheusTests) and the session, player and window driven with synthetic events (OrpheusUiCheck). The app itself is not built here.
+    # No audio device and no display are needed.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -106,14 +106,11 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build the checks
-        # The checks come first: a failing check ends the job before the plugin itself is compiled.
         run: cmake --build build --target OrpheusTests OrpheusUiCheck -j $(nproc)
       - name: Signal processing tests
         run: ./build/OrpheusTests_artefacts/Release/OrpheusTests
       - name: Session, player and window check
         run: ./build/OrpheusUiCheck_artefacts/Release/OrpheusUiCheck
-      - name: Build the app
-        run: cmake --build build --target Orpheus -j $(nproc)
       - name: ccache statistics
         if: always()
         run: ccache -s

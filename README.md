@@ -2,7 +2,7 @@
 
 A monorepo of 14 mastering and music plugins plus 2 standalone apps named after Greek gods, built with [JUCE](https://juce.com) under AGPL-3.0-or-later.
 
-**Format:** Source-only C++ monorepo (VST3 · AU · Standalone; macOS & Linux CI — no binaries ship)
+**Format:** Source-only C++ monorepo (VST3 · AU · Standalone; macOS & Linux; CI runs the tests on Linux — no binaries ship)
 
 ## Theme
 

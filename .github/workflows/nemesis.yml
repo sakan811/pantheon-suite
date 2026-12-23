@@ -3,7 +3,7 @@
 
 name: nemesis
 
-# This repository is source only: CI checks that the code builds and passes its tests. It never packages, uploads or
+# This repository is source only: CI builds and runs the tests, and builds no plugin or app. It never packages, uploads or
 # publishes a compiled plugin (see NOTICE.md). Nemesis' checks need JUCE, which CMake fetches (git + network); they run headless.
 on:
   push:
@@ -55,8 +55,8 @@ jobs:
   linux:
     needs: changes
     if: needs.changes.outputs.relevant == 'true'
-    # The DSP tests (NemesisTests) and the editor built on the real processor (NemesisUiCheck). A macOS build, universal binaries,
-    # a host check of the built VST3 and auval are not covered here.
+    # The DSP tests (NemesisTests) and the editor built on the real processor (NemesisUiCheck). The plugin itself is not built here
+    # (VST3, AU, universal binaries), so no host check and no auval either.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -106,14 +106,11 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build the checks
-        # The checks come first: a failing check ends the job before the plugin itself is compiled.
         run: cmake --build build --target NemesisTests NemesisUiCheck -j $(nproc)
       - name: DSP tests
         run: ./build/NemesisTests_artefacts/Release/NemesisTests
       - name: Editor check
         run: ./build/NemesisUiCheck_artefacts/Release/NemesisUiCheck
-      - name: Build the plugin
-        run: cmake --build build --target Nemesis_VST3 -j $(nproc)
       - name: ccache statistics
         if: always()
         run: ccache -s

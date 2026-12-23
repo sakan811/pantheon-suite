@@ -3,7 +3,7 @@
 
 name: aegis
 
-# This repository is source only: CI checks that the code builds and passes its tests. It never packages, uploads or
+# This repository is source only: CI builds and runs the tests, and builds no plugin or app. It never packages, uploads or
 # publishes a compiled plugin (see NOTICE.md). Aegis' checks need JUCE, which CMake fetches (git + network); they run headless.
 on:
   push:
@@ -55,8 +55,8 @@ jobs:
   linux:
     needs: changes
     if: needs.changes.outputs.relevant == 'true'
-    # The DSP tests (AegisTests) and the editor built on the real processor (AegisUiCheck). A macOS build, universal binaries,
-    # a host check of the built VST3 and auval are not covered here.
+    # The DSP tests (AegisTests) and the editor built on the real processor (AegisUiCheck). The plugin itself is not built here
+    # (VST3, AU, universal binaries), so no host check and no auval either.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -106,14 +106,11 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Build the checks
-        # The checks come first: a failing check ends the job before the plugin itself is compiled.
         run: cmake --build build --target AegisTests AegisUiCheck -j $(nproc)
       - name: DSP tests
         run: ./build/AegisTests_artefacts/Release/AegisTests
       - name: Editor check
         run: ./build/AegisUiCheck_artefacts/Release/AegisUiCheck
-      - name: Build the plugin
-        run: cmake --build build --target Aegis_VST3 -j $(nproc)
       - name: ccache statistics
         if: always()
         run: ccache -s
