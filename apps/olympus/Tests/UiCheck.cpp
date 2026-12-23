@@ -16,6 +16,7 @@
 #include "UI/TrackColours.h"
 #include "UI/LampButton.h"
 #include "Analyze.h"
+#include "Mcp.h"
 #include <atomic>
 
 using namespace olympus;
@@ -7066,6 +7067,235 @@ int main()
         answer (spotAt (0.0, 5), View::setTempoHere, "80");
         test::check (gErrors.size() == 1 && describe() == start, "a tempo that would move a frozen track's clip says why and changes nothing");
         w->session.tracks[0]->frozen = false;
+    }
+
+    // [73] The clip menus: a MIDI clip is muted, renamed and locked to its beat, an audio clip locked; the menu ticks a lock that is on.
+    std::printf ("[73] A MIDI clip's menu mutes, renames and locks it, an audio clip's menu locks it; a lock that is on is ticked; a muted MIDI clip is drawn as a muted audio clip and stays muted after save and open\n");
+    {
+        juce::String error;
+        auto w = makeCleanWindow();
+        auto& view = w->arrange;
+        w->addTracks ({ makeWav ("menu.wav").getFullPathName() });
+        press (w->addMidiButton);
+        w->editor.addMidiClip (1, 6000, 96000, "Riff", error);
+        w->editor.addMidiNote (1, 0, 0.0, 1.0, 60, 100, error);
+        w->refreshNow();
+        const auto item = [&] (bool midi, int id)
+        {
+            const auto menu = view.clipMenuForTest ({ midi ? 1 : 0, 0, midi });
+            juce::PopupMenu::MenuItemIterator it (menu);
+            while (it.next())
+                if (it.getItem().itemID == id) return it.getItem().text + (it.getItem().isTicked ? " (ticked)" : "");
+            return juce::String ("none");
+        };
+        const auto& mc = w->session.tracks[1]->midiClips[0];
+        const auto& clip = w->session.tracks[0]->clips[0];
+        // the brightness of the clip's body, away from its name and note
+        const auto shade = [&] (int track)
+        {
+            const auto img = view.createComponentSnapshot (view.getLocalBounds());
+            const int top = view.getLocalPoint (view.trackHeaderForTest (track), juce::Point<int>()).y;
+            return img.getPixelAt (view.sampleXForTest (90000), top + 60).getBrightness();
+        };
+        w->editor.moveClip (0, 0, 80000, error);
+        const float midiBefore = shade (1), audioBefore = shade (0);
+        const int depth = w->editor.undoDepthForTest();
+        test::check (item (true, 5) == "Mute" && item (true, 6) == "Rename..." && item (true, 7) == "Lock to beats" && item (false, 16) == "Lock to beats", "the menus offer them, unticked");
+        view.openMidiClipActionForTest ({ 1, 0 }, 5);
+        view.openClipActionForTest ({ 0, 0 }, 5);
+        const float midiAfter = shade (1), audioAfter = shade (0);
+        test::check (mc.mute && w->editor.undoLabel() == "Mute clip" && item (true, 5) == "Unmute", "Mute mutes the MIDI clip, and the menu then says Unmute");
+        test::check (midiAfter < midiBefore * 0.7f && midiAfter > 0.0f && audioAfter < audioBefore * 0.7f,
+                     test::fmt ("a muted MIDI clip is dimmed as a muted audio clip is (%.3f to %.3f, audio %.3f to %.3f)", (double) midiBefore, (double) midiAfter, (double) audioBefore, (double) audioAfter));
+
+        view.openMidiClipActionForTest ({ 1, 0 }, 6);
+        test::check (view.hasOpenDialog(), "Rename... asks for the name");
+        view.finishOpenDialogForTest (true, " Hook ");
+        test::check (mc.name == "Hook" && w->editor.undoLabel() == "Rename MIDI clip", "and gives it");
+        gErrors.clear();
+        view.openMidiClipActionForTest ({ 1, 0 }, 6);
+        view.finishOpenDialogForTest (true, "  ");
+        test::check (mc.name == "Hook" && gErrors.size() == 1, "an empty name is refused with a message");
+        view.openMidiClipActionForTest ({ 1, 0 }, 6);
+        w->editor.moveMidiClip (1, 0, 12000, error);
+        view.finishOpenDialogForTest (true, "Other");
+        test::check (mc.name == "Hook", "a clip that moved while the box was open is not renamed");
+        w->editor.undo();
+
+        view.openMidiClipActionForTest ({ 1, 0 }, 7);
+        view.openClipActionForTest ({ 0, 0 }, 16);
+        test::check (mc.beatLocked && clip.beatLocked && item (true, 7) == "Lock to beats (ticked)" && item (false, 16) == "Lock to beats (ticked)", "Lock to beats locks each, and is ticked");
+        const auto project = tempFolder().getChildFile ("menu.olympus");
+        test::check (w->saveTo (project), "(saved)");
+        auto opened = makeCleanWindow();
+        test::check (opened->openProject (project) && opened->session.tracks[1]->midiClips[0].mute && opened->session.tracks[1]->midiClips[0].name == "Hook", "opened again it is still muted, under its name");
+        view.openMidiClipActionForTest ({ 1, 0 }, 7);
+        view.openClipActionForTest ({ 0, 0 }, 16);
+        test::check (! mc.beatLocked && ! clip.beatLocked && item (true, 7) == "Lock to beats" && item (false, 16) == "Lock to beats", "and again unlocks it");
+        w->editor.undo();
+        w->editor.undo();
+        gErrors.clear();
+        w->session.renderBusy = true;
+        view.openMidiClipActionForTest ({ 1, 0 }, 5);
+        view.openMidiClipActionForTest ({ 1, 0 }, 7);
+        view.openClipActionForTest ({ 0, 0 }, 16);
+        w->session.renderBusy = false;
+        test::check (gErrors.size() == 3 && mc.mute && mc.beatLocked && clip.beatLocked, "during a render they refuse with a message");
+        gErrors.clear();
+        view.openMidiClipActionForTest ({ 1, 0 }, 5);
+        int steps = 0;
+        while (w->editor.undoDepthForTest() > depth && w->editor.undo()) ++steps;
+        test::check (steps == 6 && ! mc.mute && mc.name == "Riff" && ! mc.beatLocked, "each is one undo step: " + std::to_string (steps));
+    }
+
+    // [74] OPEN of a project with a newer autosave offers it; "no" opens the project and keeps the autosave until a save.
+    std::printf ("[74] OPEN offers the project's newer autosave: yes opens it with changes, no opens the project and keeps the autosave through NEW, another OPEN and Quit, until a save; an older one, an untitled one and discarded work are not offered\n");
+    {
+        const auto folder = tempFolder().getChildFile ("autosave-open");
+        folder.deleteRecursively();
+        folder.createDirectory();
+        const auto settings = folder.getChildFile ("settings.xml");
+        const auto song = folder.getChildFile ("song.olympus"), other = folder.getChildFile ("other.olympus");
+        const auto autosave = folder.getChildFile ("song.olympus.autosave"), untitled = folder.getChildFile ("autosave-untitled.olympus");
+        juce::StringArray asked;
+        const auto window = [&]
+        {
+            auto made = makeWindow (true, settings);
+            made->askRecover = [&asked] (const juce::String& m) { asked.add (m); return gRecoverAnswer; };
+            return made;
+        };
+        const auto old = [] (const juce::File& f, int seconds) { f.setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::seconds (seconds)); };
+        {
+            auto w = window();
+            w->addTracks ({ makeWav ("ao.wav").getFullPathName() });
+            test::check (w->saveTo (other) && w->saveTo (song), "(two projects)");
+            w->editor.setGrid (Grid::Half);
+            test::check (w->autosaveNow() && autosave.existsAsFile(), "(a crash leaves song's autosave)");
+        }
+        old (song, 60);
+        gRecoverAnswer = false;
+        auto w = window();
+        w->openProjectRequested (song);
+        test::check (asked.size() == 1 && asked[0].contains ("song.olympus") && w->session.projectFile == song && ! w->session.dirty && w->session.grid != Grid::Half && autosave.existsAsFile(),
+                     "OPEN asks; no opens the project as it was saved and keeps the autosave");
+        w->openProjectRequested (other);
+        test::check (asked.size() == 1 && w->session.projectFile == other && autosave.existsAsFile(), "opening another project asks nothing and leaves it");
+        w->openProjectRequested (song);
+        test::check (asked.size() == 2 && autosave.existsAsFile(), "the next OPEN offers it again");
+        w->newProject();
+        test::check (autosave.existsAsFile(), "NEW leaves it");
+        w->openProjectRequested (song);
+        w->dropAutosave();
+        test::check (asked.size() == 3 && autosave.existsAsFile(), "Quit leaves it");
+        test::check (w->saveTo (folder.getChildFile ("copy.olympus")) && autosave.existsAsFile(), "a Save As under another name leaves it");
+        gRecoverAnswer = true;
+        w->openProjectRequested (song);
+        test::check (asked.size() == 4 && w->session.dirty && w->session.projectFile == song && w->session.grid == Grid::Half, "yes opens the autosave with changes, as the project's");
+        gAnswer = true;
+        w->openProjectRequested (song);
+        test::check (asked.size() == 4 && ! autosave.existsAsFile() && ! w->session.dirty && w->session.grid != Grid::Half, "Don't save on the recovered work, then OPEN of the same project: what was discarded is not offered again");
+
+        gRecoverAnswer = false;
+        w->editor.setGrid (Grid::Half);
+        w->autosaveNow();
+        w->newProject();
+        test::check (! autosave.existsAsFile(), "a session's own autosave still goes with NEW");
+        song.copyFileTo (autosave);
+        old (song, 60);
+        old (autosave, 120);
+        untitled.replaceWithData ("x", 1);
+        w->openProjectRequested (song);
+        test::check (asked.size() == 4 && autosave.existsAsFile(), "an older autosave, and an untitled session's, are not offered by OPEN");
+        untitled.deleteFile();
+        w->openProjectRequested (other);
+        song.copyFileTo (autosave);
+        old (autosave, 0);
+        w->openProjectRequested (song);
+        test::check (asked.size() == 5 && w->saveProject() && ! autosave.existsAsFile(), "a save of the project deletes the autosave that was declined");
+
+        // "Open it", but the file cannot be read: told, and the file is not thrown away
+        w->openProjectRequested (other);
+        autosave.replaceWithText ("<OLYMPUS half of a file");
+        old (song, 60);
+        gRecoverAnswer = true;
+        gErrors.clear();
+        w->openProjectRequested (song);
+        const bool told = asked.size() == 6 && gErrors.size() == 1 && w->session.projectFile == song;
+        w->newProject();
+        test::check (told && autosave.existsAsFile(), test::fmt ("an autosave that cannot be read is told and kept (asked %d, errors %d, same project %d, file %d)", asked.size(), (int) gErrors.size(), told ? 1 : 0, autosave.existsAsFile() ? 1 : 0));
+        autosave.deleteFile();
+        gRecoverAnswer = false;
+    }
+
+    // [75] LIB clears the recent projects, for the server too.
+    std::printf ("[75] LIB: Clear the recent projects empties the list in the shared settings file, so the server's list_recent is empty too; the template folder stays\n");
+    {
+        const auto folder = tempFolder().getChildFile ("recent-clear");
+        folder.createDirectory();
+        const auto settings = folder.getChildFile ("settings.xml");
+        auto w = makeWindow (true, settings);
+        const auto clearItem = [&w]
+        {
+            const auto menu = w->buildLibraryMenu();
+            juce::PopupMenu::MenuItemIterator it (menu);
+            while (it.next())
+                if (it.getItem().text == "Clear the recent projects") return it.getItem().isEnabled ? 1 : 0;
+            return -1;
+        };
+        test::check (clearItem() == 0, "with no recent project the item is there, disabled");
+        w->session.addMidiTrack ("Keys");
+        w->saveTo (folder.getChildFile ("one.olympus"));
+        w->settings.saveShared (settings, [&folder] (Settings& s) { s.templateFolder = folder.getFullPathName(); });
+        olympus::Session s;
+        olympus::McpServer server (s);
+        server.setSettingsFile (settings);
+        const auto count = [&server]
+        {
+            const auto r = server.handle (juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_recent\",\"arguments\":{}}}"));
+            return (int) juce::JSON::parse (r["result"]["content"][0]["text"].toString())["count"];
+        };
+        test::check (clearItem() == 1 && count() == 1, "one project, in the window and in the server");
+        w->clearRecentProjects();
+        test::check (clearItem() == 0 && count() == 0 && Settings::load (settings).recentProjects.isEmpty() && Settings::load (settings).templateFolder == folder.getFullPathName(), "cleared in both, and the template folder stays");
+        w->saveTo (folder.getChildFile ("two.olympus"));
+        test::check (count() == 1, "the next save starts a new list");
+    }
+
+    // [76] The tempo field, the time signature box and the marker menu during a render.
+    std::printf ("[76] During a render the tempo field, the time signature box and the marker menu refuse with a message and show what the project has; a field that only loses the focus says nothing\n");
+    {
+        auto w = makeCleanWindow();
+        auto& view = w->arrange;
+        w->addTracks ({ makeWav ("busy.wav").getFullPathName() });
+        w->editor.addMarker ("Verse", 0);
+        w->refreshNow();
+        const int depth = w->editor.undoDepthForTest(), signature = w->signatureBox.getSelectedItemIndex();
+        const auto refused = [&] { const bool one = gErrors.size() == 1 && gErrors[0].contains ("render is running"); gErrors.clear(); return one; };
+        view.openMarkerActionForTest (0, 1);
+        gErrors.clear();
+        w->session.renderBusy = true;
+        view.finishOpenDialogForTest (true, "Late");
+        test::check (refused(), "a marker's name typed before the render began");
+        w->bpmField.setText ("90", juce::dontSendNotification);
+        w->bpmField.onReturnKey();
+        test::check (gErrors.size() == 1 && refused() && w->bpmField.getText() == "120", "the tempo field, which goes back to 120");
+        w->bpmField.onFocusLost();
+        test::check (gErrors.empty(), "leaving the field with nothing typed is no refusal");
+        w->signatureBox.setSelectedItemIndex (signature == 1 ? 2 : 1, juce::sendNotificationSync);
+        test::check (refused() && w->signatureBox.getSelectedItemIndex() == signature, "the time signature box, which goes back");
+        const int markerY = ArrangeView::kRulerHeight + ArrangeView::kLoopHeight + ArrangeView::kPunchHeight + ArrangeView::kMarkerHeight / 2;
+        view.mouseDown (mouseAtComp (view, { ArrangeView::kHeaderWidth + 5, markerY }, juce::ModifierKeys::rightButtonModifier));
+        test::check (refused() && ! w->isDialogOpen(), "the marker's menu, which does not open");
+        view.openMarkerActionForTest (0, 1);
+        test::check (refused() && ! view.hasOpenDialog(), "its Rename");
+        view.openMarkerActionForTest (0, 2);
+        test::check (refused(), "and its Delete");
+        w->session.renderBusy = false;
+        test::check (w->session.markers.size() == 1 && w->session.markers[0].name == "Verse" && w->session.tempo.points[0].bpm == 120.0 && w->editor.undoDepthForTest() == depth, "nothing changed");
+        w->bpmField.setText ("90", juce::dontSendNotification);
+        w->bpmField.onReturnKey();
+        view.openMarkerActionForTest (0, 2);
+        test::check (gErrors.empty() && w->session.tempo.points[0].bpm == 90.0 && w->session.markers.empty(), "after it they work");
     }
 
     tempFolder().deleteRecursively();

@@ -43,6 +43,16 @@ inline void libraryChecks()
         test::check (! (bool) toolJson (toolCall (server, "list_recent", "{}"))["recent"][1]["exists"], "a file that is gone says so");
         test::check (olympus::Settings::load (settings).recentProjects.size() == 2 && olympus::Settings::load (settings).recentProjects[0] == a.getFullPathName(), "the list is in the settings file the window reads");
 
+        // the window's LIB menu clears the list in the same file
+        {
+            const auto list = olympus::Settings::load (settings).recentProjects;
+            olympus::Settings window;
+            window.saveShared (settings, [] (olympus::Settings& st) { st.recentProjects.clear(); });
+            const auto cleared = toolJson (toolCall (server, "list_recent", "{}"));
+            window.saveShared (settings, [&list] (olympus::Settings& st) { st.recentProjects = list; });
+            test::check ((int) cleared["count"] == 0 && (int) toolJson (toolCall (server, "list_recent", "{}"))["count"] == 2, "cleared by the window, list_recent is empty at once");
+        }
+
         const auto bad = toolCall (server, "set_template_folder", "{\"path\":\"" + folder.getChildFile ("nope").getFullPathName() + "\"}");
         test::check ((bool) bad["isError"] && toolText (bad).contains ("existing folder"), "a template folder that is not there is refused");
         const auto noFolder = toolCall (server, "list_templates", "{}");

@@ -16,7 +16,7 @@ inline void controllerChecks()
     using olympus::Editor;
     using olympus::MidiController;
     using olympus::Session;
-    std::printf ("[116] add_controllers: one undo step, the project file (version 14), playback in its block, the MIDI file round trip, refusals that change nothing; 90 tools\n");
+    std::printf ("[116] add_controllers: one undo step, the project file (version 14), playback in its block, the MIDI file round trip, refusals that change nothing; 99 tools\n");
     juce::String err;
     const auto root = tempFolder().getChildFile ("controllers");
     root.deleteRecursively();
