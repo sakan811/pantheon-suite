@@ -14,7 +14,6 @@ on:
 permissions:
   contents: read
 
-# Each plugin lives in plugins/<name>/; for now there is one.
 defaults:
   run:
     working-directory: plugins/themis
@@ -24,9 +23,40 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# The three jobs are independent and run in parallel: a failing unit test does not need the builds to wait for it.
+# Once `changes` says yes, the three jobs are independent and run in parallel: a failing unit test does not need the builds to wait for it.
 jobs:
+  changes:
+    # The path filter that used to sit on the whole workflow, as a job. A workflow skipped by `paths:` never reports its
+    # checks, so a required check named `linux` waited for ever on a pull request that touched none of these paths; a job
+    # skipped by `if:` reports success. Anything this cannot work out (no base commit, a failed diff, or this
+    # job itself failing: see the `if:` of the others) counts as relevant.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      relevant: ${{ steps.diff.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Did anything this plugin builds from change?
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          relevant=true
+          if [ "$EVENT" = pull_request ] || [ "$EVENT" = push ]; then
+            if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null \
+               && files=$(git diff --name-only "$BASE" "$GITHUB_SHA"); then
+              grep -Eq '^plugins/themis/|^shared/|^cmake/|^\.github/workflows/build\.yml$' <<< "$files" || relevant=false
+            fi
+          fi
+          echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
+
   dsp-tests:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.relevant == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -37,7 +67,10 @@ jobs:
         run: make test
 
   macos:
-    # Universal (arm64 + x86_64) VST3 + AU, the plugin formats for macOS.
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.relevant == 'true') && github.event_name != 'push' }}
+    # Universal (arm64 + x86_64) VST3 + AU, the plugin formats for macOS. Not again after the merge (push): the pull request has built the
+    # same code, and Mac runners are few, so a second run makes the next pull request wait.
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -67,6 +100,8 @@ jobs:
           auval -v aufx Thms Thmi
 
   linux-plugin-compile:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.relevant == 'true') }}
     # Catches plugin-layer compile errors on every push without needing a Mac, and runs the headless smoke test.
     # The VST3 and ThemisSmoke targets share one configure and one build: each target compiles its own JUCE, so the
     # two cost the same compiles either way, but one job saves a second checkout, apt install and JUCE fetch.
