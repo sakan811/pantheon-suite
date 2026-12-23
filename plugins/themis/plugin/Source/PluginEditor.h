@@ -30,6 +30,13 @@ public:
     juce::TextButton& guide() noexcept { return guideButton; }                       // for the smoke test
     juce::TextButton& closest() noexcept { return closestButton; }                   // for the smoke test
     juce::String statusText() const { return statusLabel.getText(); }                 // for the smoke test
+    // Runs `proceed` once it is fine to replace the custom curve (the only one there is): at once when there is none, else when the user says so.
+    void beforeReplacingCurve (std::function<void()> proceed);
+    // The same once the file is chosen: a learn that is running would replace the curve again, and one that came since the question was not asked about.
+    void installingCurve (std::function<void()> install);
+    int curveSeen = 0; // proc.curveChanges() when beforeReplacingCurve last answered
+    std::function<void (const juce::String& question, std::function<void (bool)> answer)> confirm; // a box with two buttons (the smoke test answers itself)
+    bool choosing() const { return chooser != nullptr; }                             // for the smoke test: a file chooser has been opened
     std::vector<ui::Note> notes() const { return usage::notesFor (proc.usageState()); }   // what the status window says when idle, for the smoke test
 
 private:

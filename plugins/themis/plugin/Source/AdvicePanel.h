@@ -105,14 +105,14 @@ public:
         g.setColour (colours::dim);
         g.drawFittedText (kLegend, area.removeFromTop (12.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.6f);
 
-        auto readout = area.removeFromTop (snapshot.have ? 50.0f : 34.0f);
+        auto readout = area.removeFromTop (proc.planSnapshot.have ? 50.0f : 34.0f);
         auto chips = readout.removeFromRight (kChipWidth);
         snapChip = chips.removeFromTop (16.0f).toNearestInt();
         textChip = chips.withTrimmedTop (2.0f).removeFromTop (16.0f).toNearestInt();
-        ui::hw::drawPushButton (g, snapChip.toFloat(), snapshot.have, colours::amber, false, hoverSnap);
-        g.setColour (snapshot.have ? colours::lampInk : colours::text);
+        ui::hw::drawPushButton (g, snapChip.toFloat(), proc.planSnapshot.have, colours::amber, false, hoverSnap);
+        g.setColour (proc.planSnapshot.have ? colours::lampInk : colours::text);
         g.setFont (ui::labelFont (9.5f));
-        g.drawText (snapshot.have ? "CLEAR" : "SNAP", snapChip, juce::Justification::centred);
+        g.drawText (proc.planSnapshot.have ? "CLEAR" : "SNAP", snapChip, juce::Justification::centred);
         ui::hw::drawPushButton (g, textChip.toFloat(), false, colours::amber, false, hoverText);
         g.setColour (colours::text);
         g.drawText ("TEXT", textChip, juce::Justification::centred);
@@ -124,10 +124,10 @@ public:
         auto text = readout.reduced (7.0f, 0.0f);
         g.drawText (readoutText(), text.removeFromTop (17.0f).toNearestInt(), juce::Justification::centredLeft);
         g.drawText (loudnessText(), text.removeFromTop (14.0f).toNearestInt(), juce::Justification::centredLeft);
-        if (snapshot.have)
+        if (proc.planSnapshot.have)
         {
             g.setColour (colours::text);
-            g.drawText ("SINCE SNAP: " + juce::String (themis::describe (themis::compare (snapshot, themis::snapshotOf (inputs, advice)))),
+            g.drawText ("SINCE SNAP: " + juce::String (themis::describe (themis::compare (proc.planSnapshot, themis::snapshotOf (inputs, advice)))),
                         text.toNearestInt(), juce::Justification::centredLeft);
         }
         ui::hw::drawGlassOverlay (g, readout, 3.0f, false);
@@ -191,13 +191,13 @@ public:
     // Called with the status text after COPY put an item's bands on the clipboard.
     std::function<void (const juce::String&)> onCopied;
 
-    // SNAP keeps the plan as it is now; the readout then says what changed since (CLEAR forgets it). Not saved.
+    // SNAP keeps the plan as it is now; the readout then says what changed since (CLEAR forgets it). The processor holds it, so it outlives the window; not saved.
     void toggleSnapshot()
     {
-        snapshot = snapshot.have ? themis::PlanSnapshot {} : themis::snapshotOf (inputs, advice);
+        proc.planSnapshot = proc.planSnapshot.have ? themis::PlanSnapshot {} : themis::snapshotOf (inputs, advice);
         repaint();
     }
-    bool hasSnapshot() const { return snapshot.have; }
+    bool hasSnapshot() const { return proc.planSnapshot.have; }
 
     // TEXT puts the check report on the clipboard as plain text: the plan, the readings and the event log. Shift-TEXT puts only the plan.
     juce::String planText() const { return juce::String (themis::planAsText (inputs, advice)); }
@@ -268,7 +268,7 @@ public:
     juce::String getTooltip() override
     {
         if (hoverSnap)
-            return snapshot.have ? "CLEAR forgets the snapshot." :
+            return proc.planSnapshot.have ? "CLEAR forgets the snapshot." :
                    "SNAP keeps the plan as it is now. Change the master, play the same part again (press Reset first for a fair comparison), "
                    "and the plan says how many items were fixed, got better, got worse or are new, and how far the loudness and the true peak moved. "
                    "It works once the plan has finished measuring.";
@@ -531,7 +531,6 @@ private:
     themis::MasterAdvice advice;
     std::array<themis::delivery::Offset, static_cast<size_t> (themis::delivery::kCount)> offsets {};
     themis::Switches audition;
-    themis::PlanSnapshot snapshot;
     juce::Rectangle<int> listArea, snapChip, textChip, copyAllChip, readoutArea;
     themis::plancopy::Result copyAllNow; // the COPY ALL text of the last refresh (empty = nothing to copy, with its reason)
     themis::events::EventLog eventLog; // the event log since the reset, copied at each refresh

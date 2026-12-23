@@ -98,9 +98,14 @@ public:
     float deliveryLufs() const { return deliveryTarget().lufs; }
     juce::String deliveryChoiceText() const; // the Deliver for choice as the menu shows it: the name and its value
     float previewGainDb() const { return previewDb; }
+    void clearReference(); // no reference: it fades out, then updateListen (the editor's timer; with the window closed, the next load) frees it; one still being read is dropped
+    bool holdsRetiredReference() const { return leavingClip != nullptr || !retiredClips.empty(); } // for the smoke test
     void loadReference (const juce::File& file, std::function<void (const juce::String& error)> onDone);
     void updateListen();
     static constexpr double kMaxReferenceSeconds = 360.0;
+
+    // The plan as SNAP kept it (message thread). Here, so it outlives the window; not saved with the session.
+    themis::PlanSnapshot planSnapshot;
 
     // Everything the master plan is made of, read from the measurements (message thread).
     themis::MasterInputs masterInputs() const;
@@ -165,6 +170,8 @@ public:
     void setCustomCurve (const themis::TargetCurve& c, bool selectIt);
     void selectTarget (int index) { setParameterValue (params::target, static_cast<float> (index)); } // as the Target selector does: the host is notified
     bool hasCustomCurve() const;
+    bool isLearning() const { return learning.load(); }
+    int curveChanges() const { return curveCount.load(); } // counts every custom curve set, so the editor sees one that came while it was asking
 
     // Reads the given audio files in a background thread, averages their tonal balance and installs the
     // result as the "Custom" target. `onDone` is called on the message thread (error empty on success).
@@ -216,6 +223,8 @@ private:
     std::unique_ptr<themis::ReferenceClip> referenceClip;
     std::vector<std::unique_ptr<themis::ReferenceClip>> retiredClips; // message thread only; the audio thread reads through `listen`
     juce::File referenceFile;
+    std::unique_ptr<themis::ReferenceClip> leavingClip; // removed, and still fading out on the audio thread (updateListen takes it away then)
+    int referenceChoice = 0; // message thread only: counts clearReference, so a decode begun before one is not taken
     juce::String referenceProblem; // message thread only, as failedRate
     double failedRate = 0.0;       // the rate the last decode failed for; 0 = none
     themis::BandArray heldCurve {}; // message thread only
@@ -238,6 +247,7 @@ private:
     mutable juce::CriticalSection curveLock;
     themis::TargetCurve customCurve;
     bool customCurveValid = false;
+    std::atomic<int> curveCount { 0 };
     std::atomic<bool> measureStarted { false }; // set by resetAnalyzer(), never saved: a fresh plugin says PRESS RESET TO START
 
     std::unique_ptr<juce::ThreadPool> pool; // created on first "Learn from tracks", so loading the plugin starts no threads
