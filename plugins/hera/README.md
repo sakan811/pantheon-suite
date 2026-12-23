@@ -80,7 +80,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 | **Look-ahead** | `Off`, `1 ms`, `2 ms`, `5 ms`, `10 ms` | `Off` | Delays audio for pre-peak gain reduction (feed-forward only) |
 | **Auto Rel / Key / Level Match** | `Off`, `On` | `Off` | Dual-follower release; external sidechain; slow (`~0.6 s`, `±12 dB`) RMS match |
 | **Auto Setup / Delta / SC Listen** | Actions & monitors | Off | `4 s` crest+thresh auto setup; `output - input` delta; listen to detector key |
-| **Presets / Undo / A-B / Guide** | 8 presets (`Init`, `Vocal Level`, `Drum Punch`, `Bus Glue`, `Bass Control`, `Parallel Smash`, `Peak Catcher`, `Sidechain Duck`), Undo/Redo, A/B | `Init` / `A` | Complete presets (keep **Level Match**), `Cmd+Z`, `A/B` compare, **GUIDE** |
+| **Presets / Undo / A-B / Guide** | 8 presets (`Init`, `Vocal Level`, `Drum Punch`, `Bus Glue`, `Bass Control`, `Parallel Smash`, `Peak Catcher`, `Sidechain Duck`) · [your own](../../README.md#your-own-presets-undo-and-ab), Undo/Redo, A/B | `Init` / `A` | Complete presets (keep **Level Match**), `Cmd+Z`, `A/B` compare, **GUIDE** |
 
 ### Signal flow
 

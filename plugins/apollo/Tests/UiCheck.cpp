@@ -7,6 +7,7 @@
 #include "Advice.h"
 #include "Check.h"
 #include "PluginEditor.h"
+#include "../../../shared/ui/Tests/PresetChecks.h"
 #include <pantheon/ui/Scaled.h>
 #include <random>
 
@@ -17,6 +18,7 @@ using test::fmt;
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    const ui::checks::PresetSandbox presetSandbox; // the user's own presets are never read or written here
     std::printf ("Apollo UI check\n");
     ApolloProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
@@ -258,7 +260,7 @@ int main()
         std::unique_ptr<juce::AudioProcessorEditor> holder (q.createEditor());
         auto& editor = ui::innerOf<ApolloEditor> (*holder);
         editor.setVisible (true);
-        check (editor.presetBox.getNumItems() == q.getNumPrograms() && editor.presetBox.getSelectedId() == chosen + 1, "the editor's preset box lists the presets and shows the current one");
+        check (editor.presetBox.getNumItems() == q.getNumPrograms() + 1 && editor.presetBox.getSelectedId() == chosen + 1, "the editor's preset box lists the presets and shows the current one");
         check (editor.presetBox.getRight() < editor.getWidth() && ! editor.presetBox.getBounds().intersects (editor.guideButton.getBounds()), "the preset box fits the header beside the GUIDE button");
     }
 
@@ -749,6 +751,13 @@ int main()
         }
         else
             check (false, "the saved session is readable as XML");
+    }
+
+    std::printf ("\nThe user's own presets\n");
+    {
+        const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
+        ui::checks::userPresets<ApolloProcessor, ApolloEditor> (say, [] (ApolloProcessor& p) -> ui::UserPresets& { return p.programs.user; },
+            [] (ApolloEditor& e) -> ui::PresetBox& { return e.presetBox; }, bandIds (0).gain, id::out);
     }
 
     return test::finish ("ApolloUiCheck");

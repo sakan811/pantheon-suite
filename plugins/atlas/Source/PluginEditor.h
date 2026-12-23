@@ -8,7 +8,9 @@
 #include "UI/AtlasUi.h"
 #include "UI/BandView.h"
 #include <pantheon/ui/Advice.h>
+#include <pantheon/ui/AbCompare.h>
 #include <pantheon/ui/Presets.h>
+#include <pantheon/ui/Undo.h>
 
 // The display (the spectrogram the bands are made on) and a strip for each band, with its compressor, its solo and its delta; the split's phase mode, the oversampling
 // and the output gain in the header. Everything drawn is the shared kit's (shared/ui).
@@ -59,6 +61,9 @@ public:
     ui::GuideButton guideButton { atlas::guideTitle(), atlas::guideText() };
     atlas::gui::BandView view;
     juce::TextButton& guide() noexcept { return guideButton; }                    // for the checks
+    ui::UndoButtons& undoControls() noexcept { return undoButtons; }
+    ui::AbButtons& abControls() noexcept { return abButtons; }
+    ui::PresetBox& presetSelector() noexcept { return presetBox; }
     std::vector<ui::Note> notes() const { return atlas::adviceFor (adviceInput()); } // what the strip under the bands says, for the checks
 
 private:
@@ -71,11 +76,11 @@ private:
     HardwareLookAndFeel look;
     juce::TooltipWindow tooltips { this, 600 };
     ui::Choice phaseBox, oversamplingBox, lookaheadBox;
-    ui::RechooseBox presetBox;
+    ui::PresetBox presetBox;
+    ui::UndoButtons undoButtons; // UNDO / REDO, in the header strip (shared/ui Undo.h)
+    ui::AbButtons abButtons;     // A / B, beside them (shared/ui AbCompare.h)
     ui::Knob outKnob, mixKnob;
     juce::Rectangle<int> nameplate, phaseLabel, oversamplingLabel, lookaheadLabel, presetLabel, latencyLabel;
-    int lastProgram = -1;
-    void setPresetTooltip();
     float inLevel = 0.0f;
     juce::Rectangle<int> stripArea, noteStrip, toolbar;
     int shownLayout = -1;

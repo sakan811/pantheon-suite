@@ -8,6 +8,7 @@
 #include "Check.h"
 #include <random>
 #include "PluginEditor.h"
+#include "../../../shared/ui/Tests/PresetChecks.h"
 #include <pantheon/ui/Scaled.h>
 
 using namespace atlas;
@@ -17,6 +18,7 @@ using test::fmt;
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    const ui::checks::PresetSandbox presetSandbox; // the user's own presets are never read or written here
     std::printf ("Atlas UI check\n");
     AtlasProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
@@ -135,11 +137,22 @@ int main()
         view.mouseDrag (clickAt (2500.0, 1));
         view.mouseUp (clickAt (2500.0, 1));
         check (std::fabs (layoutOf (proc.apvts).edgeHz[4] - 2500.0) < 40.0, "dragging the edge moves the split");
+        const auto edgesNow = [&] { return layoutOf (proc.apvts); };
+        editor.undoControls().undo();
+        check (edgesNow().numBands == 6 && std::fabs (edgesNow().edgeHz[4] - 3000.0) < 40.0, "one UNDO takes the drag back");
+        editor.undoControls().undo();
+        check (edgesNow().numBands == 5, "... the next one the split");
+        editor.undoControls().undo();
+        check (edgesNow().numBands == 6 && std::fabs (edgesNow().edgeHz[4] - 2000.0) < 40.0, "... and the next one the join: the two bands are back");
+        for (int i = 0; i < 3; ++i)
+            editor.undoControls().redo();
+        check (edgesNow().numBands == 6 && std::fabs (edgesNow().edgeHz[4] - 2500.0) < 40.0, "... and REDO goes through all three again");
 
         // A region that leaps, made a band from its marker: the splits are added and the band listens for its threshold.
         removeSplit (proc.apvts, 0);
         removeSplit (proc.apvts, 0);
         pdsp::IssueFinder::Swing swing { 70.0, 160.0, 14.0f, -20.0f };
+        const auto beforeMade = ui::checks::settingsOf (proc);
         view.makeBand (swing);
         const auto made = layoutOf (proc.apvts);
         check (made.numBands == 6 && std::fabs (made.edgeHz[1] - 70.0) < 1.0 && std::fabs (made.edgeHz[2] - 160.0) < 1.0 && readParams (proc.apvts).bands[1].on,
@@ -162,12 +175,18 @@ int main()
         const auto madeBand = readParams (proc.apvts).bands[1];
         check (std::fabs (madeBand.attackMs - 20.0) < 0.5 && std::fabs (madeBand.releaseMs - 250.0) < 3.0 && madeBand.ratio > 1.2 && madeBand.ratio < 1.5,
                fmt ("... and its RATIO, ATTACK and RELEASE are set too: %.2f:1, %.1f ms, %.0f ms", madeBand.ratio, madeBand.attackMs, madeBand.releaseMs));
+        const auto afterMade = ui::checks::settingsOf (proc);
+        editor.undoControls().undo();
+        check (ui::checks::same (ui::checks::settingsOf (proc), beforeMade), "one UNDO takes back all of a JUMPS band: its splits, the switch and what was learned");
+        editor.undoControls().redo();
+        check (ui::checks::same (ui::checks::settingsOf (proc), afterMade), "... and REDO brings all of it again");
         const float read = proc.engine.levelMeter[1].load(); // the tone is about 3 dB down inside a 70 to 160 Hz band
         // The LEARN button of a strip: the same listening. A steady tone: THRESH 3 dB under it, the steady ATTACK and RELEASE, the gentlest RATIO.
         setValue (proc.apvts, bandIds (1).threshold, 0.0f);
         setValue (proc.apvts, bandIds (1).attack, 1.0f);
         setValue (proc.apvts, bandIds (1).release, 50.0f);
         setValue (proc.apvts, bandIds (1).ratio, 10.0f);
+        const auto beforeStrip = ui::checks::settingsOf (proc);
         editor.strips[1]->learn.triggerClick();
         juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
         check (view.learningSlot() == 1, "LEARN on a strip starts listening to that band");
@@ -190,12 +209,112 @@ int main()
         check (std::fabs (learnedBand.attackMs - 20.0) < 0.5 && std::fabs (learnedBand.releaseMs - 250.0) < 3.0 && learnedBand.ratio > 1.2 && learnedBand.ratio < 1.5,
                fmt ("... and RATIO, ATTACK and RELEASE are set too: %.2f:1, %.1f ms, %.0f ms (a steady tone gets the steady times)", learnedBand.ratio, learnedBand.attackMs, learnedBand.releaseMs));
 
+        editor.undoControls().undo();
+        check (ui::checks::same (ui::checks::settingsOf (proc), beforeStrip), "one UNDO takes back a strip's LEARN");
+        editor.undoControls().redo();
+
+        // What would write over an UNDO, a preset or the other of A / B stops a LEARN that is still listening.
+        const auto listening = [&] { editor.strips[1]->learn.onClick(); return view.isMeasuring(); };
+        const auto settled = [&]
+        {
+            const auto now = ui::checks::settingsOf (proc);
+            for (int block = 0; block < 420; ++block)
+            {
+                for (int i = 0; i < 512; ++i)
+                {
+                    audio.setSample (0, i, 0.05f * std::sin (6.2831853f * 100.0f * (float) i / 48000.0f));
+                    audio.setSample (1, i, audio.getSample (0, i));
+                }
+                proc.processBlock (audio, noMidi);
+                if (block % 3 == 0)
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (34);
+            }
+            return ! view.isMeasuring() && ui::checks::same (now, ui::checks::settingsOf (proc));
+        };
+        const float keptThresh = (float) readParams (proc.apvts).bands[1].thresholdDb;
+        bool under = listening();
+        editor.undoControls().undo();
+        check (under && ! view.isMeasuring() && proc.undo.canRedo() && settled() && proc.undo.canRedo(), "UNDO during a LEARN stops it: nothing is written later, and REDO is still there");
+        editor.undoControls().redo();
+        check (std::fabs (readParams (proc.apvts).bands[1].thresholdDb - keptThresh) < 0.01, "... and works");
+        under = listening();
+        editor.abControls().button (1).onClick();
+        check (under && settled(), "switching to B during a LEARN stops it: what was heard on A is not written into B");
+        editor.abControls().button (0).onClick();
+        const int program = proc.getCurrentProgram();
+        under = listening();
+        proc.setCurrentProgram (2);
+        check (under && settled(), "a preset chosen during a LEARN is not written over");
+        editor.undoControls().undo();
+        check (proc.getCurrentProgram() == program, "(the preset is taken back)");
+
+        // A LEARN started after a preset is not stopped by it.
+        {
+            const auto asItWas = ui::checks::settingsOf (proc);
+            proc.setCurrentProgram (2);
+            setValue (proc.apvts, bandIds (1).on, 1.0f);
+            proc.setCurrentProgram (3);
+            const auto chosen = ui::checks::settingsOf (proc);
+            const bool listens = listening();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            check (listens && view.isMeasuring(), "a LEARN pressed right after a preset goes on listening");
+            const auto held = ui::checks::settingsOf (proc);
+            juce::ModifierKeys::currentModifiers = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier); // a control is held
+            settled();
+            check (view.isMeasuring() && ui::checks::same (ui::checks::settingsOf (proc), held), "what it heard waits while a control is held");
+            juce::ModifierKeys::currentModifiers = juce::ModifierKeys();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            check (! view.isMeasuring() && ! ui::checks::same (ui::checks::settingsOf (proc), held), "... and is written when it is let go");
+            editor.undoControls().undo();
+            check (ui::checks::same (ui::checks::settingsOf (proc), chosen), "one UNDO after it goes back to the preset");
+
+            // Another control changed while it listens keeps its own step.
+            listening();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            ui::beginUndoStep (proc.apvts);
+            ui::checks::move (proc.apvts, id::mix, 0.4f);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            const auto mixed = ui::checks::settingsOf (proc);
+            settled();
+            check (! ui::checks::same (ui::checks::settingsOf (proc), mixed), "a LEARN goes on when another control is changed");
+            editor.undoControls().undo();
+            check (ui::checks::same (ui::checks::settingsOf (proc), mixed), "... and one UNDO takes back what it wrote, not that control");
+
+            for (int i = 0; i < proc.getParameters().size(); ++i)
+                proc.getParameters()[i]->setValueNotifyingHost (asItWas[(size_t) i]);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+        }
+
+        // UNDO of a split takes the solo of the band it made with it.
+        {
+            const auto asItWas = ui::checks::settingsOf (proc);
+            const auto l = layoutOf (proc.apvts);
+            removeSplit (proc.apvts, l.numBands - 2);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            const auto fewer = layoutOf (proc.apvts);
+            unsigned had = 0u;
+            for (int b = 0; b < fewer.numBands; ++b)
+                had |= 1u << fewer.slot[(size_t) b];
+            ui::beginUndoStep (proc.apvts);
+            addSplit (proc.apvts, 9000.0);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            const unsigned fresh = ((1u << kBands) - 1u) & ~had;
+            proc.engine.monitor.solo = fresh;
+            editor.undoControls().undo();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            check (layoutOf (proc.apvts).numBands == fewer.numBands && proc.engine.monitor.solo.load() == 0u, "UNDO that takes a soloed band away ends its solo");
+            for (int i = 0; i < proc.getParameters().size(); ++i) // the checks after this one go on from the bands as they were
+                proc.getParameters()[i]->setValueNotifyingHost (asItWas[(size_t) i]);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+        }
+
         // TO ALL: THRESH, RATIO, ATTACK and RELEASE go to every band, and nothing else does.
         setValue (proc.apvts, bandIds (1).ratio, 7.0f);
         setValue (proc.apvts, bandIds (1).attack, 33.0f);
         setValue (proc.apvts, bandIds (1).release, 444.0f);
         setValue (proc.apvts, bandIds (1).makeup, 5.0f);
         setValue (proc.apvts, bandIds (4).channels, (float) (int) Channels::midSide);
+        const auto beforeAll = ui::checks::settingsOf (proc);
         editor.strips[1]->toAll.triggerClick();
         juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
         bool all = true;
@@ -205,6 +324,8 @@ int main()
                   && std::fabs (after.bands[(size_t) band].attackMs - 33.0) < 0.01 && std::fabs (after.bands[(size_t) band].releaseMs - 444.0) < 0.01;
         check (all && std::fabs (after.bands[3].makeupDb) < 0.01 && after.bands[4].channels == Channels::midSide,
                "TO ALL copies THRESH, RATIO, ATTACK and RELEASE to every band and leaves MAKEUP and the channel mode alone");
+        editor.undoControls().undo();
+        check (ui::checks::same (ui::checks::settingsOf (proc), beforeAll), "one UNDO takes back TO ALL");
         for (auto* param : proc.getParameters()) // the rest of the check starts from a fresh plugin's bands
             if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param))
                 if (ranged->paramID.startsWith ("b") && ranged->paramID.contains ("_") && ranged->paramID != bandIds (0).channels) // band 1 keeps the M/S the next check reads
@@ -287,6 +408,8 @@ int main()
         };
         clearThresholds();
         setValue (proc.apvts, id::out, 0.0f);
+        setValue (proc.apvts, bandIds (layoutOf (proc.apvts).slot[2]).on, 0.0f); // LEARN ALL switches it on
+        const auto beforeLearn = ui::checks::settingsOf (proc);
         editor.learnAllButton.triggerClick();
         juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
         for (int b = 0; b < 1200 && (view.learningSlot() >= 0 || view.matchingOutput()); ++b)
@@ -307,6 +430,36 @@ int main()
         }
         const double levelDb = 10.0 * std::log10 (outSum / inSum);
         check (std::fabs (levelDb) < 0.5, fmt ("... and the output is %+.3f dB against the input over four seconds of noise (within 0.5 dB)", levelDb));
+        const auto afterLearn = ui::checks::settingsOf (proc);
+        editor.undoControls().undo();
+        check (ui::checks::same (ui::checks::settingsOf (proc), beforeLearn), "one UNDO takes back all of LEARN ALL: the band it switched on, every band's settings and OUTPUT");
+        editor.undoControls().redo();
+        check (ui::checks::same (ui::checks::settingsOf (proc), afterLearn), "... and REDO brings all of it again");
+
+        // UNDO while OUTPUT is being matched ends that too.
+        {
+            const auto asItWas = ui::checks::settingsOf (proc);
+            editor.learnAllButton.triggerClick();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            for (int b = 0; b < 1200 && ! view.matchingOutput(); ++b)
+            {
+                block (nullptr, nullptr);
+                if (b % 3 == 0)
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (34);
+            }
+            const bool matching = view.matchingOutput();
+            editor.undoControls().undo();
+            const auto undone = ui::checks::settingsOf (proc);
+            for (int b = 0; b < 420; ++b)
+            {
+                block (nullptr, nullptr);
+                if (b % 3 == 0)
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (34);
+            }
+            check (matching && ! view.isMeasuring() && ui::checks::same (ui::checks::settingsOf (proc), undone), "UNDO while OUTPUT is matched stops it: OUTPUT is not written later");
+            for (int i = 0; i < proc.getParameters().size(); ++i)
+                proc.getParameters()[i]->setValueNotifyingHost (asItWas[(size_t) i]);
+        }
 
         // Silence: a LEARN ALL that hears nothing sets no knob, OUTPUT included.
         setValue (proc.apvts, id::out, 3.0f);
@@ -561,6 +714,15 @@ int main()
         };
         const float quiet = measure (0.0f), keyed = measure (0.5f);
         check (q.sidechainConnected.load() && keyed < 0.6f * quiet, fmt ("a 100 Hz bass at the output: %.4f with a silent key, %.4f with a loud kick on the sidechain (the bass ducks)", quiet, keyed));
+    }
+
+    std::printf ("\nThe user's own presets\n");
+    {
+        const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
+        ui::checks::userPresets<AtlasProcessor, AtlasEditor> (say, [] (AtlasProcessor& p) -> ui::UserPresets& { return p.userPresets; },
+            [] (AtlasEditor& e) -> ui::PresetBox& { return e.presetSelector(); }, bandIds (0).threshold, id::out);
+        std::printf ("\nUNDO / REDO and A / B\n");
+        ui::checks::undoAndAb<AtlasProcessor, AtlasEditor> (say, bandIds (0).threshold);
     }
 
     return test::finish ("UI CHECK");

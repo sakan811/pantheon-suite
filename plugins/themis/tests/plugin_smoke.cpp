@@ -1144,6 +1144,108 @@ int main (int argc, char** argv)
                 }
             }
             {
+                // UNDO / REDO and A / B: the settings, and the one custom curve, which is not a parameter.
+                ThemisProcessor own;
+                std::unique_ptr<juce::AudioProcessorEditor> ownEditor (own.createEditor());
+                auto* window = dynamic_cast<ThemisEditor*> (ownEditor.get());
+                CHECK (window != nullptr);
+                if (window != nullptr)
+                {
+                    auto& undo = window->undoControls();
+                    auto& ab = window->abControls();
+                    bool clear = undo.isVisible() && ab.isVisible() && window->getLocalBounds().contains (undo.getBounds()) && window->getLocalBounds().contains (ab.getBounds());
+                    for (auto* mine : std::initializer_list<juce::Component*> { &undo, &ab })
+                        for (auto* child : window->getChildren())
+                            if (child != mine && child->isVisible() && dynamic_cast<ui::ResizeGrips*> (child) == nullptr && dynamic_cast<juce::TooltipWindow*> (child) == nullptr)
+                                clear = clear && !child->getBounds().intersects (mine->getBounds());
+                    CHECK (clear, "UNDO / REDO and A / B are in the window and overlap nothing");
+
+                    const auto target = [&] { return own.paramReader.value (params::target); };
+                    const auto tolerance = [&] { return own.paramReader.value (params::tolerance); };
+                    const auto setTolerance = [&] (float v) {
+                        auto* p = own.apvts.getParameter (params::tolerance);
+                        ui::beginUndoStep (own.apvts);
+                        p->beginChangeGesture();
+                        p->setValueNotifyingHost (p->convertTo0to1 (v));
+                        p->endChangeGesture();
+                    };
+                    const float firstTarget = target();
+                    const auto& curves = themis::TargetCurve::builtIns();
+                    own.setCustomCurve (curves[1], true);
+                    own.setCustomCurve (curves[2], true);
+                    CHECK (own.activeTarget().name == curves[2].name);
+                    undo.undo();
+                    CHECK (own.hasCustomCurve() && own.activeTarget().name == curves[1].name, "UNDO brings the replaced custom curve back");
+                    undo.undo();
+                    CHECK (!own.hasCustomCurve() && target() == firstTarget, "... and the next one the target chosen before the first, without a curve");
+                    undo.redo();
+                    CHECK (own.hasCustomCurve() && own.activeTarget().name == curves[1].name, "REDO sets it and selects it again");
+                    const auto press = [&] (int mods) { return undo.handleKey (juce::KeyPress ('Z', juce::ModifierKeys (mods), 0)); };
+                    CHECK (press (juce::ModifierKeys::commandModifier) && !own.hasCustomCurve(), "Cmd+Z undoes");
+                    CHECK (press (juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier) && own.hasCustomCurve(), "... and Shift+Cmd+Z brings it again");
+                    undo.undoSwitch().onClick();
+                    CHECK (!own.hasCustomCurve(), "the UNDO button does the same");
+                    undo.redoSwitch().onClick();
+                    CHECK (own.hasCustomCurve() && own.activeTarget().name == curves[1].name, "... and the REDO button");
+                    {
+                        // A real knob: a drag, in several moves, is one step.
+                        juce::Slider* knob = nullptr;
+                        const float before = tolerance();
+                        std::function<void (juce::Component&)> look = [&] (juce::Component& c) {
+                            for (auto* child : c.getChildren())
+                            {
+                                if (auto* s = dynamic_cast<juce::Slider*> (child); s != nullptr && s->isVisible() && std::abs (s->getValue() - static_cast<double> (before)) < 0.001 && s->getMaximum() < 10.0 && s->getMinimum() > 0.0)
+                                    knob = s;
+                                look (*child);
+                            }
+                        };
+                        look (*window);
+                        CHECK (knob != nullptr, "(the TOLERANCE knob is found)");
+                        if (knob != nullptr)
+                        {
+                            ui::flushUndo (own.apvts);
+                            if (knob->onDragStart)
+                                knob->onDragStart();
+                            {
+                                const juce::Slider::ScopedDragNotification drag (*knob);
+                                for (const double v : { 1.1, 1.2, 1.3 })
+                                    knob->setValue (v, juce::sendNotificationSync);
+                            }
+                            CHECK (std::abs (tolerance() - 1.3f) < 0.011f);
+                            undo.undo();
+                            CHECK (std::abs (tolerance() - before) < 0.001f && own.hasCustomCurve(), "a drag of a knob is one step, and takes nothing else back (%.2f)", tolerance());
+                        }
+                    }
+                    own.selectTarget (3);
+                    undo.undo();
+                    CHECK (own.activeTarget().name == curves[1].name, "CLOSEST is one step");
+
+                    setTolerance (1.5f);
+                    ab.button (1).onClick();
+                    setTolerance (0.7f);
+                    ab.button (0).onClick();
+                    CHECK (std::abs (tolerance() - 1.5f) < 0.01f && own.ab.active() == 0, "A brings back what was set in A (%.2f)", tolerance());
+                    ab.button (1).onClick();
+                    CHECK (std::abs (tolerance() - 0.7f) < 0.01f && own.ab.active() == 1, "... and B what was set in B (%.2f)", tolerance());
+                    juce::MemoryBlock blob;
+                    own.getStateInformation (blob);
+                    ThemisProcessor opened;
+                    opened.setStateInformation (blob.getData(), static_cast<int> (blob.getSize()));
+                    CHECK (opened.ab.active() == 1 && !opened.undo.canUndo(), "a session keeps the active slot and starts with nothing to undo");
+                    if (auto xml = juce::AudioProcessor::getXmlFromBinary (blob.getData(), static_cast<int> (blob.getSize())))
+                    {
+                        CHECK (xml->hasAttribute ("abSlot"));
+                        xml->removeAttribute ("abSlot"); // a session from before A / B
+                        juce::MemoryBlock old;
+                        juce::AudioProcessor::copyXmlToBinary (*xml, old);
+                        opened.setStateInformation (old.getData(), static_cast<int> (old.getSize()));
+                        CHECK (opened.ab.active() == 0 && !opened.undo.canUndo(), "a session from before A / B opens on A");
+                    }
+                    undo.undo();
+                    CHECK (std::abs (tolerance() - 1.5f) < 0.01f && own.ab.active() == 0, "UNDO takes back the switch, the slot with it");
+                }
+            }
+            {
                 // CLOSEST before 20 s of audio, and with no signal at all: it says so and changes nothing.
                 ThemisProcessor early;
                 early.setRateAndBufferSizeDetails (fs, 512);

@@ -11,6 +11,7 @@ NemesisProcessor::NemesisProcessor()
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, &undo, "STATE", nemesis::createLayout())
 {
+    programs.user.listening = [] (const juce::String& pid) { return pid == nemesis::id::listen || pid == nemesis::id::delta; };
 }
 
 bool NemesisProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -72,6 +73,7 @@ void NemesisProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, j
 void NemesisProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     programs.saveTo (apvts.state);
+    ab.saveTo (apvts.state);
     if (auto xml = apvts.copyState().createXml())
         copyXmlToBinary (*xml, dest);
 }
@@ -82,6 +84,7 @@ void NemesisProcessor::setStateInformation (const void* data, int size)
         if (xml->hasTagName (apvts.state.getType()))
         {
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
+            ab.loadFrom (apvts.state); // a session from before A / B has no abSlot: it opens on slot 0
             programs.loadFrom (apvts.state);
         }
 }

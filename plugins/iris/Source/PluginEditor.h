@@ -27,6 +27,7 @@ public:
     iris::gui::EqView& display() noexcept { return view; } // for the checks and the snapshot tool
     juce::TextButton& guide() noexcept { return guideButton; }   // for the checks
     ui::UndoButtons& undoControls() noexcept { return undoButtons; } // UNDO / REDO, for the checks
+    ui::PresetBox& presetSelector() noexcept { return presetBox; }   // the preset box, for the checks
     ui::AbButtons& abControls() noexcept { return abButtons; }       // A / B, for the checks
     ui::Knob& pasteAmount() noexcept { return pasteAmountKnob; }     // PASTE AMOUNT, for the checks
     std::vector<ui::Note> notes() const { return iris::adviceFor (adviceInput()); } // what the strip under the panels says, for the checks
@@ -64,7 +65,7 @@ private:
     ui::Knob pasteAmountKnob; // how much of a PASTE's gain comes in; in the band panel, under the knobs (see layoutBandPanel)
     ui::Choice styleBox, modeBox, phaseBox;
 
-    ui::RechooseBox presetBox;
+    ui::PresetBox presetBox;
     ui::UndoButtons undoButtons;
     ui::AbButtons abButtons;
     juce::TextButton deltaButton { "DELTA" }, clearMetersButton { "CLEAR" }, learnRefButton { "LEARN REF" }, matchEqButton { "MATCH EQ" };
@@ -78,7 +79,6 @@ private:
     void trackUsage();
     std::array<juce::Rectangle<int>, (size_t) Panel::count> panelBounds;
     juce::Rectangle<int> nameplate, meterArea, dynReadout, noteStrip;
-    int lastProgram = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (IrisEditor)
 };

@@ -13,6 +13,7 @@
 #include <pantheon/ui/Scaled.h>
 #include "PluginProcessor.h"
 #include "TestSignals.h"
+#include "../../../shared/ui/Tests/PresetChecks.h"
 
 #include <functional>
 
@@ -130,6 +131,7 @@ __attribute__ ((noinline)) void peerMaskingCheck()
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    const ui::checks::PresetSandbox presetSandbox; // the user's own presets are never read or written here
     IrisProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
     proc.prepareToPlay (48000.0, 512);
@@ -859,6 +861,13 @@ int main()
         um.undo();
         pump (150);
         check (onCount() == 1, "one UNDO takes back the whole match");
+    }
+
+    std::printf ("\nThe user's own presets\n");
+    {
+        const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
+        ui::checks::userPresets<IrisProcessor, IrisEditor> (say, [] (IrisProcessor& p) -> ui::UserPresets& { return p.userPresets; },
+            [] (IrisEditor& e) -> ui::PresetBox& { return e.presetSelector(); }, bandIds (0).gain, id::out);
     }
 
     return finish ("UI CHECK");

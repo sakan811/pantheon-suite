@@ -7,7 +7,7 @@
 #include "Presets.h"
 #include <pantheon/dsp/AnalyzerTap.h>
 #include <juce_audio_processors/juce_audio_processors.h>
-#include <pantheon/ui/Undo.h>
+#include <pantheon/ui/AbCompare.h>
 
 class CastorProcessor : public juce::AudioProcessor
 {
@@ -41,6 +41,7 @@ public:
     juce::UndoManager undo; // UNDO / REDO of the parameters (shared/ui Undo.h); declared before the state that records into it
     juce::AudioProcessorValueTreeState apvts;
     ui::Programs programs { apvts, castor::presets(), castor::keepsParameter }; // after apvts
+    ui::AbCompare ab { apvts, castor::keepsParameter }; // A / B (shared/ui AbCompare.h): two settings, one live; after apvts
     pdsp::StereoTap tapOut; // the output, for the goniometer
 
 private:

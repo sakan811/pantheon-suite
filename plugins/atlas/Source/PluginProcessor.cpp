@@ -10,7 +10,7 @@ AtlasProcessor::AtlasProcessor()
                           .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
                           .withInput  ("Sidechain", juce::AudioChannelSet::stereo(), false)),
-      apvts (*this, nullptr, "STATE", atlas::createLayout())
+      apvts (*this, &undo, "STATE", atlas::createLayout())
 {
 }
 
@@ -89,8 +89,10 @@ void AtlasProcessor::setCurrentProgram (int index)
 {
     if (! juce::isPositiveAndBelow (index, getNumPrograms()))
         return;
-    currentProgram = index;
+    ui::beginUndoStep (apvts, "Preset"); // a preset is one UNDO step, its name included
     atlas::applyPreset (apvts, index);
+    ui::setWithUndo (apvts, currentProgram, index);
+    userPresets.clearCurrent();
 }
 
 const juce::String AtlasProcessor::getProgramName (int index)
@@ -103,6 +105,8 @@ void AtlasProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto state = apvts.copyState();
     state.setProperty ("program", currentProgram, nullptr);
+    userPresets.saveTo (state);
+    ab.saveTo (state);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
 }
@@ -115,6 +119,8 @@ void AtlasProcessor::setStateInformation (const void* data, int size)
             auto tree = juce::ValueTree::fromXml (*xml);
             restored = true;
             currentProgram = juce::jlimit (0, (int) atlas::presets().size() - 1, (int) tree.getProperty ("program", 0));
+            userPresets.loadFrom (tree);
+            ab.loadFrom (tree); // a session from before A / B has no abSlot: it opens on slot 0
             apvts.replaceState (tree);
         }
 }

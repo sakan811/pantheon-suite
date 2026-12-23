@@ -74,7 +74,7 @@ True-peak look-ahead limiter for mastering: raises loudness and holds every samp
 | **Match** | `On` / `Off` (`Off`) | Attenuates output to match input RMS (~1 s window) without ever exceeding the ceiling. |
 | **Paste** | Button | Reads a `limiter` hand-off from [Themis](../themis/README.md): sets **Ceiling**, enables **True Peak**, and shifts **Gain** by measured change. |
 | **Undo / Redo & A/B** | Header (`Cmd+Z` / `Shift+Cmd+Z`) | Parameter undo/redo (presets, Auto Gain, Paste included) and dual-slot A/B comparison (excludes **Delta** and **Match**; active slot only saved). |
-| **Presets** | 6 presets (`Init`) | *Init*, *Streaming Master*, *Loud Master*, *Gentle Peak Catch*, *Broadcast Safe*, *Tracking Safety* (music presets enable **Auto Release**; **Delta** & **Match** off). |
+| **Presets** | 6 presets (`Init`) · [your own](../../README.md#your-own-presets-undo-and-ab) | *Init*, *Streaming Master*, *Loud Master*, *Gentle Peak Catch*, *Broadcast Safe*, *Tracking Safety* (music presets enable **Auto Release**; **Delta** & **Match** off). |
 | **Clear / Max** | Display buttons | **CLEAR** resets **OUT PEAK** and **MAX** (also on Ceiling/True Peak change); click **MAX** to clear max reduction alone. |
 
 ### Signal Flow

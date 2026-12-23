@@ -78,7 +78,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 | **Output** | `-24.0` to `+24.0 dB` | `0.0 dB` | Post-carve gain |
 | **SC Role / SC Importance** | Same `13` roles / `0–100 %` | `Full Range` / `50 %` | Identity and weight of external sidechain input |
 | **Hold / Copy to Mix / Delta** | `Off`, `On` / Action / Monitor | `Off` | Freeze cut (while still publishing); copy `CARVE/REACH/ATTACK/RELEASE` to mix; monitor `out - in` (unsaved) |
-| **Presets / Undo / A-B / Guide** | `10` presets, `Cmd+Z` / `Shift+Cmd+Z`, A/B | `Init` / `A` | Keep `Mix`, `Output`, `Hold`, `SC Role/Importance` (A/B slots unsaved), **GUIDE** |
+| **Presets / Undo / A-B / Guide** | `10` presets · [your own](../../README.md#your-own-presets-undo-and-ab), `Cmd+Z` / `Shift+Cmd+Z`, A/B | `Init` / `A` | Keep `Mix`, `Output`, `Hold`, `SC Role/Importance` (A/B slots unsaved), **GUIDE** |
 
 ### Signal flow
 

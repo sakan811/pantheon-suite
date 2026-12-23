@@ -7,6 +7,7 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <pantheon/ui/AbCompare.h>
 #include <themis/Audition.h>
 #include <themis/EventLog.h>
 #include <themis/Listen.h>
@@ -167,8 +168,12 @@ public:
 
     // Target curves
     themis::TargetCurve activeTarget() const; // honours the "target" parameter
-    void setCustomCurve (const themis::TargetCurve& c, bool selectIt);
-    void selectTarget (int index) { setParameterValue (params::target, static_cast<float> (index)); } // as the Target selector does: the host is notified
+    void setCustomCurve (const themis::TargetCurve& c, bool selectIt); // one UNDO step: the curve it replaces, and the target that was selected, come back with it
+    void selectTarget (int index) // as the Target selector does: the host is notified, and it is one UNDO step
+    {
+        ui::beginUndoStep (apvts, "Closest");
+        setParameterValue (params::target, static_cast<float> (index));
+    }
     bool hasCustomCurve() const;
     bool isLearning() const { return learning.load(); }
     int curveChanges() const { return curveCount.load(); } // counts every custom curve set, so the editor sees one that came while it was asking
@@ -177,7 +182,9 @@ public:
     // result as the "Custom" target. `onDone` is called on the message thread (error empty on success).
     void learnFromFiles (const juce::Array<juce::File>& files, std::function<void (const juce::String& error)> onDone);
 
+    juce::UndoManager undo; // UNDO / REDO of the settings and the custom curve (shared/ui Undo.h); declared before the state that records into it
     juce::AudioProcessorValueTreeState apvts;
+    ui::AbCompare ab { apvts }; // A / B of the settings (shared/ui AbCompare.h), not of the audio nor of the one custom curve; after apvts
     params::Reader paramReader;
 
 private:
@@ -204,6 +211,8 @@ private:
     };
 
     void setParameterValue (const juce::String& id, float plainValue);
+    struct CurveChange;
+    void putCustomCurve (const themis::TargetCurve& c, bool valid);
     void observeEvents(); // analysis thread, after each pump: reads the meters and feeds eventLog
     int deliveryIndex() const;
     const params::LoudnessTarget& deliveryTarget() const;

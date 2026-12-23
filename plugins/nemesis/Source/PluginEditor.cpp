@@ -34,16 +34,18 @@ NemesisEditor::NemesisEditor (NemesisProcessor& p)
       detection (p.apvts, id::detection, "ABSOLUTE: THRESH is a level in dBFS: it has to be set for each recording.\nRELATIVE: the band is compared with the whole sound, so one setting works for quiet and loud passages."),
       lookahead (p.apvts, id::lookahead, "The sound is heard this long after the detector has seen it, so the first of a loud s is already turned down (the attack is 0.3 ms).\n"
                                          "It is a delay: the host compensates it. Changing it while playing restarts the de-esser (a short gap)."),
-      presetBox (p, presets(), "Everything is set by a preset: what it does not list goes back to its default."),
+      presetBox (p, p.programs.user, presets(), "Everything is set by a preset: what it does not list goes back to its default."),
       listen (p.apvts, id::listen, "LISTEN", "Hear only the band the detector hears, to find the s. Not saved as a sound: switch it off before you bounce."),
       delta (p.apvts, id::delta, "DELTA", "Hear only what is turned down (the sound minus the output): if it is the voice and not just the hiss of the s, THRESH is too low or RANGE too high. It takes the place of LISTEN while it is on. Switch it off before you bounce."),
       undoButtons (p.apvts, *this),
+      abButtons (p.ab),
       proc (p)
 {
     setLookAndFeel (&look);
     for (auto* c : std::initializer_list<juce::Component*> { &freq, &width, &threshold, &range, &ratio, &release, &mode, &detection, &lookahead, &presetBox, &listen, &delta, &findButton, &setThreshButton, &guideButton })
         addAndMakeVisible (*c);
     addAndMakeVisible (undoButtons);
+    addAndMakeVisible (abButtons);
     setThreshButton.setTooltip ("Listens to a second and a half of your sound and sets THRESH where its loudest few percent of the s begin: a starting point. FREQ is not moved; "
                                 "if the sound has no s in it, or is silent, THRESH stays as it is and the strip says why.");
     setThreshButton.onClick = [this]
@@ -78,6 +80,7 @@ void NemesisEditor::resized()
     // UNDO / REDO in the top strip of the header, above the preset and look-ahead labels, which the header row leaves no room for beside SET THRESH.
     const auto strip = header.withHeight (16).translated (0, -6);
     undoButtons.setBounds (strip.getX(), strip.getY(), ui::UndoButtons::kWidth, strip.getHeight());
+    abButtons.setBounds (strip.getX() + ui::UndoButtons::kWidth + 10, strip.getY(), ui::AbButtons::kWidth, strip.getHeight());
     auto headerRow = header.withTrimmedTop (28).withHeight (28);
     presetLabel = { headerRow.getX() + 2, headerRow.getY() - 15, 120, 12 };
     presetBox.setBounds (headerRow.removeFromLeft (160));

@@ -25,7 +25,7 @@ A transparent de-esser for vocals and bright instruments with split-band/wideban
 
 | View | Preview | Notes |
 |---|---|---|
-| **Default editor** | ![Nemesis Hush](docs/screenshot.png) | Split-band Absolute (`6.5 kHz`, `Q 1.5`, `-30 dB`, `Inf`) cutting hiss `-2.0 dB`. |
+| **Default editor** | ![Nemesis Hush](docs/screenshot.png) | Split-band Absolute (`6.5 kHz`, `Q 1.5`, `-30 dB`, `Inf`) cutting hiss `-1.2 dB`. |
 
 ### UI colour legend
 
@@ -79,7 +79,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 | **Look-ahead** | `Off`, `0.5 ms`, `1 ms`, `2 ms`, `5 ms` | `Off` | Audio delay so the detector reacts ahead of transients |
 | **Listen / Delta** | Toggles | `Off` | Audition detector band, or `in − out` (`DELTA` overrides `LISTEN`; presets turn `DELTA` off) |
 | **Find / Set Thresh** | Actions (`1.5 s` scans) | — | **FIND** (`LISTEN` on): peaks `4–10 kHz` (`17` Q-`10` bins); **SET THRESH** (header): loudest `6%` (1 undo step) |
-| **Undo / Redo / Presets** | `Cmd+Z` / `Shift+Cmd+Z` · `7` presets | `Init` | History (not saved with session); presets (*Init*, *Male Vocal*, *Female Vocal*, *Gentle Touch*, *Hard Sibilance*, *Broadcast Voice*, *Find the S*) |
+| **Undo / Redo / A-B / Presets** | `Cmd+Z` / `Shift+Cmd+Z` · `7` presets · [your own](../../README.md#your-own-presets-undo-and-ab) | `Init` | History (not saved with session); `A` / `B` hold two complete settings (active one saved); presets (*Init*, *Male Vocal*, *Female Vocal*, *Gentle Touch*, *Hard Sibilance*, *Broadcast Voice*, *Find the S*) |
 
 ### Signal flow
 

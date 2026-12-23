@@ -28,6 +28,8 @@ public:
     void resized() override;
 
     juce::TextButton& guide() noexcept { return guideButton; }                       // for the smoke test
+    ui::UndoButtons& undoControls() noexcept { return undoButtons; }                 // for the smoke test
+    ui::AbButtons& abControls() noexcept { return abButtons; }                       // for the smoke test
     juce::TextButton& closest() noexcept { return closestButton; }                   // for the smoke test
     juce::String statusText() const { return statusLabel.getText(); }                 // for the smoke test
     // Runs `proceed` once it is fine to replace the custom curve (the only one there is): at once when there is none, else when the user says so.
@@ -89,6 +91,8 @@ private:
     ui::GuideButton guideButton { usage::guideTitle(), juce::String (usage::guideText()) };
     ui::Knob avgKnob, toleranceKnob, ceilingKnob;
     ui::Toggle resetOnPlayButton;
+    ui::UndoButtons undoButtons; // UNDO / REDO of the settings, over the JUDGE group (shared/ui Undo.h)
+    ui::AbButtons abButtons;     // A / B, beside them (shared/ui AbCompare.h)
     juce::TooltipWindow tooltipWindow { this, 600 };
 
     std::unique_ptr<juce::FileChooser> chooser;

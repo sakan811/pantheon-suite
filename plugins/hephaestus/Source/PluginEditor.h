@@ -29,7 +29,7 @@ public:
     ui::AbButtons& abControls() { return abButtons; }                                 // A / B, for UiCheck
     juce::TextButton& guide() { return guideButton; }                                  // the GUIDE button, for UiCheck
     std::vector<ui::Note> notes() const { return hep::adviceFor (adviceInput()); }                // what the band panel tells the user, for UiCheck
-    juce::ComboBox& presetSelector() { return presetBox; }                                    // the preset box (factory, user, SAVE), for UiCheck
+    ui::PresetBox& presetSelector() { return presetBox; }                                    // the preset box (factory, user, SAVE), for UiCheck
     juce::ComboBox& characterSelector() { return characterBox; }                     // Warm / Clean / Octave of the shown fill band, for UiCheck
 
 private:
@@ -42,10 +42,6 @@ private:
     int bandSignature() const;
     juce::String bandHint() const;
     hep::AdviceInput adviceInput() const;
-    void setPresetTooltip();
-    void fillPresetBox();
-    void presetBoxChanged();
-    void askUserPresetName();
     juce::String notesSignature() const;
     std::vector<ui::Note> panelNotes() const; // the band panel's notes, with PASTE's result first while it is fresh
     std::string pasteSaid;                    // what the last PASTE did (a note, not a modal alert)
@@ -61,7 +57,7 @@ private:
     std::array<std::unique_ptr<ui::Knob>, hep::maxBands> bandKnobs; // re-attached to whichever band is selected
     int bandKnobCount = 0;
 
-    ui::RechooseBox presetBox;
+    ui::PresetBox presetBox;
     ui::Choice stereoBox, osBox, curveBox;
     ui::Toggle deltaButton, matchButton;
     juce::TextButton clearMetersButton { "CLEAR" };
@@ -86,7 +82,6 @@ private:
     float inLevel = 0.0f, outLevel = 0.0f;
     std::array<juce::Rectangle<int>, (size_t) Panel::count> panelBounds;
     juce::Rectangle<int> nameplate, meterArea;
-    juce::String lastPresetKey;
     juce::String shownNotes;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HephaestusEditor)

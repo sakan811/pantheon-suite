@@ -9,6 +9,7 @@
 #include <cmath>
 #include <functional>
 #include "PluginEditor.h"
+#include "../../../shared/ui/Tests/PresetChecks.h"
 #include <pantheon/ui/Scaled.h>
 
 using namespace nemesis;
@@ -18,6 +19,7 @@ using test::fmt;
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    const ui::checks::PresetSandbox presetSandbox; // the user's own presets are never read or written here
     std::printf ("Nemesis UI check\n");
     NemesisProcessor proc;
     proc.setPlayConfigDetails (2, 2, 48000.0, 512);
@@ -347,7 +349,7 @@ int main()
         std::unique_ptr<juce::AudioProcessorEditor> holder (q.createEditor());
         auto& editor = ui::innerOf<NemesisEditor> (*holder);
         editor.setVisible (true);
-        check (editor.presetBox.getNumItems() == q.getNumPrograms() && editor.presetBox.getSelectedId() == male + 1, "the editor's preset box lists the presets and shows the current one");
+        check (editor.presetBox.getNumItems() == q.getNumPrograms() + 1 && editor.presetBox.getSelectedId() == male + 1, "the editor's preset box lists the presets and shows the current one");
         check (editor.lookahead.getRight() < editor.getWidth() - 70 && editor.lookahead.getNumItems() == kNumLookaheads, "the preset box and LOOK-AHEAD fit the header beside the GUIDE button");
     }
 
@@ -385,6 +387,15 @@ int main()
                 std::printf ("  too long (%d): %s\n", (int) n.text.size(), n.text.c_str());
             }
         check (! tooLong, "every note fits a line of the strip");
+    }
+
+    std::printf ("\nThe user's own presets\n");
+    {
+        const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
+        ui::checks::userPresets<NemesisProcessor, NemesisEditor> (say, [] (NemesisProcessor& p) -> ui::UserPresets& { return p.programs.user; },
+            [] (NemesisEditor& e) -> ui::PresetBox& { return e.presetBox; }, "thresh", "");
+        std::printf ("\nUNDO / REDO and A / B\n");
+        ui::checks::undoAndAb<NemesisProcessor, NemesisEditor> (say, "thresh");
     }
 
     return test::finish ("NemesisUiCheck");

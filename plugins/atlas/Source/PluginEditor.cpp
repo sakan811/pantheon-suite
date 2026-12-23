@@ -62,7 +62,7 @@ AtlasEditor::Strip::Strip (AtlasProcessor& p, int band)
     learn.setTooltip ("Listens to this band for four seconds of audio and sets THRESH, RATIO, ATTACK and RELEASE from what it hears (switches the band on): THRESH under the loud "
                       "part, RATIO from how far the level swings, ATTACK and RELEASE from how fast it rises and dies away. Play a typical stretch, with its loudest part.");
     toAll.setTooltip ("Copies this band's THRESH, RATIO, ATTACK and RELEASE to every other band.");
-    toAll.onClick = [&p, band] { copyDynamicsToAll (p.apvts, band); };
+    toAll.onClick = [&p, band] { ui::beginUndoStep (p.apvts, "TO ALL"); copyDynamicsToAll (p.apvts, band); };
     histogramArea.setTooltip ("How often the band's level was in each dB lately, and where the threshold is. Click to start it again.");
     histogramArea.onClick = [this, &p, band]
     {
@@ -85,6 +85,9 @@ AtlasEditor::AtlasEditor (AtlasProcessor& p)
       lookaheadBox (p.apvts, id::lookahead,
                     "The compressors read the sound this long before it is heard, so a fast peak is already being turned down when it arrives: set it "
                     "to about the ATTACK time. The whole sound is delayed by it (the host compensates). Changing it while playing restarts the bands."),
+      presetBox (p, p.userPresets, presets(), "The thresholds suit a master around -14 LUFS, so set THRESH where each band's meter first moves. Phase, oversampling, look-ahead, output and mix are kept."),
+      undoButtons (p.apvts, *this),
+      abButtons (p.ab),
       outKnob (p.apvts, id::out, "OUTPUT", "Output gain, after everything."),
       mixKnob (p.apvts, id::mix, "MIX", "Dry / wet: how much of what the compressors do is heard. 100 % is the compressed sound; lower mixes in the untouched bands "
                                           "(parallel compression). The bands are aligned, so it does not comb.")
@@ -98,6 +101,7 @@ AtlasEditor::AtlasEditor (AtlasProcessor& p)
         s.learn.onClick = [this, b] { view.learnBand (b); };
     }
     addAndMakeVisible (view);
+    undoButtons.onUse = [this] { view.stopMeasuring(); };
     view.onLayoutChanged = [this] { layoutStrips(); };
     clearButton.setTooltip ("End every solo and delta: all six bands, as they come out.");
     clearButton.onClick = [this] { proc.engine.monitor.solo = 0u; proc.engine.monitor.delta = 0u; };
@@ -108,12 +112,7 @@ AtlasEditor::AtlasEditor (AtlasProcessor& p)
                              "shape gets a lower THRESH, by how far, at most 12 dB. A starting point: a band's level and a curve are measured differently.");
     learnAllButton.onClick = [this] { learnedAll = true; repaint(); view.learnAll(); };
     targetButton.onClick = [this] { useTarget (juce::SystemClipboard::getTextFromClipboard()); };
-    for (int i = 0; i < (int) presets().size(); ++i)
-        presetBox.addItem (presets()[(size_t) i].name, i + 1);
-    presetBox.setSelectedId (p.getCurrentProgram() + 1, juce::dontSendNotification);
-    presetBox.onChange = [this] { proc.setCurrentProgram (presetBox.getSelectedId() - 1); setPresetTooltip(); };
-    setPresetTooltip();
-    for (auto* c : std::initializer_list<juce::Component*> { &phaseBox, &oversamplingBox, &lookaheadBox, &presetBox, &outKnob, &mixKnob, &clearButton, &guideButton, &learnAllButton, &targetButton })
+    for (auto* c : std::initializer_list<juce::Component*> { &phaseBox, &oversamplingBox, &lookaheadBox, &presetBox, &outKnob, &mixKnob, &clearButton, &guideButton, &learnAllButton, &targetButton, &undoButtons, &abButtons })
         addAndMakeVisible (*c);
 
     startTimerHz (kTimerHz);
@@ -138,6 +137,10 @@ void AtlasEditor::resized()
     header.removeFromRight (6);
     mixKnob.setBounds (header.removeFromRight (126).withSizeKeepingCentre (126, 52));
     header.removeFromRight (12);
+    // UNDO / REDO and A / B in the top strip of the header, which the labels of the boxes leave free.
+    const auto strip = header.withHeight (16).translated (0, -6);
+    undoButtons.setBounds (strip.getX(), strip.getY(), ui::UndoButtons::kWidth, strip.getHeight());
+    abButtons.setBounds (strip.getX() + ui::UndoButtons::kWidth + 10, strip.getY(), ui::AbButtons::kWidth, strip.getHeight());
     auto row = header.withTrimmedTop (28).withHeight (28);
     phaseLabel = { row.getX() + 2, row.getY() - 15, 120, 12 };
     phaseBox.setBounds (row.removeFromLeft (112));
@@ -168,17 +171,6 @@ void AtlasEditor::resized()
     stripArea = bounds.removeFromTop (stripHeight);
     noteStrip = bounds.withTrimmedTop (6).withHeight (ui::kNoteStripHeight);
     layoutStrips();
-}
-
-void AtlasEditor::setPresetTooltip()
-{
-    const auto& list = presets();
-    const int index = presetBox.getSelectedId() - 1;
-    juce::String text = "Presets: starting points. The thresholds suit a master around -14 LUFS, so set THRESH where each band's meter first moves. "
-                        "Phase, oversampling, look-ahead, output and mix are kept.";
-    if (juce::isPositiveAndBelow (index, (int) list.size()))
-        text << "\n\n" << list[(size_t) index].name << ": " << list[(size_t) index].purpose;
-    presetBox.setTooltip (text);
 }
 
 AdviceInput AtlasEditor::adviceInput() const
@@ -217,6 +209,11 @@ void AtlasEditor::layoutStrips()
 {
     shownLayout = layoutSignature();
     const auto l = layoutOf (proc.apvts);
+    unsigned present = 0u;
+    for (int b = 0; b < l.numBands; ++b)
+        present |= 1u << l.slot[(size_t) b];
+    proc.engine.monitor.solo &= present; // UNDO or a preset took a soloed band away: its solo would mute the others with no button lit
+    proc.engine.monitor.delta &= present;
     for (auto& strip : strips)
     {
         strip->bounds = {};
@@ -359,12 +356,7 @@ void AtlasEditor::timerCallback()
         const float fall = gui::kMeterRangeDb / (float) kTimerHz;
         s.shownReduction = std::fabs (now) >= std::fabs (s.shownReduction) ? now : s.shownReduction + juce::jlimit (-fall, fall, now - s.shownReduction);
     }
-    if (const int prog = proc.getCurrentProgram(); prog != lastProgram)
-    {
-        lastProgram = prog;
-        presetBox.setSelectedId (prog + 1, juce::dontSendNotification);
-        setPresetTooltip();
-    }
+    presetBox.sync();
     if (layoutSignature() != shownLayout) // a host or a preset changed the splits
         layoutStrips();
     view.tick (1.0f / (float) kTimerHz);

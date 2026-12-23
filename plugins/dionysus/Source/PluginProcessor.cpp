@@ -9,7 +9,7 @@ DionysusProcessor::DionysusProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "STATE", dionysus::createLayout())
+      apvts (*this, &undo, "STATE", dionysus::createLayout())
 {
 }
 
@@ -70,6 +70,7 @@ void DionysusProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, 
 void DionysusProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     programs.saveTo (apvts.state);
+    ab.saveTo (apvts.state);
     if (auto xml = apvts.copyState().createXml())
         copyXmlToBinary (*xml, dest);
 }
@@ -80,6 +81,7 @@ void DionysusProcessor::setStateInformation (const void* data, int size)
         if (xml->hasTagName (apvts.state.getType()))
         {
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
+            ab.loadFrom (apvts.state); // a session from before A / B has no abSlot: it opens on slot 0
             programs.loadFrom (apvts.state);
         }
 }

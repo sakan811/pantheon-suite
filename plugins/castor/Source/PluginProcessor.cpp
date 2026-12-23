@@ -11,6 +11,7 @@ CastorProcessor::CastorProcessor()
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, &undo, "STATE", castor::createLayout())
 {
+    programs.user.listening = [] (const juce::String& pid) { return pid == castor::id::listen; };
 }
 
 bool CastorProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -59,6 +60,7 @@ void CastorProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 void CastorProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     programs.saveTo (apvts.state);
+    ab.saveTo (apvts.state);
     if (auto xml = apvts.copyState().createXml())
         copyXmlToBinary (*xml, dest);
 }
@@ -69,6 +71,7 @@ void CastorProcessor::setStateInformation (const void* data, int size)
         if (xml->hasTagName (apvts.state.getType()))
         {
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
+            ab.loadFrom (apvts.state); // a session from before A / B has no abSlot: it opens on slot 0
             programs.loadFrom (apvts.state);
         }
 }
