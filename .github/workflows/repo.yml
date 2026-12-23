@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The Pantheon authors
+
+name: repo
+
+# The repository's own mechanical rules (licence lines, links, CI rules, generated agent files, dependency direction), on every change: it takes
+# seconds, so it has no `changes` job.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  facts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No FAIL in the repository's facts
+        shell: bash # with pipefail: a facts.sh that crashes is not a pass
+        run: |
+          { scripts/facts.sh repo && scripts/facts.sh suite; } | tee facts.log
+          ! grep '^FAIL' facts.log
+      - name: The hooks do what they say
+        run: scripts/hooks/test.sh

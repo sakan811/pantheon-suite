@@ -7,10 +7,11 @@ cmake-build-*/
 .DS_Store
 .vscode/
 .idea/
-# Claude Code: local state stays out; the project's skills and agents are committed
+# Claude Code: local state stays out; the project's skills, agents and hooks are committed
 .claude/*
 !.claude/skills/
 !.claude/agents/
+!.claude/settings.json
 # Qwen Code: local session state and agent worktrees stay out
 .qwen/
 
