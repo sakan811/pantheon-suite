@@ -1320,9 +1320,17 @@ namespace
 enum LibraryId { recentBase = 1, templateBase = 100, chooseTemplateFolder = 300, importDawprojectId = 310, saveSnapshotId = 400, restoreBase = 500, deleteBase = 600 };
 }
 
+// Says that the automation of an instrument went with it (UNDO brings both back). Nothing for no lanes.
+void MainComponent::tellLanesRemoved (int lanes)
+{
+    if (lanes > 0 && notify)
+        notify (juce::String (lanes) + (lanes == 1 ? " automation lane" : " automation lanes") + " of the instrument before went with it. UNDO brings both back.");
+}
+
 juce::PopupMenu MainComponent::buildLibraryMenu()
 {
     juce::PopupMenu menu;
+    settings.refreshShared (opts.settingsFile);   // the MCP server keeps its projects and the template folder there too
     menu.addSectionHeader ("Recent projects");
     int shown = 0;
     for (int i = 0; i < settings.recentProjects.size(); ++i)
@@ -1377,19 +1385,20 @@ void MainComponent::showLibraryMenu()
     if (refuseWhileBusy()) return;
     auto menu = buildLibraryMenu();
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&libraryButton),
-                        [safe = juce::Component::SafePointer<MainComponent> (this)] (int id)
+                        [safe = juce::Component::SafePointer<MainComponent> (this), recent = settings.recentProjects, templates = settings.templateFolder] (int id)
     {
+        // the lists the menu was made from: a save may read the settings again while it is open
         if (safe == nullptr || id <= 0) return;
         auto& self = *safe;
         if (id >= recentBase && id < recentBase + 100 - 1 && id < templateBase)
         {
-            const juce::File f (self.settings.recentProjects[id - recentBase]);
+            const juce::File f (recent[id - recentBase]);
             self.openProjectRequested (f);
         }
         else if (id >= templateBase && id < chooseTemplateFolder)
         {
             int n = 0;
-            for (const auto& f : juce::File (self.settings.templateFolder).findChildFiles (juce::File::findFiles, false, "*.olympus"))
+            for (const auto& f : juce::File (templates).findChildFiles (juce::File::findFiles, false, "*.olympus"))
                 if (n++ == id - templateBase)
                 {
                     self.askToDiscard ("Start from the template and lose them?", [safe, f] { if (safe != nullptr) safe->newFromTemplate (f); });
@@ -1407,8 +1416,7 @@ void MainComponent::showLibraryMenu()
                 if (safe == nullptr) return;
                 safe->dialogOpen = false;
                 if (fc.getResult() == juce::File()) return;
-                safe->settings.templateFolder = fc.getResult().getFullPathName();
-                safe->settings.save (safe->opts.settingsFile);
+                safe->settings.saveShared (safe->opts.settingsFile, [folder = fc.getResult().getFullPathName()] (Settings& s) { s.templateFolder = folder; });
             });
         }
         else if (id == importDawprojectId)
@@ -1446,16 +1454,11 @@ void MainComponent::showLibraryMenu()
 
 bool MainComponent::newFromTemplate (const juce::File& file)
 {
-    const auto recentBefore = settings.recentProjects;
-    const auto lastBefore = settings.lastProject;
     const auto discarded = autosaveFile(); // the session this replaces, as OPEN does
-    if (! openProject (file))
+    // the template is read and let go: the new project has no file, and the recent list and the last project do not name the template
+    if (! openProject (file, false))
         return false;
     discarded.deleteFile();
-    // the template is read and let go: the new project has no file, and the recent list and the last project do not name the template
-    settings.recentProjects = recentBefore;
-    settings.lastProject = lastBefore;
-    settings.save (opts.settingsFile);
     {
         const juce::ScopedLock sl (session.lock);
         session.projectFile = juce::File();
@@ -1518,6 +1521,9 @@ bool MainComponent::restoreSnapshotNamed (const juce::String& name)
     if (at < 0) { showError ("There is no snapshot called '" + name + "'."); return false; }
     const auto sn = snapshotStore.all()[(std::size_t) at];
     if (sn.project != session.projectFile) { showError ("The snapshot '" + sn.name + "' was taken in another project file: its audio paths would point to the wrong folder."); return false; }
+    // At another sample rate all its audio is converted, which can take seconds: the old project must not go on playing meanwhile.
+    if (const double rate = sn.xml->getDoubleAttribute ("sampleRate"); rate > 0.0 && std::abs (rate - session.sampleRate) >= 0.5)
+        source.playing = false;
     juce::String error;
     if (! editor.restoreSnapshot (*sn.xml, "Restore snapshot '" + sn.name + "'", error)) { showError (error); return false; }
     lastEditorHash = 0;
@@ -1804,7 +1810,7 @@ void MainComponent::saveAudioState()
 {
     if (auto xml = deviceManager.createStateXml())
         settings.audioDeviceState = xml->toString();
-    settings.save (opts.settingsFile);
+    settings.saveShared (opts.settingsFile);
 }
 
 void MainComponent::setDeviceForTest (const DeviceState& state)
@@ -2410,7 +2416,7 @@ void MainComponent::newProject()
     refreshNow();
 }
 
-bool MainComponent::openProject (const juce::File& file)
+bool MainComponent::openProject (const juce::File& file, bool remember)
 {
     if (! file.existsAsFile())
     {
@@ -2481,9 +2487,11 @@ bool MainComponent::openProject (const juce::File& file)
         resized();
     }
     seek (0);
-    settings.lastProject = file.getFullPathName();
-    settings.addRecent (file.getFullPathName());
-    settings.save (opts.settingsFile);
+    if (remember)
+    {
+        settings.lastProject = file.getFullPathName();
+        settings.saveShared (opts.settingsFile, [&file] (Settings& s) { s.addRecent (file.getFullPathName()); });
+    }
     snapshotStore.clear();   // the snapshots of the project before are not this one's
     refreshNow();
     arrange.zoomToFit();
@@ -2547,8 +2555,7 @@ bool MainComponent::saveTo (const juce::File& file)
     lastEditorHash = 0;
     loadedProjectMtime = file.getLastModificationTime();
     settings.lastProject = file.getFullPathName();
-    settings.addRecent (file.getFullPathName());
-    settings.save (opts.settingsFile);
+    settings.saveShared (opts.settingsFile, [&file] (Settings& s) { s.addRecent (file.getFullPathName()); });
     deleteAutosaves();   // the project is on disk: its autosave is no longer news
     // Save As: the old project's autosave holds this session's work too, so it goes; an untitled session's autosave goes with its first save
     if (before != juce::File() && before != file) autosaveFileFor (before).deleteFile();
@@ -2730,7 +2737,7 @@ void MainComponent::setPunchEdge (bool out)
 void MainComponent::cycleCountIn()
 {
     settings.countInBars = (settings.countInBars + 1) % 3;
-    settings.save (opts.settingsFile);
+    settings.saveShared (opts.settingsFile);
     updateTransport();
 }
 
@@ -3072,7 +3079,7 @@ bool MainComponent::addPluginFolder (const juce::File& folder)
         return false;
     }
     settings.pluginFolders.addIfNotAlreadyThere (folder.getFullPathName());
-    settings.save (opts.settingsFile);
+    settings.saveShared (opts.settingsFile);
     scanPlugins (false, false);
     return true;
 }
@@ -3242,7 +3249,7 @@ void MainComponent::chooseAndRender()
         return;
     settings.renderBits = choice.bits;
     settings.renderStems = choice.writeStems;
-    settings.save (opts.settingsFile);
+    settings.saveShared (opts.settingsFile);
     const auto start = session.projectFile != juce::File() ? session.projectFile.getParentDirectory().getChildFile (session.name + " stems") : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
     launchRenderChooser ("Render the stems into this folder", "Rendering the stems", start, choice);
 }
@@ -3272,7 +3279,7 @@ void MainComponent::chooseAndExport()
     choice.writeStems = false;
     choice.writeMix = true;
     settings.renderBits = choice.bits;
-    settings.save (opts.settingsFile);
+    settings.saveShared (opts.settingsFile);
     // a range that cannot be written is refused before the folder is asked for
     if (settings.exportRange != "whole")
     {
@@ -3507,7 +3514,7 @@ void MainComponent::showPluginsMenu()
         if (safe == nullptr) return;
         safe->settings.scanSuiteOnly = ! safe->settings.scanSuiteOnly;
         safe->session.catalog.setSuiteOnly (safe->settings.scanSuiteOnly);
-        safe->settings.save (safe->opts.settingsFile);
+        safe->settings.saveShared (safe->opts.settingsFile);
         safe->requestRefresh();
     });
     menu.addItem ("Look in a folder...", [safe] { if (safe != nullptr) safe->chooseFolder(); });
@@ -3525,7 +3532,7 @@ void MainComponent::showPluginsMenu()
             {
                 if (safe == nullptr) return;
                 safe->settings.pluginFolders.removeString (f);
-                safe->settings.save (safe->opts.settingsFile);
+                safe->settings.saveShared (safe->opts.settingsFile);
                 safe->scanPlugins();
             });
     }
@@ -3954,7 +3961,9 @@ void MainComponent::showInstrumentMenu (int track)
                 }
                 if (! juce::isPositiveAndBelow (track, (int) safe->session.tracks.size())) return;
                 juce::String error;
-                if (! safe->editor.setTrackInstrument (track, n, error)) safe->showError (error);
+                int lanes = 0;
+                if (! safe->editor.setTrackInstrument (track, n, error, &lanes)) safe->showError (error);
+                safe->tellLanesRemoved (lanes);
                 safe->requestRefresh();
             });
         };
@@ -3983,7 +3992,9 @@ void MainComponent::showInstrumentMenu (int track)
                 if (safe->session.renderRunning()) { safe->showError ("A render is running: wait for it or cancel it first."); return; }
                 safe->closeTrackEditors();
                 juce::String error;
-                if (! safe->editor.removeTrackInstrument (track, error)) safe->showError (error);
+                int lanes = 0;
+                if (! safe->editor.removeTrackInstrument (track, error, &lanes)) safe->showError (error);
+                safe->tellLanesRemoved (lanes);
                 safe->requestRefresh();
             });
             if (frozen)

@@ -249,7 +249,8 @@ public:
 
     // ---- what the buttons do (public so the checks can press them) ----------------------------------------------------------------
     void newProject();
-    bool openProject (const juce::File& file);
+    // `remember` false: it is not put in the recent list or kept as the last project (a template).
+    bool openProject (const juce::File& file, bool remember = true);
     void openProjectRequested (const juce::File& file);
     bool saveProject();
     // `done` (optional) gets whether the file was written; it runs after the chooser, which is asynchronous.
@@ -587,6 +588,7 @@ private:
     void updateTitle();
     void updateTransport();
     void showError (const juce::String& message);
+    void tellLanesRemoved (int lanes);
     void chooseAndOpen();
     void chooseAndImport();
     void locateMissingAudio (ClipRef ref);

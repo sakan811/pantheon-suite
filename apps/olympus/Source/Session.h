@@ -2283,7 +2283,8 @@ public:
         return true;
     }
 
-    bool moveMarker (int index, juce::int64 sample, juce::String& error)
+    // `movedTo` is the marker's place in the sorted list afterwards.
+    bool moveMarker (int index, juce::int64 sample, juce::String& error, int* movedTo = nullptr)
     {
         const juce::ScopedLock sl (lock);
         if (! juce::isPositiveAndBelow (index, (int) markers.size())) { error = "No marker " + juce::String (index); return false; }
@@ -2291,6 +2292,7 @@ public:
         markers.erase (markers.begin() + index);
         placeStart (m.start, m.beatTicks, m.beatLocked, juce::jmax ((juce::int64) 0, sample));
         auto at = std::upper_bound (markers.begin(), markers.end(), m.start, [] (juce::int64 s, const Marker& o) { return s < o.start; });
+        if (movedTo != nullptr) *movedTo = (int) (at - markers.begin());
         markers.insert (at, std::move (m));
         dirty = true;
         bumpRevision();
@@ -2345,7 +2347,9 @@ public:
         slot->postFader = postFader;
         slot->sidechainTrack = sidechainTrack;
         chain.insert (chain.begin() + position, std::move (slot));
+        remapAutomationOnInsert (*tracks[(size_t) track], position);
         updateLatenciesLocked();
+        publishPlaybackSnapshotLocked();
         dirty = true;
         return true;
     }
@@ -2508,10 +2512,11 @@ public:
         return true;
     }
 
-    // Gives each of `to` the same chain as `from`, with the same settings (a copy of every plugin's state).
-    bool copyChain (int from, const std::vector<int>& to, juce::String& error)
+    // Gives each of `to` the same chain as `from`, with the same settings (a copy of every plugin's state) and the same sidechain sources.
+    // A source that a target cannot be keyed from (the target itself, or a loop) is left off there, with a line in `dropped`.
+    bool copyChain (int from, const std::vector<int>& to, juce::String& error, juce::StringArray* dropped = nullptr)
     {
-        struct Snap { juce::String plugin; bool bypass = false; bool postFader = false; float wet = 1.0f; juce::MemoryBlock state; };
+        struct Snap { juce::String plugin; bool bypass = false; bool postFader = false; float wet = 1.0f; int sidechainTrack = -1; juce::MemoryBlock state; };
         std::vector<Snap> chainSnap;
         std::vector<int> targets;
         double snapRate = 0.0;
@@ -2528,7 +2533,7 @@ public:
             snapRate = sampleRate;
             chainSnap.reserve (tracks[(size_t) from]->chain.size());
             for (auto& s : tracks[(size_t) from]->chain)
-                chainSnap.push_back ({ s->plugin, s->bypass, s->postFader, s->wet, stateOf (*s) });
+                chainSnap.push_back ({ s->plugin, s->bypass, s->postFader, s->wet, s->sidechainTrack, stateOf (*s) });
         }
 
         // Every new chain is built outside `lock` so plugin creation does not silence the audio callback:
@@ -2586,6 +2591,22 @@ public:
             trk.chain = std::move (b.second);
             clearPluginAutomation (trk);
         }
+        // only now, one by one: a loop can come from the chains that replaced the old ones and from the sources set just before
+        for (const auto& b : built)
+        {
+            auto& trk = *tracks[(size_t) b.first];
+            for (size_t i = 0; i < trk.chain.size() && i < chainSnap.size(); ++i)
+            {
+                const int source = chainSnap[i].sidechainTrack;
+                juce::String why;
+                if (source < 0)
+                    continue;
+                if (canSidechainTrack (b.first, source, why))
+                    trk.chain[i]->sidechainTrack = source;
+                else if (dropped != nullptr)
+                    dropped->add ("Track '" + trk.name + "', slot " + juce::String ((int) i) + " (" + trk.chain[i]->plugin + "): " + why);
+            }
+        }
         updateLatenciesLocked();
         publishPlaybackSnapshotLocked();
         dirty = true;
@@ -2608,8 +2629,9 @@ public:
         return inst;
     }
 
+    // The automation of the instrument it replaces goes with that instrument; `lanesRemoved` says how many lanes that was.
     bool setTrackInstrument (int track, const juce::String& query, juce::String& error,
-                             const std::function<void()>& onBeforeReplace = {})
+                             const std::function<void()>& onBeforeReplace = {}, int* lanesRemoved = nullptr)
     {
         double snapRate = 0.0;
         {
@@ -2649,13 +2671,15 @@ public:
         if (trk.instrument != nullptr && trk.instrument->instance != nullptr)
             trk.instrument->instance->setPlayHead (nullptr);
         trk.instrument = std::move (slot);
+        const int removed = clearInstrumentAutomation (trk);
+        if (lanesRemoved != nullptr) *lanesRemoved = removed;
         updateLatenciesLocked();
         publishPlaybackSnapshotLocked();
         dirty = true;
         return true;
     }
 
-    bool removeTrackInstrument (int track, juce::String& error)
+    bool removeTrackInstrument (int track, juce::String& error, int* lanesRemoved = nullptr)
     {
         const juce::ScopedLock sl (lock);
         if (! juce::isPositiveAndBelow (track, (int) tracks.size())) { error = "No track " + juce::String (track); return false; }
@@ -2665,6 +2689,8 @@ public:
         if (trk.instrument->instance != nullptr)
             trk.instrument->instance->setPlayHead (nullptr);
         trk.instrument.reset();
+        const int removed = clearInstrumentAutomation (trk);
+        if (lanesRemoved != nullptr) *lanesRemoved = removed;
         updateLatenciesLocked();
         publishPlaybackSnapshotLocked();
         dirty = true;
@@ -3357,6 +3383,39 @@ public:
         }
     }
 
+    // Whether every buffer of these tracks can be resampled from `old` to `rate`: the reason in `error` when one would not fit the resampler.
+    static bool canResampleTracks (const std::vector<std::unique_ptr<Track>>& list, double old, double rate, juce::String& error)
+    {
+        for (const auto& t : list)
+        {
+            for (auto* clipList : t->clipLists())
+            for (auto& c : *clipList)
+            {
+                const auto& resampledBuffer = c.source != nullptr ? c.source : c.audio; // a stretched clip's source is what is resampled
+                if (resampledBuffer == nullptr)
+                    continue;
+                const double wanted = std::ceil ((double) resampledBuffer->getNumSamples() / (old / rate)); // the length resampled() would want
+                if (! std::isfinite (wanted) || wanted > (double) (std::numeric_limits<int>::max() - 16))
+                {
+                    error = "Clip '" + c.name + "' on track '" + t->name + "' cannot be resampled to " + juce::String (rate)
+                            + " Hz; the rate is unchanged.";
+                    return false;
+                }
+            }
+            if (t->frozen && t->frozenAudio != nullptr)
+            {
+                const double wanted = std::ceil ((double) t->frozenAudio->getNumSamples() / (old / rate));
+                if (! std::isfinite (wanted) || wanted > (double) (std::numeric_limits<int>::max() - 16))
+                {
+                    error = "Frozen audio on track '" + t->name + "' cannot be resampled to " + juce::String (rate)
+                            + " Hz; the rate is unchanged.";
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     // Makes `rate` the session's rate (the device's, see the window). Message thread. Without clip audio it only sets the rate. With audio, every
     // buffer of the pool is resampled once (a buffer shared by clips stays shared), and every clip, marker and the loop is scaled to the new
     // rate in samples (so it keeps its seconds; a clip keeps at least one sample). Then every plugin of every track and the monitor chain
@@ -3373,34 +3432,8 @@ public:
 
         // pre-flight: every clip's buffer must fit the resampler's length guard before anything changes, so a refused rate leaves the
         // whole session as it was (a buffer kept at the old rate under a new one would be resampled down by the next adoptRate)
-        if (old > 0.0)
-            for (auto& t : tracks)
-            {
-                for (auto* clipList : t->clipLists())
-                for (auto& c : *clipList)
-                {
-                    const auto& resampledBuffer = c.source != nullptr ? c.source : c.audio; // a stretched clip's source is what is resampled
-                    if (resampledBuffer == nullptr)
-                        continue;
-                    const double wanted = std::ceil ((double) resampledBuffer->getNumSamples() / (old / rate)); // the length resampled() would want
-                    if (! std::isfinite (wanted) || wanted > (double) (std::numeric_limits<int>::max() - 16))
-                    {
-                        error = "Clip '" + c.name + "' on track '" + t->name + "' cannot be resampled to " + juce::String (rate)
-                                + " Hz; the rate is unchanged.";
-                        return false;
-                    }
-                }
-                if (t->frozen && t->frozenAudio != nullptr)
-                {
-                    const double wanted = std::ceil ((double) t->frozenAudio->getNumSamples() / (old / rate));
-                    if (! std::isfinite (wanted) || wanted > (double) (std::numeric_limits<int>::max() - 16))
-                    {
-                        error = "Frozen audio on track '" + t->name + "' cannot be resampled to " + juce::String (rate)
-                                + " Hz; the rate is unchanged.";
-                        return false;
-                    }
-                }
-            }
+        if (old > 0.0 && ! canResampleTracks (tracks, old, rate, error))
+            return false;
 
         // every distinct buffer of the clips, converted once; the old ones are kept alive until the clips are changed
         std::map<const juce::AudioBuffer<float>*, std::shared_ptr<const juce::AudioBuffer<float>>> converted;
@@ -4864,7 +4897,9 @@ public:
     }
 
     // Restores tracks, master chain and timeline state from an XML snapshot (structural undo/redo) without touching projectFile, monitor or undo.
-    bool restoreEditXml (const juce::XmlElement& xml, juce::StringArray* warningsOut = nullptr)
+    // An XML written at another sample rate is read at its own rate and then converted by adoptRate, as a project opened under a device at
+    // another rate is: its positions count that rate's samples. False (the reason in `why`) changes nothing.
+    bool restoreEditXml (const juce::XmlElement& xml, juce::StringArray* warningsOut = nullptr, juce::String* why = nullptr)
     {
         if (! xml.hasTagName ("OlympusProject"))
             return false;
@@ -4883,9 +4918,18 @@ public:
             baseDir = juce::File (undoBase);
         const double xmlRate = xml.getDoubleAttribute ("sampleRate", 0.0);
         const double usableXmlRate = (std::isfinite (xmlRate) && xmlRate >= kMinValidRate && xmlRate <= kMaxValidRate) ? xmlRate : 0.0;
-        const double parseRate = currentRate > 0.0 ? currentRate : usableXmlRate;
+        const bool convert = currentRate > 0.0 && usableXmlRate > 0.0 && std::abs (usableXmlRate - currentRate) >= 0.5;
+        const double parseRate = convert || currentRate <= 0.0 ? usableXmlRate : currentRate;
 
+        if (convert)
+            pool.clear();   // it holds the files at the session's rate, and this XML is read at another
         auto parsed = parseXml (xml, baseDir, parseRate);
+        if (juce::String problem; convert && ! canResampleTracks (parsed.tracks, usableXmlRate, currentRate, problem))
+        {
+            pool.clear();
+            if (why != nullptr) *why = problem;
+            return false;
+        }
 
         const juce::ScopedLock sl (lock);
         clearProjectPlayheadsLocked();
@@ -4914,6 +4958,16 @@ public:
         updateCrossfadeLocked();
         if (warningsOut != nullptr)
             *warningsOut = parsed.problems;
+        if (convert)
+        {
+            // everything put in above counts samples of the XML's rate: the session is at that rate for the length of this conversion
+            sampleRate = usableXmlRate;
+            tempo.sampleRate = usableXmlRate;
+            juce::String problem;
+            const bool converted = adoptRate (currentRate, problem);
+            jassertquiet (converted);   // canResampleTracks answered for it
+            pool.clear();   // converted twice (the file to the XML's rate, that to the session's): an undo, or a clip added later, reads the file itself
+        }
 
         prepareLocked (offline);
         updateLatenciesLocked();
@@ -7435,6 +7489,22 @@ private:
         return "plugin:" + juce::String (slot) + ":" + juce::String (param);
     }
 
+    // A plugin was put in at `insertedSlot`: the lanes of the plugins behind it follow them one place on.
+    static void remapAutomationOnInsert (Track& t, int insertedSlot)
+    {
+        for (auto& lane : t.automation)
+        {
+            if (lane.slotIndex >= insertedSlot)
+            {
+                ++lane.slotIndex;
+                lane.targetId = pluginTargetId (lane.slotIndex, lane.paramIndex);
+            }
+        }
+        int s = -1, p = -1;
+        if (parsePluginTarget (t.activeAutoTarget, s, p) && s >= insertedSlot)
+            t.activeAutoTarget = pluginTargetId (s + 1, p);
+    }
+
     static void remapAutomationOnRemove (Track& t, int removedSlot)
     {
         t.automation.erase (std::remove_if (t.automation.begin(), t.automation.end(),
@@ -7499,6 +7569,20 @@ private:
         int s = -1, p = -1;
         if (parsePluginTarget (t.activeAutoTarget, s, p) && s >= 0)
             t.activeAutoTarget = "volume";
+    }
+
+    // Takes the lanes of the track's instrument off it (slot -1 with a parameter; volume and pan have none). Returns how many. A lane names a
+    // parameter by its number, so one left behind would turn another control of the next instrument.
+    static int clearInstrumentAutomation (Track& t)
+    {
+        const auto first = std::remove_if (t.automation.begin(), t.automation.end(),
+                                           [] (const AutomationLane& l) { return l.slotIndex == -1 && l.paramIndex >= 0; });
+        const int removed = (int) (t.automation.end() - first);
+        t.automation.erase (first, t.automation.end());
+        int s = -1, p = -1;
+        if (parsePluginTarget (t.activeAutoTarget, s, p) && s == -1)
+            t.activeAutoTarget = "volume";
+        return removed;
     }
 
     static const AutomationLane* findActiveLane (const std::vector<AutomationLane>& lanes, juce::StringRef targetId)

@@ -80,10 +80,7 @@ struct Settings
                 if (const auto path = f->getStringAttribute ("path"); path.trim().isNotEmpty())
                     s.pluginFolders.addIfNotAlreadyThere (path);
             s.lastProject = xml->getStringAttribute ("lastProject");
-            s.templateFolder = xml->getStringAttribute ("templateFolder");
-            for (auto* r : xml->getChildWithTagNameIterator ("Recent"))
-                if (const auto path = r->getStringAttribute ("path"); path.trim().isNotEmpty() && s.recentProjects.size() < kMaxRecent)
-                    s.recentProjects.addIfNotAlreadyThere (path);
+            s.takeShared (*xml);
             s.scanSuiteOnly = xml->getBoolAttribute ("scanSuiteOnly", false);
             s.extraLatencySamples = juce::jlimit (0, 1000000, xml->getIntAttribute ("extraLatency", 0));
             // an older file has none of these: the defaults (32-bit float, stems on); an unknown depth is 32 too
@@ -115,6 +112,40 @@ struct Settings
                 file.copyFileTo (bad);
         }
         return s;
+    }
+
+    // The window and the MCP server run side by side and both keep the recent projects and the template folder in this one file. So the file
+    // owns those two: a program reads them again before it shows them, and changes them only through saveShared, which reads, changes and
+    // writes under a lock that the other program takes too. False (nothing taken) when the file is missing or is not settings.
+    bool refreshShared (const juce::File& file = defaultFile())
+    {
+        if (! file.existsAsFile())
+            return false;
+        const auto xml = juce::parseXML (file);
+        if (xml == nullptr || ! xml->hasTagName ("OlympusSettings"))
+            return false;
+        takeShared (*xml);
+        return true;
+    }
+
+    // Saves these settings with the file's own recent projects and template folder, after `change` (which may change those two).
+    void saveShared (const juce::File& file = defaultFile(), const std::function<void (Settings&)>& change = {})
+    {
+        const FileLock guard (file);
+        refreshShared (file);
+        if (change) change (*this);
+        save (file);
+    }
+
+    // For a program that keeps only the shared two (the server): everything else in the file stays as it is there.
+    void updateShared (const juce::File& file, const std::function<void (Settings&)>& change)
+    {
+        const FileLock guard (file);
+        auto disk = load (file);
+        if (disk.refreshShared (file))
+            *this = std::move (disk);
+        if (change) change (*this);
+        save (file);
     }
 
     // Written beside the file and moved over it, so a crash in the write leaves the previous settings (as the monitor chain's save does).
@@ -163,6 +194,28 @@ struct Settings
         for (auto& f : pluginFolders)
             path.add (juce::File (f));
         return path;
+    }
+
+private:
+    // One lock per settings file, across processes. A program that hangs with it must not hang the other: after two seconds the write goes on
+    // without it (the read just before still merges, so only a change in that same instant can be lost).
+    struct FileLock
+    {
+        explicit FileLock (const juce::File& file) : lock ("olympus-settings-" + juce::String::toHexString (file.getFullPathName().hashCode64())), held (lock.enter (2000)) {}
+        ~FileLock() { if (held) lock.exit(); }
+        FileLock (const FileLock&) = delete;
+        FileLock& operator= (const FileLock&) = delete;
+        juce::InterProcessLock lock;
+        const bool held;
+    };
+
+    void takeShared (const juce::XmlElement& xml)
+    {
+        templateFolder = xml.getStringAttribute ("templateFolder");
+        recentProjects.clear();
+        for (auto* r : xml.getChildWithTagNameIterator ("Recent"))
+            if (const auto path = r->getStringAttribute ("path"); path.trim().isNotEmpty() && recentProjects.size() < kMaxRecent)
+                recentProjects.addIfNotAlreadyThere (path);
     }
 };
 }

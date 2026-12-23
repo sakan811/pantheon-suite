@@ -3311,6 +3311,30 @@ int main()
         test::check (w->arrange.markerAtForTest ({ ArrangeView::kHeaderWidth + 10, markerY }) == 0
                          && w->arrange.markerAtForTest ({ ArrangeView::kHeaderWidth + 200, markerY }) == -1,
                      "a marker is grabbable where its name is drawn, not over the blank lane past it");
+
+        // a beat-locked marker dragged past another of the same name stays the one held, step after step
+        {
+            juce::String markerError;
+            w->editor.removeMarker (0, markerError);
+            w->editor.setSnap (false);
+            const double rate = w->session.sampleRate;
+            const auto beatAt = [&] (double beat) { return (juce::int64) std::llround (w->session.tempo.beatsToSamples (beat)); };
+            w->editor.addMarker ("M", beatAt (1.0), true);
+            w->editor.addMarker ("M", beatAt (2.0), true);
+            w->refreshNow();
+            const int laneY = ArrangeView::kRulerHeight + ArrangeView::kLoopHeight + ArrangeView::kPunchHeight + 10;
+            const auto xAt = [&] (double beat) { return ArrangeView::kHeaderWidth + juce::roundToInt ((double) beatAt (beat) * w->arrange.zoom / rate); };
+            const juce::Point<int> grab (xAt (1.0) + 1, laneY);
+            w->arrange.mouseDown (mouseAt (w->arrange, grab));
+            for (double beat : { 1.6, 2.2, 2.7, 3.0 })
+                w->arrange.mouseDrag (mouseAt (w->arrange, { xAt (beat) + 1, laneY }));
+            w->arrange.mouseUp (mouseAt (w->arrange, { xAt (3.0) + 1, laneY }));
+            const auto& m = w->session.markers;
+            test::check (m.size() == 2 && m[0].start == beatAt (2.0) && std::abs ((double) (m[1].start - beatAt (3.0))) < rate / 50.0,
+                         "a marker dragged from beat 1 past the one on beat 2 to beat 3: the one on beat 2 has not moved ("
+                             + juce::String (m[0].start) + ", " + juce::String (m[1].start) + ")");
+            w->editor.setSnap (true);
+        }
     }
 
     // [44] The click with no audio: an empty track plays while the metronome is on (the transport's copy follows the switch), the click is
@@ -6227,7 +6251,26 @@ int main()
         templateFolder.createDirectory();
         test::check (w->saveTo (project) && w->saveTo (templateFolder.getChildFile ("podcast.olympus")) && w->saveTo (project), "the project and a template are saved");
         test::check (Settings::load (settingsFile).recentProjects.size() == 2 && Settings::load (settingsFile).recentProjects[0] == project.getFullPathName(), "saving puts the project first in the settings' recent list");
-        w->settings.templateFolder = templateFolder.getFullPathName();
+        w->settings.saveShared (settingsFile, [&] (Settings& s) { s.templateFolder = templateFolder.getFullPathName(); });
+        {
+            // the MCP server, running beside the window, saves a project of its own
+            const auto other = dir.getChildFile ("from-the-server.olympus");
+            project.copyFileTo (other);
+            Settings server;
+            server.updateShared (settingsFile, [&] (Settings& s) { s.addRecent (other.getFullPathName()); });
+            auto shared = w->buildLibraryMenu();
+            bool listed = false;
+            for (const auto& t : menuTexts (shared)) listed = listed || t.startsWith ("from-the-server");
+            test::check (listed, "the menu lists the project the server saved while the window was open");
+            const auto later = dir.getChildFile ("later.olympus");
+            project.copyFileTo (later);
+            server.updateShared (settingsFile, [&] (Settings& s) { s.addRecent (later.getFullPathName()); });
+            const bool saved = w->saveTo (project);
+            const auto disk = Settings::load (settingsFile);
+            test::check (saved && disk.recentProjects.size() == 4 && disk.recentProjects[0] == project.getFullPathName() && disk.recentProjects[1] == later.getFullPathName() && disk.recentProjects[2] == other.getFullPathName()
+                             && disk.templateFolder == templateFolder.getFullPathName(),
+                         "and the window's next save keeps it, and one the server saved since the menu was built, in the settings file");
+        }
         auto menu = w->buildLibraryMenu();
         const auto texts = menuTexts (menu);
         bool hasRecent = false;

@@ -2923,13 +2923,9 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
         case Mode::marker:
         {
             if (! juce::isPositiveAndBelow (dragMarker, (int) s.markers.size())) return;
-            const auto name = s.markers[(size_t) dragMarker].name;
             const auto target = editor.snap ((juce::int64) juce::jmax (0.0, (double) origMarker + deltaSamples));
-            if (! editor.moveMarker (dragMarker, target, error)) { report (error); return; }
-            // the list stays sorted: the marker is found again by its name and place
-            const auto after = snapshot();
-            for (int i = 0; i < (int) after.markers.size(); ++i)
-                if (after.markers[(size_t) i].name == name && after.markers[(size_t) i].start == target) dragMarker = i;
+            // the list stays sorted, so the marker held can change its place in it; a beat-locked one also lands beside `target`
+            if (! editor.moveMarker (dragMarker, target, error, &dragMarker)) { report (error); return; }
             break;
         }
 
