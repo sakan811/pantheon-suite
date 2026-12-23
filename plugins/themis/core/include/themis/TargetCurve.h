@@ -174,6 +174,7 @@ struct TargetCurve
     std::string toJson() const
     {
         std::ostringstream o;
+        o.imbue (std::locale::classic()); // JSON has a decimal point, whatever the host's locale: parseArray reads it the same way
         o.setf (std::ios::fixed);
         o.precision (3);
         o << "{\"themisCurve\":1,\"name\":\"";

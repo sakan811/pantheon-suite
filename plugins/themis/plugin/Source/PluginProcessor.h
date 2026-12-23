@@ -90,6 +90,7 @@ public:
     void setReferenceOn (bool on) { listen.setReferenceOn (on && referenceClip != nullptr && !referenceStale.load()); updateListen(); }
     bool referenceOn() const { return listen.isReferenceOn(); }
     bool hasReference() const { return referenceClip != nullptr; }
+    juce::String whyReferenceIsOff() const { return referenceProblem; } // it could not be decoded again for the current sample rate; empty otherwise
     juce::String referenceName() const { return referenceFile.getFileNameWithoutExtension(); }
     float referenceLufs() const { return referenceClip != nullptr ? referenceClip->integratedLufs : themis::LoudnessMeter::kSilence; }
     themis::listen::ReferenceGain referenceGain() const { return refGain; }
@@ -215,6 +216,8 @@ private:
     std::unique_ptr<themis::ReferenceClip> referenceClip;
     std::vector<std::unique_ptr<themis::ReferenceClip>> retiredClips; // message thread only; the audio thread reads through `listen`
     juce::File referenceFile;
+    juce::String referenceProblem; // message thread only, as failedRate
+    double failedRate = 0.0;       // the rate the last decode failed for; 0 = none
     themis::BandArray heldCurve {}; // message thread only
     bool curveHeld = false;
     std::atomic<double> referenceRate { 0.0 }; // the rate the loaded reference was decoded for; 0 = none (read by prepareToPlay)

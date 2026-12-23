@@ -36,6 +36,7 @@ public:
                                             "6 minutes). It is measured once and played at the loudness the master is heard at", [this] { chooseReference(); });
         setup (ab, "REF", colours::warn, "Switch between the master and the reference, loudness-matched, at the same place on the host's timeline", 
                [this] { proc.setReferenceOn (!proc.referenceOn()); update(); });
+        refTip = ab.getTooltip();
         update();
     }
 
@@ -53,7 +54,12 @@ public:
         }
         preview.setToggleState (proc.streamingPreview(), juce::dontSendNotification);
         ab.setToggleState (proc.referenceOn(), juce::dontSendNotification);
-        ab.setEnabled (proc.hasReference());
+        ab.setEnabled (proc.hasReference() && proc.whyReferenceIsOff().isEmpty());
+        if (const auto why = proc.whyReferenceIsOff(); why != shownProblem)
+        {
+            shownProblem = why;
+            ab.setTooltip (why.isEmpty() ? refTip : "The reference is off since the sample rate changed: " + why.trimCharactersAtEnd (".") + ". LOAD it again.");
+        }
         active = active || proc.streamingPreview() || proc.referenceOn();
         clear.setEnabled (active);
         const auto text = compareText();
@@ -185,7 +191,7 @@ private:
         if (proc.hasReference())
         {
             const auto g = proc.referenceGain();
-            second = proc.referenceName() + " " + gui::signedDb (g.db) + (g.capped ? "!" : "");
+            second = proc.whyReferenceIsOff().isNotEmpty() ? "Can't play " + proc.referenceName() : proc.referenceName() + " " + gui::signedDb (g.db) + (g.capped ? "!" : "");
         }
         return first + "\n" + second;
     }
@@ -221,7 +227,7 @@ private:
     juce::TextButton clear, preview, load, ab;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Rectangle<int> previewName, refName;
-    juce::String shownCompare;
+    juce::String shownCompare, refTip, shownProblem;
     std::array<juce::Rectangle<int>, themis::kNumSources> nameBounds {};
     juce::Rectangle<int> titleBounds, alertBounds;
     std::array<Group, 4> groups { { { "IMAGE", 2 }, { "CHANNELS", 2 }, { "RANGES", themis::kNumAuditionRanges }, { "COMPARE", 0 } } };

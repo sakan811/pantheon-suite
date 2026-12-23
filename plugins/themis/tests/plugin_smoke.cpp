@@ -793,7 +793,42 @@ int main (int argc, char** argv)
         CHECK (refProc.referenceOn(), "... which the processor does by itself");
         refProc.setReferenceOn (false);
         wav.deleteFile();
+
+        // The file has gone when the rate changes: the reference is off and says why, and it plays again at the rate it was decoded for.
+        refProc.setRateAndBufferSizeDetails (fs, 512);
+        refProc.prepareToPlay (fs, 512);
+        for (int i = 0; i < 100 && refProc.whyReferenceIsOff().isEmpty(); ++i)
+            pump (50);
+        refProc.setReferenceOn (true);
+        CHECK (refProc.whyReferenceIsOff().isNotEmpty() && !refProc.referenceOn(), "a reference that cannot be decoded for the new rate says so");
+        refProc.setRateAndBufferSizeDetails (44100.0, 512);
+        refProc.prepareToPlay (44100.0, 512);
+        pump (100);
+        refProc.setReferenceOn (true);
+        CHECK (refProc.whyReferenceIsOff().isEmpty() && refProc.referenceOn(), "... and back at the rate it was decoded for it plays again");
+        refProc.setReferenceOn (false);
         ultra.deleteFile();
+    }
+
+    std::printf ("[5b2] a restart by the host starts the event log over, with the meters\n");
+    {
+        ThemisProcessor p;
+        p.setRateAndBufferSizeDetails (fs, 512);
+        p.prepareToPlay (fs, 512);
+        const auto l = pinkNoise (static_cast<size_t> (fs * 4.0), 41, 8.0f); // far over full scale
+        juce::AudioBuffer<float> buf (2, 512);
+        juce::MidiBuffer midi;
+        for (size_t at = 0; at + 512 <= l.size() && p.eventLogCopy().entries().empty(); at += 512)
+        {
+            buf.copyFrom (0, 0, l.data() + at, 512);
+            buf.copyFrom (1, 0, l.data() + at, 512);
+            p.processBlock (buf, midi);
+            juce::Thread::sleep (2);
+        }
+        CHECK (!p.eventLogCopy().entries().empty(), "(something is logged)");
+        p.releaseResources();
+        p.prepareToPlay (fs, 512);
+        CHECK (p.eventLogCopy().entries().empty(), "after a restart the log is empty");
     }
 
     std::printf ("[5c] auto reset: a start from the beginning of the timeline restarts the measurement (when it is on)\n");

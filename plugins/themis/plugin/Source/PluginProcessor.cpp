@@ -47,10 +47,14 @@ void ThemisProcessor::prepareToPlay (double sr, int)
     listen.prepare (sr);
     wasPlaying = false;
     expectedPosition = -1;
+    {
+        const juce::ScopedLock sl (eventLock); // the meters start over, so the log of what they saw does too (the analysis thread is stopped)
+        eventLog.clear();
+    }
     prepared = true;
     // A reference decoded for another rate would play at the wrong pitch: stop it now, whether or not the editor is open,
-    // and decode it again for this rate (on the message thread).
-    if (const double decoded = referenceRate.load(); decoded > 0.0 && std::abs (decoded - sr) > 0.5)
+    // and decode it again for this rate (on the message thread). Back at its own rate after a failed decode, the same call lets it play again.
+    if (const double decoded = referenceRate.load(); decoded > 0.0 && (std::abs (decoded - sr) > 0.5 || referenceStale.load()))
     {
         referenceStale.store (true);
         listen.setReferenceOn (false);
@@ -158,12 +162,25 @@ void ThemisProcessor::updateListen()
 void ThemisProcessor::syncReferenceRate()
 {
     const double sr = getSampleRate();
-    if (referenceClip == nullptr || sr <= 0.0 || std::abs (referenceRate.load() - sr) <= 0.5)
+    if (referenceClip == nullptr || sr <= 0.0)
         return;
+    if (std::abs (referenceRate.load() - sr) <= 0.5)
+    {
+        // Back at the rate it was decoded for (a decode for another one may have failed): it plays again.
+        referenceStale.store (false);
+        referenceProblem.clear();
+        failedRate = 0.0;
+        return;
+    }
     referenceStale.store (true);
     listen.setReferenceOn (false);
-    if (!loadingReference.load())
-        loadReference (referenceFile, [] (const juce::String&) {});
+    if (!loadingReference.load() && std::abs (failedRate - sr) > 0.5) // tried once for each rate: the editor's timer comes here all the time
+        loadReference (referenceFile, [this, sr] (const juce::String& error) { // called only while the processor is there
+            referenceProblem = error;
+            failedRate = error.isEmpty() ? 0.0 : sr;
+            if (error.isNotEmpty())
+                syncReferenceRate(); // the host may have moved on to another rate meanwhile, or back to the one that plays
+        });
 }
 
 void ThemisProcessor::loadReference (const juce::File& file, std::function<void (const juce::String&)> onDone)
@@ -245,6 +262,8 @@ void ThemisProcessor::loadReference (const juce::File& file, std::function<void 
                 referenceFile = file;
                 referenceRate.store (rate);
                 referenceStale.store (false);
+                referenceProblem.clear();
+                failedRate = 0.0;
                 updateListen();
             }
             onDone (error);
