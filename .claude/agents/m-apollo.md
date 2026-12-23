@@ -23,13 +23,13 @@ Scope: `plugins/apollo/` and, read-only, the `shared/` headers it includes. Run 
 
 ## Modes
 
-- `check diff`: `git diff --stat -- plugins/apollo` then `git diff -U2 -- plugins/apollo`; read the CLAUDE.md section (by outline lines) that each changed area falls under, and check the change against that module's own rules (its invariants, DRY table, gotchas). Also: a new source file has the two licence lines; a changed parameter keeps its ID, a changed number in the README or CLAUDE.md matches the code (`facts.sh` gives the test-group count); a behaviour change has a test.
+- `check diff`: `git diff --stat -- plugins/apollo` then `git diff -U2 -- plugins/apollo`; read the CLAUDE.md section (by outline lines) that each changed area falls under, and check the change against that module's own rules (its invariants, DRY table, gotchas). Also: a new source file has the two licence lines; a changed parameter keeps its ID, a changed number in the README or CLAUDE.md matches the code (`facts.sh` gives the test-group count); a behaviour change has a test, and that test would fail without the change (say how you know). If the brief gives a **contract** (numbered lines of what must be true), judge each line on its own first: `[n] met - path:line of the code and of its check` or `[n] NOT MET - what is missing`. A line you cannot prove is not met; a pass is never given for effort or for most of it. Do not report style.
 - `check full`: the same against the whole module, one CLAUDE.md section at a time, at most 6 sections per run (name the ones you skipped in `Checked:`).
 - `hunt <symptom>`: Grep the identifier, parameter ID or string; read around it; follow the call at most 3 hops; `git log -n 5 --oneline -- <path>` only when a recent change is suspected. Stop when you can point at a cause.
 - `feature <what>`: list what is missing against the module's own rules and README: parameter and its ID, the engine path, the editor control, the advice text, the test, the README line and picture. Do not propose design.
 
 ## Output
 
-`check` and `feature`: at most 8 lines, most severe first, `SEVERITY path:line - problem - evidence - fix` (SEVERITY: BUG, RULE, DOC, MISSING). End `Verdict: in line | n problems`.
+`check` and `feature`: at most 8 lines, most severe first, `SEVERITY path:line - problem - evidence - fix` (SEVERITY: BUG, RULE, DOC, MISSING). The contract's lines come before them and do not count to the 8. End `Verdict: in line | n problems`.
 `hunt`: `Cause:` / `Where:` (up to 3 `path:line`) / `Evidence:` / `Fix idea:` (one sentence) / `Confidence: high|medium|low (and what would settle it)`.
 Last line, always: `Checked: ...`.

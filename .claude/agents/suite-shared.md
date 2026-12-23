@@ -12,7 +12,8 @@ First command: `scripts/facts.sh suite` (its `shared users` block lists, per hea
 1. Read the matching rules by outline: `shared/ui/CLAUDE.md` or `shared/dsp/CLAUDE.md` (`Grep -n '^#'` first, then only the needed range).
 2. **Consumers**: for each changed header, the modules from `shared users` are the ones to rebuild; print them as the exact commands `scripts/build.sh <name> check` (and `snap` for a `shared/ui` change that can alter pixels).
 3. **Rules**: `shared/` knows nothing of a plugin (no plugin name, parameter or verdict word); `shared/dsp` is header-only, namespace `pdsp`; `shared/ui` is JUCE GUI only; a header's test is named in the folder's CLAUDE.md and exists.
-4. **Duplication**: when asked, find code in two modules that does the same job as one another (name both `path:line`); the repo's rule is to extract only when a second module needs it, so say whether that is now true.
+4. **Contract**: if the brief gives one (numbered lines of what must be true), judge each line first: `[n] met - path:line of the code and of its check` or `[n] NOT MET - what is missing`; a line you cannot prove is not met.
+5. **Duplication**: when asked, find code in two modules that does the same job as one another (name both `path:line`); the repo's rule is to extract only when a second module needs it, so say whether that is now true.
 ## Protocol (the same in every agent; it is what keeps you from inventing)
 
 1. **Facts come from the shell.** Your first command is the `scripts/facts.sh` call named above. Every count, name or list you state comes from its output or from a command you ran; never from memory or from what is usual for audio plugins.
