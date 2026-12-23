@@ -148,6 +148,19 @@ public:
         }
     }
 
+    // Two lines: what the preview does, and which reference is loaded and how it is matched.
+    juce::String compareText() const
+    {
+        juce::String first = proc.streamingPreview() ? gui::signedDb (proc.previewGainDb()) : juce::String (proc.deliveryLufs(), 0) + " LUFS";
+        juce::String second = "--";
+        if (proc.hasReference())
+        {
+            const auto g = proc.referenceGain();
+            second = proc.whyReferenceIsOff().isNotEmpty() ? "Can't play " + proc.referenceName() : proc.referenceName() + " " + gui::signedDb (g.db) + (g.capped ? "!" : "");
+        }
+        return first + "\n" + second;
+    }
+
 private:
     static constexpr int kTitleHeight = 18, kLabelHeight = 13, kButtonWidth = 34;
 
@@ -181,19 +194,6 @@ private:
         b.setTooltip (tip + ". Changes what you hear only; the measurements always see the input.");
         b.onClick = std::move (onClick);
         addAndMakeVisible (b);
-    }
-
-    // Two lines: what the preview does, and which reference is loaded and how it is matched.
-    juce::String compareText() const
-    {
-        juce::String first = proc.streamingPreview() ? gui::signedDb (proc.previewGainDb()) : juce::String (proc.deliveryLufs(), 0) + " LUFS";
-        juce::String second = "--";
-        if (proc.hasReference())
-        {
-            const auto g = proc.referenceGain();
-            second = proc.whyReferenceIsOff().isNotEmpty() ? "Can't play " + proc.referenceName() : proc.referenceName() + " " + gui::signedDb (g.db) + (g.capped ? "!" : "");
-        }
-        return first + "\n" + second;
     }
 
     void chooseReference()

@@ -801,6 +801,41 @@ int main (int argc, char** argv)
             pump (50);
         refProc.setReferenceOn (true);
         CHECK (refProc.whyReferenceIsOff().isNotEmpty() && !refProc.referenceOn(), "a reference that cannot be decoded for the new rate says so");
+        {
+            AuditionPanel panel (refProc);
+            CHECK (panel.compareText().contains ("Can't play " + refProc.referenceName()), "the panel names the reference it can't play");
+            juce::TextButton* ref = nullptr;
+            for (auto* c : panel.getChildren())
+                if (auto* b = dynamic_cast<juce::TextButton*> (c); b != nullptr && b->getButtonText() == "REF")
+                    ref = b;
+            CHECK (ref != nullptr && !ref->isEnabled() && ref->getTooltip().contains (refProc.whyReferenceIsOff().trimCharactersAtEnd (".")), "... and REF is off and says why");
+        }
+        // Tried once for each rate: with the file back, only another rate tries again.
+        writeTone (wav, 96000.0, 1000.0);
+        for (int i = 0; i < 10; ++i)
+        {
+            refProc.updateListen(); // as the editor's timer does
+            pump (50);
+        }
+        CHECK (refProc.whyReferenceIsOff().isNotEmpty(), "a rate that failed is not tried again by the timer");
+        refProc.setRateAndBufferSizeDetails (88200.0, 512);
+        refProc.prepareToPlay (88200.0, 512);
+        for (int i = 0; i < 400 && !(refProc.setReferenceOn (true), refProc.referenceOn()); ++i)
+        {
+            refProc.updateListen();
+            pump (50);
+        }
+        CHECK (refProc.referenceOn() && refProc.whyReferenceIsOff().isEmpty(), "... and another rate is");
+        refProc.setReferenceOn (false);
+        refProc.setRateAndBufferSizeDetails (44100.0, 512);
+        refProc.prepareToPlay (44100.0, 512);
+        for (int i = 0; i < 400 && !(refProc.setReferenceOn (true), refProc.referenceOn()); ++i)
+            pump (50);
+        wav.deleteFile();
+        refProc.setRateAndBufferSizeDetails (fs, 512); // and gone again, for the way back
+        refProc.prepareToPlay (fs, 512);
+        for (int i = 0; i < 100 && refProc.whyReferenceIsOff().isEmpty(); ++i)
+            pump (50);
         refProc.setRateAndBufferSizeDetails (44100.0, 512);
         refProc.prepareToPlay (44100.0, 512);
         pump (100);
