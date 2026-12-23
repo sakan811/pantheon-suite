@@ -24,13 +24,6 @@ Nothing open: 1 to 10 are fixed.
 | 21 | `apps/olympus/Source/UI/Arrange.cpp:2927` | Dragging a beat-locked marker past another can start moving the other one. | V |
 | 22 | `apps/olympus/Source/Mcp.h:532` | The window and the server overwrite each other's recent projects and template folder. | V (server side) |
 | 23 | `apps/olympus/Source/Edit.h:4129` | `set_automation_mode` accepts a plugin slot that does not exist and saves a lane for it. | V |
-| 24 | `apps/orpheus/Source/UI/PitchRoll.h:613` | Undo, split or a finished re-analysis during a drag leaves stale note numbers: the wrong note moves, or memory is written out of range. | V |
-| 25 | `apps/orpheus/Source/UI/MainComponent.cpp:771` | Undoing an AMOUNT move restores the notes but not the knob. | V |
-| 26 | `plugins/apollo/Source/UI/CurveView.h:25`, `plugins/iris/Source/UI/EqView.h:43` | The reference curve is read only when the display is made: a session loaded with the editor open leaves the old one (in Iris, MATCH EQ then uses it). | V |
-| 27 | `plugins/apollo/Source/UI/CurveView.h:257` | Double-clicking a band off leaves LISTEN on it. | V |
-| 28 | `plugins/themis/plugin/Source/PluginProcessor.cpp:36` | A restart by the host resets the meters but not the event log: TEXT reports old events. Partly reproduced on the core header. | V |
-| 29 | `plugins/themis/core/include/themis/TargetCurve.h:174` | In a host with a comma-decimal C++ locale the custom curve is saved unreadable, and lost on reload. Reproduced on the core header. | V |
-| 30 | `plugins/themis/plugin/Source/PluginProcessor.cpp:166` | A reference that cannot be read again after a sample-rate change fails silently; REF does nothing. | V |
 
 ## 3. Undo, and what is shown
 
