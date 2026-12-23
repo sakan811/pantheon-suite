@@ -11,19 +11,7 @@ Nothing open: 1 to 10 are fixed.
 
 ## 2. Wrong sound or wrong data
 
-| # | Where | What happens | |
-|---|---|---|---|
-| 12 | `apps/olympus/Source/Session.h:2259` | `add_plugin` at a position before an automated plugin leaves the automation on the old number: it drives the wrong plugin. Remove and move do remap. | V |
-| 13 | `apps/olympus/Source/Session.h:2564`, `:2580` | Changing or removing a track's instrument leaves its automation, which then drives the next instrument. | V |
-| 14 | `apps/olympus/Source/Session.h:4726` | A snapshot restored at another sample rate puts everything at the wrong time (positions are in samples and are not converted). | V |
-| 15 | `apps/olympus/Source/Edit.h:1961` | Trimming a MIDI clip's left edge moves the notes but not the pedal and controllers. | V |
-| 17 | `apps/olympus/Source/Session.h:2426` | `copy_chain` drops each plugin's sidechain source, though it promises the same settings. | V |
-| 18 | `apps/olympus/Source/Mcp.h:3346` | `trim_clip` with a start after the clip's present end puts the start in the wrong place and reports success. | V |
-| 19 | `apps/olympus/Source/Edit.h:1702` | Dragging a clip gain point across another can delete the other. | V |
-| 20 | `apps/olympus/Source/Edit.h:642` | A comp made from a muted take is silent. | V |
-| 21 | `apps/olympus/Source/UI/Arrange.cpp:2927` | Dragging a beat-locked marker past another can start moving the other one. | V |
-| 22 | `apps/olympus/Source/Mcp.h:532` | The window and the server overwrite each other's recent projects and template folder. | V (server side) |
-| 23 | `apps/olympus/Source/Edit.h:4129` | `set_automation_mode` accepts a plugin slot that does not exist and saves a lane for it. | V |
+Nothing open: 12 to 30 are fixed.
 
 ## 3. Undo, and what is shown
 
@@ -50,6 +38,7 @@ Nothing open: 1 to 10 are fixed.
 - **Hermes:** a reference cannot be cleared from the window (V). **Atlas:** the level histogram cannot be reset (R). **Castor:** the MIN hold restarts when the editor closes (R).
 - **User presets** (save, rename, delete) exist only in Hephaestus, which has no rename. **Undo** is missing in Atlas, Dionysus and Themis; **A/B** also in Castor and Nemesis. No document says whether this is deliberate.
 - **Olympus, clipboard:** a MIDI clip copied before a tempo change is pasted with its old length, and an audio clip held only on the clipboard is not protected from a render over its file. (R)
+- **Olympus, automation:** `setAutomationLaneEnabled` and `addAutomationPoint` accept a plugin slot that does not exist (`setAutomationMode` refuses it). (R)
 - **Olympus, server:** `export_midi` replaces an existing file without asking. (R)
 - **Hermes:** `setStateInformation` writes the reference's name and path without a lock; a host that calls it off the message thread can race the editor. (R)
 - **Harmonia:** `HarmoniaDevTool selftest` fails on one text: the VOICE note (`plugins/harmonia/Source/Advice.h:51`) is 109 characters and a line holds 108. (V)
@@ -57,6 +46,11 @@ Nothing open: 1 to 10 are fixed.
 ## 5. Missing tests
 
 Automation after inserting a plugin or changing an instrument; removing one of several groups; Iris' reference saved and loaded; Harmonia's key, scale and notes, and Castor's Listen and Mix, in the state round trip.
+
+Olympus: the settings file's lock between two running programs, and the refusal to restore a snapshot whose audio is too long to convert. Themis: the panel's text for a reference that cannot be played, and that it is tried once for each rate.
+
+Olympus' check [82] ("with parallelTracks on, every thread made 1 allocations") failed twice in about sixty runs. Not traced: perhaps the object JUCE makes when a worker
+thread first runs, if that worker starts after the warm-up block. If it is made while a block is rendered, it is a fault in the program and not in the test.
 
 `scripts/facts.sh suite` also never lists Themis as a user of a `shared/` header (it looks only in `Source` and `Tests`), so a rebuild list taken from it misses Themis.
 
