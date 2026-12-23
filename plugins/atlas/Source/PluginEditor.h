@@ -21,6 +21,13 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
+    // The place of a band's histogram: the editor paints it, this takes the click that starts it again.
+    struct HistogramArea : juce::Component, juce::SettableTooltipClient
+    {
+        std::function<void()> onClick;
+        void mouseUp (const juce::MouseEvent& e) override { if (e.mouseWasClicked() && onClick) onClick(); }
+    };
+
     // One band's controls. Solo and delta are monitoring (Engine::monitor), not parameters: plain buttons, lit from the timer.
     struct Strip
     {
@@ -33,11 +40,12 @@ public:
         std::unique_ptr<ui::Knob> crossover; // the edge to the next band; the top band has none
         std::vector<juce::Component*> components()
         {
-            std::vector<juce::Component*> all { &on, &match, &solo, &delta, &learn, &toAll, &autoThr, &autoRel, &channels, &listen, &direction, &threshold, &ratio, &attack, &release, &makeup, &knee };
+            std::vector<juce::Component*> all { &on, &match, &solo, &delta, &learn, &toAll, &autoThr, &autoRel, &channels, &listen, &direction, &threshold, &ratio, &attack, &release, &makeup, &knee, &histogramArea };
             if (crossover != nullptr)
                 all.push_back (crossover.get());
             return all;
         }
+        HistogramArea histogramArea;
         juce::Rectangle<int> bounds, meter, histogram;
         float shownReduction = 0.0f;
         std::array<float, atlas::Engine::kHistogramBins> shownLevels {}; // how often the band's level was in each dB lately (drawn under the meter)

@@ -343,6 +343,16 @@ int main()
         for (float v : editor.strips[1]->shownLevels)
             seen = seen || v > 0.0f;
         check (seen, "the strip's histogram has gathered the band's levels");
+        const auto gathered = [&editor] (int band) { float sum = 0.0f; for (float v : editor.strips[(size_t) band]->shownLevels) sum += v; return sum; };
+        check (gathered (2) > 0.0f && editor.strips[1]->histogramArea.getBounds() == editor.strips[1]->histogram && editor.strips[1]->histogramArea.getTooltip().contains ("Click"), "(so has the next band's; the histogram takes a click)");
+        {
+            auto& area = editor.strips[1]->histogramArea;
+            check (editor.getComponentAt (area.getBounds().getCentre()) == &area, "a click there reaches the histogram, not what is behind it");
+            const auto at = area.getLocalBounds().getCentre().toFloat();
+            const auto now = juce::Time::getCurrentTime();
+            area.mouseUp (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &area, &area, now, at, now, 1, false));
+        }
+        check (gathered (1) == 0.0f && gathered (2) > 0.0f, "a click on a band's histogram starts that one again, and no other");
         for (auto* param : proc.getParameters())
             if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param))
                 if (ranged->paramID.startsWith ("b") && ranged->paramID.contains ("_") && ranged->paramID != bandIds (0).channels)

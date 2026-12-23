@@ -63,6 +63,13 @@ AtlasEditor::Strip::Strip (AtlasProcessor& p, int band)
                       "part, RATIO from how far the level swings, ATTACK and RELEASE from how fast it rises and dies away. Play a typical stretch, with its loudest part.");
     toAll.setTooltip ("Copies this band's THRESH, RATIO, ATTACK and RELEASE to every other band.");
     toAll.onClick = [&p, band] { copyDynamicsToAll (p.apvts, band); };
+    histogramArea.setTooltip ("How often the band's level was in each dB lately, and where the threshold is. Click to start it again.");
+    histogramArea.onClick = [this, &p, band]
+    {
+        shownLevels.fill (0.0f);
+        for (auto& bin : p.engine.histogram[(size_t) band])
+            bin.store (0u);
+    };
     auto& monitor = p.engine.monitor;
     solo.onClick = [&monitor, band] { monitor.solo ^= 1u << band; };
     delta.onClick = [&monitor, band] { monitor.delta ^= 1u << band; };
@@ -243,6 +250,7 @@ void AtlasEditor::layoutStrips()
         s.meter = r.removeFromTop (24);
         r.removeFromTop (6);
         s.histogram = r.removeFromTop (36);
+        s.histogramArea.setBounds (s.histogram);
         r.removeFromTop (6);
         const int cell = r.getWidth() / 3;
         // The edge knob belongs to the strip only while the split above the band is the strip's own (the editor keeps it so).
