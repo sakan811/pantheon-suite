@@ -45,7 +45,7 @@ public:
     juce::UndoManager undo; // declared before apvts so it outlives the state that records into it
     juce::AudioProcessorValueTreeState apvts;
     ui::Programs programs { apvts, selene::presets() };
-    ui::AbCompare ab { apvts };
+    ui::AbCompare ab { apvts, {}, programs.shown() };
     juce::MidiKeyboardState keyboardState;
 
 private:

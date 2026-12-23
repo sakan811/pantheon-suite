@@ -20,16 +20,33 @@ namespace ui
 // starts as a copy of the settings at that moment. A switch is one undo step (see Undo.h). The slots are not part of the session: only which one is active is saved
 // (a session opened again has both slots empty, so the first switch starts the other as a copy of what is loaded, and the box shows the slot it was left on). Opt-in: a plugin that has none is drawn as before.
 //
-//   processor:  ui::AbCompare ab { apvts, keeps };   // after apvts; `keeps` (optional, as for presets) names the parameters left out, e.g. the host's bypass
+// With `names`, each slot keeps the name of its preset too, so the preset box shows the one that is heard, also when that preset was renamed or deleted in the other slot.
+//
+//   processor:  ui::AbCompare ab { apvts, keeps, programs.shown() };   // after apvts and programs; `keeps` (optional, as for presets) names the parameters left out,
+//               e.g. the host's bypass; `names` is left out by a plugin without presets, and is { &currentProgram, &userPresets } where there is no ui::Programs.
 //               getStateInformation: ab.saveTo (apvts.state) before copyState();   setStateInformation: ab.loadFrom (apvts.state) after replaceState().
 //   editor:     ui::AbButtons abButtons { processor.ab };   addAndMakeVisible (abButtons);   abButtons.setBounds (x, y, ui::AbButtons::kWidth, h);
 class AbCompare
 {
 public:
-    explicit AbCompare (juce::AudioProcessorValueTreeState& s, Keeps keepsFn = {}) : state (s), keeps (std::move (keepsFn)) {}
+    explicit AbCompare (juce::AudioProcessorValueTreeState& s, Keeps keepsFn = {}, PresetNames presetNames = {}) : state (s), keeps (std::move (keepsFn)), names (presetNames)
+    {
+        if (names.user != nullptr)
+            names.user->onRenamed = [this] (const juce::String& from, const juce::String& to)
+            {
+                for (auto& s2 : slots)
+                    if (s2.userPreset == from)
+                        s2.userPreset = to;
+            };
+    }
+    ~AbCompare()
+    {
+        if (names.user != nullptr)
+            names.user->onRenamed = nullptr;
+    }
 
     int active() const { return activeSlot; }
-    bool hasSettings (int slot) const { return ! slots[(size_t) juce::jlimit (0, 1, slot)].empty(); }
+    bool hasSettings (int slot) const { return ! slots[(size_t) juce::jlimit (0, 1, slot)].values.empty(); }
 
     // Message thread only (it writes parameters the way a gesture on the screen does).
     void select (int slot)
@@ -38,7 +55,7 @@ public:
         if (slot == activeSlot)
             return;
         slots[(size_t) activeSlot] = capture();
-        if (slots[(size_t) slot].empty())
+        if (slots[(size_t) slot].values.empty())
             slots[(size_t) slot] = slots[(size_t) activeSlot];
         else
         {
@@ -55,11 +72,16 @@ public:
     {
         activeSlot = juce::jlimit (0, 1, (int) tree.getProperty ("abSlot", 0));
         for (auto& s : slots)
-            s.clear();
+            s = {};
     }
 
 private:
-    using Settings = std::vector<std::pair<juce::String, float>>; // parameter id, 0..1
+    struct Settings
+    {
+        std::vector<std::pair<juce::String, float>> values; // parameter id, 0..1
+        int program = 0;                                    // the preset they came from, and the user's own (empty for a factory one)
+        juce::String userPreset;
+    };
 
     Settings capture() const
     {
@@ -67,14 +89,18 @@ private:
         for (auto* param : state.processor.getParameters())
             if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param))
                 if (! (keeps && keeps (ranged->paramID)))
-                    out.emplace_back (ranged->paramID, ranged->getValue());
+                    out.values.emplace_back (ranged->paramID, ranged->getValue());
+        if (names.program != nullptr)
+            out.program = *names.program;
+        if (names.user != nullptr)
+            out.userPreset = names.user->current();
         return out;
     }
 
-    // Each parameter once, to its final value, and only if it differs.
+    // Each parameter once, to its final value, and only if it differs; then the preset's name.
     void write (const Settings& settings)
     {
-        for (auto& [pid, value] : settings)
+        for (auto& [pid, value] : settings.values)
             if (auto* param = state.getParameter (pid))
                 if (std::abs (param->getValue() - value) > 1.0e-6f)
                 {
@@ -82,12 +108,19 @@ private:
                     param->setValueNotifyingHost (value);
                     param->endChangeGesture();
                 }
+        if (names.program != nullptr)
+            setWithUndo (state, *names.program, settings.program);
+        if (names.user != nullptr)
+            names.user->setCurrent (settings.userPreset);
     }
 
     juce::AudioProcessorValueTreeState& state;
     Keeps keeps;
+    PresetNames names;
     std::array<Settings, 2> slots;
     int activeSlot = 0;
+
+    JUCE_DECLARE_NON_COPYABLE (AbCompare)
 };
 
 // The A and B buttons: the active one is lit. They follow the processor, so a session that is loaded while the editor is open shows its slot.

@@ -43,7 +43,7 @@ public:
     juce::UndoManager undo; // UNDO / REDO of the parameters (shared/ui Undo.h); declared before the state that records into it
     juce::AudioProcessorValueTreeState apvts;
     ui::Programs programs { apvts, hera::presets(), hera::keepsParameter }; // after apvts
-    ui::AbCompare ab { apvts, hera::keepsParameter };                       // A / B (shared/ui AbCompare.h): two settings, one live; after apvts
+    ui::AbCompare ab { apvts, hera::keepsParameter, programs.shown() }; // A / B (shared/ui AbCompare.h): two settings, one live; after apvts
     // Whether the host handed the last block a sidechain: the editor says so next to the KEY switch.
     std::atomic<bool> sidechainConnected { false };
 

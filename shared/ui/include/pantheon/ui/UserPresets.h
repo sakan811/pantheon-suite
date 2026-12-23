@@ -16,6 +16,15 @@ namespace ui
 {
 using Keeps = std::function<bool (const juce::String&)>; // true for a parameter a preset leaves alone (the session's own controls)
 
+class UserPresets;
+
+// Where a plugin keeps the name of the preset it shows, for what loads settings with their name (AbCompare): the factory one's number, and the user's own.
+struct PresetNames
+{
+    int* program = nullptr;
+    UserPresets* user = nullptr;
+};
+
 // The user's own presets of one plugin: a small XML file each in a folder of the user's, so they are there in every session and project. The factory presets stay as they
 // are and are what the host's program list shows. A file holds the 0..1 value of every parameter a preset sets (all but those `keeps` names), by parameter id; one missing
 // from a file (added after it was saved) goes back to its default, as in a factory preset. The name of the one last chosen is kept with the session, until a factory
@@ -32,6 +41,10 @@ public:
 
     // Names the controls that are for listening, not part of a sound (a DELTA switch): a preset is saved without them, so loading it switches them off, as a factory preset does.
     Keeps listening;
+
+    // Told when a preset has got another name, or none (it was deleted), so that who keeps a name with settings of its own (an A/B slot) does not come back with one
+    // that is another preset's by then.
+    std::function<void (const juce::String& from, const juce::String& to)> onRenamed;
 
     // Where a check keeps its presets instead of the user's folder: set it before the processor's presets are used.
     static juce::File& rootForChecks()
@@ -132,9 +145,13 @@ public:
             return false;
         if (current() == name)
             currentName = Name (to); // not a step of its own: the file has the new name whatever UNDO does
-        const juce::ScopedLock sl (renameLock);
-        renamed.erase (to);
-        renamed[name] = to;
+        {
+            const juce::ScopedLock sl (renameLock);
+            renamed.erase (to);
+            renamed[name] = to;
+        }
+        if (onRenamed)
+            onRenamed (name, to);
         return true;
     }
 
@@ -146,6 +163,8 @@ public:
             return false;
         if (name == current())
             currentName = Name();
+        if (onRenamed)
+            onRenamed (name, {});
         return true;
     }
 
@@ -160,8 +179,9 @@ public:
         return name;
     }
 
-    // A factory preset was chosen: part of the undo step that is open.
-    void clearCurrent() { setWithUndo (state, currentName, Name()); }
+    // The name that goes with settings loaded some other way (an A/B slot): part of the undo step that is open. Empty when a factory preset was chosen.
+    void setCurrent (const juce::String& name) { setWithUndo (state, currentName, Name (name)); }
+    void clearCurrent() { setCurrent ({}); }
 
     void saveTo (juce::ValueTree& tree) const { tree.setProperty ("userPreset", current(), nullptr); }
     void loadFrom (const juce::ValueTree& tree) { currentName = tree.getProperty ("userPreset", "").toString(); }

@@ -44,7 +44,7 @@ public:
     juce::UndoManager undo; // UNDO / REDO of the parameters (shared/ui Undo.h); declared before the state that records into it
     juce::AudioProcessorValueTreeState apvts;
     ui::Programs programs { apvts, hestia::presets(), hestia::keepsParameter }; // after apvts
-    ui::AbCompare ab { apvts, hestia::keepsParameter };                         // A / B (shared/ui AbCompare.h): two settings, one live; after apvts
+    ui::AbCompare ab { apvts, hestia::keepsParameter, programs.shown() }; // A / B (shared/ui AbCompare.h): two settings, one live; after apvts
     // The host's name for this track, when it tells (the VST3 and AU hosts that do): it is what the other instances' lists and depth maps show for this stem.
     void updateTrackProperties (const TrackProperties& properties) override;
     // COPY TO MIX: CARVE, REACH, ATTACK and RELEASE go to the other instances of this mix, which take them on their next block. Returns how many instances are in the mix.

@@ -44,7 +44,7 @@ public:
     juce::UndoManager undo; // one step per change a button makes (SET THRESH, a preset): shared/ui Undo.h; declared before the state that records into it
     juce::AudioProcessorValueTreeState apvts;
     ui::Programs programs { apvts, nemesis::presets() }; // after apvts
-    ui::AbCompare ab { apvts }; // A / B (shared/ui AbCompare.h): two settings, one live; after apvts
+    ui::AbCompare ab { apvts, {}, programs.shown() }; // A / B (shared/ui AbCompare.h): two settings, one live; after apvts
 
 private:
     // The latency moves with LOOK-AHEAD; setLatencySamples belongs to the message thread, so the audio thread only asks for it.

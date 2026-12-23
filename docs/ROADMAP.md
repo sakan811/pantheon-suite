@@ -2,31 +2,13 @@
 
 The fixes of the CRUD audit ([crud-audit.md](crud-audit.md)) were built and tested on Linux only. This file owns the checks that need a Mac or a person at the window. Delete an item when it is done, and the file when none is left.
 
-## 1. Builds and tests
+Done on a Mac at `03ae0c2`: every module's tests, `ThemisSmoke`, and the builds of both apps; the `macos` job passed on #106.
 
-Run from `main`. None of these commands installs a plugin.
-
-```bash
-for m in olympus orpheus themis hermes apollo iris hephaestus nemesis aegis atlas castor dionysus harmonia hera hestia selene; do
-    scripts/build.sh "$m" check || { echo "FAILED: $m"; break; }
-done
-scripts/build.sh themis ThemisSmoke
-scripts/build.sh olympus app && scripts/build.sh orpheus app
-```
-
-- [ ] Every module's `check` passes.
-- [ ] `ThemisSmoke` passes.
-- [ ] Olympus and Orpheus build as apps and open.
-
-## 2. The `macos` job
-
-The job (`build.yml`: Themis as VST3 and AU, with `auval`) passed on #102, which contains #99, #100 and #101. GitHub often has no Mac free for it, and it is a required check for `main`.
-
-- [ ] The pull request that brings all of them into `main`: "Re-run failed jobs" on its Checks tab until the job has run. Nothing run on your own Mac unblocks it.
-
-## 3. By hand, in the window
+## 1. By hand, in the window
 
 The headless tests open no native dialog or menu, and use no audio device.
+
+- [ ] Olympus and Orpheus open as built by `scripts/build.sh <name> app`.
 
 Olympus:
 - [ ] Parallel tracks on, with a real audio device: switch it on and off, and change the device, while playing. No dropout after the switch, no freeze (the worker threads join the device's workgroup on macOS only).

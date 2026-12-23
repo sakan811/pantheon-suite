@@ -49,7 +49,7 @@ See [Quick launch](../../README.md#quick-launch) to build and run Orpheus (optio
 | **Fine-tune notes** | Drag blob (`Shift` `< 1 ct/px`, `Alt` toggles `SNAP`), or type `-23` / `+2st` in `Shift`; tweak `Drift`, `Vibrato` (`0–200%`), `Transition` (`40 ms`) | Rebuilds only touched stretches (`4 ms` crossfade, loudness matched); unedited notes stay bit-for-bit original. |
 | **Fix cuts / octave jumps** | Pick **Voice** (`wide 65–1100`, `low 65–400`, `mid 100–700`, `high 200–1100 Hz`) + **Re-analyse**, or `S` (Split) / `M` (Merge) | Narrow range blocks octave jumps; notes `< 100 ms` show an info hint in the foot strip. |
 | **Add a note the detector missed** | Double-click the gap (or right-click → *Add the note missed here*, or `N` at the playhead) | The tracker looks again there with laxer limits; the note it finds is edited, saved and undone like any other. |
-| **Copy, save & export** | `Cmd+C` / `Cmd+V` (relative shift + knobs), check `OUT PEAK`, `Cmd+S` (`.orpheus`), `Cmd+E` (**Export**) | `.orpheus` saves relative audio path + `4096`-sample fingerprint; Export writes atomic 24-bit WAV at source rate. |
+| **Copy, save & export** | `Cmd+C` / `Cmd+V` (relative shift + knobs), check `OUT PEAK`, `Cmd+S` (`.orpheus`), `Cmd+E` (**Export**) | `.orpheus` saves relative audio path + `4096`-sample fingerprint; Export writes atomic 24-bit WAV at source rate, never over the recording itself. |
 
 > [!TIP]
 > **Fast shortcuts:** `Tab` toggles `ORIGINAL` live; hold `Shift` for tenth-speed drag (`< 1 cent/px`) or `Alt` to invert `SNAP`; click any knob readout to type `-23`, `+2st`, or `150`.
