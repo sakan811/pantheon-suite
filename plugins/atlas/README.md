@@ -73,6 +73,7 @@ One-to-six-band dynamic processor on a live spectrogram with PEAK/JUMPS detectio
 | **Attack / Release / Auto R** | `0.1–200 ms` / `10 ms`; `5–2000 ms` / `120 ms`; **Auto R** `Off` | Gain-domain envelope times; **Auto R** blends `0.25x` (transient) to `2.5x` (sustained `>= 6 dB` over `0.4 s`). |
 | **Makeup / Match** | `-12.0` to `+24.0 dB` / `0.0 dB`; **Match** `Off` | Manual band trim plus automatic `0.4 s` band loudness match (`<= ±12 dB`). |
 | **Learn / To All / Learn All / Target** | Action buttons | Per-band 4 s **LEARN**; **TO ALL** copies Thresh/Ratio/Attack/Release/Knee; **LEARN ALL** calibrates all bands + **Output** (8 s); **TARGET** cuts from clipboard `curve` (`<= 12 dB`). |
+| **Histogram** | Click | Starts that band's level histogram again (otherwise older levels give way to new ones over some tens of seconds, and the picture holds while the band is silent). |
 | **Solo / Delta / All Bands** | Per-band & footer switches | **SOLO** auditions bands (sums flat); **DELTA** outputs `band_out - band_in`; **ALL BANDS** clears all solos & deltas. |
 | **Phase / Oversampling** | `Zero Latency`, `Linear` / `Off`, `2x`, `4x` | LR4 crossovers (`0` delay) or `64 ms` Linear-phase (`3072` samples at 48 kHz); oversampled difference path (`+49 / +61` samples). |
 | **Look-ahead / Mix / Output** | `Off, 1, 2, 5, 10 ms`; `0–100%` (`100%`); `-24..+24 dB` (`0`) | Peak look-ahead; latency-aligned parallel **Mix**; master post-sum **Output** trim. |
