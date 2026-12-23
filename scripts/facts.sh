@@ -19,7 +19,7 @@ cd "$root"
 
 modules() { for d in plugins/* apps/*; do [ -f "$d/CMakeLists.txt" ] && echo "$d"; done; }
 say() { printf '%s %s - %s\n' "$1" "$2" "$3"; }          # status check detail
-src_files() { git ls-files -- '*.h' '*.cpp' '*.mm' '*.sh' '*.cmake' '*.yml' 2>/dev/null | grep -vE '^(third_party/|\.github/dependabot\.yml)'; }
+src_files() { git ls-files -- '*.h' '*.cpp' '*.mm' '*.sh' '*.py' '*.cmake' '*.yml' 2>/dev/null | grep -vE '^(third_party/|\.github/dependabot\.yml)'; }
 
 cmd_repo()
 {
@@ -112,9 +112,13 @@ if missing: print(" ".join(missing))
     else
         say FAIL agents-skills-json ".agents/skills.json is missing"
     fi
-    local claude_lines
-    claude_lines=$(wc -l < CLAUDE.md | tr -d ' ')
-    if [ "$claude_lines" -le 160 ]; then say ok claude-md-size "CLAUDE.md is $claude_lines lines (<= 160)"; else say FAIL claude-md-size "CLAUDE.md is $claude_lines lines (> 160); move detail to docs/"; fi
+    local claude_bytes
+    claude_bytes=$(wc -c < CLAUDE.md | tr -d ' ')
+    if [ "$claude_bytes" -le 15000 ]; then say ok claude-md-size "CLAUDE.md is $claude_bytes bytes (<= 15000)"; else say FAIL claude-md-size "CLAUDE.md is $claude_bytes bytes (> 15000): every session loads it, so move detail to docs/"; fi
+
+    # every agent `route` can name is one that exists
+    bad=$(sed -n '/^cmd_route/,/^}/p' scripts/facts.sh | grep -oE '"(repo|suite)-[a-z]+"' | tr -d '"' | sort -u | while read -r a; do [ -f ".claude/agents/$a.md" ] || echo "$a"; done | tr '\n' ' ')
+    if [ -z "$bad" ]; then say ok route-agents "route names agents that exist"; else say FAIL route-agents "no such agent: $bad"; fi
 }
 
 cmd_suite()
@@ -194,7 +198,7 @@ for f in sys.stdin.read().split("\n"):
     elif p[0] == ".github": add("repo-ci", f)
     elif p[0] in (".claude", ".agents") or f == "scripts/agents.sh" or f.startswith("scripts/agents/"): add("repo-agents", f)
     elif f in ("LICENSE", "NOTICE.md", "SECURITY.md", "CONTRIBUTING.md"): add("repo-license", f)
-    elif p[0] in ("cmake", "scripts"): add("repo-build", f)
+    elif p[0] in ("cmake", "scripts"): add("repo-structure", f)
     else: add("repo-docs", f)
 for a, fs in owners.items(): print(a + ": " + " ".join(fs[:6]) + (" (+%d)" % (len(fs) - 6) if len(fs) > 6 else ""))
 if any(a.startswith("m-") for a in owners) and len([a for a in owners if a.startswith("m-")]) > 1: print("also: suite-consistency (more than one module changed)")
