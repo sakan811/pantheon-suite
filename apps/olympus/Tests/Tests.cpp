@@ -6791,6 +6791,13 @@ void trackColourGroupChecks()
                      "undo: remove group leaves its members in no group");
         test::check (ed.undo() && s.groups.size() == 1 && s.tracks[0]->group == 0 && s.tracks[1]->group == 0 && ed.redo() && s.groups.empty(),
                      "undo: remove group undone and redone");
+        // one of several goes: the groups after it move up, and their members with them
+        test::check (ed.addGroup ("A", err) == 0 && ed.addGroup ("B", err) == 1 && ed.addGroup ("C", err) == 2 && ed.setTrackGroup (0, 1, err) && ed.setTrackGroup (1, 2, err)
+                         && ed.setGroupVca (2, -5.0f, err) && ed.removeGroup (1, err),
+                     "undo: the middle one of three groups is removed");
+        test::check (s.groups.size() == 2 && s.groups[1].name == "C" && s.groups[1].vcaDb == -5.0f && s.tracks[0]->group == -1 && s.tracks[1]->group == 1, "undo: its member is in no group, and the next group keeps its own");
+        test::check (ed.undo() && s.groups.size() == 3 && s.tracks[0]->group == 1 && s.tracks[1]->group == 2, "undo: the group comes back in its place, with its member");
+        while (! s.groups.empty() && ed.removeGroup (0, err)) {}
         // refusals change nothing
         juce::String e;
         test::check (! ed.setTrackColour (9, 0, e) && ! ed.setTrackGroup (0, 3, e) && ! ed.removeGroup (4, e) && ! ed.setGroupVca (5, 0.0f, e)
@@ -9886,8 +9893,57 @@ void smallEditChecks()
     test::check (ed.recallScene ("Quiet", false, out, err) && s.groups[0].vcaDb == -6.0f, "its own offset comes back with the scene, not that of the group that had the name");
 }
 
-int main()
+// The other program of [125]: changes the settings file and takes its time over it.
+int holdSettings (const juce::File& file)
 {
+    Settings().saveShared (file, [&file] (Settings& st)
+    {
+        file.getSiblingFile ("held").create();
+        juce::Thread::sleep (600);
+        st.addRecent ("/from/the/other.olympus");
+    });
+    return 0;
+}
+
+// [125] Two programs that change the settings file at once, and a snapshot whose audio does not fit in memory at this session's rate.
+void sharedFileChecks()
+{
+    std::printf ("[125] The settings file between two programs; a snapshot too long to convert\n");
+    const auto dir = tempFolder().getChildFile ("shared-125");
+    dir.createDirectory();
+    const auto file = dir.getChildFile ("settings.xml"), held = dir.getChildFile ("held");
+    juce::ChildProcess other;
+    const bool started = other.start (juce::StringArray { juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName(), "--hold-settings", file.getFullPathName() });
+    for (int i = 0; i < 1000 && ! held.exists(); ++i)
+        juce::Thread::sleep (10);
+    test::check (started && held.exists(), "another program is in the middle of a change");
+    Settings mine;
+    mine.saveShared (file, [] (Settings& st) { st.addRecent ("/from/this.olympus"); });
+    other.waitForProcessToFinish (10000);
+    const auto now = Settings::load (file);
+    test::check (now.recentProjects.contains ("/from/the/other.olympus") && now.recentProjects.contains ("/from/this.olympus"), "this one waits for it, and both changes are in the file");
+
+    juce::String err;
+    const auto lengthy = makeWav ("shared-125-long.wav", 8000.0, 1, 22500000, 0.1f, 0.0, 100, 16); // 47 minutes at 8 kHz; at 768 kHz more samples than an int counts
+    std::unique_ptr<juce::XmlElement> xml;
+    {
+        Session low;
+        test::check (low.addTrack (lengthy, "Long", err) && low.sampleRate == 8000.0, "a long recording at 8 kHz");
+        xml = low.toXml ({});
+    }
+    Session high;
+    Editor ed (high);
+    test::check (high.adoptRate (768000.0, err) && high.addEmptyTrack ("Mine") == 0, "a session at 768 kHz");
+    juce::String why;
+    test::check (! high.restoreEditXml (*xml, nullptr, &why) && why.contains ("cannot be resampled"), "a snapshot whose audio would not fit is refused: " + why);
+    test::check (high.tracks.size() == 1 && high.tracks[0]->name == "Mine" && high.sampleRate == 768000.0, "... and the session is as it was");
+    lengthy.deleteFile();
+}
+
+int main (int argc, char* argv[])
+{
+    if (argc == 3 && juce::String (argv[1]) == "--hold-settings")
+        return holdSettings (juce::File (juce::String::fromUTF8 (argv[2])));
     juce::ScopedJuceInitialiser_GUI gui;
     catalogChecks();
     catalogCacheChecks();
@@ -10014,6 +10070,7 @@ int main()
     profileChecks();
     editDataChecks();
     smallEditChecks();
+    sharedFileChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }
