@@ -327,6 +327,7 @@ public:
             return false;
 
         points.erase (points.begin() + index);
+        points.back().ramp = false; // nothing to glide to any more: a tempo added later must not bring the glide back
         return true;
     }
 

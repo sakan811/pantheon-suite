@@ -16,17 +16,16 @@ Nothing open: 12 to 31 are fixed.
 ## 3. Undo, and what is shown
 
 Nothing open: 32 to 44 are fixed.
+- **Olympus:** the tempo field, the time signature box and the marker menu wait for the session lock during a render, so the window stands still until it ends (R); the ruler's menu refuses
+  with a message instead (`ArrangeView::refusedByRender`).
 
 ## 4. Missing operations
 
 - **Olympus, server (`Mcp.h`):** MIDI clips cannot be created, moved, resized, renamed, muted or deleted; notes cannot be deleted; controllers cannot be emptied, or read past 500;
   automation points and lanes cannot be read or changed; markers cannot be moved or renamed; no instrument can be set; clips cannot be duplicated, nor a missing file relinked; scenes cannot be renamed. (R)
-- **Olympus, window:** a second tempo or time-signature change cannot be added, edited or deleted (V: `UI/MainComponent.cpp:1602`); a MIDI clip cannot be renamed or muted; a clip's
+- **Olympus, window:** a MIDI clip cannot be renamed or muted; a clip's
   beat lock cannot be set; a newer autosave is offered only at start; recent projects cannot be cleared. (R)
-- **Olympus, both:** tracks cannot be reordered. (R)
-- **Orpheus:** a project whose audio has moved cannot be relinked; a note the detector missed cannot be added. (R)
-- **Themis:** a loaded reference cannot be unloaded (up to about 140 MB); LEARN and Load replace the only custom curve without asking; SNAP is lost when the editor closes. (R)
-- **Hermes:** a reference cannot be cleared from the window (V). **Atlas:** the level histogram cannot be reset (R). **Castor:** the MIN hold restarts when the editor closes (R).
+- **Orpheus:** a note the detector missed cannot be added. (R)
 - **User presets** (save, rename, delete) exist only in Hephaestus, which has no rename. **Undo** is missing in Atlas, Dionysus and Themis; **A/B** also in Castor and Nemesis. No document says whether this is deliberate.
 
 ## 5. Missing tests
