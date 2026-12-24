@@ -26,13 +26,32 @@ def main():
     if tool == "Bash":
         # what a quoted message or a here-document says is not a command
         text = re.sub(r"<<-?\s*(['\"]?)(\w+)\1.*?^\s*\2\s*$", "", args.get("command", ""), flags=re.S | re.M)
+        text = re.sub(r"\\\n", " ", text)  # a continued line is one command
+        text = re.sub(r"""(['"])([\w./:@+=$?&{}-]+)\1""", r"\2", text)  # one quoted word is an argument like any other
+        text = re.sub(r"\{(\w+)\}", r"\1", text)  # gh's {owner}/{repo}
         text = re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", "''", text)
+        text = re.sub(r"(^|\s)#.*", r"\1", text)
         text = re.sub(r"\d*[<>]+&?\s*[^\s;|&]*", " ", text)  # redirections are not arguments
         here = os.path.realpath(call.get("cwd") or root)
         for part in re.split(r"&&|\|\||[;|\n(){}]", text):
             moved = re.match(r"\s*cd\s+(\S+)", part)
             if moved:
                 here = os.path.realpath(os.path.join(here, os.path.expanduser(moved.group(1))))
+            gh = re.match(r"\s*(?:(?:if|then|do|else|while|until|time|!|\w+=\S*)\s+)*(?:\S*/)?gh\s+(?:(pr)\s+(?:-R\s*\S+\s+|--repo[\s=]\S+\s+)?merge|api)\b(.*)", part)
+            if gh:
+                rest = gh.group(2)
+                if gh.group(1):
+                    direct = not re.search(r"\s(--disable-auto|--help|-h)\b", rest)
+                else:
+                    verb = re.search(r"\s(?:-X|--method)[\s=]*([A-Za-z]+)", rest)
+                    fields = r"\s(?:-[fF]|--field|--raw-field|--input)[\s=]*\S+"
+                    writes = verb.group(1).upper() != "GET" if verb else re.search(fields, rest)
+                    path = re.sub(fields, " ", rest)
+                    direct = writes and re.search(r"/(pulls/[^/\s]+/merge|merges|git/refs/heads/main)(\s|$)", path)
+                    direct = direct or writes and not (verb and verb.group(1).upper() == "DELETE") and re.search(r"/ccr/auto_merge(\s|$)", path)
+                    direct = direct or re.search(r"\sgraphql\b", path) and re.search(r"mergePullRequest|enablePullRequestAutoMerge", args.get("command", ""))
+                if direct:
+                    stop("Never merge directly: an admin's token would land it past the checks. Use `scripts/merge.sh <number> [method]`; a merge before CI is the user's own click on GitHub.")
             git = re.match(r"\s*(?:\w+=\S*\s+)*git\s+((?:-[cC]\s+\S+\s+)*)([a-z-]+)(.*)", part)
             if not git:
                 continue
