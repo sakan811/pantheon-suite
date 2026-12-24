@@ -185,6 +185,20 @@ public:
         return true;
     }
 
+    // Puts a copy of a track right after it (Session::duplicateTrack), one undo step; returns the copy's index, or -1. The tracks after it have
+    // moved down, so the clipboard is cleared as for a move.
+    int duplicateTrack (int index, const juce::String& trackName, juce::String& error, juce::StringArray* problems = nullptr)
+    {
+        auto before = captureStructuralXml();
+        const int copy = session.duplicateTrack (index, *before, trackName, error, problems);
+        if (copy < 0)
+            return -1;
+        clearClipboard();
+        ++trackMoves;
+        recordStructural (std::move (before), "Duplicate track", true);
+        return copy;
+    }
+
     bool freezeTrack (int track, const juce::File& targetWav, juce::String& error)
     {
         auto before = captureStructuralXml();

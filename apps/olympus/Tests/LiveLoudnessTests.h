@@ -10,7 +10,7 @@
 
 // [118] The master's live loudness (LiveLoudness.h): momentary, short-term and integrated values agree with the offline BS.1770 measure on the
 // same samples (a tone, noise), the gate leaves the silence out, a reset clears to -120, push makes no allocation, non-finite samples do not
-// poison the state, and a session's master output feeds it (a tone track rendered for 3 s). The tool count stays at 105.
+// poison the state, and a session's master output feeds it (a tone track rendered for 3 s). The tool count stays at 108.
 namespace liveLoudnessTests
 {
     using olympus::LiveLoudness;
@@ -115,7 +115,7 @@ namespace liveLoudnessTests
 
     inline void checks()
     {
-        std::printf ("[118] Live loudness: momentary, short-term and integrated against the offline BS.1770 measure (tone, noise), the gate, reset, no allocation, non-finite input, the session's master; 105 tools\n");
+        std::printf ("[118] Live loudness: momentary, short-term and integrated against the offline BS.1770 measure (tone, noise), the gate, reset, no allocation, non-finite input, the session's master; 108 tools\n");
         const double rate = 48000.0;
 
         // (a) a 1 kHz stereo sine at -20 dBFS for 5 s: a steady tone, -20.7 LUFS (K-weighting is flat at 1 kHz)

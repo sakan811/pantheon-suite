@@ -28,6 +28,7 @@
 namespace olympus
 {
 enum class Grid { Bar, Half, Quarter, Eighth, Sixteenth, ThirtySecond };
+inline constexpr Grid kGrids[] = { Grid::Bar, Grid::Half, Grid::Quarter, Grid::Eighth, Grid::Sixteenth, Grid::ThirtySecond };
 
 inline const char* gridName (Grid g)
 {

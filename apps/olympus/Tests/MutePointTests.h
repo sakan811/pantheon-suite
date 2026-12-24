@@ -264,6 +264,6 @@ inline void mutePointChecks()
         juce::var req;
         juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":102,\"method\":\"tools/list\"}", req);
         const auto tools = server.handle (req)["result"]["tools"];
-        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 105, "the server still lists 105 tools");
+        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 108, "the server still lists 108 tools");
     }
 }

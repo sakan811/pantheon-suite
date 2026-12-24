@@ -15,7 +15,7 @@ inline void capabilityChecks()
     using olympus::Editor;
     using olympus::Session;
     std::printf ("[107] get_capabilities: the tools, profiles and MIDI ops are the server's own; each limit is the number the tool refuses past "
-                 "(ranges, tail, notes per call, mix length, chain and copy sizes, scenes, undo steps); the claims of 'not_available' hold; 105 tools\n");
+                 "(ranges, tail, notes per call, mix length, chain and copy sizes, scenes, undo steps); the claims of 'not_available' hold; 108 tools\n");
     juce::String err;
     Session s;
     insertcheck::prepare (s);
@@ -42,7 +42,7 @@ inline void capabilityChecks()
         hasJournalTool = hasJournalTool || n == "get_journal";
         hasBatchTool = hasBatchTool || n == "batch";
     }
-    test::check (sameNames && (int) cap["tool_count"] == 105 && (int) cap["tool_count"] == listed.getArray()->size(), "tool_count is 105 and the names are tools/list's, in order");
+    test::check (sameNames && (int) cap["tool_count"] == 108 && (int) cap["tool_count"] == listed.getArray()->size(), "tool_count is 108 and the names are tools/list's, in order");
     bool claimsJournalMissing = false;
     for (const auto& m : *cap["not_available"].getArray())
         claimsJournalMissing = claimsJournalMissing || m.toString().contains ("journal") || m.toString().contains ("batch calls");
