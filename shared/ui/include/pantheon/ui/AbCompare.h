@@ -23,27 +23,13 @@ namespace ui
 // With `names`, each slot keeps the name of its preset too, so the preset box shows the one that is heard, also when that preset was renamed or deleted in the other slot.
 //
 //   processor:  ui::AbCompare ab { apvts, keeps, programs.shown() };   // after apvts and programs; `keeps` (optional, as for presets) names the parameters left out,
-//               e.g. the host's bypass; `names` is left out by a plugin without presets, and is { &currentProgram, &userPresets } where there is no ui::Programs.
-//               getStateInformation: ab.saveTo (apvts.state) before copyState();   setStateInformation: ab.loadFrom (apvts.state) after replaceState().
+//               e.g. the host's bypass and the switches that are for listening only (LISTEN, DELTA, GAIN MATCH); `names` is left out by a plugin without presets, and is { &currentProgram, &userPresets } where there is no ui::Programs.
+//               getStateInformation: ab.saveTo (state) on the copy apvts.copyState() gives;   setStateInformation: ab.loadFrom (apvts.state) after replaceState().
 //   editor:     ui::AbButtons abButtons { processor.ab };   addAndMakeVisible (abButtons);   abButtons.setBounds (x, y, ui::AbButtons::kWidth, h);
 class AbCompare
 {
 public:
-    explicit AbCompare (juce::AudioProcessorValueTreeState& s, Keeps keepsFn = {}, PresetNames presetNames = {}) : state (s), keeps (std::move (keepsFn)), names (presetNames)
-    {
-        if (names.user != nullptr)
-            names.user->onRenamed = [this] (const juce::String& from, const juce::String& to)
-            {
-                for (auto& s2 : slots)
-                    if (s2.userPreset == from)
-                        s2.userPreset = to;
-            };
-    }
-    ~AbCompare()
-    {
-        if (names.user != nullptr)
-            names.user->onRenamed = nullptr;
-    }
+    explicit AbCompare (juce::AudioProcessorValueTreeState& s, Keeps keepsFn = {}, PresetNames presetNames = {}) : state (s), keeps (std::move (keepsFn)), names (presetNames) {}
 
     int active() const { return activeSlot; }
     bool hasSettings (int slot) const { return ! slots[(size_t) juce::jlimit (0, 1, slot)].values.empty(); }
@@ -65,6 +51,8 @@ public:
             return;
         }
         activeSlot = slot;
+        if (names.user != nullptr)
+            names.user->settingsLoaded(); // the same settings, but what listens for a control of the other slot must not set it in this one
     }
 
     void saveTo (juce::ValueTree& tree) const { tree.setProperty ("abSlot", activeSlot, nullptr); }
@@ -80,7 +68,7 @@ private:
     {
         std::vector<std::pair<juce::String, float>> values; // parameter id, 0..1
         int program = 0;                                    // the preset they came from, and the user's own (empty for a factory one)
-        juce::String userPreset;
+        UserPresets::Name userPreset;
     };
 
     Settings capture() const
@@ -93,7 +81,7 @@ private:
         if (names.program != nullptr)
             out.program = *names.program;
         if (names.user != nullptr)
-            out.userPreset = names.user->current();
+            out.userPreset = names.user->shown();
         return out;
     }
 
@@ -102,12 +90,7 @@ private:
     {
         for (auto& [pid, value] : settings.values)
             if (auto* param = state.getParameter (pid))
-                if (std::abs (param->getValue() - value) > 1.0e-6f)
-                {
-                    param->beginChangeGesture();
-                    param->setValueNotifyingHost (value);
-                    param->endChangeGesture();
-                }
+                writeParameter (*param, value);
         if (names.program != nullptr)
             setWithUndo (state, *names.program, settings.program);
         if (names.user != nullptr)

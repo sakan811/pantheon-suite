@@ -291,6 +291,19 @@ int main()
         const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
         ui::checks::userPresets<SeleneProcessor, SeleneEditor> (say, [] (SeleneProcessor& p) -> ui::UserPresets& { return p.programs.user; },
             [] (SeleneEditor& e) -> ui::PresetBox& { return e.presetBox; }, "drift", "");
+
+        // < and > go through the user's own presets too, which follow the factory ones.
+        SeleneProcessor q;
+        SeleneEditor editor (q);
+        check (q.programs.user.save ("Zed") && q.programs.user.save ("Mine"), "(two presets of the user's)");
+        q.setCurrentProgram (0);
+        const auto press = [&] (juce::TextButton& b) { b.onClick(); return editor.presetBox.getText(); };
+        const auto last = press (editor.prevPresetButton), before = press (editor.prevPresetButton), factory = press (editor.prevPresetButton);
+        const auto back = press (editor.nextPresetButton);
+        press (editor.nextPresetButton);
+        const auto first = press (editor.nextPresetButton);
+        check (last == "Zed" && before == "Mine" && factory == q.getProgramName (q.getNumPrograms() - 1) && back == "Mine" && first == q.getProgramName (0),
+               fmt ("< and > step through the user's presets, round both ends (%s, %s, %s)", last.toRawUTF8(), before.toRawUTF8(), factory.toRawUTF8()));
     }
 
     return test::finish ("SeleneUiCheck");

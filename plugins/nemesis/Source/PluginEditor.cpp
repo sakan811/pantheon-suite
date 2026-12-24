@@ -45,6 +45,7 @@ NemesisEditor::NemesisEditor (NemesisProcessor& p)
     for (auto* c : std::initializer_list<juce::Component*> { &freq, &width, &threshold, &range, &ratio, &release, &mode, &detection, &lookahead, &presetBox, &listen, &delta, &findButton, &setThreshButton, &guideButton })
         addAndMakeVisible (*c);
     addAndMakeVisible (undoButtons);
+    undoButtons.onUse = [this] { stopListening(); };
     addAndMakeVisible (abButtons);
     setThreshButton.setTooltip ("Listens to a second and a half of your sound and sets THRESH where its loudest few percent of the s begin: a starting point. FREQ is not moved; "
                                 "if the sound has no s in it, or is silent, THRESH stays as it is and the strip says why.");
@@ -53,6 +54,7 @@ NemesisEditor::NemesisEditor (NemesisProcessor& p)
         setCountAtClick = proc.engine.setCount.load (std::memory_order_acquire);
         setDetectionAtClick = readParams (proc.apvts).detection;
         setAwaiting = true;
+        listenLoads = proc.programs.user.loads();
         proc.engine.startSetThreshold (setDetectionAtClick);
         setNoteText = "SET THRESH: listening for 1.5 s. Play a passage with the s in it.";
     };
@@ -61,6 +63,7 @@ NemesisEditor::NemesisEditor (NemesisProcessor& p)
     {
         findCountAtClick = proc.engine.findCount.load (std::memory_order_acquire);
         awaiting = true;
+        listenLoads = proc.programs.user.loads();
         proc.engine.startFind();
         findButton.setButtonText ("FINDING");
     };
@@ -222,8 +225,17 @@ void NemesisEditor::paint (juce::Graphics& g)
     }
 }
 
+void NemesisEditor::stopListening()
+{
+    if (setAwaiting)
+        setNoteText = "SET THRESH stopped: the settings were changed meanwhile, so THRESH is as they left it.";
+    awaiting = setAwaiting = false; // the engine's answer still comes, and nobody waits for it
+}
+
 void NemesisEditor::timerCallback()
 {
+    if (proc.programs.user.loads() != listenLoads)
+        stopListening();
     // Up at once, down slowly, so a short reduction can be read.
     const float now = proc.engine.reductionMeter.exchange (0.0f);
     std::copy (history.begin() + 1, history.end(), history.begin());

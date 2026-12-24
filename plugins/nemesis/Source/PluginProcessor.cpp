@@ -11,7 +11,7 @@ NemesisProcessor::NemesisProcessor()
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, &undo, "STATE", nemesis::createLayout())
 {
-    programs.user.listening = [] (const juce::String& pid) { return pid == nemesis::id::listen || pid == nemesis::id::delta; };
+    programs.user.listening = nemesis::forListening;
 }
 
 bool NemesisProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -72,9 +72,10 @@ void NemesisProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, j
 
 void NemesisProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
-    programs.saveTo (apvts.state);
-    ab.saveTo (apvts.state);
-    if (auto xml = apvts.copyState().createXml())
+    auto state = apvts.copyState(); // never into the live tree: the host may save on any thread
+    programs.saveTo (state);
+    ab.saveTo (state);
+    if (auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
 }
 

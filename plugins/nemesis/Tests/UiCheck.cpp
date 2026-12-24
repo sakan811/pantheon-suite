@@ -232,6 +232,35 @@ int main()
         pressOn (q, editor, [] (int) { return 0.0f; }, 2.0);
         check (std::fabs (readParams (q.apvts).thresholdDb - keep) < 1e-4f && ui::hasNote (editor.notes(), "was silent", ui::Severity::info),
                "silence: THRESH is unchanged, and the strip says the sound was silent");
+        // Other settings chosen while it listens end it: the answer belongs to the ones that are gone.
+        juce::MemoryBlock session;
+        q.getStateInformation (session);
+        const std::pair<const char*, std::function<void()>> changes[] { { "a preset", [&] { q.setCurrentProgram (1); } }, { "B of A / B", [&] { q.ab.select (1); } }, { "UNDO", [&] { editor.undoControls().undo(); } },
+                                                                       { "REDO", [&] { editor.undoControls().redo(); } }, { "a session", [&] { q.setStateInformation (session.getData(), (int) session.getSize()); } } };
+        for (const auto& [what, change] : changes)
+        {
+            setValue (q.apvts, id::listen, 1.0f);
+            editor.tickDisplay();
+            editor.findButton.onClick();
+            editor.setThreshButton.onClick();
+            const bool began = editor.findPending();
+            change();
+            const auto chosen = readParams (q.apvts);
+            juce::AudioBuffer<float> buffer (2, 512);
+            juce::MidiBuffer midi;
+            for (int block = 0; block < 300; ++block)
+            {
+                for (int i = 0; i < 512; ++i)
+                    for (int c = 0; c < 2; ++c)
+                        buffer.setSample (c, i, speech (block * 512 + i));
+                q.processBlock (buffer, midi);
+            }
+            editor.tickDisplay();
+            const auto now = readParams (q.apvts);
+            check (began && ! editor.findPending() && std::fabs (now.freqHz - chosen.freqHz) < 1e-3f && std::fabs (now.thresholdDb - chosen.thresholdDb) < 1e-4f
+                       && editor.setNote().find ("SET THRESH stopped") != std::string::npos,
+                   std::string (what) + " chosen while FIND and SET THRESH listen ends both, and FREQ and THRESH stay as chosen");
+        }
         bool fits = true;
         for (const auto& n : editor.notes())
             fits = fits && (int) n.text.size() <= ui::kMaxNoteChars;

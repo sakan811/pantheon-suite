@@ -31,4 +31,7 @@ inline const std::vector<ui::Preset>& presets()
     };
     return list;
 }
+
+// Switches for listening, not part of a sound: a user's preset is saved without them, and A/B leaves them as they are.
+inline bool forListening (const juce::String& pid) { return pid == id::listen || pid == id::delta; }
 } // namespace nemesis

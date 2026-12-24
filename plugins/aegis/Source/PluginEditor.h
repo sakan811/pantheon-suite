@@ -71,6 +71,8 @@ private:
     std::string stripSaid;
     int stripTicks = 0;   // timer ticks left to show stripSaid
     int autoGainTicks = 0; // timer ticks left to listen for AUTO GAIN (0: not listening)
+    int autoGainLoads = 0; // programs.user.loads() when it began: another number means a preset, the other A/B slot or a session was loaded meanwhile
+    void stopAutoGain();   // ends the listening with no answer: the settings it listened to are gone
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AegisEditor)
 };

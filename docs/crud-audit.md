@@ -6,7 +6,7 @@ stay), and this file when it is empty.
 **P** = reproduced by a throwaway check; **V** = the cited code was opened and shows the fault, nothing was run; **R** = reported only. Line numbers are those of `1ba7146`.
 
 The third pass read Echo and Aether, `shared/ui`'s preset, undo and A/B code, Olympus' piano roll, its take placement (`Record.h`) and its snapshots, and the parts of the editors of Aegis, Castor, Dionysus, Hera,
-Nemesis, Hestia, Atlas, Harmonia and Selene that write settings. It did not read in full: Olympus' mixer, arrangement and six listening tools, and Orpheus' note display. No older finding has been fixed since the second pass.
+Nemesis, Hestia, Atlas, Harmonia and Selene that write settings. It did not read in full: Olympus' mixer, arrangement and six listening tools, and Orpheus' note display.
 
 ## 1. Loses the user's work
 
@@ -18,29 +18,23 @@ Nemesis, Hestia, Atlas, Harmonia and Selene that write settings. It did not read
 
 ## 2. Wrong sound or wrong data
 
-12 to 31, 47 and 48 are fixed; 11 was wrong (see the last section).
+12 to 31, 47, 48, 50 to 52 and 68 are fixed; 11 was wrong (see the last section), and Atlas has no switch of the kind 50 names.
 
 | # | Where | What happens | |
 |---|---|---|---|
 | 49 | `plugins/themis/plugin/Source/PluginProcessor.cpp` (`setStateInformation`) | A session loaded into an open instance keeps the reference of the one before it, and a LEARN still running puts its curve into the new session. The reference itself is not saved, and no document says so. | V |
-| 50 | `plugins/nemesis`, `plugins/hephaestus`, `plugins/iris`, `plugins/atlas` | A/B also switches the listening controls (LISTEN, DELTA, GAIN MATCH), which the other plugins leave alone (`keepsParameter`). | V |
-| 51 | `shared/ui/include/pantheon/ui/Presets.h` (`applyPreset`), and Iris' and Atlas' own | A factory preset sets every parameter to its default first and to its value after, so the audio thread and recorded automation can catch the state between. Hephaestus' writes each once. | P |
-| 52 | ten processors' `getStateInformation` (`programs.saveTo (apvts.state)`: Aegis, Aether, Apollo, Castor, Dionysus, Echo, Hera, Hermes, Hestia, Nemesis) | Saving writes into the live state tree, from whichever thread the host saves on; the other plugins write into a copy. | V |
 | 61 | `apps/olympus/Source/Session.h` (`runChain`, `releasedNotes`) | An edit that ends a clip's note also ends a key held live at the same pitch on that track, and puts a live pedal or bend back to what the clips say. | V |
 | 62 | `apps/olympus/Source/Session.h` (`releaseStoppedLocked`) | A clip dragged off a sounding note and back within one audio block, or an edit undone within it, strikes the note again. | V |
 | 64 | `apps/olympus/Source/Edit.h` (`captureIfNeeded`, `record`) | Every edit, a fader step too, scans the MIDI clips twice under the session lock: 0.8 ms a scan with 30 tracks and 120,000 bend events (measured), next to 0.5 ms for the snapshot copy. With such a project and a very small block, a drag could make the callback miss blocks. | R |
 | 67 | `apps/olympus/Source/Snapshots.h:120` (`deleteFileOf`), `Mcp.h:2397`, `UI/MainComponent.cpp:1560` | Deleting a snapshot that is on disk does not check that its file went: when the file cannot be deleted the answer is still "deleted", and the next call that reads the folder brings the snapshot back. | V |
-| 68 | `plugins/aegis`, `plugins/hera`, `plugins/nemesis` (AUTO GAIN, AUTO SETUP, SET THRESH, FIND) | A preset, UNDO or the other A/B slot chosen while the plugin still listens does not end the listening, so its answer is written over the settings just loaded. Atlas ends its LEARN then (`undoButtons.onUse`, `BandView::stopMeasuring`). Nemesis refuses the answer only if the detection changed. The answer is an UNDO step of its own. | V |
 
 ## 3. Undo, and what is shown
 
-32 to 44 and 53 are fixed.
+32 to 44, 53, 65 and 69 are fixed.
 
 | # | Where | What happens | |
 |---|---|---|---|
 | 54 | `apps/olympus/Source/UI/Arrange.cpp:3632`, `:3841` | Adding (`M`) or dragging a marker and most of the older clip and lane actions wait for the session lock during a render, so the window stands still until it ends; the newer ones refuse with a message (`refusedByRender`). | V |
-| 65 | `shared/ui/include/pantheon/ui/UserPresets.h` (`forgetRename`) | An UNDO step holds a preset's name as text: after a rename (or a delete) and a new preset under the old name, UNDO of an older step can show the new one. The A/B slots follow the rename. | V |
-| 69 | `plugins/selene/Source/PluginEditor.cpp:240`, `:520` | With one of the user's own presets loaded, the oscilloscope names the factory preset that was on before it, and the `<` and `>` buttons step from that one and never reach the user's presets. | V |
 | 70 | `apps/olympus/Source/Snapshots.h:132` (`syncFromDisk`) | A project folder with more than 20 snapshots shows 20, and neither the list nor `list_snapshots` says that there are more. | V |
 
 ## 4. Missing operations

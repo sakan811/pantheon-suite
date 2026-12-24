@@ -8,6 +8,7 @@
 #include <pantheon/ui/UserPresets.h>
 
 #include <functional>
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -20,7 +21,7 @@ namespace ui
 //               int getNumPrograms() override { return programs.count(); }   int getCurrentProgram() override { return programs.current(); }
 //               void setCurrentProgram (int i) override { programs.set (i); }   const juce::String getProgramName (int i) override { return programs.name (i); }
 //               void setCurrentProgram begins an undo step first when the plugin has UNDO.   programs.user holds the user's own presets (UserPresets.h).
-//               getStateInformation: programs.saveTo (apvts.state) before copyState();   setStateInformation: programs.loadFrom (apvts.state) after replaceState().
+//               getStateInformation: programs.saveTo (state) on the copy apvts.copyState() gives (the host may save on any thread: never write into the live tree);   setStateInformation: programs.loadFrom (apvts.state) after replaceState().
 //   editor:     ui::PresetBox presetBox { processor, processor.programs.user, myPresets(), "what is kept" };   call presetBox.sync() from the timer.
 struct Preset
 {
@@ -29,26 +30,28 @@ struct Preset
     const char* purpose;                                 // one line: what it is for, and what it is not
 };
 
-inline void applyPreset (juce::AudioProcessorValueTreeState& state, const std::vector<Preset>& list, int index, const Keeps& keeps = {})
+// Writes the listed values, and the default of every other parameter that `keeps` does not name. Each parameter is written once, to its final value: the audio thread and
+// recorded automation never see the defaults in between.
+inline void writeSettings (juce::AudioProcessorValueTreeState& state, const std::vector<std::pair<juce::String, float>>& values, const Keeps& keeps = {})
 {
-    if (! juce::isPositiveAndBelow (index, (int) list.size()))
-        return;
-    // From the defaults, so a preset does not inherit what the last one left.
+    std::map<juce::String, float> wanted;
+    for (auto& [pid, value] : values) // a later value of the same parameter wins
+        if (auto* param = state.getParameter (pid))
+            wanted[pid] = param->convertTo0to1 (value);
     for (auto* param : state.processor.getParameters())
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param))
-            if (! (keeps && keeps (ranged->paramID)))
-            {
-                ranged->beginChangeGesture();
-                ranged->setValueNotifyingHost (ranged->getDefaultValue());
-                ranged->endChangeGesture();
-            }
-    for (auto& [pid, value] : list[(size_t) index].values)
-        if (auto* param = state.getParameter (pid))
         {
-            param->beginChangeGesture();
-            param->setValueNotifyingHost (param->convertTo0to1 (value));
-            param->endChangeGesture();
+            if (const auto found = wanted.find (ranged->paramID); found != wanted.end()) // one that `keeps` names too: the preset sets it on purpose
+                writeParameter (*ranged, found->second);
+            else if (! (keeps && keeps (ranged->paramID)))
+                writeParameter (*ranged, ranged->getDefaultValue());
         }
+}
+
+inline void applyPreset (juce::AudioProcessorValueTreeState& state, const std::vector<Preset>& list, int index, const Keeps& keeps = {})
+{
+    if (juce::isPositiveAndBelow (index, (int) list.size()))
+        writeSettings (state, list[(size_t) index].values, keeps);
 }
 
 class Programs
@@ -163,6 +166,19 @@ public:
     {
         fill();
         RechooseBox::showPopup();
+    }
+
+    // The next (+1) or the previous (-1) preset of the list, round its ends: the factory ones, then the user's own.
+    void step (int by)
+    {
+        fill();
+        const int factory = factoryNames.size(), total = factory + userNames.size();
+        if (total == 0)
+            return;
+        const int id = getSelectedId();
+        const int from = id > kUserBase ? factory + id - kUserBase - 1 : id > 0 ? id - 1 : processor.getCurrentProgram(); // no id: the user's preset has lost its file
+        const int to = juce::negativeAwareModulo (from + by, total);
+        choose (to < factory ? to + 1 : kUserBase + 1 + to - factory);
     }
 
     // How it asks and tells (a check answers for the user: it has no window to click in).

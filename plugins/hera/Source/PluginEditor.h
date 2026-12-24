@@ -46,6 +46,7 @@ private:
     void timerCallback() override;
     hera::AdviceInput adviceInput() const;
     void startAutoThresh();
+    void stopAutoThresh(); // with no answer
     void finishAutoThresh();
 
     hera::AutoThresh autoAnswer;           // the last answer, shown in the strip until the next press
@@ -53,6 +54,7 @@ private:
     double autoCrestDb = 0.0;              // the crest factor the listening heard, for the strip
     bool autoAsked = false;                // whether there is an answer to show
     int autoTicks = 0;                     // timer ticks left in the listening (a timeout when no sound plays, as with a stopped transport)
+    int autoLoads = 0;                     // programs.user.loads() when it began: another number means a preset, the other A/B slot or a session was loaded meanwhile
     int autoStatusTicks = 0;               // ticks left before the button's result text goes back to its name
 
     HeraProcessor& proc;

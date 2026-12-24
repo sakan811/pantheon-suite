@@ -5,6 +5,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <cmath>
 #include <memory>
 
 namespace ui
@@ -58,6 +59,16 @@ void setWithUndo (juce::AudioProcessorValueTreeState& state, Value& target, cons
         target = value;
 }
 
+// One change of a parameter that the plugin makes itself, as a gesture, so the host records it. A parameter that has the value already is left alone.
+inline void writeParameter (juce::RangedAudioParameter& param, float normalised)
+{
+    if (std::abs (param.getValue() - normalised) <= 1.0e-6f)
+        return;
+    param.beginChangeGesture();
+    param.setValueNotifyingHost (normalised);
+    param.endChangeGesture();
+}
+
 class UndoButtons : public juce::Component, private juce::ChangeListener
 {
 public:
@@ -87,21 +98,21 @@ public:
         target.removeKeyListener (&keys);
     }
 
-    // Called before an UNDO or a REDO, for something in progress that would write over what it brings back (a LEARN that is still listening).
+    // Called before an UNDO or a REDO (not when there is nothing to take back or bring again), for something in progress that would write over what it brings back (a LEARN that is still listening).
     std::function<void()> onUse;
 
     bool undo()
     {
-        if (onUse)
-            onUse();
         flushUndo (state);
+        if (onUse && um.canUndo())
+            onUse();
         return um.undo();
     }
     bool redo()
     {
-        if (onUse)
-            onUse();
         flushUndo (state); // a change not yet written down ends the redo list, as any change does
+        if (onUse && um.canRedo())
+            onUse();
         return um.redo();
     }
 

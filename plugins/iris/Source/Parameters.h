@@ -7,6 +7,7 @@
 #include "DSP/ReferenceMatch.h"
 
 #include <pantheon/dsp/BandLink.h>
+#include <pantheon/ui/Presets.h>
 #include <pantheon/ui/Undo.h>
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -521,13 +522,6 @@ inline void applyPreset (juce::AudioProcessorValueTreeState& s, int index)
 
     ui::beginUndoStep (s, "Preset");
 
-    // Start from defaults so presets don't inherit leftovers from the previous one.
-    for (auto* param : s.processor.getParameters())
-        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param))
-            if (! isGlobalParameter (ranged->paramID))
-                setParameter (*ranged, ranged->getDefaultValue());
-
-    for (auto& [pid, value] : list[(size_t) index].values)
-        setParameterValue (s, pid, value);
+    ui::writeSettings (s, list[(size_t) index].values, isGlobalParameter);
 }
 } // namespace iris

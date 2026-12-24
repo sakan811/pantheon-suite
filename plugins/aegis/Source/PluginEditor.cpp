@@ -51,6 +51,7 @@ AegisEditor::AegisEditor (AegisProcessor& p)
     autoGainButton.setTooltip ("Sets GAIN once, from the loudest part you play for four seconds: the loudest part then takes about 3 dB off at the current CEILING. "
                                "It changes GAIN; you can still move it. Silence changes nothing.");
     autoGainButton.onClick = [this] { startAutoGain(); };
+    undoButtons.onUse = [this] { stopAutoGain(); };
     startTimerHz (kTimerHz);
     setSize (kWidth, kHeight);
 }
@@ -154,7 +155,16 @@ void AegisEditor::startAutoGain()
 {
     proc.engine.detectorPeak.exchange (0.0f); // only what is heard from now on counts
     autoGainTicks = kAutoGainTicks;
+    autoGainLoads = proc.programs.user.loads();
     setStripNote ("AUTO GAIN is listening: play the loudest part for four seconds.", kAutoGainTicks + 2);
+}
+
+void AegisEditor::stopAutoGain()
+{
+    if (autoGainTicks <= 0)
+        return;
+    autoGainTicks = 0;
+    setStripNote ("AUTO GAIN stopped: the settings were changed meanwhile, so GAIN is as they left it.", kNoteTicks);
 }
 
 void AegisEditor::finishAutoGain()
@@ -286,6 +296,8 @@ void AegisEditor::timerCallback()
     reductionHold = std::max (reductionHold, now);
     if (stripTicks > 0)
         --stripTicks;
+    if (proc.programs.user.loads() != autoGainLoads)
+        stopAutoGain();
     if (autoGainTicks > 0 && --autoGainTicks == 0)
         finishAutoGain();
     presetBox.sync();
