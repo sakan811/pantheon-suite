@@ -14,23 +14,11 @@ Nemesis, Hestia, Atlas, Harmonia and Selene that write settings. It did not read
 
 ## 2. Wrong sound or wrong data
 
-12 to 31, 47 to 52 and 68 are fixed; 11 was wrong (see the last section), and Atlas has no switch of the kind 50 names.
-
-| # | Where | What happens | |
-|---|---|---|---|
-| 61 | `apps/olympus/Source/Session.h` (`runChain`, `releasedNotes`) | An edit that ends a clip's note also ends a key held live at the same pitch on that track, and puts a live pedal or bend back to what the clips say. | V |
-| 62 | `apps/olympus/Source/Session.h` (`releaseStoppedLocked`) | A clip dragged off a sounding note and back within one audio block, or an edit undone within it, strikes the note again. | V |
-| 64 | `apps/olympus/Source/Edit.h` (`captureIfNeeded`, `record`) | Every edit, a fader step too, scans the MIDI clips twice under the session lock: 0.8 ms a scan with 30 tracks and 120,000 bend events (measured), next to 0.5 ms for the snapshot copy. With such a project and a very small block, a drag could make the callback miss blocks. | R |
-| 67 | `apps/olympus/Source/Snapshots.h:120` (`deleteFileOf`), `Mcp.h:2397`, `UI/MainComponent.cpp:1560` | Deleting a snapshot that is on disk does not check that its file went: when the file cannot be deleted the answer is still "deleted", and the next call that reads the folder brings the snapshot back. | V |
+12 to 31, 47 to 52, 61, 62, 64, 67 and 68 are fixed; 11 was wrong (see the last section), and Atlas has no switch of the kind 50 names.
 
 ## 3. Undo, and what is shown
 
-32 to 44, 53, 65 and 69 are fixed.
-
-| # | Where | What happens | |
-|---|---|---|---|
-| 54 | `apps/olympus/Source/UI/Arrange.cpp:3632`, `:3841` | Adding (`M`) or dragging a marker and most of the older clip and lane actions wait for the session lock during a render, so the window stands still until it ends; the newer ones refuse with a message (`refusedByRender`). | V |
-| 70 | `apps/olympus/Source/Snapshots.h:132` (`syncFromDisk`) | A project folder with more than 20 snapshots shows 20, and neither the list nor `list_snapshots` says that there are more. | V |
+32 to 44, 53, 54, 65, 69 and 70 are fixed.
 
 ## 4. Missing operations
 

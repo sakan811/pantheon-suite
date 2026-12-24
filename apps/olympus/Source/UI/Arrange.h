@@ -230,7 +230,7 @@ public:
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
 private:
-    enum class Mode { none, ruler, loop, punch, marker, scrollX, marquee, move, moveMidi, resizeMidiStart, resizeMidiEnd, trimStart, trimEnd, fadeIn, fadeOut, autoPoint, gainPoint, takeComp };
+    enum class Mode { none, refused, ruler, loop, punch, marker, scrollX, marquee, move, moveMidi, resizeMidiStart, resizeMidiEnd, trimStart, trimEnd, fadeIn, fadeOut, autoPoint, gainPoint, takeComp };
     friend class ArrangeTrackHeader; // the header column reads and edits through the view's Editor and callbacks
 
     Session& session;

@@ -407,6 +407,155 @@ inline void editedWhileItSounds()
     test::check (down == 127 && pedal (r, k) == 0, test::fmt ("a clip cut lets go of its pedal (%d -> %d)", down, pedal (r, k)));
 }
 
+// What is held live on a track (a key, the pedal, the wheel) outlives an edit of its clips; an edit taken back within a block strikes nothing again; and an edit
+// reads the MIDI clips of its own track only.
+inline void editedWhileKeysAreHeld()
+{
+    using Refs = std::vector<std::pair<int, int>>;
+    struct Playing : Rig
+    {
+        Playing()
+        {
+            k = ed.addMidiTrack ("Keys");
+            ed.addMidiClip (k, 0, 960000, "Held", err);
+            ed.addMidiNote (k, 0, 0.0, 30.0, 60, 100, err);
+            ed.setTrackInstrument (k, "Test Note", err);
+            const juce::ScopedLock sl (s.lock);
+            auto& t = *s.tracks[(size_t) k];
+            t.armed = true;
+            t.midiClips[0].controllers.push_back ({ 0.0, MidiController::Kind::Cc, 64, 127, 1 });
+            t.midiClips[0].controllers.push_back ({ 0.0, MidiController::Kind::Bend, 0, 3000, 1 });
+            plugin = dynamic_cast<insertcheck::NotePlugin*> (t.instrument->instance.get());
+        }
+        void blocks (int n) { while (n-- > 0) { block.clear(); s.processBlock (block, at); at += 512; } }
+        void live (int status, int d1, int d2) { s.liveMidiFifo.push ((std::uint8_t) status, (std::uint8_t) d1, (std::uint8_t) d2, 0); }
+        int k = 0;
+        juce::int64 at = 0;
+        juce::AudioBuffer<float> block { 2, 512 };
+        insertcheck::NotePlugin* plugin = nullptr;
+    };
+    {
+        Playing r;
+        r.blocks (4);
+        r.live (0x90, 60, 100);
+        r.live (0xB0, 64, 90);
+        r.live (0xE0, 0, 72);   // +1024
+        r.blocks (1);
+        const int held = r.plugin->held;
+        r.ed.cutClips (Refs {}, Refs { { r.k, 0 } }, r.err);
+        r.blocks (2);
+        test::check (held == 2 && r.plugin->held == 2 && r.plugin->pedal == 90 && r.plugin->bend == 1024,
+                     test::fmt ("a clip cut leaves the live key at its pitch (%d), the live pedal (%d) and the live wheel (%d)", r.plugin->held, r.plugin->pedal, r.plugin->bend));
+        r.live (0x80, 60, 0);
+        r.blocks (1);
+        test::check (r.plugin->held == 1 && ! r.s.tracks[(size_t) r.k]->activeNotes.any(), "... until the key goes up");
+    }
+    {
+        Playing r;   // the same after the keys were let go: the clip's own note, pedal and bend end with it
+        r.live (0x90, 60, 100);
+        r.live (0xB0, 64, 90);
+        r.live (0xE0, 0, 72);
+        r.blocks (2);
+        r.live (0x80, 60, 0);
+        r.live (0xB0, 64, 0);
+        r.live (0xE0, 0, 64);
+        r.blocks (1);
+        r.at = 0;
+        r.s.requestDelayClear (true);
+        r.blocks (3);
+        const int held = r.plugin->held;
+        r.ed.cutClips (Refs {}, Refs { { r.k, 0 } }, r.err);
+        r.blocks (1);
+        test::check (held > 0 && r.plugin->held == held - 1 && r.plugin->pedal == 0 && r.plugin->bend == 0, "keys, pedal and wheel let go before the edit protect nothing");
+    }
+    {
+        Playing r;   // disarmed with the key down: its release is not seen any more
+        r.live (0x90, 72, 100);
+        r.live (0xB0, 64, 90);
+        r.blocks (1);
+        { const juce::ScopedLock sl (r.s.lock); r.s.tracks[(size_t) r.k]->armed = false; }
+        r.blocks (1);
+        r.ed.cutClips (Refs {}, Refs { { r.k, 0 } }, r.err);
+        r.blocks (1);
+        test::check (r.plugin->pedal == 0, "a track that is not armed has nothing held live");
+    }
+    {
+        Playing r;   // disarmed and cut between two blocks, with a key down at the clip's pitch and one beside it
+        r.live (0x90, 60, 100);
+        r.live (0x90, 72, 100);
+        r.blocks (2);
+        const int held = r.plugin->held;
+        r.s.setTrackArm (r.k, false, r.err);
+        r.ed.cutClips (Refs {}, Refs { { r.k, 0 } }, r.err);
+        r.blocks (2);
+        test::check (held == 3 && ! r.s.tracks[(size_t) r.k]->activeNotes.any() && r.plugin->held == 1, test::fmt ("disarming ends the live keys and a cut at once the clip's note (%d -> %d; this plugin counts each strike)", held, r.plugin->held));
+    }
+    {
+        Playing r;   // the releases come in a block that misses the lock
+        r.live (0x90, 72, 100);
+        r.live (0xB0, 64, 90);
+        r.blocks (2);
+        std::atomic<bool> locked { false }, done { false };
+        std::thread holder ([&]
+        {
+            const juce::ScopedLock sl (r.s.lock);
+            locked = true;
+            while (! done) std::this_thread::sleep_for (std::chrono::milliseconds (1));
+        });
+        while (! locked) std::this_thread::sleep_for (std::chrono::milliseconds (1));
+        r.live (0x80, 72, 0);
+        r.live (0xB0, 64, 0);
+        r.blocks (1);
+        done = true;
+        holder.join();
+        r.blocks (1);
+        r.ed.cutClips (Refs {}, Refs { { r.k, 0 } }, r.err);
+        r.blocks (2);
+        test::check (r.plugin->pedal == 0 && ! r.s.tracks[(size_t) r.k]->activeNotes.any(), test::fmt ("a pedal and a key let go in a block that missed the lock are up (%d)", r.plugin->pedal));
+    }
+    {
+        Playing r;   // let go while the transport is stopped and nothing is armed, then armed again
+        r.live (0xB0, 64, 90);
+        r.blocks (1);
+        r.s.setTrackArm (r.k, false, r.err);
+        r.live (0xB0, 64, 0);
+        r.s.dropLiveMidi (512);
+        r.s.setTrackArm (r.k, true, r.err);
+        r.ed.cutClips (Refs {}, Refs { { r.k, 0 } }, r.err);
+        r.blocks (1);
+        test::check (r.plugin->pedal == 0, "a pedal let go while nothing was armed is not down when the track is armed again");
+    }
+    {
+        Playing r;
+        r.blocks (4);
+        const int started = r.plugin->started;
+        {
+            Editor::Gesture drag (r.ed, "Move MIDI clip");
+            r.ed.moveMidiClip (r.k, 0, 3000000, r.err);
+            r.ed.moveMidiClip (r.k, 0, 0, r.err);
+        }
+        r.blocks (2);
+        test::check (r.plugin->held == 1 && r.plugin->started == started, test::fmt ("a clip dragged off its note and back within a block does not strike it again (%d)", r.plugin->started - started));
+        r.ed.deleteMidiNote (r.k, 0, 0, r.err);
+        r.ed.undo();
+        r.blocks (2);
+        test::check (r.plugin->held == 1 && r.plugin->started == started, "nor does an edit undone within a block");
+        r.ed.deleteMidiNote (r.k, 0, 0, r.err);
+        r.blocks (2);
+        test::check (r.plugin->held == 0, "and an edit that stays ends it");
+    }
+    {
+        Playing r;
+        const int other = r.ed.addMidiTrack ("Other");
+        for (int i = 0; i < 5; ++i) r.ed.addMidiClip (other, i * 96000, 48000, "C", r.err);
+        r.blocks (1);
+        const auto scans = [&r] (const std::function<void()>& edit) { r.s.midiClipsScanned = 0; edit(); return r.s.midiClipsScanned; };
+        const int fader = scans ([&] { r.ed.setTrackGain (r.k, -3.0f, r.err); }), marker = scans ([&] { r.ed.addMarker ("A", 0); });
+        const int note = scans ([&] { r.ed.setMidiNoteVelocity (r.k, 0, 0, 50, r.err); }), tempo = scans ([&] { r.ed.setTempo (0.0, 90.0, r.err); });
+        test::check (fader == 0 && marker == 0 && note == 2 && tempo == 12, test::fmt ("a fader step and a marker read no MIDI clip (%d, %d), a note edit its own track's, before and after (%d), a tempo change all of them (%d)", fader, marker, note, tempo));
+    }
+}
+
 // The new tools are in the list with a dry run, in a batch, and in the journal.
 inline void asTheOthers()
 {
@@ -582,5 +731,6 @@ inline void crudChecks()
     crudcheck::copiesAndFiles();
     crudcheck::asTheOthers();
     crudcheck::editedWhileItSounds();
+    crudcheck::editedWhileKeysAreHeld();
     crudcheck::mutedClip();
 }

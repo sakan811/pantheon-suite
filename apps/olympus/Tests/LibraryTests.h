@@ -203,7 +203,7 @@ inline void libraryChecks()
         test::check (Store::fileFor (project, "Mix 12").getFileName() == "mix 12.snapshot.xml", "a name a file can hold keeps today's file name");
         test::check (Store::writeFile (snap ("mix 1/2", -1.0), project, err) && Store::writeFile (snap ("mix 12", -2.0), project, err) && onDisk() == 2 && masterOf ("mix 1/2") == -1.0 && masterOf ("mix 12") == -2.0,
                      "'mix 1/2' and 'mix 12' both survive a reload, each with its own content");
-        Store::deleteFileOf (project, "mix 1/2");
+        Store::deleteFileOf (project, "mix 1/2", err);
         test::check (onDisk() == 1 && masterOf ("mix 12") == -2.0, "deleting 'mix 1/2' leaves 'mix 12'");
 
         // a folder of an older version: "mix 1/2" lives in "mix 12.snapshot.xml"
@@ -219,14 +219,41 @@ inline void libraryChecks()
         };
         writeOld ("mix 1/2", -3.0);
         test::check (masterOf ("mix 1/2") == -3.0, "an older version's file is read");
-        Store::deleteFileOf (project, "mix 12");
+        Store::deleteFileOf (project, "mix 12", err);
         test::check (oldFile.existsAsFile(), "deleting 'mix 12' leaves the older file that holds 'mix 1/2'");
         test::check (Store::writeFile (snap ("mix 12", -4.0), project, err) && onDisk() == 2 && masterOf ("mix 1/2") == -3.0 && masterOf ("mix 12") == -4.0, "saving 'mix 12' over it keeps both");
         writeOld ("mix 1/2", -3.0);
         test::check (Store::writeFile (snap ("mix 1/2", -5.0), project, err) && onDisk() == 1 && masterOf ("mix 1/2") == -5.0, "replacing 'mix 1/2' removes its older file");
         writeOld ("mix 1/2", -3.0);
-        Store::deleteFileOf (project, "mix 1/2");
+        Store::deleteFileOf (project, "mix 1/2", err);
         test::check (onDisk() == 0, "deleting 'mix 1/2' removes its older file");
+
+        // a file that cannot be deleted keeps its snapshot, in the store and in the answer
+        dir.deleteRecursively();
+        Store::writeFile (snap ("stuck", -6.0), project, err);
+        Session session;
+        olympus::McpServer server (session);
+        session.save (project, err);
+        toolCall (server, "list_snapshots", "{}");
+        dir.setReadOnly (true);
+        if (const auto probe = dir.getChildFile ("probe"); probe.create().failed())   // root writes all the same
+        {
+            const auto refused = toolCall (server, "delete_snapshot", "{\"name\":\"stuck\"}");
+            test::check ((bool) refused["isError"] && toolText (refused).contains ("Cannot delete") && (int) toolJson (toolCall (server, "list_snapshots", "{}"))["count"] == 1, "delete_snapshot says that the file is still there: " + toolText (refused).toStdString());
+            test::check ((bool) toolCall (server, "save_snapshot", "{\"name\":\"stuck\",\"replace\":true,\"to_disk\":false}")["isError"] && (bool) toolJson (toolCall (server, "list_snapshots", "{}"))["snapshots"][0]["on_disk"], "... and so does replacing it by one in memory");
+        }
+        dir.setReadOnly (false);
+        test::check (! (bool) toolCall (server, "delete_snapshot", "{\"name\":\"stuck\"}")["isError"] && onDisk() == 0, "with the folder writable it goes");
+
+        // more in the folder than there are places
+        for (int i = 0; i < snapshots::kMaxSnapshots + 3; ++i)
+            Store::writeFile (snap (("s" + juce::String (i)).toRawUTF8(), -1.0), project, err);
+        auto listed = toolJson (toolCall (server, "list_snapshots", "{}"));
+        test::check ((int) listed["count"] == snapshots::kMaxSnapshots && (int) listed["not_shown"] == 3, "20 are listed, and 3 more are said to be there");
+        const auto gone = listed["snapshots"][0]["name"].toString();
+        toolCall (server, "delete_snapshot", "{\"name\":\"" + gone + "\"}");
+        listed = toolJson (toolCall (server, "list_snapshots", "{}"));
+        test::check ((int) listed["count"] == snapshots::kMaxSnapshots && (int) listed["not_shown"] == 2, "deleting one brings the next in");
     }
 
     // 5. after a Save As the snapshot's file is deleted beside the project it was taken in

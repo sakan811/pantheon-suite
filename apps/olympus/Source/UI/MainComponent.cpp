@@ -1383,6 +1383,9 @@ juce::PopupMenu MainComponent::buildLibraryMenu()
         restore.addItem (-3, "(none)", false);
         remove.addItem (-4, "(none)", false);
     }
+    if (const int more = store.numNotShown(); more > 0)
+        for (auto* m : { &restore, &remove })
+            m->addItem (-5, juce::String (more) + " more on disk: delete one to see the next", false);
     menu.addSubMenu ("Restore a snapshot", restore, store.size() > 0);
     menu.addSubMenu ("Delete a snapshot", remove, store.size() > 0);
     return menu;
@@ -1556,8 +1559,13 @@ bool MainComponent::deleteSnapshotNamed (const juce::String& name)
 {
     const int at = snapshotList().find (name);
     if (at < 0) return false;
-    if (snapshotStore.all()[(std::size_t) at].onDisk)
-        snapshots::Store::deleteFileOf (snapshotStore.all()[(std::size_t) at].project, snapshotStore.all()[(std::size_t) at].name); // beside the project it was taken in
+    juce::String error;
+    if (snapshotStore.all()[(std::size_t) at].onDisk
+        && ! snapshots::Store::deleteFileOf (snapshotStore.all()[(std::size_t) at].project, snapshotStore.all()[(std::size_t) at].name, error)) // beside the project it was taken in
+    {
+        showError (error);
+        return false;
+    }
     snapshotStore.remove (at);
     return true;
 }
@@ -1874,6 +1882,7 @@ void MainComponent::showAudioSettings()
 // The IN menu of a track: the device's inputs, one at a time or in pairs, and the choice goes to the track (not an undo step).
 void MainComponent::showInputMenu (int track)
 {
+    if (refusedByRender()) return;
     if (! juce::isPositiveAndBelow (track, (int) session.tracks.size())) return;
     const auto& current = *session.tracks[(size_t) track];
     juce::PopupMenu menu;
@@ -2797,6 +2806,7 @@ void MainComponent::zoomBy (double factor)
 
 void MainComponent::removeTrack (int index)
 {
+    if (refusedByRender()) return;
     // a take on this track's index would land on another track: it is stopped first, which is the user's choice to make
     if (recorder.isRecording())
     {
@@ -2826,6 +2836,7 @@ void MainComponent::removeTrack (int index)
 
 void MainComponent::moveTrack (int from, int to)
 {
+    if (refusedByRender()) return;
     if (recorder.isRecording())
     {
         showError ("Stop the recording before you move a track.");

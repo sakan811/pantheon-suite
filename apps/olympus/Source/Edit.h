@@ -447,7 +447,7 @@ public:
             const juce::ScopedLock sl (session.lock);
             if (! isTrack (track)) { error = "No track " + juce::String (track); return {}; }
             if (session.tracks[(size_t) track]->frozen) { error = "Track " + juce::String (track) + " is frozen: it plays its frozen audio, so a clip added to it would never be heard. Unfreeze it first."; return {}; }
-            before = captureIfNeeded();
+            before = captureIfNeeded (kNoMidi);
         }
         // The file is decoded by the session with the lock free (the audio callback would be silent for the whole decode otherwise), and the
         // clip is checked and inserted under it in one step: a refusal leaves the session as it was, and nothing is recorded.
@@ -471,7 +471,7 @@ public:
         // a beat-locked half lands on its tick, which may differ from `at`: the cut is where the right half really starts, so the halves meet
         const juce::int64 cut = right.start - c->start;
         if (cut <= 0 || cut >= c->length) { error = "The split point snaps to a beat outside the clip: split nearer its middle."; return {}; }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         right.offset = c->offset + cut;
         right.length = c->length - cut;
         right.fadeIn = 0;
@@ -496,7 +496,7 @@ public:
         juce::int64 placed = c->start, ticks = c->beatTicks;
         session.placeStart (placed, ticks, c->beatLocked, start); // a beat-locked start snaps to its tick, which may be where it is
         if (placed == c->start && ticks == c->beatTicks) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         c->start = placed;
         c->beatTicks = ticks;
         record (before, "Move clip");
@@ -511,7 +511,7 @@ public:
         Clip* c = clipAt (track, clip, error);
         if (c == nullptr) return false;
         if (c->beatLocked == beats) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         c->beatLocked = beats;
         session.placeStart (c->start, c->beatTicks, beats, c->start);
         record (before, beats ? "Lock clip to beats" : "Unlock clip");
@@ -525,7 +525,7 @@ public:
         MidiClip* mc = midiClipAt (track, clip, error);
         if (mc == nullptr) return false;
         if (mc->beatLocked == beats) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         mc->beatLocked = beats;
         session.placeStart (mc->start, mc->beatTicks, beats, mc->start);
         record (before, beats ? "Lock MIDI clip to beats" : "Unlock MIDI clip");
@@ -542,7 +542,7 @@ public:
             return moveClip (track, clip, newStart, error) ? ClipRef { track, clip } : ClipRef {};
         if (session.tracks[(size_t) track]->frozen || session.tracks[(size_t) newTrack]->frozen) { error = "A frozen track plays its frozen audio: unfreeze the track before moving a clip off or onto it."; return {}; }
         if (session.tracks[(size_t) newTrack]->isMidi || session.tracks[(size_t) newTrack]->isBus()) { error = "Track " + juce::String (newTrack) + " holds no audio clips (a MIDI track or a bus)."; return {}; }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         auto& from = session.tracks[(size_t) track]->clips;
         Clip moved = from[(size_t) clip];
         from.erase (from.begin() + clip);
@@ -574,7 +574,7 @@ public:
             if (placed < low || placed > high) { error = "The start snaps to a beat outside the clip's audio."; return false; }
         }
         if (placed == c->start) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         const juce::int64 shift = placed - c->start;
         c->start = placed;
         c->beatTicks = ticks;
@@ -601,7 +601,7 @@ public:
         const juce::int64 end = juce::jmax (low, juce::jmin (juce::jmax (low, high), newEnd));
         const juce::int64 length = end - c->start;
         if (length == c->length) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         c->length = length;
         c->fadeIn = juce::jmin (c->fadeIn, length);
         c->fadeOut = juce::jmin (c->fadeOut, length - c->fadeIn);
@@ -616,7 +616,7 @@ public:
         Clip* c = clipAt (track, clip, error);
         if (c == nullptr) return {};
         if (session.tracks[(size_t) track]->frozen) { error = "Track " + juce::String (track) + " is frozen: it plays its frozen audio, so a copy on it would never be heard. Unfreeze it first."; return {}; }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         Clip copy = *c;
         session.placeStart (copy.start, copy.beatTicks, copy.beatLocked, c->end()); // the copy keeps the lock, on its new beat
         copy.layer = session.nextLayerLocked (track); // a copy is a new layer on top
@@ -633,7 +633,7 @@ public:
         const MidiClip* mc = midiClipAt (track, clip, error);
         if (mc == nullptr) return {};
         if (session.tracks[(size_t) track]->frozen) { error = "Track " + juce::String (track) + " is frozen: it plays its frozen audio, so a copy on it would never be heard. Unfreeze it first."; return {}; }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         MidiClip copy = *mc;
         copy.identity = {};
         const double beats = session.tempo.samplesToBeats ((double) mc->end()) - session.tempo.samplesToBeats ((double) mc->start);
@@ -661,7 +661,7 @@ public:
         const juce::ScopedLock sl (session.lock);
         Clip* c = clipAt (ref.track, ref.clip, error);
         if (c == nullptr) return false;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         c->takeGroup = group;
         c->takeIndex = index;
         c->comp = false;
@@ -690,7 +690,7 @@ public:
             error = "A comp must be at least 1 ms long.";
             return {};
         }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         Clip copy = *c;
         copy.offset = c->offset + (start - c->start);
         copy.start = start;
@@ -720,7 +720,7 @@ public:
         }
         if (c->comp) { error = "Clip " + juce::String (clip) + " on track " + juce::String (track) + " is a comp: only a take can be promoted, the take it was comped from is the one to promote."; return false; }
         if (isOnTopLocked (track, clip)) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         c->layer = session.nextLayerLocked (track);
         record (before, "Promote take");
         return true;
@@ -730,7 +730,7 @@ public:
     {
         const juce::ScopedLock sl (session.lock);
         if (clipAt (track, clip, error) == nullptr) return false;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         auto& clips = session.tracks[(size_t) track]->clips;
         clips.erase (clips.begin() + clip);
         record (before, "Delete clip");
@@ -939,7 +939,7 @@ public:
             return false;
         }
         result = r;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         c->offset = r.offsetAfter;
         c->length = r.lengthAfter;
         c->fadeIn = newFadeIn;
@@ -1215,7 +1215,7 @@ public:
             result.file = juce::File();
             return false;
         }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         c->fxOriginal = specs.empty() ? juce::File() : original;
         c->fx = specs.empty() ? std::vector<ClipEffect>() : newFx;
         c->file = specs.empty() ? original : wavFile;
@@ -1389,7 +1389,7 @@ public:
             piece.fadeOut = juce::jlimit ((juce::int64) 0, piece.length - piece.fadeIn, r.end == length ? fadeOut : fadeSamples);
             pieces.push_back (std::move (piece));
         }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         auto& clips = session.tracks[(size_t) track]->clips;
         clips.erase (clips.begin() + clip);
         clips.insert (clips.begin() + clip, std::make_move_iterator (pieces.begin()), std::make_move_iterator (pieces.end()));
@@ -1592,7 +1592,7 @@ public:
         if (c == nullptr) return false;
         const float gain = juce::jlimit (-100.0f, 24.0f, db);
         if (same (gain, c->gainDb)) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         c->gainDb = gain;
         record (before, "Clip gain");
         return true;
@@ -1607,7 +1607,7 @@ public:
         const juce::int64 in = juce::jlimit ((juce::int64) 0, c->length, fadeIn);
         const juce::int64 out = juce::jmin (juce::jlimit ((juce::int64) 0, c->length, fadeOut), c->length - in);
         if (in == c->fadeIn && out == c->fadeOut) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         c->fadeIn = in;
         c->fadeOut = out;
         record (before, "Clip fades");
@@ -1620,7 +1620,7 @@ public:
         Clip* c = clipAt (track, clip, error);
         if (c == nullptr) return false;
         if (mute == c->mute) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         c->mute = mute;
         record (before, mute ? "Mute clip" : "Unmute clip");
         return true;
@@ -1634,7 +1634,7 @@ public:
         const auto text = name.trim();
         if (text.isEmpty()) { error = "The name is empty."; return false; }
         if (text == c->name) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         c->name = text;
         record (before, "Rename clip");
         return true;
@@ -1648,7 +1648,7 @@ public:
         Clip* c = clipAt (track, clip, error);
         if (c == nullptr) return false;
         if (isOnTopLocked (track, clip)) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         c->layer = session.nextLayerLocked (track);
         record (before, "Raise clip");
         return true;
@@ -1664,7 +1664,7 @@ public:
         int lowest = c->layer;
         for (const auto& other : clips)
             lowest = juce::jmin (lowest, other.layer);
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         c->layer = lowest - 1; // a negative layer is allowed: the file keeps it
         record (before, "Lower clip");
         return true;
@@ -1727,7 +1727,7 @@ public:
         const bool exists = it != pts.end() && it->at == at;
         if (exists && same (it->db, value))
             return (int) (it - pts.begin());
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         int index = (int) (it - pts.begin());
         if (exists)
             it->db = value;
@@ -1762,7 +1762,7 @@ public:
             at += from < at ? -1 : 1;
         if (pts[(size_t) point].at == at && same (pts[(size_t) point].db, value))
             return point;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         pts.erase (pts.begin() + point);
         const auto it = gainPointPosition (pts, at);
         const int index = (int) (it - pts.begin());
@@ -1778,7 +1778,7 @@ public:
         if (c == nullptr) return false;
         auto& pts = c->gainEnv;
         if (! juce::isPositiveAndBelow (point, (int) pts.size())) { error = "No gain point " + juce::String (point) + " on that clip."; return false; }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         pts.erase (pts.begin() + point);
         record (before, "Delete gain point");
         return true;
@@ -1791,7 +1791,7 @@ public:
         Clip* c = clipAt (track, clip, error);
         if (c == nullptr) return false;
         if (c->gainEnv.empty()) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         c->gainEnv.clear();
         record (before, "Clear clip gain");
         return true;
@@ -1820,7 +1820,7 @@ public:
     int rescanMissingAudio (const juce::File& searchRoot, juce::String& error)
     {
         const juce::ScopedLock sl (session.lock);
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         const int relinked = session.rescanMissingAudioLocked (searchRoot, error);
         if (relinked > 0)
             record (before, "Rescan missing audio");
@@ -1985,7 +1985,7 @@ public:
         if (length < 1) { error = "MIDI clip length must be at least 1 sample."; return {}; }
         const juce::ScopedLock sl (session.lock);
         if (! isTrack (track)) { error = "No track " + juce::String (track); return {}; }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         auto& clips = session.tracks[(size_t) track]->midiClips;
         MidiClip mc;
         const auto trimmed = name.trim();
@@ -2001,7 +2001,7 @@ public:
     {
         const juce::ScopedLock sl (session.lock);
         if (midiClipAt (track, clip, error) == nullptr) return false;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         auto& clips = session.tracks[(size_t) track]->midiClips;
         clips.erase (clips.begin() + clip);
         record (before, "Delete MIDI clip");
@@ -2016,7 +2016,7 @@ public:
         const auto text = name.trim();
         if (text.isEmpty()) { error = "The name is empty."; return false; }
         if (text == mc->name) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         mc->name = text;
         record (before, "Rename MIDI clip");
         return true;
@@ -2029,7 +2029,7 @@ public:
         MidiClip* mc = midiClipAt (track, clip, error);
         if (mc == nullptr) return false;
         if (mc->mute == mute) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         mc->mute = mute;
         record (before, mute ? "Mute MIDI clip" : "Unmute MIDI clip");
         return true;
@@ -2063,7 +2063,7 @@ public:
         if (mc == nullptr) return false;
         const juce::int64 start = juce::jlimit ((juce::int64) 0, kMaxSafeSample, newStart);
         if (start == mc->start) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         session.placeStart (mc->start, mc->beatTicks, mc->beatLocked, start);
         record (before, "Move MIDI clip");
         return true;
@@ -2077,7 +2077,7 @@ public:
         if (mc == nullptr) return false;
         const juce::int64 len = juce::jlimit ((juce::int64) 1, kMaxSafeSample, newLength);
         if (len == mc->length) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         mc->length = len;
         record (before, "Resize MIDI clip");
         return true;
@@ -2124,7 +2124,7 @@ public:
         const juce::int64 baseEnd = (baseClip != nullptr) ? baseClip->end() : mc->end();
         const juce::int64 start = juce::jlimit ((juce::int64) 0, juce::jmax ((juce::int64) 0, baseEnd - 1), newStart);
         if (start == mc->start && baseEnd == mc->end()) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         juce::int64 placed = mc->start;
         session.placeStart (placed, mc->beatTicks, mc->beatLocked, start); // a beat-locked start lands on its tick, and the notes move by that
         const double deltaBeats = session.tempo.samplesToBeats ((double) placed) - session.tempo.samplesToBeats ((double) baseStart);
@@ -2171,7 +2171,7 @@ public:
         const juce::ScopedLock sl (session.lock);
         MidiClip* mc = midiClipAt (track, clip, error);
         if (mc == nullptr) return -1;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         MidiNote note;
         note.startBeat = startBeat;
         note.durationBeats = durationBeats;
@@ -2198,7 +2198,7 @@ public:
             error = "No note " + juce::String (note) + " in MIDI clip " + juce::String (clip);
             return false;
         }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         mc->notes.erase (mc->notes.begin() + note);
         record (before, "Delete MIDI note");
         return true;
@@ -2222,7 +2222,7 @@ public:
             gone[(size_t) n] = true;
         }
         if (notes.empty()) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         std::vector<MidiNote> kept;
         for (size_t i = 0; i < mc->notes.size(); ++i)
             if (! gone[i]) kept.push_back (mc->notes[i]);
@@ -2241,7 +2241,7 @@ public:
         const double startBeat = juce::jlimit (0.0, 1e7, newStartBeat);
         const int pitch = juce::jlimit (0, 127, newPitch);
         if (std::abs (startBeat - n->startBeat) < 1e-9 && pitch == n->pitch) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         n->startBeat = startBeat;
         n->pitch = pitch;
         record (before, "Move MIDI note");
@@ -2259,7 +2259,7 @@ public:
         MidiNote* n = midiNoteAt (track, clip, note, error);
         if (n == nullptr) return false;
         if (std::abs (newDurationBeats - n->durationBeats) < 1e-9) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         n->durationBeats = newDurationBeats;
         record (before, "Resize MIDI note");
         return true;
@@ -2272,7 +2272,7 @@ public:
         if (n == nullptr) return false;
         const int vel = juce::jlimit (1, 127, velocity);
         if (vel == n->velocity) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         n->velocity = vel;
         record (before, "MIDI note velocity");
         return true;
@@ -2298,7 +2298,7 @@ public:
             }
         }
         if (! changed) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         for (int idx : targets)
         {
             auto& n = mc->notes[(size_t) idx];
@@ -2328,7 +2328,7 @@ public:
             }
         }
         if (! changed) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         for (int idx : targets)
         {
             auto& n = mc->notes[(size_t) idx];
@@ -2478,7 +2478,7 @@ public:
             if (std::abs (q - mc->notes[(size_t) idx].startBeat) > 1e-9) { changed = true; break; }
         }
         if (! changed) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         for (int idx : targets)
             mc->notes[(size_t) idx].startBeat = snapBeat (mc->notes[(size_t) idx].startBeat);
         record (before, notes.empty() ? "Quantize MIDI clip" : "Quantize MIDI notes");
@@ -2503,7 +2503,7 @@ public:
         if (mc == nullptr) return {};
         const auto targets = resolveMidiNoteTargets (*mc, notes, false);
         if (targets.empty()) return {};
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         std::vector<int> created;
         created.reserve (targets.size());
         mc->notes.reserve (mc->notes.size() + targets.size());
@@ -2535,7 +2535,7 @@ public:
             }
         }
         if (! changed) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         for (int idx : targets)
             mc->notes[(size_t) idx].pitch = juce::jlimit (0, 127, mc->notes[(size_t) idx].pitch + semitones);
         record (before, "Transpose MIDI notes");
@@ -2621,7 +2621,7 @@ public:
         }
         if (! changed) return true;
 
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         for (size_t k = 0; k < m; ++k)
             mc->notes[(size_t) targets[k]].durationBeats = durations[k];
         record (before, "Legato MIDI notes");
@@ -2677,7 +2677,7 @@ public:
         }
         if (! changed) return true;
 
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         for (size_t k = 0; k < m; ++k)
             mc->notes[(size_t) targets[k]].durationBeats = durations[k];
         record (before, "Remove MIDI note overlaps");
@@ -2708,7 +2708,7 @@ public:
         }
         if (! changed) return true;
 
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         for (int idx : targets)
             mc->notes[(size_t) idx].pitch = juce::jlimit (0, 127, minPitch + maxPitch - mc->notes[(size_t) idx].pitch);
         record (before, "Invert MIDI notes");
@@ -2741,7 +2741,7 @@ public:
         }
         if (! changed) return true;
 
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         for (int idx : targets)
         {
             auto& n = mc->notes[(size_t) idx];
@@ -2782,7 +2782,7 @@ public:
             i = j;
         }
         if (moves.empty()) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         for (const auto& [idx, start] : moves)
         {
             auto& n = mc->notes[(size_t) idx];
@@ -2808,7 +2808,7 @@ public:
         }
         first = (int) mc->notes.size();
         if (notes.empty()) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         for (const auto& n : notes) mc->notes.push_back (n);
         record (before, "Add MIDI notes");
         return true;
@@ -2836,7 +2836,7 @@ public:
         if (! controllersValid (events, error)) return false;
         added = (int) events.size();
         if (events.empty() && (! clear || mc->controllers.empty())) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         if (clear) mc->controllers.clear();
         for (const auto& c : events) mc->controllers.push_back (c);
         std::stable_sort (mc->controllers.begin(), mc->controllers.end(), [] (const MidiController& a, const MidiController& b) { return a.beat < b.beat; });
@@ -2862,7 +2862,7 @@ public:
             same = std::abs (a.beat - b.beat) < 1.0e-12 && a.kind == b.kind && a.number == b.number && a.value == b.value && a.channel == b.channel;
         }
         if (same) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         mc->controllers = std::move (sorted);
         record (before, label.isEmpty() ? juce::String ("Edit MIDI controllers") : label);
         return true;
@@ -2911,7 +2911,7 @@ public:
         }
         if (! changed) return true;
 
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         for (size_t k = 0; k < targets.size(); ++k)
         {
             auto& n = mc->notes[(size_t) targets[k]];
@@ -3107,7 +3107,7 @@ public:
         {
             auto& t = *session.tracks[(size_t) track];
             if (same (target, t.gainDb)) return true;
-            auto before = captureIfNeeded();
+            auto before = captureIfNeeded (kNoMidi);
             t.gainDb = target;
             record (before, "Track gain");
             return true;
@@ -3125,7 +3125,7 @@ public:
         const float fallLimit = audible ? -100.0f - lowest : 0.0f;
         const float step = juce::jlimit (fallLimit, 12.0f - highest, target - session.tracks[(size_t) track]->gainDb);
         if (step == 0.0f) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         for (int m : members)
         {
             auto& t = *session.tracks[(size_t) m];
@@ -3144,7 +3144,7 @@ public:
         auto& t = *session.tracks[(size_t) track];
         const float value = juce::jlimit (-1.0f, 1.0f, pan);
         if (same (value, t.pan)) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         t.pan = value;
         record (before, "Track pan");
         return true;
@@ -3159,7 +3159,7 @@ public:
         if (! isTrack (track)) { error = "No track " + juce::String (track); return false; }
         auto& t = *session.tracks[(size_t) track];
         if (juce::exactlyEqual (width, t.width)) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         t.width = width;
         record (before, "Track width");
         return true;
@@ -3172,7 +3172,7 @@ public:
         if (! isTrack (track)) { error = "No track " + juce::String (track); return false; }
         const auto members = session.linkedTracksLocked (track, alone, &TrackGroup::mute);
         if (std::none_of (members.begin(), members.end(), [this, on] (int m) { return session.tracks[(size_t) m]->mute != on; })) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         for (int m : members)
             session.tracks[(size_t) m]->mute = on;
         record (before, on ? "Mute track" : "Unmute track");
@@ -3193,7 +3193,7 @@ public:
         auto members = session.linkedTracksLocked (track, alone, &TrackGroup::solo);
         members.erase (std::remove_if (members.begin(), members.end(), [this] (int m) { return session.tracks[(size_t) m]->soloSafe; }), members.end());
         if (std::none_of (members.begin(), members.end(), [this, on] (int m) { return session.tracks[(size_t) m]->solo != on; })) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         for (int m : members)
             session.tracks[(size_t) m]->solo = on;
         record (before, on ? "Solo track" : "Unsolo track");
@@ -3207,7 +3207,7 @@ public:
         if (! isTrack (track)) { error = "No track " + juce::String (track); return false; }
         auto& t = *session.tracks[(size_t) track];
         if (t.soloIsolate == on) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         t.soloIsolate = on;
         record (before, "Solo isolate");
         return true;
@@ -3220,7 +3220,7 @@ public:
         if (! isTrack (track)) { error = "No track " + juce::String (track); return false; }
         auto& t = *session.tracks[(size_t) track];
         if (t.mutePreSends == on) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         t.mutePreSends = on;
         record (before, "Mute pre sends");
         return true;
@@ -3232,7 +3232,7 @@ public:
         if (! isTrack (track)) { error = "No track " + juce::String (track); return false; }
         auto& t = *session.tracks[(size_t) track];
         if (t.soloSafe == on) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         t.soloSafe = on;
         record (before, "Solo safe");
         return true;
@@ -3247,7 +3247,7 @@ public:
         auto& t = *session.tracks[(size_t) track];
         if (t.isBus() || t.isMidi) { error = "Track '" + t.name + "' has no input to monitor: input monitoring is for audio tracks."; return false; }
         if (t.monitor == mode) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         t.monitor = mode;
         session.refreshMonitoringLocked();
         record (before, "Input monitoring");
@@ -3406,7 +3406,7 @@ public:
         auto& g = session.groups[(size_t) group];
         const float value = juce::jlimit (-100.0f, 12.0f, db);
         if (same (value, g.vcaDb)) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         g.vcaDb = value;
         record (before, "Group VCA");
         return true;
@@ -3420,7 +3420,7 @@ public:
         const auto text = name.trim();
         if (text.isEmpty()) { error = "The name is empty."; return false; }
         if (text == t.name) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         t.name = text;
         record (before, "Rename track");
         return true;
@@ -3469,7 +3469,7 @@ public:
             error = "A project holds " + juce::String (kMaxScenes) + " scenes at most: delete one first.";
             return false;
         }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         auto scene = std::make_shared<const Scene> (session.captureSceneLocked (text));
         if (replaced != nullptr) *replaced = at >= 0;
         if (at >= 0) session.scenes[(size_t) at] = std::move (scene);
@@ -3484,7 +3484,7 @@ public:
         const juce::ScopedLock sl (session.lock);
         const int at = session.findSceneLocked (name);
         if (at < 0) { error = noSceneError (name); return false; }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         session.scenes.erase (session.scenes.begin() + at);
         record (before, "Delete scene");
         return true;
@@ -3505,7 +3505,7 @@ public:
             return false;
         }
         if (text == session.scenes[(size_t) at]->name) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         Scene renamed = *session.scenes[(size_t) at]; // the undo steps share the old one
         renamed.name = text;
         session.scenes[(size_t) at] = std::make_shared<const Scene> (std::move (renamed));
@@ -3890,7 +3890,7 @@ public:
             error = "Track '" + t.name + "' already has a playlist called '" + chosen + "'. Give another name.";
             return false;
         }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         if (t.playlists.empty())
         {
             Playlist first;
@@ -3926,7 +3926,7 @@ public:
         const int index = names.indexOf (wanted, true);
         if (index < 0) { error = "Track '" + t.name + "' has no playlist called '" + wanted + "'. Its playlists: " + names.joinIntoString (", ") + "."; return false; }
         if (index == playingPlaylistIndex (t)) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (track);
         swapPlaylistLocked (t, index);
         record (before, "Switch playlist");
         return true;
@@ -3950,7 +3950,7 @@ public:
                 error = "Track '" + t.name + "' already has a playlist called '" + names[j] + "'. Give another name.";
                 return false;
             }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         if (t.playlists.empty())
         {
             Playlist first;
@@ -3977,7 +3977,7 @@ public:
             error = "Playlist '" + names[index] + "' is the one that plays: switch to another playlist, then delete it.";
             return false;
         }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         t.playlists.erase (t.playlists.begin() + index);
         if (index < t.activePlaylist) --t.activePlaylist;
         record (before, "Delete playlist");
@@ -3991,7 +3991,7 @@ public:
         const juce::ScopedLock sl (session.lock);
         const float value = juce::jlimit (-100.0f, 12.0f, db);
         if (same (value, session.masterDb)) return;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         session.masterDb = value;
         record (before, "Master gain");
     }
@@ -4147,7 +4147,7 @@ public:
         const juce::int64 s = juce::jmax ((juce::int64) 0, start), e = juce::jmax ((juce::int64) 0, end);
         const bool isOn = on && e > s;
         if (s == session.loopStart && e == session.loopEnd && isOn == session.loopOn) return;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         session.loopStart = s;
         session.loopEnd = e;
         session.loopOn = isOn;
@@ -4168,7 +4168,7 @@ public:
             return false;
         }
         if (on == session.punchOn && start == session.punchStart && end == session.punchEnd) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         session.punchOn = on;
         session.punchStart = start;
         session.punchEnd = end;
@@ -4181,7 +4181,7 @@ public:
     {
         const juce::ScopedLock sl (session.lock);
         if (on == session.metronomeOn) return;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         session.metronomeOn = on;
         record (before, on ? "Metronome on" : "Metronome off");
     }
@@ -4192,7 +4192,7 @@ public:
     int addMarker (const juce::String& name, juce::int64 at, bool beatLocked = false)
     {
         const juce::ScopedLock sl (session.lock);
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         const int index = session.addMarker (name, at, beatLocked);
         record (before, "Add marker");
         return index;
@@ -4207,7 +4207,7 @@ public:
         if (movedTo != nullptr) *movedTo = index;
         const juce::int64 start = juce::jmax ((juce::int64) 0, at);
         if (start == session.markers[(size_t) index].start) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         session.moveMarker (index, start, error, movedTo);
         record (before, "Move marker");
         return true;
@@ -4220,7 +4220,7 @@ public:
         const auto text = name.trim();
         if (text.isEmpty()) { error = "The name is empty."; return false; }
         if (text == session.markers[(size_t) index].name) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         session.markers[(size_t) index].name = text;
         record (before, "Rename marker");
         return true;
@@ -4233,7 +4233,7 @@ public:
         if (! isMarker (index)) { error = "No marker " + juce::String (index); return false; }
         if (movedTo != nullptr) *movedTo = index;
         if (session.markers[(size_t) index].beatLocked == beats) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         session.markers[(size_t) index].beatLocked = beats;
         session.moveMarker (index, session.markers[(size_t) index].start, error, movedTo);
         record (before, beats ? "Lock marker to beats" : "Unlock marker");
@@ -4244,7 +4244,7 @@ public:
     {
         const juce::ScopedLock sl (session.lock);
         if (! isMarker (index)) { error = "No marker " + juce::String (index); return false; }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         session.removeMarker (index, error);
         record (before, "Remove marker");
         return true;
@@ -4260,7 +4260,7 @@ public:
         if (! isTrack (track)) { error = "No track " + juce::String (track); return -1; }
         auto& t = *session.tracks[(size_t) track];
         if (! autoTargetIsThere (t, track, slotIdx, paramIdx, error)) return -1;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         auto& lane = findOrCreateLane (t, targetId, slotIdx, paramIdx);
         const juce::int64 clampedSample = juce::jlimit ((juce::int64) 0, kMaxSafeSample, sample);
         const float clampedValue = juce::jlimit (0.0f, 1.0f, value);
@@ -4293,7 +4293,7 @@ public:
                 *outNewIndex = pointIndex;
             return true;
         }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         pt.sample = s;
         pt.value = v;
         struct TaggedPoint { AutoPoint point; bool isMoved; };
@@ -4328,7 +4328,7 @@ public:
         }
         auto& pt = lane->points[(size_t) pointIndex];
         if (pt.curve == curve) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         pt.curve = curve;
         record (before, "Automation curve");
         return true;
@@ -4344,7 +4344,7 @@ public:
             error = "No automation point " + juce::String (pointIndex) + " on lane '" + targetId + "'";
             return false;
         }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         lane->points.erase (lane->points.begin() + pointIndex);
         record (before, "Delete automation point");
         return true;
@@ -4362,7 +4362,7 @@ public:
             if (l.targetId == targetId) { existing = &l; break; }
         if (existing != nullptr && existing->enabled == enabled) return true;
         if (existing == nullptr && ! autoTargetIsThere (t, track, slotIdx, paramIdx, error)) return false; // a lane that is there can always be switched
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         auto& lane = existing != nullptr ? *existing : findOrCreateLane (t, targetId, slotIdx, paramIdx);
         lane.enabled = enabled;
         record (before, enabled ? "Enable automation" : "Disable automation");
@@ -4398,7 +4398,7 @@ public:
             if (lane.targetId == targetId && std::equal (lane.points.begin(), lane.points.end(), points.begin(), points.end(),
                                                          [] (const AutoPoint& a, const AutoPoint& b) { return a.sample == b.sample && juce::exactlyEqual (a.value, b.value) && a.curve == b.curve; }))
                 return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         findOrCreateLane (t, targetId, slotIdx, paramIdx).points = std::move (points);
         record (before, "Set automation");
         return true;
@@ -4409,7 +4409,7 @@ public:
         const juce::ScopedLock sl (session.lock);
         const auto* lane = findAutomationLane (track, targetId, error);
         if (lane == nullptr) return false;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         auto& lanes = session.tracks[(size_t) track]->automation;
         lanes.erase (lanes.begin() + (lane - lanes.data()));
         record (before, "Delete automation lane");
@@ -4469,7 +4469,7 @@ public:
             if (l.targetId == targetId) { existing = &l; break; }
         if (! autoTargetIsThere (t, track, slotIdx, paramIdx, error)) return false;
         if (existing != nullptr ? existing->mode == mode : mode == AutoMode::Read) return true;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         auto& lane = existing != nullptr ? *existing : findOrCreateLane (t, targetId, slotIdx, paramIdx);
         lane.mode = mode;
         record (before, "Automation mode");
@@ -4488,7 +4488,7 @@ public:
         const juce::int64 a = juce::jlimit ((juce::int64) 0, kMaxSafeSample, from);
         const juce::int64 b = juce::jlimit ((juce::int64) 0, kMaxSafeSample, to);
         if (b < a) return false;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         const auto laneCount = session.tracks[(size_t) track]->automation.size();
         auto& lane = findOrCreateLane (*session.tracks[(size_t) track], targetId, slotIdx, paramIdx);
         const bool laneMade = session.tracks[(size_t) track]->automation.size() != laneCount;
@@ -4537,7 +4537,7 @@ public:
             if (std::abs (p1.value - (p0.value + (p2.value - p0.value) * t)) <= tolerance) ++removable;
         }
         if (removable == 0) return 0;
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         int removed = 0;
         int i = lo + 1, end = hi - 1; // interior points are i in (lo, end)
         while (i < end)
@@ -4757,6 +4757,7 @@ private:
     bool gestureInvalid = false;
     EditState gestureBefore;
     std::vector<Session::Sounding> soundingBefore; // from captureIfNeeded to record
+    int soundingScope = Session::kAllTracks;
     int gestureTracks = 0;
     juce::String gestureLabel;
 
@@ -4793,7 +4794,7 @@ private:
                 return false;
             }
         }
-        auto before = captureIfNeeded();
+        auto before = captureIfNeeded (kNoMidi);
         auto buf = session.loadPooledLocked (newFile, error);
         if (buf == nullptr)
             return false;
@@ -4822,10 +4823,13 @@ private:
         return true;
     }
 
-    // Called under the lock before a change. What the clips sound is taken inside a gesture too: every step of a drag can stop a note.
-    std::optional<EditState> captureIfNeeded()
+    // Called under the lock before a change. What the clips sound is taken inside a gesture too: every step of a drag can stop a note. `midi` says whose MIDI
+    // clips the change can reach: a track, all of them, or none (a fader, a marker, an audio clip), so that a drag does not read every note of the project.
+    static constexpr int kAllMidi = Session::kAllTracks, kNoMidi = -2;
+    std::optional<EditState> captureIfNeeded (int midi = kAllMidi)
     {
-        soundingBefore = session.soundingLocked();
+        soundingScope = midi;
+        soundingBefore = midi == kNoMidi ? std::vector<Session::Sounding>() : session.soundingLocked (midi);
         if (gestureDepth > 0)
             return std::nullopt;
         return session.captureEdit();
@@ -4835,7 +4839,7 @@ private:
     void record (std::optional<EditState>& before, const juce::String& label)
     {
         session.dirty = true;
-        session.releaseStoppedLocked (soundingBefore); // whatever the edit was, a note it took away while it sounded ends
+        session.releaseStoppedLocked (soundingBefore, soundingScope); // whatever the edit was, a note it took away while it sounded ends
         soundingBefore.clear();
         session.publishPlaybackSnapshotLocked();
         session.bumpRevision();

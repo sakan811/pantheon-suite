@@ -696,7 +696,7 @@ private:
                         { { "name", prop ("string", "1 to 60 characters; case does not matter") }, { "note", prop ("string", "Why it was taken, up to 200 characters (shown by list_snapshots)") },
                           { "replace", prop ("boolean", "Replace the snapshot of that name; default false") },
                           { "to_disk", prop ("boolean", "Also write it as a file beside the project (NAME.snapshots/), so it outlives the server and is listed again after open_project; needs a saved project. Default: as the snapshot it replaces, else false") } }, { "name" }));
-        list.add (tool ("list_snapshots", "The snapshots, oldest first: name, note, when, the project file they belong to, what they hold (tracks, markers, tempo points, scenes, master dB), their size, and whether each is identical to the project now.", {}));
+        list.add (tool ("list_snapshots", "The snapshots, oldest first: name, note, when, the project file they belong to, what they hold (tracks, markers, tempo points, scenes, master dB), their size, and whether each is identical to the project now. 'not_shown' counts those the project's folder holds beyond the 20 it can list: delete one and the next appears.", {}));
         list.add (tool ("restore_snapshot", "Puts the project back to a snapshot as ONE undo step ('Restore snapshot NAME'), so undo brings back what it replaced. Refused when the snapshot was taken in another project file (save_project to another path changes where its audio paths point); nothing is changed then. dry_run reports what the snapshot holds against the project now and changes nothing.",
                         { { "name", prop ("string", "The snapshot") }, { "dry_run", prop ("boolean", "Report only; default false") } }, { "name" }));
         list.add (tool ("delete_snapshot", "Deletes a snapshot (it frees one of the 20 places). The project is not touched.", { { "name", prop ("string", "The snapshot") } }, { "name" }));
@@ -2331,7 +2331,7 @@ private:
                     d.getDynamicObject()->setProperty ("identical_to_now", now != nullptr && sn.project == session.projectFile && now->isEquivalentTo (sn.xml.get(), true));
                     items.add (d);
                 }
-                return object ({ { "snapshots", items }, { "count", snapshotStore.size() }, { "max", snapshots::kMaxSnapshots } });
+                return object ({ { "snapshots", items }, { "count", snapshotStore.size() }, { "max", snapshots::kMaxSnapshots }, { "not_shown", snapshotStore.numNotShown() } });
             }
             if (! a["name"].isString() || a["name"].toString().trim().isEmpty() || a["name"].toString().trim().length() > snapshots::kMaxNameChars)
                 return fail ("'name' must be text of 1 to " + juce::String (snapshots::kMaxNameChars) + " characters.", "Give e.g. {\"name\":\"before the mix\"}.");
@@ -2376,8 +2376,9 @@ private:
                 sn.onDisk = toDisk;
                 if (toDisk && ! snapshots::Store::writeFile (sn, session.projectFile, error)) return {};
                 // the file goes only when it is this project's: after a Save As the other project keeps its own snapshot
-                if (! toDisk && at >= 0 && snapshotStore.all()[(std::size_t) at].onDisk && snapshotStore.all()[(std::size_t) at].project == session.projectFile)
-                    snapshots::Store::deleteFileOf (session.projectFile, snapName);
+                if (! toDisk && at >= 0 && snapshotStore.all()[(std::size_t) at].onDisk && snapshotStore.all()[(std::size_t) at].project == session.projectFile
+                    && ! snapshots::Store::deleteFileOf (session.projectFile, snapName, error))
+                    return fail (error, "Check that its folder can be written, or save it with {\"to_disk\":true}.");
                 auto d = summaryJson (*sn.xml);
                 d.getDynamicObject()->setProperty ("on_disk", toDisk);
                 d.getDynamicObject()->setProperty ("saved", snapName);
@@ -2393,8 +2394,9 @@ private:
             if (name == "delete_snapshot")
             {
                 const auto removed = snapshotStore.all()[(std::size_t) at].name;
-                if (snapshotStore.all()[(std::size_t) at].onDisk)
-                    snapshots::Store::deleteFileOf (snapshotStore.all()[(std::size_t) at].project, removed);   // beside the project it was taken in
+                if (snapshotStore.all()[(std::size_t) at].onDisk
+                    && ! snapshots::Store::deleteFileOf (snapshotStore.all()[(std::size_t) at].project, removed, error))   // beside the project it was taken in
+                    return fail (error, "Check that its folder can be written, and delete it again.");
                 snapshotStore.remove (at);
                 return object ({ { "deleted", removed }, { "count", snapshotStore.size() } });
             }
