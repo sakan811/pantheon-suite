@@ -11,6 +11,7 @@
 #include <random>
 #include <set>
 #include <string_view>
+#include <thread>
 
 static int failures = 0, checks = 0;
 #define CHECK(cond, ...)                                       \
@@ -869,6 +870,39 @@ int main (int argc, char** argv)
                 pump (50);
             CHECK (answered && !refProc.hasReference(), "a file that was being read when the reference was removed is not taken");
             CHECK (load (wav).isEmpty() && refProc.hasReference(), "another can be loaded after it");
+
+            // Another session opens in this instance: it does not get the reference, nor a curve that was being learned for the one before.
+            juce::MemoryBlock session;
+            refProc.getStateInformation (session);
+            refProc.setStateInformation (session.getData(), static_cast<int> (session.getSize()));
+            CHECK (!refProc.hasReference() && refProc.referenceName().isEmpty() && panel.compareText().endsWith ("--"), "a loaded session does not keep the reference of the one before it");
+            answered = false;
+            refProc.loadReference (wav, [&] (const juce::String&) { answered = true; });
+            refProc.setStateInformation (session.getData(), static_cast<int> (session.getSize()));
+            for (int i = 0; i < 400 && !answered; ++i)
+                pump (50);
+            CHECK (answered && !refProc.hasReference(), "... nor one that was still being read");
+            juce::String learned;
+            answered = false;
+            const int curves = refProc.curveChanges();
+            refProc.learnFromFiles ({ wav }, [&] (const juce::String& e) { learned = e; answered = true; });
+            refProc.setStateInformation (session.getData(), static_cast<int> (session.getSize()));
+            const int loadedCurves = refProc.curveChanges();
+            for (int i = 0; i < 400 && !answered; ++i)
+                pump (50);
+            CHECK (answered && learned.contains ("Another session") && loadedCurves == curves + 1 && refProc.curveChanges() == loadedCurves && !refProc.isLearning(),
+                   "a LEARN that ends after a session was loaded leaves that session's curve alone, and says so");
+            CHECK (load (wav).isEmpty() && refProc.hasReference(), "(loaded again)");
+            const auto loadOffThread = [&] { std::thread ([&] { refProc.setStateInformation (session.getData(), static_cast<int> (session.getSize())); }).join(); pump (50); };
+            loadOffThread();
+            CHECK (!refProc.hasReference(), "a session the host loads on another thread does not keep it either");
+            answered = false;
+            refProc.loadReference (wav, [&] (const juce::String&) { answered = true; });
+            loadOffThread();
+            for (int i = 0; i < 400 && !answered; ++i)
+                pump (50);
+            CHECK (answered && !refProc.hasReference(), "... nor one that was still being read");
+            CHECK (load (wav).isEmpty() && refProc.hasReference(), "(loaded once more)");
 
             // Removed while it is heard, turned down to a quiet master: it fades out from there, neither cut off nor louder on its way.
             for (int i = 0, at = 0; i < 400; ++i) // past the 3 s the loudness needs

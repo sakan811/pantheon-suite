@@ -22,6 +22,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 
 // Audio passes through untouched (zero latency) and the plugin measures it: the long-term tonal balance against a
 // reference curve, translation, phase, clipping, loudness and so on. The one exception is the Solo / Mute audition, which
@@ -168,7 +169,8 @@ public:
 
     // Target curves
     themis::TargetCurve activeTarget() const; // honours the "target" parameter
-    void setCustomCurve (const themis::TargetCurve& c, bool selectIt); // one UNDO step: the curve it replaces, and the target that was selected, come back with it
+    // `session` (a value of sessionLoads): only while that session is still the loaded one; false when it is not, and nothing changes.
+    bool setCustomCurve (const themis::TargetCurve& c, bool selectIt, std::optional<int> session = {}); // one UNDO step: the curve it replaces, and the target that was selected, come back with it
     void selectTarget (int index) // as the Target selector does: the host is notified, and it is one UNDO step
     {
         ui::beginUndoStep (apvts, "Closest");
@@ -212,7 +214,7 @@ private:
 
     void setParameterValue (const juce::String& id, float plainValue);
     struct CurveChange;
-    void putCustomCurve (const themis::TargetCurve& c, bool valid);
+    bool putCustomCurve (const themis::TargetCurve& c, bool valid, int session);
     void observeEvents(); // analysis thread, after each pump: reads the meters and feeds eventLog
     int deliveryIndex() const;
     const params::LoudnessTarget& deliveryTarget() const;
@@ -261,6 +263,7 @@ private:
 
     std::unique_ptr<juce::ThreadPool> pool; // created on first "Learn from tracks", so loading the plugin starts no threads
     std::atomic<bool> learning { false };
+    std::atomic<int> sessionLoads { 0 }; // counts setStateInformation (any thread, under curveLock): what was begun for the session before (a LEARN) is not put into the next
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ThemisProcessor)
