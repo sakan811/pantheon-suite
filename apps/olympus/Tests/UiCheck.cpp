@@ -7424,6 +7424,159 @@ int main()
         test::check (gErrors.empty() && w->session.tempo.points[0].bpm == 90.0 && w->session.markers.empty(), "after it they work");
     }
 
+    // [78] A snapshot whose file stays, and more snapshots than the menu has places.
+    std::printf ("[78] A snapshot whose file cannot be deleted stays in the LIB menu, with an error; more than 20 on disk are counted there\n");
+    {
+        auto w = makeCleanWindow();
+        const auto folder = tempFolder().getChildFile ("many-snapshots");
+        folder.createDirectory();
+        w->saveTo (folder.getChildFile ("song.olympus"));
+        w->saveSnapshotNamed ("Stuck");
+        const auto dir = folder.getChildFile ("song.snapshots");
+        gErrors.clear();
+        dir.setReadOnly (true);
+        if (dir.getChildFile ("probe").create().failed())   // root writes all the same
+            test::check (! w->deleteSnapshotNamed ("Stuck") && gErrors.size() == 1 && gErrors[0].contains ("Cannot delete") && w->snapshotList().size() == 1, "the file cannot be deleted: an error, and the snapshot stays");
+        dir.setReadOnly (false);
+        gErrors.clear();
+        test::check (w->deleteSnapshotNamed ("Stuck") && gErrors.empty() && w->snapshotList().size() == 0, "with the folder writable it goes");
+        for (int i = 0; i < snapshots::kMaxSnapshots; ++i)
+            w->saveSnapshotNamed ("S" + juce::String (i));
+        const auto file = dir.getChildFile ("s0.snapshot.xml");
+        for (int i = 0; i < 3; ++i)
+            if (auto xml = juce::parseXML (file))
+            {
+                xml->setAttribute ("snapshotName", "More" + juce::String (i));
+                xml->writeTo (dir.getChildFile ("more" + juce::String (i) + ".snapshot.xml"));
+            }
+        int said = 0;
+        const auto menu = w->buildLibraryMenu();
+        for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
+            said += it.getItem().text.startsWith ("3 more on disk") && ! it.getItem().isEnabled ? 1 : 0;
+        test::check (said == 2, test::fmt ("both snapshot menus say that 3 more are on disk (%d)", said));
+    }
+
+    // [77] The arrangement's edits during a render, with the lock held as a render holds it: one that waited for it would stand still until the watchdog lets it go.
+    std::printf ("[77] During a render the arrangement's keys, menus, drags and track controls refuse with a message and never wait for the lock; seeking, selecting and scrolling work\n");
+    {
+        auto w = makeCleanWindow();
+        auto& view = w->arrange;
+        w->setSize (1280, 800);
+        w->addTracks ({ makeWav ("held.wav").getFullPathName() });
+        juce::String err;
+        const int keys = w->editor.addMidiTrack ("Keys");
+        w->editor.addMidiClip (keys, 0, 96000, "Midi", err);
+        w->editor.addMarker ("Verse", 48000);
+        w->editor.setTrackShowAutomation (0, true, err);
+        w->refreshNow();
+        view.clearSelection();
+        view.selected = { 0, 0, false };
+        view.copySelected();
+        const int depth = w->editor.undoDepthForTest();
+        gErrors.clear();
+
+        std::atomic<bool> held { false }, release { false }, late { false };
+        std::thread holder ([&]
+        {
+            w->session.renderBusy = true;
+            const juce::ScopedLock sl (w->session.lock);
+            held = true;
+            const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds (20);
+            while (! release)
+            {
+                if (std::chrono::steady_clock::now() > limit) { late = true; break; }
+                std::this_thread::sleep_for (std::chrono::milliseconds (2));
+            }
+            w->session.renderBusy = false;
+        });
+        while (! held)
+            std::this_thread::sleep_for (std::chrono::milliseconds (1));
+
+        const auto refuses = [&] (const char* what, const std::function<void()>& act)
+        {
+            gErrors.clear();
+            act();
+            test::check (! late && gErrors.size() == 1 && gErrors[0].contains ("render is running"), std::string (what) + test::fmt (" (%d messages)", (int) gErrors.size()));
+        };
+        const auto passes = [&] (const char* what, const std::function<bool()>& act)
+        {
+            gErrors.clear();
+            const bool ok = act();
+            test::check (! late && ok && gErrors.empty(), what);
+        };
+        const auto drag = [&] (juce::Point<int> from, juce::Point<int> to)
+        {
+            view.mouseDown (mouseAtComp (view, from));
+            view.mouseDrag (mouseAtComp (view, to));
+            view.mouseDrag (mouseAtComp (view, to.translated (10, 0)));
+            view.mouseUp (mouseAtComp (view, to));
+        };
+        view.clearSelection();
+        view.selected = { 0, 0, false };
+        refuses ("M", [&] { w->keyPressed (juce::KeyPress ('m')); });
+        refuses ("S", [&] { w->keyPressed (juce::KeyPress ('s')); });
+        refuses ("Delete", [&] { view.deleteSelected(); });
+        refuses ("Duplicate", [&] { view.duplicateSelected(); });
+        refuses ("Copy", [&] { view.copySelected(); });
+        refuses ("Cut", [&] { view.cutSelected(); });
+        refuses ("Paste", [&] { view.pasteAtPlayhead(); });
+        refuses ("a nudge", [&] { view.keyPressed (juce::KeyPress (juce::KeyPress::rightKey)); });
+        for (const int action : { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 15, 16 })
+            refuses (("the clip menu's item " + std::to_string (action)).c_str(), [&] { view.clipMenuAction ({ 0, 0, false }, action); });
+        for (const int action : { 2, 3, 5, 7 })
+            refuses (("the MIDI clip menu's item " + std::to_string (action)).c_str(), [&] { view.openMidiClipActionForTest ({ keys, 0 }, action); });
+        for (const int action : { 1, 2, 3, 4 })
+            refuses (("the lane menu's item " + std::to_string (action)).c_str(), [&] { view.laneMenuAction (0, 0, action); });
+        refuses ("Polarity in the track's menu", [&] { view.trackMenuAction (0, ArrangeView::menuPolarity); });
+        refuses ("removing a track", [&] { w->removeTrack (0); });
+        refuses ("moving a track", [&] { w->moveTrack (0, 1); });
+        refuses ("the input menu", [&] { w->showInputMenu (0); });
+
+        const int x = ArrangeView::kHeaderWidth, loopY = ArrangeView::kRulerHeight + 5, markerY = ArrangeView::kRulerHeight + ArrangeView::kLoopHeight + ArrangeView::kPunchHeight + ArrangeView::kMarkerHeight / 2;
+        const auto clip = view.clipBounds ({ 0, 0, false }).getCentre(), midi = view.midiClipBounds ({ keys, 0 }).getCentre();
+        refuses ("a drag of the loop says it once", [&] { drag ({ x + 20, loopY }, { x + 120, loopY }); });
+        refuses ("a drag of the punch", [&] { drag ({ x + 20, ArrangeView::kRulerHeight + ArrangeView::kLoopHeight + 3 }, { x + 120, ArrangeView::kRulerHeight + ArrangeView::kLoopHeight + 3 }); });
+        refuses ("a drag of a marker", [&] { drag ({ x + 80 + 3, markerY }, { x + 160, markerY }); });
+        refuses ("a drag of a clip", [&] { drag (clip, clip.translated (40, 0)); });
+        refuses ("a drag of a MIDI clip", [&] { drag (midi, midi.translated (40, 0)); });
+        refuses ("a click in the automation lane", [&] { const auto r = view.autoLaneBounds (0).getCentre(); drag (r, r); });
+        refuses ("the LOOP label", [&] { drag ({ 10, loopY }, { 10, loopY }); });
+        passes ("a click on a clip selects it", [&] { view.mouseDown (mouseAtComp (view, midi)); view.mouseUp (mouseAtComp (view, midi)); return view.selectedMidi.track == keys && ! view.selected.valid(); });
+        passes ("the ruler seeks", [&] { drag ({ x + 40, 5 }, { x + 60, 5 }); return view.playhead > 0.0; });
+        passes ("Alt-click in an empty lane seeks to the grid", [&] { const auto at = view.playhead; view.mouseDown (mouseAtComp (view, midi.withX (x + 700), juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier)); return view.playhead > at; });
+
+        juce::Slider* fader = nullptr;
+        int switches = 0;
+        for (auto* child : view.trackHeaderForTest (0)->getChildren())
+        {
+            if (auto* f = dynamic_cast<juce::Slider*> (child); f != nullptr && f->getSliderStyle() == juce::Slider::LinearHorizontal) fader = f;
+            auto* b = dynamic_cast<juce::Button*> (child);
+            if (b == nullptr || ! b->isVisible()) continue;
+            const bool was = b->getToggleState();
+            ++switches;
+            refuses (("the header's " + b->getButtonText().toStdString()).c_str(), [&] { if (b->getClickingTogglesState()) b->setToggleState (! was, juce::dontSendNotification); b->onClick(); });
+            test::check (b->getToggleState() == was, "(it shows what the track has)");
+        }
+        test::check (switches >= 9 && fader != nullptr, test::fmt ("(%d switches)", switches));
+        refuses ("the header's fader, which goes back", [&]
+        {
+            auto& f = *fader;
+            f.onDragStart();
+            f.setValue (-20.0, juce::sendNotificationSync);
+            f.setValue (-30.0, juce::sendNotificationSync);
+            f.onDragEnd();
+        });
+        test::check (std::abs (fader->getValue()) < 0.01, "(it shows 0 dB)");
+        fader->onDragStart();
+        release = true;
+        holder.join();
+        fader->setValue (-20.0, juce::sendNotificationSync);
+        fader->onDragEnd();
+        test::check (std::abs (fader->getValue()) < 0.01 && std::abs (w->session.tracks[0]->gainDb) < 0.01f, "a press that was refused stays refused when the render ends before the release");
+        test::check (w->editor.undoDepthForTest() == depth && w->session.markers.size() == 1 && w->session.tracks.size() == 2 && w->session.tracks[0]->clips.size() == 1, "nothing changed");
+        passes ("after it an edit works", [&] { view.addMarkerAtPlayhead(); return w->session.markers.size() == 2; });
+    }
+
     tempFolder().deleteRecursively();
     return test::finish ("OlympusUiCheck");
 }

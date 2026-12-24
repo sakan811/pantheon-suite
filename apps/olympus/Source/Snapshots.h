@@ -75,7 +75,9 @@ public:
 
     int size() const { return (int) list.size(); }
     const std::vector<Snapshot>& all() const { return list; }
-    void clear() { list.clear(); }
+    void clear() { list.clear(); notShown = 0; }
+    // How many more snapshots the project's folder held at the last syncFromDisk: there was no place for them. Deleting one brings the next in.
+    int numNotShown() const { return notShown; }
 
     // The index of the snapshot called `name` (case does not matter), or -1.
     int find (const juce::String& name) const
@@ -112,24 +114,36 @@ public:
     }
 
     // Deletes the file of the snapshot `snapName` of `project`, also one an older version wrote (without the hash). A file that holds a snapshot
-    // of another name stays.
-    static void deleteFileOf (const juce::File& project, const juce::String& snapName)
+    // of another name stays. False, with the reason, when one is still there: the snapshot would come back with the next syncFromDisk.
+    static bool deleteFileOf (const juce::File& project, const juce::String& snapName, juce::String& error)
     {
         for (const auto& f : { fileFor (project, snapName), oldFileFor (project, snapName) })
-            if (nameIn (f).equalsIgnoreCase (snapName.trim()))
-                f.deleteFile();
+            if (nameIn (f).equalsIgnoreCase (snapName.trim()) && ! f.deleteFile())
+            {
+                error = "Cannot delete " + f.getFullPathName() + ", so the snapshot '" + snapName.trim() + "' stays.";
+                return false;
+            }
+        return true;
     }
 
     // Takes the snapshots the project's folder holds into the store (those it already has are left alone), so they outlive the program.
     void syncFromDisk (const juce::File& project)
     {
+        notShown = 0;
+        std::set<juce::String> others;
         const auto dir = folderFor (project);
         if (dir == juce::File() || ! dir.isDirectory()) return;
         for (const auto& f : dir.findChildFiles (juce::File::findFiles, false, "*.snapshot.xml"))
         {
             auto xml = juce::parseXML (f);
             if (xml == nullptr || ! xml->hasTagName ("OlympusProject") || xml->getStringAttribute ("snapshotName").isEmpty()) continue;
-            if (find (xml->getStringAttribute ("snapshotName")) >= 0 || size() >= kMaxSnapshots) continue;
+            if (find (xml->getStringAttribute ("snapshotName")) >= 0) continue;
+            if (size() >= kMaxSnapshots)
+            {
+                others.insert (xml->getStringAttribute ("snapshotName").trim().toLowerCase());
+                notShown = (int) others.size();
+                continue;
+            }
             Snapshot sn;
             sn.name = xml->getStringAttribute ("snapshotName");
             sn.note = xml->getStringAttribute ("snapshotNote");
@@ -210,5 +224,6 @@ private:
     }
 
     std::vector<Snapshot> list;
+    int notShown = 0;
 };
 } // namespace olympus::snapshots

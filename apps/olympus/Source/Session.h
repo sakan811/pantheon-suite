@@ -600,6 +600,58 @@ struct ActiveNoteMask
     }
 };
 
+// The keys, sustain pedals and pitch wheels held down live on a track (its input and the piano roll's preview), on the audio thread.
+struct LiveHeld
+{
+    ActiveNoteMask notes;
+    std::array<int, 16> pedal {}, bend {};   // up and centred: 0
+
+    // The events of [offset, offset + count) of the block's live input.
+    void update (const juce::MidiBuffer& input, int offset, int count) noexcept
+    {
+        for (const auto metadata : input)
+        {
+            if (metadata.samplePosition < offset || metadata.samplePosition >= offset + count || metadata.numBytes < 3)
+                continue;
+            const auto* d = metadata.data;
+            const int kind = d[0] & 0xF0, channel = (d[0] & 0x0F) + 1;
+            const auto i = (std::size_t) channel - 1;
+            if (kind == 0x90 && d[2] != 0)
+                notes.set (channel, d[1]);
+            else if (kind == 0x80 || kind == 0x90)
+                notes.clear (channel, d[1]);
+            else if (kind == 0xB0 && d[1] == 64)
+                pedal[i] = d[2];
+            else if (kind == 0xE0)
+                bend[i] = (d[1] | (d[2] << 7)) - 8192;
+        }
+    }
+
+    // A key whose note is not in `sounding` (a clip's note-off ended it) is held no more.
+    void keepOnly (const ActiveNoteMask& sounding) noexcept
+    {
+        for (std::size_t w = 0; w < notes.words.size(); ++w)
+            notes.words[w] &= sounding.words[w];
+    }
+
+    // Lets go of what is not down in `now` any more, and adds it to `ended` and `channels` (a bit each, for a pedal or a wheel): its release never came here.
+    void letGo (const LiveHeld& now, ActiveNoteMask& ended, juce::uint16& channels) noexcept
+    {
+        for (std::size_t w = 0; w < notes.words.size(); ++w)
+        {
+            ended.words[w] |= notes.words[w] & ~now.notes.words[w];
+            notes.words[w] &= now.notes.words[w];
+        }
+        for (std::size_t i = 0; i < pedal.size(); ++i)
+        {
+            if ((pedal[i] != 0 && now.pedal[i] == 0) || (bend[i] != 0 && now.bend[i] == 0))
+                channels = (juce::uint16) (channels | (1u << i));
+            if (now.pedal[i] == 0) pedal[i] = 0;
+            if (now.bend[i] == 0) bend[i] = 0;
+        }
+    }
+};
+
 // A group of tracks: its links (gain, mute, solo, arm) make the members move together while the group is active, and its VCA
 // offset (vcaDb) is added to the fader of every member. Saved in the project, changed through Editor.
 struct TrackGroup
@@ -823,6 +875,7 @@ struct Track
     ActiveNoteMask activeNotes;
     bool pendingNoteFlush = false;
     ActiveNoteMask releasedNotes;                        // notes of a clip that stopped playing while they sounded: ended in the next block (releaseStoppedLocked)
+    LiveHeld live;                                       // what is held down live on it: an edit of its clips does not end that
     juce::uint16 releasedChannels = 0;                   // channels whose sustain pedal or pitch bend that clip had set
     EngineNode engine;                                   // this track's engine stats (Session::engineStats): with the track, so a removed one takes them
 };
@@ -3449,16 +3502,18 @@ public:
     }
 
     // Sends the pedal and the bend of these channels (a bit each) as heldControllers has them: for a clip that set them and stopped playing, so its
-    // own pedal-up never comes.
-    static void restateControllers (const std::vector<MidiClip>& midiClips, const TempoMap& map, juce::int64 at, juce::uint16 channels, juce::MidiBuffer& dest)
+    // own pedal-up never comes. A pedal or a wheel that is held live keeps its value.
+    static void restateControllers (const std::vector<MidiClip>& midiClips, const TempoMap& map, juce::int64 at, juce::uint16 channels, const LiveHeld& live, juce::MidiBuffer& dest)
     {
         if (channels == 0) return;
         const auto held = heldControllers (midiClips, map, at);
         for (int ch = 1; ch <= 16; ++ch)
         {
             if ((channels & (1u << (ch - 1))) == 0) continue;
-            dest.addEvent (juce::MidiMessage::controllerEvent (ch, 64, juce::jlimit (0, 127, held.pedal[(size_t) ch - 1])), 0);
-            dest.addEvent (juce::MidiMessage::pitchWheel (ch, juce::jlimit (0, 16383, held.bend[(size_t) ch - 1] + 8192)), 0);
+            const auto i = (size_t) ch - 1;
+            const int pedal = live.pedal[i] != 0 ? live.pedal[i] : held.pedal[i], bend = live.bend[i] != 0 ? live.bend[i] : held.bend[i];
+            dest.addEvent (juce::MidiMessage::controllerEvent (ch, 64, juce::jlimit (0, 127, pedal)), 0);
+            dest.addEvent (juce::MidiMessage::pitchWheel (ch, juce::jlimit (0, 16383, bend + 8192)), 0);
         }
     }
 
@@ -3809,6 +3864,8 @@ public:
         if (rollingPass.load (std::memory_order_relaxed) && midiRecorder.isRecording())
             captureMidiInput (inputMidiScratch, start);
         liveMidiScratch.addEvents (inputMidiScratch, 0, n, 0);
+        const LiveHeld heldBefore = liveHeld;   // what is down where this block begins, the blocks that missed the lock included
+        liveHeld.update (liveMidiScratch, 0, n);
         const juce::ScopedTryLock sl (lock);
         if (! sl.isLocked())
         {
@@ -3854,6 +3911,9 @@ public:
                     t->pendingNoteFlush = true;
             }
         }
+        if (! rendering())   // a release that a track did not get (it was disarmed, or the block missed the lock) is made good now
+            for (auto& t : tracks)
+                t->live.letGo (t->isMidi && t->armed ? heldBefore : LiveHeld {}, t->releasedNotes, t->releasedChannels);
         computeTrackAudibilityLocked (cachedAudibleScratch, cachedPreOnlyScratch);
         const int channels = juce::jmin (2, out.getNumChannels());
         bool hasMasterPlugin = false;
@@ -4146,7 +4206,7 @@ public:
                 {
                     t.midi.clear();
                     t.activeNotes.appendNoteOffs (t.midi, 0);
-                    restateControllers (t.midiClips, tempo, c.blockStart, t.releasedChannels, t.midi);
+                    restateControllers (t.midiClips, tempo, c.blockStart, t.releasedChannels, {}, t.midi);
                     t.scratch.clear (0, c.count);
                     juce::AudioBuffer<float> instView (t.scratch.getArrayOfWritePointers(), t.scratch.getNumChannels(), c.count);
                     if (t.instrument != nullptr && t.instrument->instance != nullptr && ! t.instrument->bypass)
@@ -4160,6 +4220,7 @@ public:
             t.pendingNoteFlush = false;
             t.releasedNotes.reset();
             t.releasedChannels = 0;
+            t.live = {};
             // skipped: its delays must not come back with stale audio when it plays again
             if (t.delayDirty)
                 clearDelayLines (t);
@@ -4266,6 +4327,8 @@ public:
         inputMidiScratch.clear();
         liveMidiFifo.drain (liveMidiScratch, juce::jmax (1, n));
         inputMidiFifo.drain (inputMidiScratch, juce::jmax (1, n), atomicSampleRate.load (std::memory_order_relaxed), juce::Time::getMillisecondCounterHiRes());
+        liveHeld.update (liveMidiScratch, 0, juce::jmax (1, n));
+        liveHeld.update (inputMidiScratch, 0, juce::jmax (1, n));
     }
 
     // Audio thread. The hardware notes of a block that the take keeps: note on and off, sustain (CC 64) and pitch bend, each at `start` plus its
@@ -5249,7 +5312,9 @@ public:
         std::vector<int> notes; // (channel - 1) * 128 + pitch, sorted; a pitch two clips hold is there twice
         HeldControllers controllers;
     };
-    std::vector<Sounding> soundingLocked() const
+    mutable int midiClipsScanned = 0;   // how many clips it has read, for the tests: it runs twice in every step of a drag
+    static constexpr int kAllTracks = -1;
+    std::vector<Sounding> soundingLocked (int only = kAllTracks) const   // of every track, or of one: the others are empty then
     {
         std::vector<Sounding> all;
         const juce::int64 now = lastProcessedEnd;
@@ -5257,6 +5322,8 @@ public:
         all.resize (tracks.size());
         for (size_t i = 0; i < tracks.size(); ++i)
         {
+            if (only != kAllTracks && only != (int) i) continue;
+            midiClipsScanned += (int) tracks[i]->midiClips.size();
             for (const auto& mc : tracks[i]->midiClips)
                 if (! mc.mute && mc.length > 0 && mc.start < now && mc.end() >= now)
                     forEachPlayedNote (mc, tempo, [&] (juce::int64 on, juce::int64 off, int ch, int pitch, juce::uint8)
@@ -5271,11 +5338,12 @@ public:
 
     // After an edit of the clips, with what sounded before it: a note no clip holds any more (its clip was cut, moved or muted, the note deleted or
     // transposed) will never get its note-off, so it ends in the next block, and a pedal or bend whose clip went goes back to what the clips say now
-    // (runChain). Nothing else on the track is touched, but a note that another clip holds at the same pitch starts again. Under the lock.
-    void releaseStoppedLocked (const std::vector<Sounding>& before)
+    // (runChain). Nothing else on the track is touched, but a note that another clip holds at the same pitch starts again. A note that is held again before that
+    // block (a clip dragged off and back) goes on. `only`: what `before` was taken with. Under the lock.
+    void releaseStoppedLocked (const std::vector<Sounding>& before, int only = kAllTracks)
     {
         if (before.size() != tracks.size() || before.empty()) return;
-        const auto after = soundingLocked();
+        const auto after = soundingLocked (only);
         if (after.size() != before.size()) return;
         for (size_t i = 0; i < before.size(); ++i)
         {
@@ -5284,6 +5352,10 @@ public:
             std::set_difference (before[i].notes.begin(), before[i].notes.end(), after[i].notes.begin(), after[i].notes.end(), std::back_inserter (stopped));
             for (const int n : stopped)
                 t.releasedNotes.set (n / 128 + 1, n % 128);
+            std::vector<int> held;
+            std::set_difference (after[i].notes.begin(), after[i].notes.end(), before[i].notes.begin(), before[i].notes.end(), std::back_inserter (held));
+            for (const int n : held)
+                t.releasedNotes.clear (n / 128 + 1, n % 128);
             const auto& was = before[i].controllers;
             const auto& is = after[i].controllers;
             for (size_t ch = 0; ch < 16; ++ch)
@@ -6097,6 +6169,7 @@ private:
     juce::MidiBuffer midiScratch;
     juce::MidiBuffer snapshotMidiScratch;
     juce::MidiBuffer liveMidiScratch;
+    LiveHeld liveHeld;                   // what is held down live, whether or not a track played it (audio thread only)
     juce::MidiBuffer inputMidiScratch;   // the hardware input's events of the block: captured, then appended to liveMidiScratch
     std::array<std::atomic<int>, 2> snapshotReaders {};
     // one per track, sized for 256 tracks: the missed-block fallback runs while another thread holds the lock, so the array cannot be resized there
@@ -7490,6 +7563,7 @@ private:
             t->pendingNoteFlush = false;
             t->releasedNotes.reset();
             t->releasedChannels = 0;
+            t->live = {};
             if (t->instrument != nullptr)
             {
                 ensureSlotDryScratch (*t->instrument);
@@ -8246,11 +8320,11 @@ private:
                 {
                     for (size_t w = 0; w < resumed.words.size(); ++w)
                     {
-                        resumed.words[w] = t.releasedNotes.words[w] & t.activeNotes.words[w];
+                        resumed.words[w] = t.releasedNotes.words[w] & t.activeNotes.words[w] & ~t.live.notes.words[w];
                         t.activeNotes.words[w] &= ~resumed.words[w];
                     }
                     resumed.appendNoteOffs (t.midi, 0);
-                    restateControllers (t.midiClips, tempo, start, t.releasedChannels, t.midi);
+                    restateControllers (t.midiClips, tempo, start, t.releasedChannels, t.live, t.midi);
                     t.releasedNotes.reset();
                     t.releasedChannels = 0;
                 }
@@ -8259,7 +8333,12 @@ private:
                 if (liveMidi != nullptr)
                     appendLiveMidiSlice (*liveMidi, liveOffset, n, t.midi);
                 if (! rendering())
+                {
                     t.activeNotes.updateFromBuffer (t.midi);
+                    if (liveMidi != nullptr)
+                        t.live.update (*liveMidi, liveOffset, n);
+                    t.live.keepOnly (t.activeNotes);
+                }
                 if (t.instrument != nullptr && t.instrument->instance != nullptr && ! t.instrument->bypass)
                 {
                     for (const auto& lane : t.automation)

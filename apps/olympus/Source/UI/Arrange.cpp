@@ -153,6 +153,7 @@ struct ArrangeSnapshot
     TempoMap tempo;
     std::vector<TrackGroup> groups;
     Grid grid = Grid::Quarter;
+    bool snapOn = true;
     bool loopOn = false;
     juce::int64 loopStart = 0, loopEnd = 0;
     bool punchOn = false;                  // the punch lane (F5): its range, drawn dim while it is off
@@ -308,6 +309,7 @@ public:
         nameLabel.addMouseListener (this, false);   // its right-click is the track menu (mouseDown)
         nameLabel.onTextChange = [this]
         {
+            if (refused()) return;
             juce::String error;
             if (! view.editor.renameTrack (index, nameLabel.getText(), error)) view.report (error);
             view.edited();
@@ -325,6 +327,7 @@ public:
         autoButton.setTooltip ("Show or hide the automation lane");
         autoButton.onClick = [this]
         {
+            if (refused()) return;
             juce::String error;
             if (! view.editor.setTrackShowAutomation (index, autoButton.getToggleState(), error)) view.report (error);
             view.edited();
@@ -338,6 +341,7 @@ public:
                                    "becomes TOUCH. Click to go to the next mode.");
         autoModeButton.onClick = [this]
         {
+            if (refused()) return;
             const auto snap = view.snapshot();
             if (! juce::isPositiveAndBelow (index, (int) snap.tracks.size())) return;
             const auto& t = snap.tracks[(size_t) index];
@@ -354,6 +358,7 @@ public:
         autoEnableButton.setTooltip ("Enable or bypass this automation lane");
         autoEnableButton.onClick = [this]
         {
+            if (refused()) return;
             const auto snap = view.snapshot();
             if (juce::isPositiveAndBelow (index, (int) snap.tracks.size()))
             {
@@ -367,6 +372,7 @@ public:
         muteButton.setTooltip ("Mute the track");
         muteButton.onClick = [this]
         {
+            if (refused()) return;
             juce::String error;
             if (! view.editor.setTrackMute (index, muteButton.getToggleState(), error, altHeld())) view.report (error);
             view.edited();
@@ -376,6 +382,7 @@ public:
         soloButton.setTooltip ("Solo the track");
         soloButton.onClick = [this]
         {
+            if (refused()) return;
             juce::String error;
             if (! view.editor.setTrackSolo (index, soloButton.getToggleState(), error, altHeld()))
             {
@@ -395,6 +402,7 @@ public:
         armButton.setTooltip ("Arm the track to record it (REC). Its input is beside it; the meter shows that input while the transport is stopped.");
         armButton.onClick = [this]
         {
+            if (refused()) return;
             juce::String error;
             if (! view.session.setTrackArm (index, armButton.getToggleState(), error, altHeld())) view.report (error);
             view.edited();
@@ -406,6 +414,7 @@ public:
                                   "The input is heard after the track's plugins and their latency; use headphones, speakers feed back.");
         monitorButton.onClick = [this]
         {
+            if (refused()) return;
             const MonitorMode next = monitorMode == MonitorMode::Off ? MonitorMode::Auto
                                    : (monitorMode == MonitorMode::Auto ? MonitorMode::In : MonitorMode::Off);
             juce::String error;
@@ -424,6 +433,7 @@ public:
         takesButton.setTooltip ("Show each take of this track under it: drag across a take's lane to comp a range from it, click its label to put it on top.");
         takesButton.onClick = [this]
         {
+            if (refused()) return;
             juce::String error;
             if (! view.editor.setTrackShowTakes (index, takesButton.getToggleState(), error)) view.report (error);
             view.edited();
@@ -436,16 +446,19 @@ public:
                        "Balance: drag, or click the number and type L30, C or R30.");
         panKnob.onGestureStart = [this]
         {
+            if (pressRefused = refused(); pressRefused) return;
             panGesture = std::make_unique<Gesture> (view.editor, "Track pan");
             if (view.automation != nullptr) view.automation->begin (index, "pan");
         };
         panKnob.onGestureEnd = [this]
         {
+            if (std::exchange (pressRefused, false)) { keepMix(); return; }
             if (view.automation != nullptr) view.automation->end (index, "pan");
             panGesture.reset();
         };
         panKnob.onChange = [this] (double v)
         {
+            if (pressRefused || view.session.renderRunning()) { keepMix(); return; }
             juce::String error;
             if (! view.editor.setTrackPan (index, (float) v, error)) view.report (error);
             view.changed();
@@ -460,16 +473,19 @@ public:
         faderSlider.setTooltip (trackFaderTooltip (0.0));
         faderSlider.onDragStart = [this]
         {
+            if (pressRefused = refused(); pressRefused) return;
             gainGesture = std::make_unique<Gesture> (view.editor, "Track gain");
             if (view.automation != nullptr) view.automation->begin (index, "volume");
         };
         faderSlider.onDragEnd = [this]
         {
+            if (std::exchange (pressRefused, false)) { keepMix(); return; }
             if (view.automation != nullptr) view.automation->end (index, "volume");
             gainGesture.reset();
         };
         faderSlider.onValueChange = [this]
         {
+            if (pressRefused || view.session.renderRunning()) { keepMix(); return; }
             juce::String error;
             if (! view.editor.setTrackGain (index, (float) faderSlider.getValue(), error, altHeld())) view.report (error);
             lastTooltipGain = (float) faderSlider.getValue();
@@ -477,6 +493,23 @@ public:
             view.changed();
         };
         addAndMakeVisible (faderSlider);
+    }
+
+    // An edit while a render runs is refused, and the control goes back to what the track has.
+    bool refused()
+    {
+        if (! view.refusedByRender()) return false;
+        view.syncHeaders (false);
+        return true;
+    }
+    bool pressRefused = false;   // to the end of its drag, also when the render ends meanwhile
+    // The same for a value that a drag goes on sending: the press has said why.
+    void keepMix()
+    {
+        const auto s = view.snapshotPtr();
+        if (! juce::isPositiveAndBelow (index, (int) s->tracks.size())) return;
+        faderSlider.setValue (s->tracks[(size_t) index].gainDb, juce::dontSendNotification);
+        panKnob.setValue (s->tracks[(size_t) index].pan);
     }
 
     // the name's right-click opens the track menu; a click on a switch or fader with Alt (Option) acts on this track alone, not its group
@@ -791,6 +824,13 @@ juce::Rectangle<int> ArrangeView::autoLaneBounds (int track) const
     return autoLaneRect (snapshot(), track);
 }
 
+// Editor::snap with the snapshot's grid: it takes no lock, so a seek works while a render runs.
+static juce::int64 snapped (const ArrangeSnapshot& s, juce::int64 sample)
+{
+    const auto at = juce::jmax ((juce::int64) 0, sample);
+    return s.snapOn ? juce::jmax ((juce::int64) 0, (juce::int64) std::llround (s.tempo.snapSample ((double) at, s.grid))) : at;
+}
+
 bool ArrangeView::isInteracting() const
 {
     if (mode != Mode::none || gesture != nullptr || hasOpenDialog() || headerDropGap >= 0)
@@ -1012,6 +1052,7 @@ std::shared_ptr<const ArrangeSnapshot> ArrangeView::snapshotPtr (bool takePeaks)
         s->rate = session.sampleRate > 0.0 ? session.sampleRate : kFallbackRate;
         s->tempo = session.tempo;
         s->grid = session.grid;
+        s->snapOn = session.snapOn;
         s->markers = session.markers;
         s->loopOn = session.loopOn;
         s->loopStart = session.loopStart;
@@ -2009,7 +2050,7 @@ void ArrangeView::promptCrossfade()
     juce::Component::SafePointer<ArrangeView> safe (this);
     askText ("Crossfade length", "Milliseconds, from 0 to 2000", juce::String (snapshot().crossfadeMs), [safe] (const juce::String& text)
     {
-        if (safe == nullptr) return;
+        if (safe == nullptr || safe->refusedByRender()) return;
         const auto t = text.trim();
         if (t.isEmpty() || ! t.containsOnly ("0123456789")) { safe->report ("Type a whole number of milliseconds, from 0 to 2000."); return; }
         juce::String error;
@@ -2665,6 +2706,7 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
         // the LOOP label switches the loop on and off
         if (p.y >= kRulerHeight && p.y < kRulerHeight + kLoopHeight)
         {
+            if (refusedByRender()) return;
             editor.setLoop (s.loopStart, s.loopEnd, ! s.loopOn);
             edited();
         }
@@ -2707,8 +2749,9 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
     if (p.y < kRulerHeight + kLoopHeight)
     {
         if (e.mods.isPopupMenu()) return;
+        if (session.renderRunning()) { mode = Mode::refused; return; }
         mode = Mode::loop;
-        anchor = editor.snap ((juce::int64) juce::jmax (0.0, xToSample (p.x, pps)));
+        anchor = snapped (s, (juce::int64) juce::jmax (0.0, xToSample (p.x, pps)));
         beginGesture ("Loop");
         return;
     }
@@ -2717,8 +2760,9 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
     {
         // the punch lane (F5): dragged like the loop; the punch keeps its on or off state
         if (e.mods.isPopupMenu()) return;
+        if (session.renderRunning()) { mode = Mode::refused; return; }
         mode = Mode::punch;
-        anchor = editor.snap ((juce::int64) juce::jmax (0.0, xToSample (p.x, pps)));
+        anchor = snapped (s, (juce::int64) juce::jmax (0.0, xToSample (p.x, pps)));
         beginGesture ("Punch");
         return;
     }
@@ -2729,6 +2773,7 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
         if (m >= 0)
         {
             if (e.mods.isPopupMenu()) { markerMenu (m); return; }
+            if (session.renderRunning()) { mode = Mode::refused; return; }
             mode = Mode::marker;
             dragMarker = m;
             origMarker = s.markers[(size_t) m].start;
@@ -2747,6 +2792,7 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
     {
         if (e.mods.isPopupMenu()) return;
         const int clip = takeClipsOf (s, takeTrack)[(size_t) takeLane];
+        if (refusedByRender()) return;
         if (p.x < kHeaderWidth + kTakeLabelWidth)
         {
             juce::String error;
@@ -2757,7 +2803,7 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
         mode = Mode::takeComp;
         dragTakeTrack = takeTrack;
         dragTakeClip = clip;
-        takeAnchor = editor.snap ((juce::int64) juce::jmax (0.0, xToSample (p.x, pps)));
+        takeAnchor = snapped (s, (juce::int64) juce::jmax (0.0, xToSample (p.x, pps)));
         takeCurrent = takeAnchor;
         repaint();
         return;
@@ -2778,8 +2824,10 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
                     autoPointMenu (hoverTrack, targetId, hitPt);
                 return;
             }
+            if (hitPt < 0 && refusedByRender()) return;
             if (hitPt >= 0)
             {
+                if (session.renderRunning()) { mode = Mode::refused; return; }
                 mode = Mode::autoPoint;
                 dragAutoTrack = hoverTrack;
                 dragAutoTarget = targetId;
@@ -2787,7 +2835,7 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
                 beginGesture ("Move automation point");
                 return;
             }
-            const juce::int64 sample = editor.snap ((juce::int64) juce::jmax (0.0, xToSample (p.x, pps)));
+            const juce::int64 sample = snapped (s, (juce::int64) juce::jmax (0.0, xToSample (p.x, pps)));
             const float val = autoYToValue (p.y, autoR);
             beginGesture ("Add automation point");
             juce::String error;
@@ -2862,6 +2910,14 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
             return;
         }
         const auto& mc = s.tracks[(size_t) midiHit.track].midiClips[(size_t) midiHit.clip];
+        if (session.renderRunning())
+        {
+            // a click selects; a drag is refused when it moves (mouseDrag)
+            if (! isSelected (midiHit.track, midiHit.clip, true)) selectSingleClip (midiRef);
+            mode = Mode::refused;
+            repaint();
+            return;
+        }
         const auto r = midiClipBounds (midiHit);
         const bool canEdge = r.getWidth() >= 12;
         const bool edgeStart = canEdge && (p.x - r.getX() <= kEdgeGrab);
@@ -2912,7 +2968,7 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
         {
             if (e.mods.isAltDown())
             {
-                seekTo (editor.snap ((juce::int64) juce::jmax (0.0, xToSample (p.x, pps))));
+                seekTo (snapped (s, (juce::int64) juce::jmax (0.0, xToSample (p.x, pps))));
                 return;
             }
             marqueeAdditive = e.mods.isShiftDown();
@@ -2944,6 +3000,14 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
     if (e.mods.isShiftDown())
     {
         toggleClipSelection (hitRef);
+        repaint();
+        return;
+    }
+
+    if (session.renderRunning())
+    {
+        if (! isSelected (hit.track, hit.clip, false)) selectSingleClip (hitRef);
+        mode = Mode::refused;
         repaint();
         return;
     }
@@ -3043,6 +3107,13 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
     if (mode == Mode::none) return;
     const auto p = e.getPosition();
     hoverPos = p;
+    if (mode == Mode::refused)   // a press while a render runs: the reason comes once, and only when something would have moved
+    {
+        if (std::abs (p.x - pressX) + std::abs (p.y - pressY) < 4) return;
+        mode = Mode::none;
+        refusedByRender();
+        return;
+    }
     const auto s = snapshot();
     const double pps = pxPerSample (s.rate);
     const double deltaSamples = (double) (p.x - pressX) / pps;
@@ -3085,7 +3156,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
 
         case Mode::loop:
         {
-            const auto end = editor.snap ((juce::int64) juce::jmax (0.0, xToSample (p.x, pps)));
+            const auto end = snapped (s, (juce::int64) juce::jmax (0.0, xToSample (p.x, pps)));
             if (end != anchor)
                 editor.setLoop (std::min (anchor, end), std::max (anchor, end), true);
             break;
@@ -3093,7 +3164,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
 
         case Mode::punch:
         {
-            const auto end = editor.snap ((juce::int64) juce::jmax (0.0, xToSample (p.x, pps)));
+            const auto end = snapped (s, (juce::int64) juce::jmax (0.0, xToSample (p.x, pps)));
             if (end != anchor)
             {
                 juce::String error;
@@ -3105,7 +3176,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
         case Mode::marker:
         {
             if (! juce::isPositiveAndBelow (dragMarker, (int) s.markers.size())) return;
-            const auto target = editor.snap ((juce::int64) juce::jmax (0.0, (double) origMarker + deltaSamples));
+            const auto target = snapped (s, (juce::int64) juce::jmax (0.0, (double) origMarker + deltaSamples));
             // the list stays sorted, so the marker held can change its place in it; a beat-locked one also lands beside `target`
             if (! editor.moveMarker (dragMarker, target, error, &dragMarker)) { report (error); return; }
             break;
@@ -3154,7 +3225,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
         {
             if (dragClips.size() > 1)
             {
-                const auto snappedPrimary = editor.snap ((juce::int64) juce::jmax (0.0, (double) origStart + (double) std::llround (deltaSamples)));
+                const auto snappedPrimary = snapped (s, (juce::int64) juce::jmax (0.0, (double) origStart + (double) std::llround (deltaSamples)));
                 juce::int64 delta = snappedPrimary - origStart;
                 if (dragMinOrigStart + delta < 0)
                     delta = -dragMinOrigStart;
@@ -3177,7 +3248,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
                 break;
             }
             const int lane = trackAt (s, p.y);
-            const auto newStart = editor.snap ((juce::int64) juce::jmax (0.0, (double) origStart + std::llround (deltaSamples)));
+            const auto newStart = snapped (s, (juce::int64) juce::jmax (0.0, (double) origStart + std::llround (deltaSamples)));
             if (lane >= 0 && lane != dragClip.track)
             {
                 const auto moved = editor.moveClipToTrack (dragClip.track, dragClip.clip, lane, newStart, error);
@@ -3191,7 +3262,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
 
         case Mode::moveMidi:
         {
-            const auto newStart = editor.snap ((juce::int64) juce::jmax (0.0, (double) origStart + (double) std::llround (deltaSamples)));
+            const auto newStart = snapped (s, (juce::int64) juce::jmax (0.0, (double) origStart + (double) std::llround (deltaSamples)));
             if (! editor.moveMidiClip (dragMidiClip.track, dragMidiClip.clip, newStart, error))
                 report (error);
             break;
@@ -3200,7 +3271,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
         case Mode::resizeMidiStart:
         {
             const auto targetStart = juce::jlimit ((juce::int64) 0, juce::jmax ((juce::int64) 0, origEnd - 1),
-                                                   editor.snap ((juce::int64) juce::jmax (0.0, (double) origStart + (double) std::llround (deltaSamples))));
+                                                   snapped (s, (juce::int64) juce::jmax (0.0, (double) origStart + (double) std::llround (deltaSamples))));
             if (! editor.resizeMidiClipStart (dragMidiClip.track, dragMidiClip.clip, targetStart, error, &origMidiClip))
                 report (error);
             break;
@@ -3208,7 +3279,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
 
         case Mode::resizeMidiEnd:
         {
-            const auto targetEnd = editor.snap ((juce::int64) juce::jmax (0.0, (double) origEnd + (double) std::llround (deltaSamples)));
+            const auto targetEnd = snapped (s, (juce::int64) juce::jmax (0.0, (double) origEnd + (double) std::llround (deltaSamples)));
             const auto newLen = juce::jmax ((juce::int64) 1, targetEnd - origStart);
             if (! editor.resizeMidiClip (dragMidiClip.track, dragMidiClip.clip, newLen, error))
                 report (error);
@@ -3217,7 +3288,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
 
         case Mode::trimStart:
         {
-            const auto targetStart = editor.snap ((juce::int64) juce::jmax (0.0, (double) origStart + std::llround (deltaSamples)));
+            const auto targetStart = snapped (s, (juce::int64) juce::jmax (0.0, (double) origStart + std::llround (deltaSamples)));
             if (! editor.trimStart (dragClip.track, dragClip.clip, targetStart, error))
                 report (error);
             else if (origFadeIn > 0 || origFadeOut > 0)
@@ -3227,7 +3298,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
 
         case Mode::trimEnd:
         {
-            const auto targetEnd = editor.snap ((juce::int64) juce::jmax (0.0, (double) origEnd + std::llround (deltaSamples)));
+            const auto targetEnd = snapped (s, (juce::int64) juce::jmax (0.0, (double) origEnd + std::llround (deltaSamples)));
             if (! editor.trimEnd (dragClip.track, dragClip.clip, targetEnd, error))
                 report (error);
             else if (origFadeIn > 0 || origFadeOut > 0)
@@ -3250,7 +3321,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
             if (! juce::isPositiveAndBelow (dragAutoTrack, (int) s.tracks.size())) break;
             const auto autoR = autoLaneRect (s, dragAutoTrack);
             if (autoR.isEmpty()) break;
-            const juce::int64 targetSample = editor.snap ((juce::int64) juce::jmax (0.0, xToSample (p.x, pps)));
+            const juce::int64 targetSample = snapped (s, (juce::int64) juce::jmax (0.0, xToSample (p.x, pps)));
             const float targetVal = autoYToValue (p.y, autoR);
             int newIndex = dragAutoPoint;
             if (! editor.moveAutomationPoint (dragAutoTrack, dragAutoTarget, dragAutoPoint, targetSample, targetVal, error, &newIndex))
@@ -3263,7 +3334,7 @@ void ArrangeView::mouseDrag (const juce::MouseEvent& e)
         }
 
         case Mode::takeComp:
-            takeCurrent = editor.snap ((juce::int64) juce::jmax (0.0, xToSample (p.x, pps)));
+            takeCurrent = snapped (s, (juce::int64) juce::jmax (0.0, xToSample (p.x, pps)));
             break;
 
         case Mode::none:
@@ -3314,7 +3385,7 @@ void ArrangeView::mouseUp (const juce::MouseEvent& e)
     pendingSingleSelect = {};
     dragClips.clear();
     didDragMove = false;
-    const bool wasEdit = mode != Mode::none && mode != Mode::ruler && mode != Mode::scrollX;
+    const bool wasEdit = mode != Mode::none && mode != Mode::refused && mode != Mode::ruler && mode != Mode::scrollX;
     mode = Mode::none;
     endGesture();
     if (wasEdit) edited();
@@ -3387,6 +3458,7 @@ void ArrangeView::nudgeSelected (int dx, int dy, bool bar)
         if (dx != 0) seekTo ((juce::int64) juce::jmax (0.0, (double) playhead + dx * stepSamples));
         return;
     }
+    if (refusedByRender()) return;
 
     if (sel.size() == 1)
     {
@@ -3406,7 +3478,7 @@ void ArrangeView::nudgeSelected (int dx, int dy, bool bar)
             if (dx != 0)
             {
                 const auto& mc = s.tracks[(size_t) r.track].midiClips[(size_t) r.clip];
-                const auto target = editor.snap ((juce::int64) juce::jmax (0.0, (double) mc.start + dx * stepSamples));
+                const auto target = snapped (s, (juce::int64) juce::jmax (0.0, (double) mc.start + dx * stepSamples));
                 if (! editor.moveMidiClip (r.track, r.clip, target, error)) report (error);
                 edited();
             }
@@ -3420,7 +3492,7 @@ void ArrangeView::nudgeSelected (int dx, int dy, bool bar)
         const auto& c = s.tracks[(size_t) r.track].clips[(size_t) r.clip];
         if (dx != 0)
         {
-            const auto target = editor.snap ((juce::int64) juce::jmax (0.0, (double) c.start + dx * stepSamples));
+            const auto target = snapped (s, (juce::int64) juce::jmax (0.0, (double) c.start + dx * stepSamples));
             if (! editor.moveClip (r.track, r.clip, target, error)) report (error);
         }
         else if (dy != 0)
@@ -3465,7 +3537,7 @@ void ArrangeView::nudgeSelected (int dx, int dy, bool bar)
             return;
         }
         const auto primaryStart = items.front().origStart;
-        const auto target0 = editor.snap ((juce::int64) juce::jmax (0.0, (double) primaryStart + dx * stepSamples));
+        const auto target0 = snapped (s, (juce::int64) juce::jmax (0.0, (double) primaryStart + dx * stepSamples));
         juce::int64 delta = target0 - primaryStart;
         if (minStart + delta < 0) delta = -minStart;
         const bool ownGesture = gesture == nullptr; // a key pressed in the middle of a mouse drag joins the drag's step instead of ending it
@@ -3489,6 +3561,7 @@ void ArrangeView::nudgeSelected (int dx, int dy, bool bar)
 
 void ArrangeView::splitAtPlayhead()
 {
+    if (refusedByRender()) return;
     const auto s = snapshot();
     juce::String error;
     const auto at = (juce::int64) playhead;
@@ -3526,6 +3599,7 @@ void ArrangeView::deleteSelected()
 {
     const auto sel = effectiveSelection();
     if (sel.empty()) return;
+    if (refusedByRender()) return;
     juce::String error;
     if (sel.size() == 1)
     {
@@ -3546,6 +3620,7 @@ void ArrangeView::duplicateSelected()
 {
     const auto sel = effectiveSelection();
     if (sel.empty()) return;
+    if (refusedByRender()) return;
     juce::String error;
     if (sel.size() == 1)
     {
@@ -3584,6 +3659,7 @@ void ArrangeView::copySelected()
 {
     const auto sel = effectiveSelection();
     if (sel.empty()) return;
+    if (refusedByRender()) return;
     juce::String error;
     if (sel.size() == 1)
     {
@@ -3597,6 +3673,7 @@ void ArrangeView::cutSelected()
 {
     const auto sel = effectiveSelection();
     if (sel.empty()) return;
+    if (refusedByRender()) return;
     juce::String error;
     if (sel.size() == 1)
     {
@@ -3612,6 +3689,7 @@ void ArrangeView::cutSelected()
 
 void ArrangeView::pasteAtPlayhead()
 {
+    if (refusedByRender()) return;
     if (! editor.hasClipboard()) { report ("The clipboard is empty: copy or cut a clip first."); return; }
     const auto sel = effectiveSelection();
     const int targetTrack = (sel.size() == 1) ? sel[0].track : editor.clipboardTrack();
@@ -3620,6 +3698,7 @@ void ArrangeView::pasteAtPlayhead()
 
 void ArrangeView::pasteAt (int track, juce::int64 at)
 {
+    if (refusedByRender()) return;
     if (recordingFrom >= 0.0) { report ("Stop the recording before you paste."); return; }
     juce::String error;
     const auto made = editor.pasteClips (track, at, error);
@@ -3631,6 +3710,7 @@ void ArrangeView::pasteAt (int track, juce::int64 at)
 
 void ArrangeView::addMarkerAtPlayhead()
 {
+    if (refusedByRender()) return;
     const auto s = snapshot();
     editor.addMarker ("Marker " + juce::String ((int) s.markers.size() + 1), (juce::int64) playhead);
     edited();
@@ -3719,21 +3799,25 @@ void ArrangeView::laneAction (int track, juce::int64 at, int action)
         createMidiClipAt (track, at);
     else if (action == 3)
     {
+        if (refusedByRender()) return;
         juce::String error;
         if (! editor.setLayered (! snapshot().layered)) report (error);
         edited();
     }
     else if (action == 4)
-        promptCrossfade();
+    {
+        if (! refusedByRender()) promptCrossfade();
+    }
     else if (action == 5)
         setClipGainShown (! showClipGain);
 }
 
 void ArrangeView::createMidiClipAt (int track, juce::int64 at)
 {
+    if (refusedByRender()) return;
     const auto s = snapshot();
     if (! juce::isPositiveAndBelow (track, (int) s.tracks.size())) return;
-    const juce::int64 start = editor.snap (juce::jmax ((juce::int64) 0, at));
+    const juce::int64 start = snapped (s, juce::jmax ((juce::int64) 0, at));
     const double startBeats = s.tempo.sampleRate > 0.0 ? s.tempo.samplesToBeats ((double) start) : 0.0;
     const double barBeats = juce::jmax (1.0, s.tempo.beatsPerBarAt (startBeats));
     const juce::int64 len = s.tempo.sampleRate > 0.0
@@ -3782,6 +3866,7 @@ void ArrangeView::midiClipAction (MidiClipRef ref, int action)
     const auto s = snapshot();
     if (! ref.valid() || ref.track >= (int) s.tracks.size()
         || ref.clip >= (int) s.tracks[(size_t) ref.track].midiClips.size()) return;
+    if (action != 1 && refusedByRender()) return;   // opening the piano roll changes nothing
     juce::String error;
     switch (action)
     {
@@ -3805,7 +3890,6 @@ void ArrangeView::midiClipAction (MidiClipRef ref, int action)
             edited();
             return;
         case 5:
-            if (refusedByRender()) return;
             if (! editor.setMidiClipMute (ref.track, ref.clip, ! s.tracks[(size_t) ref.track].midiClips[(size_t) ref.clip].mute, error)) report (error);
             edited();
             return;
@@ -3829,7 +3913,6 @@ void ArrangeView::midiClipAction (MidiClipRef ref, int action)
             return;
         }
         case 7:
-            if (refusedByRender()) return;
             if (! editor.setMidiClipLock (ref.track, ref.clip, ! s.tracks[(size_t) ref.track].midiClips[(size_t) ref.clip].beatLocked, error)) report (error);
             edited();
             return;
@@ -3843,6 +3926,7 @@ void ArrangeView::clipAction (ClipRef ref, int action)
     const auto s = snapshot();
     if (! ref.valid() || ref.track >= (int) s.tracks.size() || ref.clip >= (int) s.tracks[(size_t) ref.track].clips.size()) return;
     const auto c = s.tracks[(size_t) ref.track].clips[(size_t) ref.clip];
+    if (refusedByRender()) return;
     juce::String error;
 
     switch (action)
@@ -3877,7 +3961,7 @@ void ArrangeView::clipAction (ClipRef ref, int action)
             askText ("Clip gain", "Gain in dB, from -100 to +24", juce::String (c.gainDb, 1),
                      [safe, ref, clipStart, clipLength, clipOffset, clipName] (const juce::String& text)
                      {
-                         if (safe == nullptr) return;
+                         if (safe == nullptr || safe->refusedByRender()) return;
                          if (! text.containsAnyOf ("0123456789")) { safe->report ("Type a number of dB."); return; }
                          const auto now = safe->snapshot();
                          if (! ref.valid() || ! juce::isPositiveAndBelow (ref.track, (int) now.tracks.size())
@@ -3900,7 +3984,7 @@ void ArrangeView::clipAction (ClipRef ref, int action)
             askText ("Rename clip", "The new name", c.name,
                      [safe, ref, clipStart, clipLength, clipOffset, clipName] (const juce::String& text)
                      {
-                         if (safe == nullptr) return;
+                         if (safe == nullptr || safe->refusedByRender()) return;
                          const auto now = safe->snapshot();
                          if (! ref.valid() || ! juce::isPositiveAndBelow (ref.track, (int) now.tracks.size())
                              || ! juce::isPositiveAndBelow (ref.clip, (int) now.tracks[(size_t) ref.track].clips.size()))
@@ -3934,7 +4018,6 @@ void ArrangeView::clipAction (ClipRef ref, int action)
             if (! editor.lowerClipToBottom (ref.track, ref.clip, error)) report (error);
             break;
         case 16:
-            if (refusedByRender()) return;
             if (! editor.setClipLock (ref.track, ref.clip, ! c.beatLocked, error)) report (error);
             break;
         case 12:
@@ -4155,6 +4238,7 @@ void ArrangeView::finishOpenDialogForTest (bool accept, const juce::String& text
 
 void ArrangeView::autoTargetMenu (int track)
 {
+    if (refusedByRender()) return;
     const auto s = snapshot();
     if (! juce::isPositiveAndBelow (track, (int) s.tracks.size())) return;
     const auto& t = s.tracks[(size_t) track];
@@ -4210,7 +4294,7 @@ void ArrangeView::autoTargetMenu (int track)
     {
         if (safe == nullptr) return;
         safe->dialogFlag() = false;
-        if (result > 0 && result <= (int) menuTargets.size())
+        if (result > 0 && result <= (int) menuTargets.size() && ! safe->refusedByRender())
         {
             juce::String error;
             if (! safe->editor.setTrackActiveAutoTarget (track, menuTargets[(size_t) (result - 1)], error))
@@ -4255,6 +4339,7 @@ void ArrangeView::autoPointMenu (int track, const juce::String& targetId, int po
 
 void ArrangeView::autoPointAction (int track, const juce::String& targetId, int pointIndex, int action)
 {
+    if (refusedByRender()) return;
     juce::String error;
     switch (action)
     {
@@ -4320,11 +4405,11 @@ void ArrangeView::filesDropped (const juce::StringArray& files, int x, int y)
         if (onProjectDropped) onProjectDropped (juce::File (files[0]));
         return;
     }
-    if (y < laneTop() || ! onFilesDropped) return;
+    if (y < laneTop() || ! onFilesDropped || refusedByRender()) return;
     const auto s = snapshot();
     const double pps = pxPerSample (s.rate);
     const int track = trackAt (s, y);
-    const auto at = x < kHeaderWidth ? juce::int64 (0) : editor.snap ((juce::int64) juce::jmax (0.0, xToSample (x, pps)));
+    const auto at = x < kHeaderWidth ? juce::int64 (0) : snapped (s, (juce::int64) juce::jmax (0.0, xToSample (x, pps)));
     juce::StringArray imports;
     for (auto& f : files)
         if (isImportFile (juce::File (f))) imports.add (f);
@@ -4392,6 +4477,7 @@ void ArrangeView::trackNameMenu (int track)
 
 void ArrangeView::trackMenuAction (int track, int id)
 {
+    if (refusedByRender()) return;
     const auto s = snapshot();
     if (! juce::isPositiveAndBelow (track, (int) s.tracks.size())) return;
     const auto& t = s.tracks[(size_t) track];
@@ -4410,7 +4496,7 @@ void ArrangeView::trackMenuAction (int track, int id)
         juce::Component::SafePointer<ArrangeView> safe (this);
         askText ("New group", "The group's name", "Group " + juce::String (s.groups.size() + 1), [safe, track] (const juce::String& text)
         {
-            if (safe == nullptr) return;
+            if (safe == nullptr || safe->refusedByRender()) return;
             juce::String err;
             safe->editor.addGroup (text, err, {}, track);
             safe->report (err);
@@ -4425,7 +4511,7 @@ void ArrangeView::trackMenuAction (int track, int id)
         const auto value = s.groups[(size_t) group];
         askText ("Rename group", "The new name", value.name, [safe, group, value] (const juce::String& text)
         {
-            if (safe == nullptr) return;
+            if (safe == nullptr || safe->refusedByRender()) return;
             auto edited = value;
             edited.name = text;
             juce::String err;
