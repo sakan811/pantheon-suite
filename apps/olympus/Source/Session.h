@@ -359,8 +359,26 @@ struct MidiController
     int channel = 1;
 };
 
+// Which clip a clip is, while the program runs: a new clip has a new one, and a copied value keeps it, so an undo step, a snapshot of the
+// session and a clip moved to another track are still the same clip. An index is not enough for who holds on to a clip (the piano roll): it
+// becomes another clip's when an earlier one goes. Whoever makes a second clip from a clip gives one of them a new one. Never in a file: only
+// the XML of an undo step carries it (toXml's `forUndo`).
+struct ClipIdentity
+{
+    juce::uint64 value = next();
+    bool operator== (const ClipIdentity&) const = default;
+
+private:
+    static juce::uint64 next()
+    {
+        static std::atomic<juce::uint64> last { 0 };
+        return ++last;
+    }
+};
+
 struct MidiClip
 {
+    ClipIdentity identity;
     juce::String name;
     juce::int64 start = 0;
     juce::int64 length = 0;
@@ -4709,7 +4727,7 @@ public:
     // Every slot's state is read from its plugin at this moment. A clip keeps its file even when the audio is missing.
     // The clips and MIDI clips of a track or of one playlist, as <Clip> and <MidiClip> children of `e`. One writer for both, so a playlist
     // reads back as the track's own clips do (readClipsXml).
-    static void writeClipsXml (juce::XmlElement* e, const std::vector<Clip>& clips, const std::vector<MidiClip>& midiClips, const juce::File& relativeTo)
+    static void writeClipsXml (juce::XmlElement* e, const std::vector<Clip>& clips, const std::vector<MidiClip>& midiClips, const juce::File& relativeTo, bool forUndo)
     {
         for (auto& c : clips)
         {
@@ -4770,6 +4788,7 @@ public:
         {
             auto* k = e->createNewChildElement ("MidiClip");
             k->setAttribute ("name", mc.name);
+            if (forUndo) k->setAttribute ("identity", juce::String (mc.identity.value));
             k->setAttribute ("start", juce::String (mc.start));
             k->setAttribute ("length", juce::String (mc.length));
             k->setAttribute ("mute", mc.mute);
@@ -4795,7 +4814,7 @@ public:
         }
     }
 
-    std::unique_ptr<juce::XmlElement> toXml (const juce::File& relativeTo) const
+    std::unique_ptr<juce::XmlElement> toXml (const juce::File& relativeTo, bool forUndo = false) const
     {
         auto xml = std::make_unique<juce::XmlElement> ("OlympusProject");
         xml->setAttribute ("version", anyAbsentStrip() ? kProjectVersion : anyControllers() ? kProjectVersionControllers : anyWidth() ? kProjectVersionWidth : anyMuteKeepsPreSends() ? kProjectVersionMute : anyPostFader() ? kProjectVersionPost : anySoloFlags() ? kProjectVersionSolo : ! scenes.empty() ? kProjectVersionScenes : anyEffects() ? kProjectVersionEffects
@@ -4901,7 +4920,7 @@ public:
                 se->setAttribute ("preFader", snd.preFader);
                 se->setAttribute ("mute", snd.mute);
             }
-            writeClipsXml (e, t->clips, t->midiClips, relativeTo);
+            writeClipsXml (e, t->clips, t->midiClips, relativeTo, forUndo);
             // The other playlists: a <Playlist> with its clips, the playing one with none (its clips are the Clip children above).
             if (! t->playlists.empty())
                 for (std::size_t pi = 0; pi < t->playlists.size(); ++pi)
@@ -4910,7 +4929,7 @@ public:
                     auto* pe = e->createNewChildElement ("Playlist");
                     pe->setAttribute ("name", p.name);
                     pe->setAttribute ("active", juce::String ((int) pi == t->activePlaylist ? "true" : "false"));
-                    writeClipsXml (pe, p.clips, p.midiClips, relativeTo);
+                    writeClipsXml (pe, p.clips, p.midiClips, relativeTo, forUndo);
                 }
             if (t->instrument != nullptr)
                 writeSlotXml (*e, "Instrument", *t->instrument);
@@ -6774,6 +6793,7 @@ private:
         {
             MidiClip m;
             m.name = mc->getStringAttribute ("name");
+            if (const auto same = mc->getStringAttribute ("identity").getLargeIntValue(); same > 0) m.identity.value = (juce::uint64) same; // an undo step's
             m.start = juce::jlimit ((juce::int64) 0, kMaxSafeSample, mc->getStringAttribute ("start", "0").getLargeIntValue());
             m.length = juce::jlimit ((juce::int64) 0, kMaxSafeSample, mc->getStringAttribute ("length", "0").getLargeIntValue());
             m.mute = mc->getBoolAttribute ("mute");
