@@ -1792,6 +1792,98 @@ public:
         }
     }
 
+    // Puts a copy of a track right after it and returns the copy's index (-1: refused, nothing changed). `project` is the session as
+    // Editor::captureStructuralXml wrote it: the mix settings, the plugins with their states and the automation come through the project's own
+    // reader, so a setting that is saved is copied too, and a plugin that is not installed stays a slot with its settings. The clips and the
+    // frozen audio are copied from the track itself (the audio is shared, and a file that has gone since it was read is no loss), as is the
+    // routing, which that reader could not check on one track. Nothing feeds the copy: a copied bus is silent until a track is routed to it.
+    // It is not armed, or REC would record the input twice. Message thread: the plugins are made here, outside the lock.
+    int duplicateTrack (int index, const juce::XmlElement& project, const juce::String& trackName, juce::String& error, juce::StringArray* problems = nullptr)
+    {
+        double rate = 0.0;
+        {
+            const juce::ScopedLock sl (lock);
+            if (! juce::isPositiveAndBelow (index, (int) tracks.size())) { error = "No track " + juce::String (index); return -1; }
+            rate = sampleRate;
+        }
+        const juce::XmlElement* saved = nullptr;
+        int place = 0;
+        for (auto* e : project.getChildWithTagNameIterator ("Track"))
+            if (place++ == index) saved = e;
+        if (saved == nullptr) { error = "Track " + juce::String (index) + " could not be read."; return -1; }
+
+        juce::XmlElement alone ("OlympusProject");
+        auto* e = new juce::XmlElement (*saved);
+        alone.addChildElement (e);
+        for (const char* tag : { "Clip", "MidiClip", "Playlist", "Send" })
+            e->deleteAllChildElementsWithTagName (tag);
+        for (const char* attribute : { "group", "outputTrack", "mixOrder", "frozen", "armed" })
+            e->removeAttribute (attribute);
+        for (auto* slot : e->getChildWithTagNameIterator ("Slot"))
+            slot->removeAttribute ("sidechainTrack");
+        auto parsed = parseXml (alone, {}, rate);
+        if (parsed.tracks.size() != 1) { error = "Track " + juce::String (index) + " could not be read."; return -1; }
+        auto copy = std::move (parsed.tracks.front());
+
+        const juce::ScopedLock sl (lock);
+        if (! juce::isPositiveAndBelow (index, (int) tracks.size()) || tracks[(size_t) index]->chain.size() != copy->chain.size())
+        {
+            error = "Track " + juce::String (index) + " changed while it was copied.";
+            return -1;
+        }
+        const auto& source = *tracks[(size_t) index];
+        copy->name = trackName.trim().isNotEmpty() ? trackName.trim() : freeCopyNameLocked (source.name);
+        copy->group = source.group;
+        copy->outputTrack = source.outputTrack;
+        copy->sends = source.sends;
+        for (size_t i = 0; i < source.chain.size(); ++i)
+            copy->chain[i]->sidechainTrack = source.chain[i]->sidechainTrack;
+        copy->clips = source.clips;
+        copy->midiClips = source.midiClips;
+        copy->playlists = source.playlists;
+        copy->activePlaylist = source.activePlaylist;
+        copy->frozen = source.frozen;
+        copy->frozenFile = source.frozenFile;
+        copy->frozenAudio = source.frozenAudio;
+        std::map<int, int> takeGroups;   // the copy's takes are takes of their own
+        int nextGroup = nextTakeGroupLocked();
+        for (auto* list : copy->clipLists())
+            for (auto& c : *list)
+                if (c.takeGroup >= 0)
+                {
+                    const auto [it, isNew] = takeGroups.try_emplace (c.takeGroup, nextGroup);
+                    if (isNew) ++nextGroup;
+                    c.takeGroup = it->second;
+                }
+        for (auto* list : copy->midiClipLists())
+            for (auto& mc : *list)
+                mc.identity = {};
+        makeTrackLocked (*copy);
+        tracks.push_back (std::move (copy));
+        const int last = (int) tracks.size() - 1;
+        updateLatenciesLocked();
+        publishPlaybackSnapshotLocked();
+        dirty = true;
+        bumpRevision();
+        moveTrack (last, index + 1, error);   // renumbers the routing and the scenes, and the other tracks keep their places in the sums
+        if (problems != nullptr)
+            problems->addArray (parsed.problems);
+        return index + 1;
+    }
+
+    // "Vox copy", or "Vox copy 2" and so on: a track is found by its name, so a copy never takes one that is there.
+    juce::String freeCopyNameLocked (const juce::String& original) const
+    {
+        const auto base = original + " copy";
+        const auto taken = [this] (const juce::String& candidate)
+        {
+            return std::any_of (tracks.begin(), tracks.end(), [&] (const auto& t) { return t->name.equalsIgnoreCase (candidate); });
+        };
+        if (! taken (base)) return base;
+        for (int n = 2; ; ++n)
+            if (const auto candidate = base + " " + juce::String (n); ! taken (candidate)) return candidate;
+    }
+
     // The tracks' indices in the order they are processed and summed: by mixOrder, and by index where that is not set or repeated.
     std::vector<int> mixOrderLocked() const
     {
@@ -3135,6 +3227,31 @@ public:
         return true;
     }
 
+    // What a monitor chain file holds, read without making a plugin. A missing file is an empty chain; false when the file is no monitor chain, or a newer one.
+    struct SavedMonitorPlugin { juce::String plugin; bool bypass = false; float wet = 1.0f; juce::MemoryBlock state; };
+    static bool readMonitorFile (const juce::File& file, std::vector<SavedMonitorPlugin>& plugins, bool& bypassed, juce::String& error)
+    {
+        plugins.clear();
+        bypassed = false;
+        if (! file.existsAsFile())
+            return true;
+        const auto xml = juce::parseXML (file);
+        if (xml == nullptr || ! xml->hasTagName ("OlympusMonitor")) { error = file.getFileName() + " is not an Olympus monitor chain."; return false; }
+        if (xml->getIntAttribute ("version", 1) > kMonitorVersion) { error = "This monitor chain is from a newer Olympus."; return false; }
+        for (auto* e : xml->getChildWithTagNameIterator ("Plugin"))
+        {
+            SavedMonitorPlugin p;
+            p.plugin = e->getStringAttribute ("plugin");
+            p.bypass = e->getBoolAttribute ("bypass");
+            const double rawWet = e->getDoubleAttribute ("wet", 1.0);
+            p.wet = std::isfinite (rawWet) ? juce::jlimit (0.0f, 1.0f, (float) rawWet) : 1.0f;
+            p.state.fromBase64Encoding (e->getStringAttribute ("state"));
+            plugins.push_back (std::move (p));
+        }
+        bypassed = xml->getBoolAttribute ("bypass");
+        return true;
+    }
+
     // Replaces the monitor chain with the one in `file`. A plugin that cannot be made stays as a slot with its saved settings and a line in
     // `problems`. A missing file means an empty chain. Returns false (the chain unchanged) when the file is not a monitor chain, or is newer.
     bool loadMonitor (const juce::File& file, juce::StringArray& problems)
@@ -3148,35 +3265,31 @@ public:
             bumpRevision();
             return true;
         }
-        const auto xml = juce::parseXML (file);
-        if (xml == nullptr || ! xml->hasTagName ("OlympusMonitor")) { problems.add (file.getFileName() + " is not an Olympus monitor chain."); return false; }
-        if (xml->getIntAttribute ("version", 1) > kMonitorVersion) { problems.add ("This monitor chain is from a newer Olympus."); return false; }
+        std::vector<SavedMonitorPlugin> saved;
+        bool bypassed = false;
+        if (juce::String error; ! readMonitorFile (file, saved, bypassed, error)) { problems.add (error); return false; }
 
         std::vector<std::unique_ptr<Slot>> fresh;
-        for (auto* e : xml->getChildWithTagNameIterator ("Plugin"))
+        for (const auto& p : saved)
         {
-            juce::MemoryBlock state;
-            state.fromBase64Encoding (e->getStringAttribute ("state"));
-            const auto pluginName = e->getStringAttribute ("plugin");
             juce::String problem;
-            auto slot = makeSlot (pluginName, &state, problem, 0.0, false);
+            auto slot = makeSlot (p.plugin, &p.state, problem, 0.0, false);
             if (slot == nullptr)
             {
-                problems.add ("Monitor '" + pluginName + "': " + problem);
+                problems.add ("Monitor '" + p.plugin + "': " + problem);
                 slot = std::make_unique<Slot>();
-                slot->plugin = pluginName;
-                slot->savedState = state;
+                slot->plugin = p.plugin;
+                slot->savedState = p.state;
             }
-            slot->bypass = e->getBoolAttribute ("bypass");
-            const double rawWet = e->getDoubleAttribute ("wet", 1.0);
-            slot->wet = std::isfinite (rawWet) ? juce::jlimit (0.0f, 1.0f, (float) rawWet) : 1.0f;
+            slot->bypass = p.bypass;
+            slot->wet = p.wet;
             fresh.push_back (std::move (slot));
         }
         const juce::ScopedLock sl (lock);
         for (auto& s : monitor)
             if (s->instance != nullptr) s->instance->setPlayHead (nullptr);
         monitor = std::move (fresh);
-        monitorBypass = xml->getBoolAttribute ("bypass");
+        monitorBypass = bypassed;
         bumpRevision();
         return true;
     }

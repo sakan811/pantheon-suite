@@ -289,6 +289,8 @@ public:
     // Moves a track in the list (a header drag, or the name's menu), refused and ignored as removeTrack is. The selection and an open piano roll
     // follow their track; the plugin windows close and the clipboard is cleared.
     void moveTrack (int from, int to);
+    // Puts a copy of a track right after it (the name's menu), refused and ignored as moveTrack is. The selection and an open piano roll follow.
+    void duplicateTrack (int index);
     // Writes the stems and the mix. Returns the reason when it fails, an empty string when it worked.
     // Called on the message thread (the checks) it closes the tracks' plugin windows first; the progress window's worker passes
     // editorsClosed = true, after chooseAndRender closed them on the message thread.

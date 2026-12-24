@@ -72,7 +72,7 @@ public:
     // ---- callbacks ------------------------------------------------------------------------------------------------------------
     std::function<void (juce::int64)> onSeek;                                  // the ruler, the marker lane or a drag there moved the playhead
     std::function<void()> onStructure;                                         // after every change made here (an edit, the mix, markers, loop, tempo)
-    // The track menu, opened by a right-click on the track's name: Move up and down, Colour, Polarity (Ø) and Group. trackMenuAction applies one choice (the
+    // The track menu, opened by a right-click on the track's name: Move up and down, Duplicate track, Colour, Polarity (Ø) and Group. trackMenuAction applies one choice (the
     // window calls it from the menu; the checks call it directly).
     enum TrackMenuItem
     {
@@ -81,6 +81,7 @@ public:
         menuPolarity = 1100,
         menuMoveUp = 1110,          // the window moves the track (onMoveTrack)
         menuMoveDown = 1111,
+        menuDuplicate = 1112,       // the window copies the track (onDuplicateTrack)
         menuGroupNone = 1200,
         menuGroupNew = 1201,
         menuGroupRemove = 1202,
@@ -102,6 +103,7 @@ public:
     std::function<void (int)> onTrackMenu;                                     // the FX button of a track, or right-click on its header
     std::function<void (int)> onRemoveTrack;                                   // the X of a track: the window removes it (closes its plugin windows first)
     std::function<void (int from, int to)> onMoveTrack;                        // a header dropped elsewhere, or Move up and Move down: the window moves the track
+    std::function<void (int)> onDuplicateTrack;                                // Duplicate track: the window copies it
     std::function<void (MidiClipRef)> onOpenMidiClip;                          // double-click or menu "Edit in Piano Roll" on a MIDI clip
     std::function<void (const juce::String&)> reportError;                     // an edit the Editor refused, with its reason
     // Audio files dropped on the lanes: the track under the drop, or -1 when it is below the last track, and the sample it lands on.

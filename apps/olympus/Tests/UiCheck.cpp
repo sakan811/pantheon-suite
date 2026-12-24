@@ -7944,6 +7944,71 @@ int main()
         test::check (points().size() == 6 && notes().size() == 3, "and the refused cuts left the roll's clipboard as it was");
     }
 
+    // [81] Duplicate track in the name's menu: the copy is under its track, what holds a later track's number follows it, and the refusals are those of a move.
+    std::printf ("[81] Duplicate track: the menu puts the copy under its track as one undo step; the selection and the piano roll follow, the plugin windows close; refused during a recording or a render, ignored with a dialog open\n");
+    {
+        juce::String error;
+        auto w = makeCleanWindow();
+        auto& view = w->arrange;
+        w->addTracks ({ makeWav ("copy-a.wav").getFullPathName(), makeWav ("copy-b.wav").getFullPathName() });
+        press (w->addMidiButton);
+        view.openLaneActionForTest (2, 0, 2);
+        w->editor.renameTrack (2, "midi", error);
+        w->editor.addPlugin (0, "Test Gain", -1, error);
+        w->refreshNow();
+        const auto order = [&w]
+        {
+            juce::StringArray list;
+            for (const auto& t : w->session.tracks) list.add (t->name);
+            return list.joinIntoString (", ");
+        };
+        const juce::String before = "copy-a, copy-b, midi", after = "copy-a, copy-a copy, copy-b, midi";
+        bool offered = true;
+        for (int i = 0; i < 3; ++i)
+        {
+            bool found = false;
+            const auto menu = view.trackNameMenuItems (i);
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+                found = found || (it.getItem().itemID == ArrangeView::menuDuplicate && it.getItem().text == "Duplicate track" && it.getItem().isEnabled);
+            offered = offered && found;
+        }
+        test::check (order() == before && offered, "every track's menu offers it: " + order());
+
+        w->openEditor (0, 0);
+        view.selected = { 1, 0 };
+        view.onOpenMidiClip ({ 2, 0 });
+        test::check (w->openEditors() == 1 && w->pianoRoll.isVisible(), "(a plugin window and the piano roll are open)");
+        gErrors.clear();
+        view.trackMenuAction (0, ArrangeView::menuDuplicate);
+        w->refreshNow();
+        test::check (order() == after && gErrors.empty() && w->editor.undoLabel() == "Duplicate track", "the copy is under its track: " + order());
+        test::check (dynamic_cast<juce::Label*> (view.trackNameForTest (1))->getText() == "copy-a copy" && w->session.tracks[1]->clips.size() == 1 && w->session.tracks[1]->chain.size() == 1, "with its header, its clip and its plugin");
+        test::check (w->openEditors() == 0 && w->pianoRoll.isVisible() && w->pianoRoll.target().track == 3 && view.selected.track == 2 && view.selected.clip == 0, "the piano roll and the selection stay with their tracks, and the plugin window closed");
+        w->undoEdit();
+        test::check (order() == before && ! w->pianoRoll.isVisible() && view.selectedCount() == 0, "one undo takes it away, and what held a number lets go");
+        w->redoEdit();
+        test::check (order() == after, "redo brings it back");
+        w->undoEdit();
+
+        gErrors.clear();
+        *view.dialogOpen = true;
+        w->duplicateTrack (0);
+        *view.dialogOpen = false;
+        test::check (order() == before && gErrors.empty(), "ignored while a dialog is open");
+        w->session.renderBusy = true;
+        w->duplicateTrack (0);
+        w->session.renderBusy = false;
+        test::check (order() == before && gErrors.size() == 1 && gErrors.back().contains ("render is running"), "refused with a message during a render");
+        w->setDeviceForTest (fakeDevice (48000.0, 0, 0));
+        w->session.setTrackArm (0, true, error);
+        w->session.setTrackInput (0, 0, -1, error);
+        gErrors.clear();
+        test::check (w->startRecording(), "(a take starts)");
+        w->duplicateTrack (0);
+        test::check (order() == before && gErrors.size() == 1 && gErrors.back() == "Stop the recording before you duplicate a track.", "refused with a message during a recording");
+        w->stopRecording();
+    }
+
     tempFolder().deleteRecursively();
     return test::finish ("OlympusUiCheck");
 }

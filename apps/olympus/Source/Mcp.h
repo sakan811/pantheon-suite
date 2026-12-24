@@ -18,10 +18,13 @@
 #include "Tempo.h"
 #include "UI/Diagnostics.h"
 
+#include <pantheon/ui/PresetFiles.h>
+
 #include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -543,7 +546,7 @@ private:
         const bool isIdempotent = isRead || n == "save_project" || n == "set_parameter" || n == "set_plugin_state"
                                   || n == "set_plugin_wet" || n == "set_plugin_point" || n == "bypass_plugin"
                                   || n == "load_preset" || n == "set_master" || n == "set_tempo" || n == "set_time_signature"
-                                  || n == "set_loop" || n == "set_punch" || n == "set_layering" || n == "set_marker" || n == "set_automation_mode"
+                                  || n == "set_loop" || n == "set_grid" || n == "set_punch" || n == "set_layering" || n == "set_marker" || n == "set_automation_mode"
                                   || n == "set_template_folder" || n == "set_journal_file";
         return object ({ { "readOnlyHint", isRead },
                          { "destructiveHint", isDestructive },
@@ -729,7 +732,10 @@ private:
         list.add (tool ("remove_track", "Removes a track.", { { "track", trackRef } }, { "track" }));
         list.add (tool ("move_track", "Moves a track to another place in the list, one undo step. Outputs, sends, sidechains and mixer scenes keep naming the same tracks and the sound does not change. Answers with the new order (index and name): the numbers of the tracks between the two places change.",
                         { { "track", trackRef }, { "to", prop ("string", "The place it takes: a track number (from 0), or the name of the track whose place it takes") } }, { "track", "to" }));
-        list.add (tool ("set_track", "Fader (dB), pan, stereo width, mute, mute point (mute_pre_sends), solo, solo-isolate, solo-safe, name, frozen state, output bus routing, aux sends, colour, polarity (Ø), group or input monitoring of a track.",
+        list.add (tool ("duplicate_track", "Puts a copy of a track right after it, one undo step: its clips on every playlist, its plugins with their settings, its automation, fader, sends, output, sidechain sources and group. "
+                        "The copy is not armed. Nothing is routed to the copy of a bus until you do it. Answers with the copy's number and the new order: the tracks after it have moved down one.",
+                        { { "track", trackRef }, { "name", prop ("string", "The copy's name; default: the track's own with 'copy' after it") } }, { "track" }));
+        list.add (tool ("set_track", "Fader (dB), pan, stereo width, mute, mute point (mute_pre_sends), solo, solo-isolate, solo-safe, name, frozen state, output bus routing, aux sends, colour, polarity (Ø), group, recording input and arm, or input monitoring of a track.",
                         { { "track", trackRef }, { "gain_db", prop ("number", "Fader in dB") }, { "pan", prop ("number", "-1 (left) .. 1 (right)") },
                           { "width", prop ("number", "Stereo width -1 .. 1: 1 (default) as is, 0 mono, -1 channels swapped") },
                           { "mute", prop ("boolean", "") }, { "solo", prop ("boolean", "") }, { "name", prop ("string", "") },
@@ -737,6 +743,9 @@ private:
                           { "solo_isolate", prop ("boolean", "Other tracks' solo does not silence this track (its own mute still does)") },
                           { "solo_safe", prop ("boolean", "This track's solo cannot be changed, by a call, a group link or a scene recall") },
                           { "monitor", prop ("string", "Input monitoring of an audio track: \"off\" (default), \"auto\" (its input while the transport is stopped or a take records, else its clips) or \"in\" (always its input)") },
+                          { "armed", prop ("boolean", "Armed for the window's REC (this server does not record): not a bus. In an active group that links arm, every member follows. Not an undo step on its own") },
+                          { "input_left", prop ("integer", "The device input an audio track records on its left channel, from 0. Not an undo step on its own") },
+                          { "input_right", prop ("integer", "The device input of its right channel, from 0, or -1 for a mono input (the left one on both sides)") },
                           { "colour", prop ("string", "\"#RRGGBB\" or \"auto\" (the palette by track index)") },
                           { "polarity", prop ("boolean", "Ø: both channels inverted at the track's source") },
                           { "group", prop ("integer", "Index of a group (from 0), or -1 for none") },
@@ -778,8 +787,8 @@ private:
         list.add (tool ("set_parameter", "Sets one setting, by its value (0..1) or by text.",
                         { { "track", chainTargetRef }, { "slot", slotRef }, { "parameter", prop ("string", "id, name or number from list_parameters") },
                           { "value", prop ("number", "0..1") }, { "text", prop ("string", "As the plugin shows it, e.g. '-3.0 dB'") } }, { "track", "slot", "parameter" }));
-        list.add (tool ("list_presets", "The factory presets of a plugin, where it has any.", { { "track", chainTargetRef }, { "slot", slotRef } }, { "track", "slot" }));
-        list.add (tool ("load_preset", "Loads a preset into a plugin (it replaces the plugin's settings).", { { "track", chainTargetRef }, { "slot", slotRef }, { "preset", prop ("string", "Name or number") } }, { "track", "slot", "preset" }));
+        list.add (tool ("list_presets", "The presets of a plugin, where it has any: the factory ones ('presets'), and those the user saved in it when it is a plugin of the suite ('user_presets').", { { "track", chainTargetRef }, { "slot", slotRef } }, { "track", "slot" }));
+        list.add (tool ("load_preset", "Loads a preset into a plugin (it replaces the plugin's settings): a factory one by name or number, or one the user saved, by name. A user preset sets what its file holds and leaves the rest (a listening switch, the host's bypass) as it is, named in 'not_in_preset'.", { { "track", chainTargetRef }, { "slot", slotRef }, { "preset", prop ("string", "Name, or the number of a factory preset") }, { "user", prop ("boolean", "true: only the user's own presets; false: only the factory ones. Left out: a factory name first, then the user's") } }, { "track", "slot", "preset" }));
         list.add (tool ("get_plugin_state", "A plugin's complete state (every setting, and what the plugin keeps besides) as base64 text, to keep or to hand to set_plugin_state.", { { "track", chainTargetRef }, { "slot", slotRef } }, { "track", "slot" }));
         list.add (tool ("set_plugin_state", "Restores a state from get_plugin_state into a plugin of the same kind (it replaces all the plugin's settings).",
                         { { "track", chainTargetRef }, { "slot", slotRef }, { "state", prop ("string", "Base64 text from get_plugin_state") } }, { "track", "slot", "state" }));
@@ -987,6 +996,9 @@ private:
                         { { "marker", markerRef }, { "at_seconds", pos ("Where, in seconds") }, { "at_beats", pos ("Where, in quarter notes") }, { "name", prop ("string", "") },
                           { "lock", prop ("string", "\"beats\": the marker follows its beat when the tempo changes; \"samples\": it stays in samples") } }, { "marker" }));
         list.add (tool ("remove_marker", "Removes a marker.", { { "marker", markerRef } }, { "marker" }));
+        list.add (tool ("set_grid", "The grid clips and notes snap to in the window, snapping on or off, and the metronome (heard in the window's playback, never in a render). Give at least one. The metronome is an undo step; the grid and snap are view settings, saved with the project.",
+                        { { "grid", prop ("string", "\"1 bar\", \"1/2\", \"1/4\", \"1/8\", \"1/16\" or \"1/32\"") }, { "snap", prop ("boolean", "") }, { "metronome", prop ("boolean", "") } }));
+        list.add (tool ("get_monitor_chain", "The headphone correction the window plays through (its MONITOR strip), as last saved: the plugins in order, which are bypassed, and whether the whole chain is. It is this computer's, not the project's, and is in no render. Read only: the window owns the chain and would write over a change made here.", {}));
         list.add (tool ("set_loop", "Sets the loop: from start to end (the end must be after the start), on or off (default on).",
                         { { "start_seconds", pos ("in seconds") }, { "start_beats", pos ("in quarter notes") },
                           { "end_seconds", pos ("in seconds") }, { "end_beats", pos ("in quarter notes") }, { "on", prop ("boolean", "Default true") } }, {}));
@@ -1459,7 +1471,7 @@ private:
                 if (a.hasProperty ("step_beats") && ! a["step_beats"].isVoid())
                 {
                     bool found = false;
-                    for (const Grid g : { Grid::Bar, Grid::Half, Grid::Quarter, Grid::Eighth, Grid::Sixteenth, Grid::ThirtySecond })
+                    for (const Grid g : kGrids)
                         if (a["step_beats"].isString() && a["step_beats"].toString() == gridName (g)) { spec.stepBeats = session.tempo.gridBeats (g, 0.0); found = true; }
                     if (! found && ! finiteNumber (a["step_beats"], spec.stepBeats))
                         return fail ("'step_beats' must be a grid (\"1/16\", \"1/8\", ...) or a number of beats above 0 and at most 16.", "Leave it out for 1/16.");
@@ -1586,7 +1598,7 @@ private:
             if (a.hasProperty ("grid"))
             {
                 bool found = false;
-                for (const Grid g : { Grid::Bar, Grid::Half, Grid::Quarter, Grid::Eighth, Grid::Sixteenth, Grid::ThirtySecond })
+                for (const Grid g : kGrids)
                     if (a["grid"].isString() && a["grid"].toString() == gridName (g)) { op.grid = g; found = true; }
                 if (! found) { error = "'grid' must be one of: \"1 bar\", \"1/2\", \"1/4\", \"1/8\", \"1/16\", \"1/32\"."; return {}; }
             }
@@ -1952,6 +1964,26 @@ private:
             if (marker < 0) return {};
             return editor.removeMarker (marker, error) ? session.describe() : juce::var();
         }
+        if (name == "set_grid")
+        {
+            for (const char* k : { "snap", "metronome" })
+                if (a.hasProperty (k) && ! a[k].isBool()) { error = "'" + juce::String (k) + "' must be true or false."; return {}; }
+            std::optional<Grid> grid;
+            if (a.hasProperty ("grid"))
+            {
+                for (const Grid g : kGrids)
+                    if (a["grid"].isString() && a["grid"].toString().trim().equalsIgnoreCase (gridName (g))) grid = g;
+                if (! grid) { error = "'grid' must be one of:"; for (const Grid g : kGrids) error << " \"" << gridName (g) << "\""; return {}; }
+            }
+            if (! grid && ! a.hasProperty ("snap") && ! a.hasProperty ("metronome")) { error = "Give 'grid', 'snap' or 'metronome'."; return {}; }
+            if (grid) editor.setGrid (*grid);
+            if (a.hasProperty ("snap")) editor.setSnap ((bool) a["snap"]);
+            if (a.hasProperty ("metronome")) editor.setMetronome ((bool) a["metronome"]);
+            const juce::ScopedLock sl (session.lock);
+            return object ({ { "grid", gridName (session.grid) }, { "snap", session.snapOn }, { "metronome", session.metronomeOn } });
+        }
+        if (name == "get_monitor_chain")
+            return monitorChain (error);
         if (name == "set_loop")
         {
             const auto start = position (a, "start", error);
@@ -2631,7 +2663,7 @@ private:
                 ops.add (object ({ { "op", sp.name }, { "settings", settings } }));
             }
             juce::Array<juce::var> grids;
-            for (const Grid g : { Grid::Bar, Grid::Half, Grid::Quarter, Grid::Eighth, Grid::Sixteenth, Grid::ThirtySecond })
+            for (const Grid g : kGrids)
                 grids.add (juce::String (gridName (g)));
             juce::Array<juce::var> formats;
             formats.add ("VST3");
@@ -2891,7 +2923,7 @@ private:
                                  || name == "get_plugin_state" || name == "set_plugin_state"
                                  || name == "list_presets" || name == "load_preset";
         const bool isTrackTool = isCopyChain || isChainTool
-                                 || name == "remove_track" || name == "move_track" || name == "set_track" || name == "set_automation_mode"
+                                 || name == "remove_track" || name == "move_track" || name == "duplicate_track" || name == "set_track" || name == "set_automation_mode"
                                  || name == "add_clip" || name == "move_clip" || name == "split_clip"
                                  || name == "trim_clip" || name == "delete_clip" || name == "set_clip"
                                  || name == "comp_take" || name == "promote_take"
@@ -3034,11 +3066,17 @@ private:
             { error = "Give 'to' (the place it takes: a track number from 0, or a track name)."; return {}; }
             const int to = session.findTrack (place, error);
             if (to < 0 || ! editor.moveTrack (track, to, error)) return {};
-            const juce::ScopedLock sl (session.lock);
-            juce::Array<juce::var> order;
-            for (int i = 0; i < (int) session.tracks.size(); ++i)
-                order.add (object ({ { "index", i }, { "name", session.tracks[(size_t) i]->name } }));
-            return object ({ { "moved", track != to }, { "from", track }, { "to", to }, { "tracks", juce::var (order) } });
+            return object ({ { "moved", track != to }, { "from", track }, { "to", to }, { "tracks", trackOrder() } });
+        }
+        if (name == "duplicate_track")
+        {
+            if (a.hasProperty ("name") && (! a["name"].isString() || a["name"].toString().trim().isEmpty())) { error = "'name' must be text that is not empty; leave it out for a name of its own."; return {}; }
+            juce::StringArray problems;
+            const int copy = editor.duplicateTrack (track, a["name"].toString(), error, &problems);
+            if (copy < 0) return {};
+            juce::Array<juce::var> lines;
+            for (const auto& line : problems) lines.add (line);
+            return object ({ { "track", copy }, { "copied_from", track }, { "tracks", trackOrder() }, { "problems", lines } });
         }
         if (name == "set_track")
         {
@@ -3092,6 +3130,22 @@ private:
                 if (session.tracks[(size_t) track]->isBus() || session.tracks[(size_t) track]->isMidi)
                 { error = "Track " + juce::String (track) + " has no input to monitor: 'monitor' is for audio tracks."; return {}; }
             }
+            const bool armGiven = a.hasProperty ("armed"), inputGiven = a.hasProperty ("input_left") || a.hasProperty ("input_right");
+            int inputLeft = 0, inputRight = 1;
+            if (armGiven && ! a["armed"].isBool()) { error = "'armed' must be true or false."; return {}; }
+            if (armGiven || inputGiven)
+            {
+                const juce::ScopedLock sl (session.lock);
+                const auto& t = *session.tracks[(size_t) track];
+                if (t.isBus()) { error = "Track " + juce::String (track) + " is a bus: it records nothing, so it has no input and is not armed."; return {}; }
+                if (inputGiven && t.isMidi) { error = "Track " + juce::String (track) + " is a MIDI track: it records every MIDI input, so it has no input to choose."; return {}; }
+                inputLeft = t.inputLeft;
+                inputRight = t.inputRight;
+            }
+            if (a.hasProperty ("input_left") && (! wholeNumber (a["input_left"], inputLeft) || inputLeft < 0))
+            { error = "'input_left' must be a device input from 0."; return {}; }
+            if (a.hasProperty ("input_right") && (! wholeNumber (a["input_right"], inputRight) || inputRight < -1))
+            { error = "'input_right' must be a device input from 0, or -1 for a mono input."; return {}; }
             int group = -2; // -2: not given
             if (a.hasProperty ("group"))
             {
@@ -3217,6 +3271,8 @@ private:
                 if (a.hasProperty ("polarity") && ! editor.setTrackPolarity (track, (bool) a["polarity"], err)) return false;
                 if (group != -2 && ! editor.setTrackGroup (track, group, err)) return false;
                 if (monitorGiven && ! editor.setTrackMonitor (track, monitor, err)) return false;
+                if (inputGiven && ! session.setTrackInput (track, inputLeft, inputRight, err)) return false;
+                if (armGiven && ! session.setTrackArm (track, (bool) a["armed"], err)) return false;
                 if (a.hasProperty ("gain_db") || a.hasProperty ("pan") || a.hasProperty ("width") || a.hasProperty ("mute") || a.hasProperty ("solo")
                     || a.hasProperty ("mute_pre_sends") || a.hasProperty ("solo_isolate") || a.hasProperty ("solo_safe") || renaming)
                 {
@@ -3238,7 +3294,7 @@ private:
                 return true;
             };
             const int kinds = (nextOutputTrack ? 1 : 0) + (nextSends ? 1 : 0) + (a.hasProperty ("frozen") ? 1 : 0) + (a.hasProperty ("colour") ? 1 : 0)
-                              + (a.hasProperty ("polarity") ? 1 : 0) + (group != -2 ? 1 : 0) + (monitorGiven ? 1 : 0)
+                              + (a.hasProperty ("polarity") ? 1 : 0) + (group != -2 ? 1 : 0) + (monitorGiven ? 1 : 0) + (inputGiven ? 1 : 0) + (armGiven ? 1 : 0)
                               + ((a.hasProperty ("gain_db") || a.hasProperty ("pan") || a.hasProperty ("width") || a.hasProperty ("mute") || a.hasProperty ("solo")
                                   || a.hasProperty ("mute_pre_sends") || a.hasProperty ("solo_isolate") || a.hasProperty ("solo_safe") || renaming) ? 1 : 0);
             if (kinds >= 2)
@@ -3546,7 +3602,7 @@ private:
             if (a.hasProperty ("grid"))
             {
                 bool found = false;
-                for (const Grid g : { Grid::Bar, Grid::Half, Grid::Quarter, Grid::Eighth, Grid::Sixteenth, Grid::ThirtySecond })
+                for (const Grid g : kGrids)
                     if (a["grid"].isString() && a["grid"].toString() == gridName (g)) { grid = g; found = true; }
                 if (! found) { error = "'grid' must be one of: \"1 bar\", \"1/2\", \"1/4\", \"1/8\", \"1/16\", \"1/32\"."; return {}; }
             }
@@ -3991,6 +4047,7 @@ private:
         juce::String wantedPreset;
         if (name == "load_preset" && ! nameOrIndexArg (a["preset"], wantedPreset, error, "Give 'preset' (name or number from list_presets)."))
             return {};
+        if (name == "load_preset" && a.hasProperty ("user") && ! a["user"].isBool()) { error = "'user' must be true or false."; return {}; }
 
         // The instance belongs to the session: anything that reads or changes one, and the dirty flag, holds its lock, as every
         // other chain change does (one Session, three users). This is the message-thread path JUCE expects a plugin to be touched
@@ -4053,16 +4110,33 @@ private:
             juce::Array<juce::var> buses;
             for (int i = 0; i < instance->getBusCount (false); ++i)
                 buses.add (object ({ { "output", i }, { "channels", instance->getChannelCountOfBus (false, i) } }));
-            return object ({ { "current", instance->getCurrentProgram() }, { "presets", list }, { "kind", profiles::kindName (profile.kind) },
+            juce::Array<juce::var> own;
+            if (const auto files = userPresetsOf (*instance))
+                for (const auto& presetName : files->names()) own.add (presetName);
+            return object ({ { "current", instance->getCurrentProgram() }, { "presets", list }, { "user_presets", own }, { "kind", profiles::kindName (profile.kind) },
                              { "output_buses", buses }, { "state_bytes_hint", "get_plugin_state gives the full state" },
                              { "how_to_choose_a_sound", list.isEmpty() ? juce::String (profile.note).isEmpty() ? juce::String ("This plugin lists no presets to the host: choose in its own window, then get_plugin_state keeps the result.") : juce::String (profile.note) : juce::String() } });
         }
         if (name == "load_preset")
         {
+            const bool anyKind = ! a.hasProperty ("user"), factory = anyKind || ! (bool) a["user"], own = anyKind || (bool) a["user"];
             int found = -1;
-            for (int i = 0; i < instance->getNumPrograms() && found < 0; ++i)
+            for (int i = 0; factory && i < instance->getNumPrograms() && found < 0; ++i)
                 if (instance->getProgramName (i).equalsIgnoreCase (wantedPreset)) found = i;
-            if (found < 0)
+            if (found < 0 && own)
+                if (const auto files = userPresetsOf (*instance))
+                    for (const auto& presetName : files->names())
+                        if (presetName.equalsIgnoreCase (wantedPreset))
+                        {
+                            const auto values = files->valuesOf (presetName);
+                            if (! values) { error = "The preset '" + presetName + "' cannot be read: its file is gone or damaged."; return {}; }
+                            auto answer = loadUserPreset (*instance, *values, presetName, error);
+                            if (error.isNotEmpty()) return {};
+                            session.dirty = true;
+                            pluginStep.changed = true;
+                            return answer;
+                        }
+            if (found < 0 && factory)
                 if (const auto idx = parseNonNegativeInt (wantedPreset))
                     found = *idx;
             if (! juce::isPositiveAndBelow (found, instance->getNumPrograms())) { error = "No preset '" + wantedPreset + "' (see list_presets)."; return {}; }
@@ -4073,6 +4147,66 @@ private:
         }
         error = "Unknown tool '" + name + "'.";
         return {};
+    }
+
+    juce::var trackOrder() const
+    {
+        const juce::ScopedLock sl (session.lock);
+        juce::Array<juce::var> order;
+        for (int i = 0; i < (int) session.tracks.size(); ++i)
+            order.add (object ({ { "index", i }, { "name", session.tracks[(size_t) i]->name } }));
+        return juce::var (order);
+    }
+
+    // Read from its file, without making the plugins. A chain that was never saved is an empty one.
+    juce::var monitorChain (juce::String& error) const
+    {
+        const auto file = settingsFile != juce::File() ? Settings::monitorFile (settingsFile) : juce::File();
+        std::vector<Session::SavedMonitorPlugin> plugins;
+        bool bypassed = false;
+        if (! Session::readMonitorFile (file, plugins, bypassed, error)) return {};
+        juce::Array<juce::var> list;
+        for (const auto& p : plugins)
+            list.add (object ({ { "index", list.size() }, { "plugin", p.plugin }, { "bypass", p.bypass }, { "wet", (double) p.wet } }));
+        return object ({ { "file", file.getFullPathName() }, { "saved", file.existsAsFile() }, { "bypass", bypassed }, { "plugins", juce::var (list) } });
+    }
+
+    // The files of the presets the user saved in this plugin: none for one that is not of the suite, which keeps its own elsewhere (its name could also be no folder's name).
+    static std::optional<ui::PresetFiles> userPresetsOf (const juce::AudioPluginInstance& instance)
+    {
+        const auto product = instance.getName();
+        if (product.isEmpty() || juce::File::createLegalFileName (product) != product) return {};
+        ui::PresetFiles files (product);
+        if (! files.folder().isDirectory()) return {};
+        return files;
+    }
+
+    // Sets what the preset's file holds, each parameter once. A file names a parameter by the id the plugin gave it; a host sees that id, or the number the VST3 and AU
+    // wrappers make of it. What the file does not hold stays: the plugin leaves some controls out on purpose, and the file does not say which.
+    juce::var loadUserPreset (juce::AudioPluginInstance& instance, const std::map<juce::String, float>& values, const juce::String& presetName, juce::String& error)
+    {
+        std::vector<std::pair<juce::AudioProcessorParameter*, float>> writes;
+        juce::Array<juce::var> left;
+        for (auto* p : instance.getParameters())
+        {
+            const auto id = idOf (*p);
+            const auto found = std::find_if (values.begin(), values.end(), [&id] (const auto& v)
+                                             { return v.first == id || juce::String (juce::VST3ClientExtensions::convertJuceParameterId (v.first)) == id; });
+            if (found != values.end()) writes.emplace_back (p, found->second);
+            else left.add (p->getName (64));
+        }
+        if (writes.empty()) { error = "The preset '" + presetName + "' holds no setting this plugin has. Nothing was changed."; return {}; }
+        for (auto& [p, value] : writes)
+        {
+            if (std::abs (p->getValue() - value) <= 1.0e-7f) continue;
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (value);
+            p->endChangeGesture();
+        }
+        auto answer = parameters (instance);
+        answer.getDynamicObject()->setProperty ("user_preset", presetName);
+        answer.getDynamicObject()->setProperty ("not_in_preset", left);
+        return answer;
     }
 
     static bool parsePoint (const juce::var& v, bool& post, juce::String& error)

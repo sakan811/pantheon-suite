@@ -7,13 +7,13 @@
 
 // [122] Plugin profiles (PluginProfiles.h): sample players and modellers are recognised by name or maker, a plugin that matches nothing keeps the
 // default; a plugin with a profile is set up before its state is applied and keeps that state; list_plugins searches by name or kind; the undo
-// history is bounded by memory as well as by count. The tool count stays at 105.
+// history is bounded by memory as well as by count. The tool count stays at 108.
 namespace profileTests
 {
     inline void checks()
     {
         namespace pr = olympus::profiles;
-        std::printf ("[122] Plugin profiles: recognition, load order, search, undo memory; 105 tools\n");
+        std::printf ("[122] Plugin profiles: recognition, load order, search, undo memory; 108 tools\n");
 
         test::check (pr::profileFor ("Kontakt").kind == pr::Kind::sampler && pr::profileFor ("Kontakt").serialOnly, "Kontakt is a sampler that runs on the audio thread only");
         test::check (pr::profileFor ("Kontakt").prepareBeforeState, "Kontakt is prepared before its state is applied");

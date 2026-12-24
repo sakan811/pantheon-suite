@@ -101,6 +101,7 @@ Tests/  Tests.cpp
 - Playlists: the playing clips live in `Track::clips`, the others in `Track::playlists`, and every whole-session walk visits both
 - Mixer scenes follow the tracks by index
 - A moved track keeps its place in the sums
+- A duplicated track is read from its own project XML
 - Solo-isolate joins after the walk upstream; solo-safe guards the solo flag
 - A slot's insert point is a flag, not a place in the chain
 - The piano roll holds a clip by its identity, not by its number

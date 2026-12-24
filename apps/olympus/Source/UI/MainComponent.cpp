@@ -834,6 +834,7 @@ MainComponent::MainComponent (Options options) : opts (options)
     arrange.onTrackMenu = [this] (int track) { showTrackMenu (track); };
     arrange.onRemoveTrack = [this] (int track) { removeTrack (track); };
     arrange.onMoveTrack = [this] (int from, int to) { moveTrack (from, to); };
+    arrange.onDuplicateTrack = [this] (int track) { duplicateTrack (track); };
     arrange.onFilesDropped = [this] (const juce::StringArray& files, int track, juce::int64 at)
     {
         if (! refuseWhileBusy()) importFiles (files, track, at);
@@ -2867,6 +2868,32 @@ void MainComponent::moveTrack (int from, int to)
         closePluginPicker();
         arrange.trackMoved (from, to);
         pianoRoll.trackMoved (from, to);
+    }
+    else showError (error);
+    requestRefresh();
+}
+
+void MainComponent::duplicateTrack (int index)
+{
+    if (refusedByRender()) return;
+    if (recorder.isRecording())
+    {
+        showError ("Stop the recording before you duplicate a track.");
+        return;
+    }
+    if (closingTake || loadingProject || dialogOpen)
+        return;   // as moveTrack: the tracks after the copy get other numbers
+    automation.forgetTracks();   // an open automation pass ends as its own undo step, before the copy's
+    closeTrackEditors();
+    juce::String error;
+    juce::StringArray problems;
+    const int last = (int) session.tracks.size();   // the copy is made at the end and moved to its place
+    if (const int copy = editor.duplicateTrack (index, {}, error, &problems); copy >= 0)
+    {
+        closePluginPicker();
+        arrange.trackMoved (last, copy);
+        pianoRoll.trackMoved (last, copy);
+        if (problems.size() > 0) showError (problems.joinIntoString ("\n"));
     }
     else showError (error);
     requestRefresh();

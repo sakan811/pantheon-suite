@@ -4464,7 +4464,7 @@ void ArrangeView::filesDropped (const juce::StringArray& files, int x, int y)
         if (isImportFile (juce::File (f))) imports.add (f);
     if (! imports.isEmpty()) onFilesDropped (imports, track, at);
 }
-// The track's menu (the name's right-click): Move up and Move down, Colour (Auto and the palette), Polarity (Ø), and Group (None, each group, New group, Edit
+// The track's menu (the name's right-click): Move up and Move down, Duplicate track, Colour (Auto and the palette), Polarity (Ø), and Group (None, each group, New group, Edit
 // group for the track's own group, Remove group).
 juce::PopupMenu ArrangeView::trackNameMenuItems (int track) const
 {
@@ -4503,6 +4503,7 @@ juce::PopupMenu ArrangeView::trackNameMenuItems (int track) const
     juce::PopupMenu menu;
     menu.addItem (menuMoveUp, "Move up", track > 0);
     menu.addItem (menuMoveDown, "Move down", track < (int) s.tracks.size() - 1);
+    menu.addItem (menuDuplicate, "Duplicate track");
     menu.addSeparator();
     menu.addSubMenu ("Colour", colourMenu);
     menu.addItem (menuPolarity, juce::String (juce::CharPointer_UTF8 ("Polarity (\xC3\x98)")), true, t.polarity);
@@ -4538,6 +4539,11 @@ void ArrangeView::trackMenuAction (int track, int id)
     {
         const int to = id == menuMoveUp ? track - 1 : track + 1;
         if (juce::isPositiveAndBelow (to, (int) s.tracks.size()) && onMoveTrack) onMoveTrack (track, to);
+        return;
+    }
+    if (id == menuDuplicate)
+    {
+        if (onDuplicateTrack) onDuplicateTrack (track);
         return;
     }
     if (id == menuGroupNew)

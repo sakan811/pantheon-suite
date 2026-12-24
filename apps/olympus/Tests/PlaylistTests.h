@@ -284,7 +284,7 @@ inline void playlistChecks()
         test::check (ed.newTakeGroup() == 6, "a take group on a playlist that does not play is counted: the next is 6");
     }
 
-    // 14. the MCP tools: list, new, switch, rename, delete, the refusals as isError, and 105 tools in all
+    // 14. the MCP tools: list, new, switch, rename, delete, the refusals as isError, and 108 tools in all
     {
         Session s;
         s.addTrack (y, "A", err);
@@ -305,6 +305,6 @@ inline void playlistChecks()
         juce::var req;
         juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":77,\"method\":\"tools/list\"}", req);
         const auto tools = server.handle (req)["result"]["tools"];
-        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 105, "the server lists 105 tools");
+        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 108, "the server lists 108 tools");
     }
 }

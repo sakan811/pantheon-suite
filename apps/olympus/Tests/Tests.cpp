@@ -437,7 +437,7 @@ void mcpChecks()
     juce::var list;
     juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", list);
     const auto tools = server.handle (list)["result"]["tools"];
-    test::check (tools.size() == 105 && tools[0]["inputSchema"]["type"].toString() == "object", test::fmt ("tools/list: %d tools, each with a schema", (int) tools.size()));
+    test::check (tools.size() == 108 && tools[0]["inputSchema"]["type"].toString() == "object", test::fmt ("tools/list: %d tools, each with a schema", (int) tools.size()));
     bool allAnnotated = true, listPluginsReadOnly = false;
     for (const auto& t : *tools.getArray())
     {
@@ -603,7 +603,7 @@ void mcpTimelineChecks()
                            "add_marker", "remove_marker", "set_loop", "set_master" })
         for (auto& t : *tools.getArray())
             if (t["name"].toString() == n) ++known;
-    test::check (tools.size() == 105 && known == 12, test::fmt ("tools/list: %d tools, %d of the 12 timeline tools among them", (int) tools.size(), known));
+    test::check (tools.size() == 108 && known == 12, test::fmt ("tools/list: %d tools, %d of the 12 timeline tools among them", (int) tools.size(), known));
 
     // clips
     test::check (! failed (call ("add_clip", "{\"track\":0,\"file\":\"" + path + "\",\"start_seconds\":1}")) && s.tracks[0]->clips.size() == 2 && s.tracks[0]->clips[1].start == 48000,
@@ -5894,7 +5894,7 @@ void busSendSidechainChecks()
         juce::var listReq;
         juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", listReq);
         const auto tools = server.handle (listReq)["result"]["tools"];
-        test::check (tools.size() == 105, test::fmt ("MCP tool count is 105 (got %d)", (int) tools.size()));
+        test::check (tools.size() == 108, test::fmt ("MCP tool count is 108 (got %d)", (int) tools.size()));
 
         test::check (! failed (call ("add_track", "{\"file\":\"" + wavPathA + "\",\"name\":\"Pad\"}")), "MCP add_track audio");
         test::check (! failed (call ("add_track", "{\"file\":\"" + wavPathB + "\",\"name\":\"Kick\"}")), "MCP add_track kick");
@@ -9834,6 +9834,26 @@ void parallelTrackChecks()
 #include "EditDataTests.h"
 #include "TrackMoveTests.h"
 #include "CrudTests.h"
+#include "TrackCopyTests.h"
+#include "ServerSettingsTests.h"
+
+// Part of [9]: OLYMPUS_PRESET_IDS names parameters of the built plugin as its own code calls them ("mix,feedback").
+static void builtPresets()
+{
+    const auto dir = juce::SystemStats::getEnvironmentVariable ("OLYMPUS_PLUGIN_DIR", {});
+    const auto ids = juce::StringArray::fromTokens (juce::SystemStats::getEnvironmentVariable ("OLYMPUS_PRESET_IDS", {}), ",", {});
+    if (dir.isEmpty() || ids.isEmpty()) return;
+    Session s;
+    ScanOptions options;
+    options.includeSystem = false;
+    options.deadMansPedal = tempFolder().getChildFile ("preset-scan.pedal");
+    s.catalog.scan (juce::FileSearchPath (dir), options);
+    s.addEmptyTrack ("Real");
+    juce::String err;
+    const auto names = s.catalog.names();
+    if (! names.isEmpty() && s.setChain (0, { names[0] }, err)) builtPluginPresetChecks (s, ids);
+    else test::check (false, "a built plugin for the preset check: " + err);
+}
 
 // [124] Edits that used to go through and be lost: automation of a plugin that is not there, clips copied onto a frozen track, a MIDI clip pasted after a
 // tempo change, a render over a file that only the clipboard holds, and the scenes of a renamed group.
@@ -10079,6 +10099,9 @@ int main (int argc, char* argv[])
     crudChecks();
     listenChecks();
     midiSplitChecks();
+    trackCopyChecks();
+    serverSettingsChecks();
+    builtPresets();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }
