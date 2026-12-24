@@ -20,7 +20,7 @@ namespace iris::gui
 {
 using FreqAxis = ui::FreqAxis;
 
-// The equaliser's display. Behind: the spectrum before (dim) and after (cream) the equaliser. Over it: the curve each channel
+// The equaliser's display. Behind: the spectrum before (dim) and after (ink) the equaliser. Over it: the curve each channel
 // ends up with, one node per band, and along the bottom the six frequency regions, each a button that solos that part of the
 // spectrum (and a handle between two of them that moves the crossover).
 //
@@ -277,7 +277,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto window = getLocalBounds().toFloat();
-        ui::hw::drawGlass (g, window, 4.0f, colours::amber);
+        ui::hw::drawGlass (g, window, 4.0f, colours::highlight);
 
         const auto plot = plotArea();
         const auto bands = readParams (apvts).bands;
@@ -721,7 +721,7 @@ private:
             const float x0 = r == 0 ? plot.getX() : xOf ((float) xo[(size_t) r - 1]);
             const float x1 = r == numRegions - 1 ? plot.getRight() : xOf ((float) xo[(size_t) r]);
             const bool lit = (mask & (1u << r)) != 0;
-            g.setColour (lit ? colours::amber.withAlpha (0.09f) : juce::Colours::black.withAlpha (0.38f));
+            g.setColour (lit ? colours::highlight.withAlpha (0.09f) : colours::panelEdge.withAlpha (0.38f));
             g.fillRect (x0, plot.getY(), x1 - x0, plot.getHeight());
         }
     }
@@ -811,7 +811,7 @@ private:
         const bool anyOwn = std::any_of (curves.own.begin(), curves.own.end(), [] (bool v) { return v; });
         const auto draw = [&] (const std::vector<float>& v, juce::Colour colour, bool thick)
         {
-            g.setColour (juce::Colours::black.withAlpha (0.5f));
+            g.setColour (colours::glass.withAlpha (0.85f));
             g.strokePath (pathOf (plot, v), juce::PathStrokeType (thick ? 3.6f : 3.0f));
             g.setColour (colour);
             g.strokePath (pathOf (plot, v), juce::PathStrokeType (thick ? 2.0f : 1.6f));
@@ -819,14 +819,14 @@ private:
 
         if (! anyOwn)
         {
-            draw (curves.db[0], colours::amber, true);
+            draw (curves.db[0], colours::highlight, true);
             return;
         }
         const bool showLR = curves.own[0] || curves.own[1], showMS = curves.own[2] || curves.own[3];
         if (showLR) { draw (curves.db[0], forPlacement (Placement::left), false); draw (curves.db[1], forPlacement (Placement::right), false); }
         if (showMS) { draw (curves.db[2], forPlacement (Placement::mid), false);  draw (curves.db[3], forPlacement (Placement::side), false); }
         if (! showLR && ! showMS)
-            draw (curves.db[0], colours::amber, true);
+            draw (curves.db[0], colours::highlight, true);
     }
 
     void drawNodes (juce::Graphics& g, juce::Rectangle<float>, const std::array<BandParams, maxBands>& bands) const
@@ -855,18 +855,20 @@ private:
                     g.drawLine (c.x, y0, c.x, y1, 1.5f);
                     g.setColour (colours::text);
                     g.fillRect (c.x - 5.0f, y1 - 1.0f, 10.0f, 2.0f);
-                    g.setColour (juce::Colours::white);
+                    g.setColour (colours::lampInk);
                     g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre ({ c.x, live }));
                 }
 
                 const bool isSelected = i == selected, lit = i == hovered || isSelected;
-                g.setColour (juce::Colours::black.withAlpha (0.55f));
+                g.setColour (colours::shade.withAlpha (0.35f));
                 g.fillEllipse (juce::Rectangle<float> (nodeRadius * 2.0f + 3.0f, nodeRadius * 2.0f + 3.0f).withCentre (c + juce::Point<float> (0.0f, 1.0f)));
-                g.setGradientFill (juce::ColourGradient (colour.brighter (lit ? 0.5f : 0.2f), c.x - 3.0f, c.y - 4.0f, colour.darker (0.35f), c.x + 5.0f, c.y + 6.0f, true));
+                g.setGradientFill (juce::ColourGradient (colours::lit (colour).brighter (lit ? 0.6f : 0.2f), c.x - 3.0f, c.y - 4.0f, colours::lit (colour).darker (0.12f), c.x + 5.0f, c.y + 6.0f, true));
                 g.fillEllipse (juce::Rectangle<float> (nodeRadius * 2.0f, nodeRadius * 2.0f).withCentre (c));
+                g.setColour (colour);
+                g.drawEllipse (juce::Rectangle<float> (nodeRadius * 2.0f, nodeRadius * 2.0f).withCentre (c), 1.5f);
                 if (isSelected || i == soloed)
                 {
-                    g.setColour (i == soloed ? juce::Colours::white : colours::text);
+                    g.setColour (i == soloed ? colours::highlight : colours::text);
                     g.drawEllipse (juce::Rectangle<float> (nodeRadius * 2.0f + 4.0f, nodeRadius * 2.0f + 4.0f).withCentre (c), i == soloed ? 2.0f : 1.2f);
                 }
                 g.setColour (colours::lampInk);
@@ -898,7 +900,7 @@ private:
             const auto cell = juce::Rectangle<float> (x0 + 1.5f, strip.getY(), x1 - x0 - 3.0f, strip.getHeight());
             const bool lit = (mask & (1u << r)) != 0;
 
-            hw::drawPushButton (g, cell, lit, colours::amber, false, r == overRegion);
+            hw::drawPushButton (g, cell, lit, colours::highlight, false, r == overRegion);
             g.setColour (lit ? colours::lampInk : colours::text);
             g.setFont (ui::labelFont (10.0f));
             const juce::String name = juce::String (regionName (r)).toUpperCase();
@@ -920,7 +922,7 @@ private:
                 g.setColour (colours::glass);
                 const auto tip = juce::Rectangle<float> (62.0f, 16.0f).withCentre ({ x, strip.getY() - 14.0f });
                 g.fillRoundedRectangle (tip, 3.0f);
-                g.setColour (colours::amber);
+                g.setColour (colours::highlight);
                 g.setFont (ui::lcdFont (11.0f));
                 g.drawText (hz < 1000.0 ? juce::String (juce::roundToInt (hz)) + " Hz" : juce::String (hz / 1000.0, 2) + " kHz", tip.toNearestInt(), juce::Justification::centred, false);
             }
@@ -952,11 +954,11 @@ private:
         const auto pill = juce::Rectangle<float> (plot.getX() + 6.0f, plot.getY() + 5.0f, width, 18.0f);
         g.setColour (colours::glass.withAlpha (0.9f));
         g.fillRoundedRectangle (pill, 9.0f);
-        g.setColour (colours::amber.withAlpha (0.7f));
+        g.setColour (colours::highlight.withAlpha (0.7f));
         g.drawRoundedRectangle (pill, 9.0f, 1.0f);
-        ui::hw::drawLamp (g, { pill.getX() + 11.0f, pill.getCentreY() }, 3.5f, colours::amber, true);
+        ui::hw::drawLamp (g, { pill.getX() + 11.0f, pill.getCentreY() }, 3.5f, colours::highlight, true);
         g.setFont (font);
-        g.setColour (colours::amber);
+        g.setColour (colours::highlight);
         g.drawText (text, pill.withTrimmedLeft (lampSpace).withTrimmedRight (clearSpace).toNearestInt(), juce::Justification::centredLeft, false);
         g.setColour (colours::dim);
         g.drawText ("CLEAR", pill.withTrimmedLeft (pill.getWidth() - clearSpace).toNearestInt(), juce::Justification::centred, false);
@@ -1299,7 +1301,7 @@ private:
     {
         const auto font = ui::labelFont (10.0f);
         const auto pill = statusPillRect (plot, text, atRight, y);
-        const auto colour = lit ? colours::amber : colours::accent;
+        const auto colour = lit ? colours::highlight : colours::accent;
         g.setColour (colours::glass.withAlpha (0.9f));
         g.fillRoundedRectangle (pill, 9.0f);
         g.setColour (colour.withAlpha (0.7f));

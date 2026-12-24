@@ -180,7 +180,7 @@ void HestiaEditor::paint (juce::Graphics& g)
     hw::drawModule (g, knobPanel.toFloat());
     g.setColour (colours::panelEdge);
     g.fillRect (scPanel.getX(), scPanel.getY() + 6, 1, scPanel.getHeight() - 12);
-    hw::drawLabel (g, "Sidechain input", scLabel, juce::Justification::left, proc.sidechainConnected.load (std::memory_order_relaxed) ? colours::amber : colours::dim, 9.0f);
+    hw::drawLabel (g, "Sidechain input", scLabel, juce::Justification::left, proc.sidechainConnected.load (std::memory_order_relaxed) ? colours::highlight : colours::dim, 9.0f);
     ui::drawNoteStrip (g, noteStrip, adviceFor (adviceInput()));
 }
 

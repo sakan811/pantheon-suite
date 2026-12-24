@@ -6,7 +6,7 @@ Natural-sounding pitch correction for solo vocals that snaps a voice to a key wh
 
 ![Harmonia Pitch Showcase](docs/showcase.gif)
 
-*Sung pitch (amber) and corrected pitch (teal) scroll across allowed scale lanes while the piano keyboard highlights the active note.*
+*Sung pitch (pink) and corrected pitch (mauve) scroll across allowed scale lanes while the piano keyboard highlights the active note.*
 
 ## Theme
 
@@ -25,7 +25,7 @@ Natural-sounding pitch correction for solo vocals that snaps a voice to a key wh
 
 | View | What to look at |
 |---|---|
-| ![Harmonia Pitch](docs/screenshot.png) | C major vibrato phrase: sung amber vs corrected teal, lit keys, `46 ms` latency. |
+| ![Harmonia Pitch](docs/screenshot.png) | C major vibrato phrase: sung pink vs corrected mauve, lit keys, `46 ms` latency. |
 
 ### UI colour legend
 
@@ -33,9 +33,9 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Swatch | Hex | UI Element | Meaning |
 |---|---|---|---|
-| 🟡 | `#FFB347` | Sung pitch trace, live chip input, singing key outline, **LATENCY** readout | Raw detected vocal pitch (`pitchcolours::sung`) and digital read-outs / lit switches (`colours::amber`) |
-| 🔵 | `#37E3C5` | Corrected pitch trace, allowed pitch lanes, lit piano keys | Corrected output pitch (`pitchcolours::corrected`), target lane highlight, and allowed scale notes (`colours::accent`) |
-| 🟠 | `#F2A33A` | **BYPASS** active lamp, advice strip warning dots | Bypass engaged (original vocal delayed by 46 ms) or active configuration warnings (`colours::warn`) |
+| 🩷 | `#B0366E` | Sung pitch trace, live chip input, singing key outline, **LATENCY** readout | Raw detected vocal pitch (`pitchcolours::sung`) and digital read-outs / lit switches (`colours::highlight`) |
+| 🟣 | `#7D4A86` | Corrected pitch trace, allowed pitch lanes, lit piano keys | Corrected output pitch (`pitchcolours::corrected`), target lane highlight, and allowed scale notes (`colours::accent`) |
+| 🟠 | `#A3540C` | **BYPASS** active lamp, advice strip warning dots | Bypass engaged (original vocal delayed by 46 ms) or active configuration warnings (`colours::warn`) |
 
 ## Try it
 

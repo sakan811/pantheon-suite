@@ -84,7 +84,7 @@ inline const char* guideText()
     return "IT IS FOR making room between stems, in frequency and in depth, while they play:\n"
            "  - Put Hestia on each stem (kick, bass, vocal, guitars, pads...), give each its ROLE, and the same MIX. Each one then gives up the "
            "bands where a stem with a bigger claim is playing, and only while it plays. The owner of a band is never touched there.\n"
-           "  - The strip under the spectrum says who owns each band; the amber bars below it are the cut this stem makes now.\n"
+           "  - The strip under the spectrum says who owns each band; the pink bars below it are the cut this stem makes now.\n"
            "  - IMPORTANCE moves a stem's claim: raise it on the stem that must not lose room, lower it on the one that may.\n"
            "  - CARVE is the most any band is cut, REACH how much quieter than this stem another can be and still be given room, "
            "ATTACK and RELEASE how fast the cut comes in and goes out. DELTA lets you hear exactly what Hestia changes.\n"

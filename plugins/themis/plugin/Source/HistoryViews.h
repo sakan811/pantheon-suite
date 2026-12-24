@@ -163,7 +163,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         ui::hw::drawModule (g, getLocalBounds().toFloat());
-        ui::hw::drawGlass (g, verdictRow.reduced (0.0f, 1.0f), 3.0f, colours::amber);
+        ui::hw::drawGlass (g, verdictRow.reduced (0.0f, 1.0f), 3.0f, colours::highlight);
         ui::hw::drawGlass (g, screen);
 
         const auto& t = tabs[static_cast<size_t> (tab)];
@@ -420,7 +420,7 @@ private:
         }
         if (!s.dashed)
         {
-            g.setColour (s.colour.withAlpha (0.14f)); // phosphor glow
+            g.setColour (s.colour.withAlpha (0.14f)); // a soft halo
             g.strokePath (p, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         }
         g.setColour (s.colour);
@@ -439,7 +439,7 @@ private:
 
     void drawChip (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& text, bool active) const
     {
-        ui::hw::drawPushButton (g, r, active, colours::amber);
+        ui::hw::drawPushButton (g, r, active, colours::highlight);
         g.setFont (ui::labelFont (9.5f));
         g.setColour (active ? colours::lampInk : colours::text);
         g.drawText (text.toUpperCase(), r.toNearestInt(), juce::Justification::centred);
@@ -529,12 +529,12 @@ private:
         }
     }
 
-    // The spectrogram's colours: nothing, then teal phosphor, amber and the bright cream of the read-outs.
+    // The spectrogram's colours: empty glass, then pink, mauve, deep mauve and ink, so darker is always louder.
     static juce::Colour ramp (float b)
     {
         struct Stop { float at; juce::Colour colour; };
-        static const Stop stops[] = { { 0.0f, colours::glass }, { 0.22f, colours::rampTeal }, { 0.5f, colours::accent.darker (0.2f) },
-                                      { 0.78f, colours::amber }, { 1.0f, colours::text } };
+        static const Stop stops[] = { { 0.0f, colours::glass }, { 0.25f, colours::pink }, { 0.5f, colours::mauve },
+                                      { 0.78f, colours::accent }, { 1.0f, colours::text } };
         for (size_t i = 1; i < std::size (stops); ++i)
             if (b <= stops[i].at)
                 return stops[i - 1].colour.interpolatedWith (stops[i].colour, (b - stops[i - 1].at) / (stops[i].at - stops[i - 1].at));
@@ -610,10 +610,10 @@ private:
     juce::Rectangle<float> plot, screen, titleArea, legendRow, verdictRow, rangeLabelArea;
 };
 
-// Categorical series colours: the first four slots, in order, of a dark-surface palette (blue, orange, aqua, yellow).
+// Categorical series colours: the first four slots, in order, of a light-surface palette (blue, orange, aqua, yellow).
 namespace palette
 {
-inline const juce::Colour blue { 0xff3987e5 }, orange { 0xffd95926 }, aqua { 0xff199e70 }, yellow { 0xffc98500 };
+inline const juce::Colour blue { 0xff2a68bd }, orange { 0xffc24a17 }, aqua { 0xff107a55 }, yellow { 0xff946400 };
 }
 
 inline juce::String noteName (double hz)
@@ -755,10 +755,10 @@ private:
             marks.push_back (static_cast<float> (themis::BandGrid::indexForHz (hz)));
         Tab t { "SPECTROGRAM",
                 "The spectrum over the last minute: frequency up the side (20 Hz to 20 kHz, a logarithmic axis), time across, and the level of "
-                "every 1/6-octave band of the stereo signal as colour, from dark (quiet) through teal and amber to cream (loud). Levels are absolute "
+                "every 1/6-octave band of the stereo signal as colour, from pale (quiet) through pink and mauve to dark brown (loud). Levels are absolute "
                 "and tilted by 4.5 dB per octave around 1 kHz, like the spectrum displays of the other plugins, so a typical programme looks about "
                 "even instead of sloping down towards the highs.\n\n"
-                "Use it to find when a problem happens: a harsh burst in the high mids, a sibilant spike, a ringing note that stays lit as a "
+                "Use it to find when a problem happens: a harsh burst in the high mids, a sibilant spike, a ringing note that stays dark as a "
                 "horizontal line, a section where the low end drops out. The verdict names the sharpest burst: the band and the moment where "
                 "the level rose furthest above that band's usual (median) level. Drums make big bursts by nature, so it points at where to "
                 "look and is never a fault. Hover for the band, the level and how long ago.",

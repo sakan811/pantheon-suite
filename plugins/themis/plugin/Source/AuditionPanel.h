@@ -96,7 +96,7 @@ public:
         for (const auto& group : groups)
         {
             ui::hw::drawLabel (g, group.name, group.labelBounds.withTrimmedLeft (0), juce::Justification::centredLeft, colours::dim.withAlpha (0.8f), 9.0f);
-            g.setColour (juce::Colours::black.withAlpha (0.45f)); // a groove under the group's name
+            g.setColour (colours::brown.withAlpha (0.45f)); // a groove under the group's name
             g.drawHorizontalLine (group.labelBounds.getBottom() - 1, static_cast<float> (group.labelBounds.getX() + 56), static_cast<float> (group.labelBounds.getRight()));
         }
         g.setFont (ui::labelFont (10.5f));
@@ -106,7 +106,7 @@ public:
         g.drawText ("STREAM", previewName, juce::Justification::centredLeft);
         g.drawText ("REF", refName, juce::Justification::centredLeft);
         g.setFont (ui::lcdFont (9.5f));
-        g.setColour (colours::amber);
+        g.setColour (colours::highlight);
         g.drawFittedText (shownCompare.upToFirstOccurrenceOf ("\n", false, false), previewName.withTrimmedLeft (44), juce::Justification::centredLeft, 1, 0.8f);
         g.drawFittedText (shownCompare.fromFirstOccurrenceOf ("\n", false, false), refName.withTrimmedLeft (28), juce::Justification::centredLeft, 1, 0.8f);
     }
@@ -192,7 +192,7 @@ private:
     {
         b.setButtonText (text);
         b.setClickingTogglesState (false);
-        b.setColour (juce::TextButton::buttonOnColourId, on.darker (0.15f));
+        b.setColour (juce::TextButton::buttonOnColourId, on);
         b.setTooltip (tip + ". Changes what you hear only; the measurements always see the input.");
         b.onClick = std::move (onClick);
         addAndMakeVisible (b);

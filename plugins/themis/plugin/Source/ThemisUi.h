@@ -27,13 +27,8 @@ inline juce::Colour forLevel (themis::Level l)
     return l == themis::Level::good ? good : l == themis::Level::warn ? warn : bad;
 }
 
-// The colour a level is written in on the faceplate. The plain fix red is 3.9:1 there, under the 4.5:1 AA level for small text, so the
-// words use this brighter red (4.7:1 on the faceplate, 6.4:1 on the glass); the lamps and the bars keep the plain colour.
-inline const juce::Colour badText { 0xfff06a5e };
-inline juce::Colour forLevelText (themis::Level l)
-{
-    return l == themis::Level::bad ? badText : forLevel (l);
-}
+// The colour a level is written in on the faceplate: the lamp's own, which is dark enough there for small text (ThemisSmoke checks it).
+inline juce::Colour forLevelText (themis::Level l) { return forLevel (l); }
 
 // The lamp of the plan's verdict word (the word says it too: a colour is never the only coding). Measuring states are unlit.
 inline juce::Colour forVerdict (themis::plan::Verdict v)
@@ -42,9 +37,8 @@ inline juce::Colour forVerdict (themis::plan::Verdict v)
     return v == V::faults ? bad : v == V::check ? warn : v == V::clear ? good : dim;
 }
 
-// What the scope and the spectrogram draw that the kit has no colour for: the bezel of the round scope (metal, lit and in shade) and the dark teal
-// the spectrogram's ramp passes through between the glass and its accent.
-inline const juce::Colour bezelLit { 0xff6b675d }, bezelShade { 0xff25231f }, rampTeal { 0xff0f3a40 };
+// What the scope draws that the kit has no colour for: its round bezel (metal, lit and in shade).
+inline const juce::Colour bezelLit { brown.brighter (0.5f) }, bezelShade { brown.darker (0.35f) };
 } // namespace colours
 
 namespace gui
@@ -57,9 +51,9 @@ inline constexpr const char* kSessionCaption = "SESSION";
 // An engraved rule: a dark groove with its lit edge beside it, the way the header plate is grooved.
 inline void drawEngravedRule (juce::Graphics& g, juce::Line<float> line)
 {
-    g.setColour (juce::Colours::black.withAlpha (0.65f));
+    g.setColour (colours::brown.withAlpha (0.65f));
     g.drawLine (line, 1.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.07f));
+    g.setColour (juce::Colours::white.withAlpha (0.55f));
     g.drawLine (line.getStartX() + 1.0f, line.getStartY(), line.getEndX() + 1.0f, line.getEndY(), 1.0f);
 }
 

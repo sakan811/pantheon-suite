@@ -12,7 +12,7 @@ namespace apollo::gui
 {
 // The curve of the bands on glass, and a node for each: drag it sideways for the frequency and up and down for the gain, turn the wheel over it for the width,
 // double-click it to switch the band on or off, double-click empty glass to add a band there. LISTEN in the corner plays the selected band's region alone (a band-pass at its frequency and width). The curve is `responseDb` of the settings, so it is the filter that runs (minimum phase and linear phase have
-// the same magnitude). Behind the curve, an analyser draws the sound before the bands (dim) and after them (bright), on its own scale (kAnalyzerTopDb down
+// the same magnitude). Behind the curve, an analyser draws the sound before the bands (pale) and after them (dark), on its own scale (kAnalyzerTopDb down
 // kAnalyzerRangeDb) with the tilt every analyser of the repository has; the ANALYZER switch in the corner turns it off, and it is kept with the session.
 class CurveView : public juce::Component, public juce::SettableTooltipClient
 {
@@ -296,7 +296,7 @@ public:
         g.setFont (ui::lcdFont (9.5f));
         for (int d = (int) -kCurveRangeDb; d <= (int) kCurveRangeDb; d += 6)
         {
-            g.setColour (d == 0 ? colours::glassGrid.brighter (0.5f) : colours::glassGrid);
+            g.setColour (d == 0 ? colours::glassGrid.darker (0.25f) : colours::glassGrid);
             g.drawHorizontalLine ((int) yOf (d), r.getX(), r.getRight());
             g.setColour (colours::dim);
             g.drawText ((d > 0 ? "+" : "") + juce::String (d), juce::Rectangle<float> (glass.getX() + 4.0f, yOf (d) - 7.0f, 26.0f, 14.0f), juce::Justification::centredRight);
@@ -349,7 +349,7 @@ public:
             g.setColour (colours::accent.withAlpha (0.8f));
             g.strokePath (curve (params.bands, Target::side), juce::PathStrokeType (1.2f));
         }
-        g.setColour (colours::amber);
+        g.setColour (colours::highlight);
         g.strokePath (curve (params.bands, Target::mid), juce::PathStrokeType (1.8f));
 
         for (int i = 0; i < kBands; ++i)
@@ -357,8 +357,10 @@ public:
             const auto b = params.bands[(size_t) i];
             const auto c = nodeOf (i);
             const bool live = ! isIdentity (b) || b.on;
-            g.setColour (bandColour (i).withAlpha (live ? 1.0f : 0.35f));
+            g.setColour (colours::lit (bandColour (i)).withAlpha (live ? 1.0f : 0.35f));
             g.fillEllipse (c.x - 8.0f, c.y - 8.0f, 16.0f, 16.0f);
+            g.setColour (bandColour (i).withAlpha (live ? 1.0f : 0.35f));
+            g.drawEllipse (c.x - 8.0f, c.y - 8.0f, 16.0f, 16.0f, 1.5f);
             if (i == selected)
             {
                 g.setColour (colours::text);
@@ -374,7 +376,7 @@ public:
         g.setFont (ui::lcdFont (9.0f, juce::Font::bold));
         g.drawText ("ANALYZER", button, juce::Justification::centred);
         const auto listen = listenButton();
-        ui::hw::drawPushButton (g, listen, listening >= 0, colours::amber);
+        ui::hw::drawPushButton (g, listen, listening >= 0, colours::highlight);
         g.setColour (listening >= 0 ? colours::lampInk : colours::dim);
         g.drawText ("LISTEN", listen, juce::Justification::centred);
         ui::hw::drawGlassOverlay (g, glass, 4.0f, false);

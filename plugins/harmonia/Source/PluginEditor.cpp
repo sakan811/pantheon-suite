@@ -185,9 +185,9 @@ void HarmoniaEditor::paintContent (juce::Graphics& g)
     hw::drawNameplate (g, kNameplateBounds, words::kProjectWord, words::kPluginWord, "Natural pitch correction", singing, 21.0f);
 
     hw::drawLabel (g, "Latency", { kLatencyBounds.getX() + 2, kLatencyBounds.getY() - 14, 90, 12 }, juce::Justification::left, colours::dim, 9.0f);
-    hw::drawGlass (g, kLatencyBounds.toFloat(), 3.0f, colours::amber);
+    hw::drawGlass (g, kLatencyBounds.toFloat(), 3.0f, colours::highlight);
     g.setFont (ui::lcdFont (12.0f));
-    g.setColour (colours::amber);
+    g.setColour (colours::highlight);
     g.drawText (latencyText, kLatencyBounds.reduced (6, 0), juce::Justification::centred);
     hw::drawGlassOverlay (g, kLatencyBounds.toFloat(), 3.0f, false);
 
@@ -208,9 +208,9 @@ void HarmoniaEditor::paintContent (juce::Graphics& g)
     // style and the knobs
     hw::drawModule (g, juce::Rectangle<float> (20.0f, (float) kStyleTop, (float) (840 + kWide), (float) kStyleH));
     hw::drawLabel (g, "Style", { 40, kStyleTop + 14, 120, 16 }, juce::Justification::left, colours::text, 10.5f);
-    g.setColour (juce::Colours::black.withAlpha (0.6f)); // a groove between the presets and the knobs
+    g.setColour (colours::brown.withAlpha (0.6f)); // a groove between the presets and the knobs
     g.fillRect (180.0f, (float) kStyleTop + 16.0f, 1.0f, 136.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.07f));
+    g.setColour (juce::Colours::white.withAlpha (0.55f));
     g.fillRect (181.0f, (float) kStyleTop + 16.0f, 1.0f, 136.0f);
 }
 

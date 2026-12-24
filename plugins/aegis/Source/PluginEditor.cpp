@@ -202,7 +202,7 @@ void AegisEditor::paint (juce::Graphics& g)
 
     // The reduction of the last nine seconds, hanging from the top: the deeper, the lower. The scale is dB.
     const auto glass = display.toFloat();
-    hw::drawGlass (g, glass, 4.0f, colours::amber);
+    hw::drawGlass (g, glass, 4.0f, colours::highlight);
     const auto plot = glass.reduced (46.0f, 14.0f).withTrimmedRight (kReadoutWidth);
     g.setFont (ui::lcdFont (10.0f));
     for (int d = 0; d <= (int) gui::kReductionRangeDb; d += 3)
@@ -222,23 +222,23 @@ void AegisEditor::paint (juce::Graphics& g)
     }
     area.lineTo (plot.getRight(), plot.getY());
     area.closeSubPath();
-    g.setColour (colours::amber.withAlpha (0.35f));
+    g.setColour (colours::highlight.withAlpha (0.35f));
     g.fillPath (area);
-    g.setColour (colours::amber);
+    g.setColour (colours::highlight);
     g.strokePath (area, juce::PathStrokeType (1.4f));
 
     // The numbers (the reduction now, the highest output peak) and, beside them, the input and output levels as bars. OUT is the true peak of what leaves, read
     // as the detector reads it: with TRUE PEAK on it cannot be over CEILING, and a bar at the ceiling is where the limiter stops.
     const float x0 = plot.getRight() + 10.0f;
     g.setFont (ui::lcdFont (13.0f));
-    g.setColour (colours::amber);
+    g.setColour (colours::highlight);
     g.drawText (shownReduction < 0.05f ? juce::String ("0.0 dB") : "-" + juce::String (shownReduction, 1) + " dB", juce::Rectangle<float> (x0, plot.getY(), 96.0f, 16.0f), juce::Justification::centredLeft);
     hw::drawLabel (g, "REDUCTION", { (int) x0 + 2, (int) plot.getY() + 16, 90, 12 }, juce::Justification::left, colours::dim, 8.5f);
-    g.setColour (colours::amber);
+    g.setColour (colours::highlight);
     g.drawText (reductionHold < 0.05f ? juce::String ("0.0 dB") : "-" + juce::String (reductionHold, 1) + " dB", juce::Rectangle<float> (x0, plot.getY() + 34.0f, 96.0f, 16.0f), juce::Justification::centredLeft);
     hw::drawLabel (g, "MAX (CLICK TO CLEAR)", { (int) x0 + 2, (int) plot.getY() + 50, 104, 12 }, juce::Justification::left, colours::dim, 8.5f);
     const bool over = outHold > shownCeilingDb + 0.1f;
-    g.setColour (over ? colours::bad : colours::amber);
+    g.setColour (over ? colours::bad : colours::highlight);
     g.drawText (outHold <= gui::kLevelFloorDb ? juce::String ("--") : juce::String (outHold, 1) + (shownTruePeak ? " dBTP" : " dBFS"), juce::Rectangle<float> (x0, plot.getY() + 76.0f, 104.0f, 16.0f), juce::Justification::centredLeft);
     hw::drawLabel (g, "OUT PEAK", { (int) x0 + 2, (int) plot.getY() + 92, 90, 12 }, juce::Justification::left, colours::dim, 8.5f);
 
@@ -255,7 +255,7 @@ void AegisEditor::paint (juce::Graphics& g)
     g.setColour (over ? colours::bad : colours::accent);
     g.fillRect (outBar.withTrimmedTop (outBar.getHeight() * (1.0f - level (outLevelDb))));
     const float ceilingY = outBar.getY() + outBar.getHeight() * (1.0f - level (shownCeilingDb));
-    g.setColour (colours::amber);
+    g.setColour (colours::highlight);
     g.drawLine (outBar.getX() - 3.0f, ceilingY, outBar.getRight() + 3.0f, ceilingY, 1.2f);
     hw::drawLabel (g, "IN", { (int) inBar.getX() - 6, (int) glass.getBottom() - 15, 24, 12 }, juce::Justification::centred, colours::dim, 8.5f);
     hw::drawLabel (g, "OUT", { (int) outBar.getX() - 8, (int) glass.getBottom() - 15, 28, 12 }, juce::Justification::centred, colours::dim, 8.5f);

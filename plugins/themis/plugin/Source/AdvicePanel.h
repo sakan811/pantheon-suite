@@ -92,7 +92,7 @@ public:
         labelGlyphs.addLineOfText (ui::labelFont (10.5f), "MASTER PLAN", 0.0f, 0.0f);
         const int labelWidth = juce::roundToInt (labelGlyphs.getBoundingBox (0, -1, false).getWidth());
         copyAllChip = { titleBounds.getX() + labelWidth + 10, titleBounds.getY(), kCopyAllWidth, 16 };
-        ui::hw::drawPushButton (g, copyAllChip.toFloat(), false, colours::amber, false, hoverCopyAll, copyAllOn());
+        ui::hw::drawPushButton (g, copyAllChip.toFloat(), false, colours::highlight, false, hoverCopyAll, copyAllOn());
         g.setColour (copyAllOn() ? colours::text : colours::dim);
         g.setFont (ui::labelFont (9.5f));
         g.drawText ("COPY ALL", copyAllChip, juce::Justification::centred);
@@ -109,18 +109,18 @@ public:
         auto chips = readout.removeFromRight (kChipWidth);
         snapChip = chips.removeFromTop (16.0f).toNearestInt();
         textChip = chips.withTrimmedTop (2.0f).removeFromTop (16.0f).toNearestInt();
-        ui::hw::drawPushButton (g, snapChip.toFloat(), proc.planSnapshot.have, colours::amber, false, hoverSnap);
+        ui::hw::drawPushButton (g, snapChip.toFloat(), proc.planSnapshot.have, colours::highlight, false, hoverSnap);
         g.setColour (proc.planSnapshot.have ? colours::lampInk : colours::text);
         g.setFont (ui::labelFont (9.5f));
         g.drawText (proc.planSnapshot.have ? "CLEAR" : "SNAP", snapChip, juce::Justification::centred);
-        ui::hw::drawPushButton (g, textChip.toFloat(), false, colours::amber, false, hoverText);
+        ui::hw::drawPushButton (g, textChip.toFloat(), false, colours::highlight, false, hoverText);
         g.setColour (colours::text);
         g.drawText ("TEXT", textChip, juce::Justification::centred);
         readout.removeFromRight (4.0f);
         readoutArea = readout.toNearestInt();
-        ui::hw::drawGlass (g, readout, 3.0f, colours::amber);
+        ui::hw::drawGlass (g, readout, 3.0f, colours::highlight);
         g.setFont (ui::lcdFont (11.0f));
-        g.setColour (colours::amber);
+        g.setColour (colours::highlight);
         auto text = readout.reduced (7.0f, 0.0f);
         g.drawText (readoutText(), text.removeFromTop (17.0f).toNearestInt(), juce::Justification::centredLeft);
         g.drawText (loudnessText(), text.removeFromTop (14.0f).toNearestInt(), juce::Justification::centredLeft);
@@ -136,9 +136,9 @@ public:
         listArea = area.toNearestInt();
         if (advice.items.empty())
         {
-            ui::hw::drawGlass (g, listArea.toFloat().withTrimmedBottom (4.0f), 4.0f, advice.measuring ? colours::amber : colours::good);
+            ui::hw::drawGlass (g, listArea.toFloat().withTrimmedBottom (4.0f), 4.0f, advice.measuring ? colours::highlight : colours::good);
             g.setFont (ui::lcdFont (11.5f));
-            g.setColour (advice.measuring ? colours::amber : colours::good);
+            g.setColour (advice.measuring ? colours::highlight : colours::good);
             g.drawFittedText (emptyText(), listArea.reduced (12, 10), juce::Justification::topLeft, 8, 1.0f);
             return;
         }
@@ -370,14 +370,14 @@ private:
             if (item.hear.active())
             {
                 const bool on = audition == item.hear;
-                ui::hw::drawPushButton (g, hearChip (column).toFloat(), on, colours::amber, false, hovered && !hoverCopy);
+                ui::hw::drawPushButton (g, hearChip (column).toFloat(), on, colours::highlight, false, hovered && !hoverCopy);
                 g.setColour (on ? colours::lampInk : colours::text);
                 g.setFont (ui::labelFont (9.5f));
                 g.drawText (on ? "STOP" : "HEAR", hearChip (column), juce::Justification::centred);
             }
             if (item.canCopy())
             {
-                ui::hw::drawPushButton (g, copyChip (column).toFloat(), false, colours::amber, false, hovered && hoverCopy);
+                ui::hw::drawPushButton (g, copyChip (column).toFloat(), false, colours::highlight, false, hovered && hoverCopy);
                 g.setColour (colours::text);
                 g.setFont (ui::labelFont (9.5f));
                 g.drawText ("COPY", copyChip (column), juce::Justification::centred);

@@ -215,7 +215,7 @@ void ApolloEditor::paint (juce::Graphics& g)
     const int latency = proc.engine.latencySamples.load();
     if (proc.apvts.getRawParameterValue (id::match)->load() > 0.5f) // what GAIN MATCH is doing to the level right now
         hw::drawLabel (g, "Applying " + juce::String (proc.engine.matchDb.load (std::memory_order_relaxed), 1) + " dB",
-                       { matchButton.getX() + 2, matchButton.getY() - 14, 130, 12 }, juce::Justification::left, colours::amber, 9.0f);
+                       { matchButton.getX() + 2, matchButton.getY() - 14, 130, 12 }, juce::Justification::left, colours::highlight, 9.0f);
     hw::drawLabel (g, latency == 0 ? juce::String ("No delay") : "Delay " + juce::String (1000.0 * latency / std::max (proc.getSampleRate(), 1.0), 1) + " ms",
                    latencyLabel, juce::Justification::centredLeft, colours::dim, 9.5f);
     ui::drawNoteStrip (g, noteStrip, shownNotes());

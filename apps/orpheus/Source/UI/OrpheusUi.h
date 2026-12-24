@@ -50,7 +50,7 @@ inline juce::String timeText (double seconds)
     return juce::String (minutes) + ":" + juce::String (seconds - minutes * 60.0, 3).paddedLeft ('0', 6);
 }
 
-// How far a note is from being in tune, as a lamp colour: green when it sits on the scale to within a few cents, amber when it is
+// How far a note is from being in tune, as a lamp colour: green when it sits on the scale to within a few cents, orange when it is
 // audibly off, red when it is between two notes.
 inline juce::Colour verdictColour (double centsOff)
 {

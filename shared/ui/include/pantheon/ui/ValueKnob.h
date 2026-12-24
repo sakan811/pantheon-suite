@@ -54,13 +54,13 @@ public:
         entry.setSelectAllWhenFocused (true);
         entry.setJustification (juce::Justification::centred);
         entry.setFont (lcdFont (12.0f));
-        entry.setColour (juce::TextEditor::backgroundColourId, juce::Colours::black);
-        entry.setColour (juce::TextEditor::textColourId, colours::amber);
-        entry.setColour (juce::TextEditor::highlightColourId, colours::amber.withAlpha (0.35f));
-        entry.setColour (juce::TextEditor::highlightedTextColourId, colours::amber);
-        entry.setColour (juce::TextEditor::outlineColourId, colours::amber.withAlpha (0.6f));
-        entry.setColour (juce::TextEditor::focusedOutlineColourId, colours::amber);
-        entry.setColour (juce::CaretComponent::caretColourId, colours::amber);
+        entry.setColour (juce::TextEditor::backgroundColourId, colours::glass);
+        entry.setColour (juce::TextEditor::textColourId, colours::highlight);
+        entry.setColour (juce::TextEditor::highlightColourId, colours::highlight.withAlpha (0.35f));
+        entry.setColour (juce::TextEditor::highlightedTextColourId, colours::highlight);
+        entry.setColour (juce::TextEditor::outlineColourId, colours::highlight.withAlpha (0.6f));
+        entry.setColour (juce::TextEditor::focusedOutlineColourId, colours::highlight);
+        entry.setColour (juce::CaretComponent::caretColourId, colours::highlight);
         entry.onReturnKey = [this] { finishTyping (true); };
         entry.onEscapeKey = [this] { finishTyping (false); };
         entry.onFocusLost = [this] { finishTyping (true); };
@@ -152,9 +152,9 @@ public:
     {
         const bool beside = layout == Layout::beside;
         hw::drawLabel (g, caption, captionArea, beside ? juce::Justification::bottomLeft : juce::Justification::centred, colours::dim, 9.5f);
-        hw::drawGlass (g, readout.toFloat(), 3.0f, colours::amber);
+        hw::drawGlass (g, readout.toFloat(), 3.0f, colours::highlight);
         g.setFont (lcdFont (12.0f));
-        g.setColour (mixed ? colours::dim : colours::amber);
+        g.setColour (mixed ? colours::dim : colours::highlight);
         g.drawText (mixed ? juce::String ("mixed") : text(), readout.reduced (6, 0), beside ? juce::Justification::centredLeft : juce::Justification::centred);
         hw::drawGlassOverlay (g, readout.toFloat(), 3.0f, false);
     }

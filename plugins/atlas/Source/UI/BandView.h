@@ -23,7 +23,7 @@ class BandView : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     static constexpr int kRows = 180;               // six seconds at the editor's 30 Hz
-    static constexpr float kFloorDb = -78.0f, kCeilingDb = 0.0f; // what the spectrogram draws as dark and as full light (the analyzer's tilted dB)
+    static constexpr float kFloorDb = -78.0f, kCeilingDb = 0.0f; // what the spectrogram draws as empty glass and as full ink (the analyzer's tilted dB)
     static constexpr int kGrabPixels = 6;
     static constexpr float kTimeoutSeconds = 3.0f * (float) BandProfile::kListenSeconds; // the engine listens in audio time: with nothing playing it never finishes
     static constexpr float kNoticeSeconds = 4.0f;   // how long "heard nothing" stays on the display
@@ -149,21 +149,21 @@ public:
         {
             const int slot = l.slot[(size_t) b];
             const float x0 = xForHz (l.edgeHz[(size_t) b]), x1 = xForHz (l.edgeHz[(size_t) (b + 1)]);
-            // What the band's compressor is taking off (or, teal, adding) hangs from the top.
+            // What the band's compressor is taking off (or, in mauve, adding) hangs from the top.
             const float change = proc.engine.reductionMeter[(size_t) slot].load(); // negative: the band is being lifted
             const float taken = juce::jlimit (0.0f, 1.0f, std::fabs (change) / kMeterRangeDb);
-            g.setColour ((change < 0.0f ? colours::accent : colours::amber).withAlpha (0.25f));
+            g.setColour ((change < 0.0f ? colours::accent : colours::highlight).withAlpha (0.25f));
             g.fillRect (x0 + 1.0f, area.getY(), x1 - x0 - 2.0f, taken * area.getHeight() * 0.4f);
             const bool heard = solo == 0u || (solo & (1u << slot)) != 0u;
             if (! heard)
             {
-                g.setColour (juce::Colours::black.withAlpha (0.45f));
+                g.setColour (colours::glass.withAlpha (0.70f));
                 g.fillRect (x0, area.getY(), x1 - x0, area.getHeight());
             }
             g.setColour (colours::glass.withAlpha (0.75f)); // a plate behind the number: the spectrogram under it can be any colour
             g.fillRoundedRectangle ((x0 + x1) * 0.5f - 9.0f, area.getY() + 3.0f, 18.0f, 14.0f, 3.0f);
             hw::drawLabel (g, juce::String (b + 1), { (int) x0, (int) area.getY() + 4, (int) (x1 - x0), 12 }, juce::Justification::centred,
-                           heard ? colours::amber : colours::dim, 10.0f);
+                           heard ? colours::highlight : colours::dim, 10.0f);
             if (b > 0)
             {
                 g.setColour (colours::text.withAlpha (dragging == b - 1 ? 1.0f : 0.75f));

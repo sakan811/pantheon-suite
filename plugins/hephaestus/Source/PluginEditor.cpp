@@ -185,7 +185,7 @@ HephaestusEditor::HephaestusEditor (HephaestusProcessor& p)
         auto& button = regionButtons[(size_t) b];
         button.setButtonText (juce::String (band.name).toUpperCase());
         button.setClickingTogglesState (false);
-        button.setColour (juce::TextButton::buttonOnColourId, colours::amber);
+        button.setColour (juce::TextButton::buttonOnColourId, colours::highlight);
         button.setTooltip ("Solo the " + juce::String (band.title) + " band, " + hzName (band.loHz) + " - " + hzName (band.hiHz) + ": " + band.role
                            + ". Click more bands to add them, Alt-click to hear this one alone, click again to release. It works on whatever you hear "
                              "(with DELTA or a band solo too). Not saved with the session.");
@@ -565,7 +565,7 @@ void HephaestusEditor::paint (juce::Graphics& g)
         const bool on = isBandOn (proc.apvts, i);
         const auto c = forMode (bandMode (proc.apvts, i));
 
-        hw::drawPushButton (g, r, on, i == band ? c : c.withMultipliedBrightness (0.7f));
+        hw::drawPushButton (g, r, on, i == band ? c : c.interpolatedWith (colours::panel, 0.35f));
         if (i == band)
         {
             g.setColour (colours::text);
@@ -585,7 +585,7 @@ void HephaestusEditor::paint (juce::Graphics& g)
                           juce::Justification::topLeft, 2);
     }
 
-    // What to watch for with this band and this session: warnings in amber, information dim.
+    // What to watch for with this band and this session: warnings in orange, information dim.
     {
         const auto bandPanel = panelBounds[(size_t) Panel::band];
         ui::drawNotes (g, { bandPanel.getX() + 18, bandPanel.getY() + 236, bandPanel.getWidth() - 36, 42 }, panelNotes());
@@ -594,10 +594,10 @@ void HephaestusEditor::paint (juce::Graphics& g)
     // A solo on another band than the one shown would otherwise be easy to forget.
     if (const int soloed = proc.engine.monitor.soloBand.load(); soloed >= 0 && soloed != spectrum.getSelectedBand() && isBandOn (proc.apvts, soloed))
         hw::drawLabel (g, "SOLO: BAND " + juce::String (soloed + 1) + (proc.engine.monitor.soloKind.load() == (int) SoloKind::adds ? " ADDS" : ""),
-                       { soloBandButton.getX() - 160, soloBandButton.getY(), 150, soloBandButton.getHeight() }, juce::Justification::centredRight, colours::amber, 9.5f);
+                       { soloBandButton.getX() - 160, soloBandButton.getY(), 150, soloBandButton.getHeight() }, juce::Justification::centredRight, colours::highlight, 9.5f);
 
-    // Level meters: two bars in one window of glass, green until -6 dBFS, amber to -0.5, red above (a lamp's verdict colours).
-    hw::drawGlass (g, meterArea.toFloat(), 3.0f, colours::amber);
+    // Level meters: two bars in one window of glass, green until -6 dBFS, orange to -0.5, red above (a lamp's verdict colours).
+    hw::drawGlass (g, meterArea.toFloat(), 3.0f, colours::highlight);
     const auto drawMeter = [&] (juce::Rectangle<int> r, float level, const juce::String& name)
     {
         hw::drawLabel (g, name, r.removeFromLeft (26), juce::Justification::centredRight, colours::dim, 8.5f);

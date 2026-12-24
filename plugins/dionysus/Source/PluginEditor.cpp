@@ -152,7 +152,7 @@ void DionysusEditor::paint (juce::Graphics& g)
         g.drawVerticalLine ((int) r.getCentreX(), r.getY(), r.getBottom());
         g.drawHorizontalLine ((int) r.getCentreY(), r.getX(), r.getRight());
         g.drawRect (r, 1.0f);
-        g.setColour (colours::glassGrid.brighter (0.6f));
+        g.setColour (colours::glassGrid.darker (0.30f));
         g.drawLine (xOf (-1.0), yOf (-1.0), xOf (1.0), yOf (1.0));
         const double gain = std::pow (10.0, (double) params.driveDb / 20.0);
         juce::Path curve;
@@ -162,7 +162,7 @@ void DionysusEditor::paint (juce::Graphics& g)
             const double y = std::clamp (saturate (params.shape, gain * x, (double) params.bias), -1.0, 1.0);
             i == 0 ? curve.startNewSubPath (xOf (x), yOf (y)) : curve.lineTo (xOf (x), yOf (y));
         }
-        g.setColour (colours::amber);
+        g.setColour (colours::highlight);
         g.strokePath (curve, juce::PathStrokeType (1.8f));
         hw::drawLabel (g, "IN / OUT", { (int) glass.getX() + 6, (int) glass.getY() + 3, 80, 11 }, juce::Justification::left, colours::dim, 8.0f);
         hw::drawGlassOverlay (g, glass, 4.0f, false);
@@ -171,7 +171,7 @@ void DionysusEditor::paint (juce::Graphics& g)
     // The harmonics of a sine at -12 dBFS: nine bars, in dB under the sound that went in.
     {
         const auto glass = harmonicArea.toFloat();
-        hw::drawGlass (g, glass, 4.0f, colours::amber);
+        hw::drawGlass (g, glass, 4.0f, colours::highlight);
         const auto r = glass.reduced (40.0f, 22.0f).withTrimmedBottom (10.0f);
         g.setFont (ui::lcdFont (10.0f));
         for (int d = 0; d >= (int) gui::kHarmonicFloorDb; d -= 12)
@@ -189,7 +189,7 @@ void DionysusEditor::paint (juce::Graphics& g)
             const float x = r.getX() + slot * (float) k + slot * 0.2f;
             const float dbv = (float) std::max (h[(size_t) k], (double) gui::kHarmonicFloorDb);
             const float top = r.getY() + r.getHeight() * (-std::min (dbv, 0.0f)) / -gui::kHarmonicFloorDb;
-            g.setColour ((k % 2 == 0 ? colours::amber : colours::accent).withAlpha (0.85f));
+            g.setColour ((k % 2 == 0 ? colours::highlight : colours::accent).withAlpha (0.85f));
             g.fillRect (x, top, slot * 0.6f, r.getBottom() - top);
             g.setColour (colours::dim);
             g.drawText (juce::String (k + 1), juce::Rectangle<float> (x - 4.0f, r.getBottom() + 1.0f, slot * 0.6f + 8.0f, 10.0f), juce::Justification::centred);
@@ -201,27 +201,27 @@ void DionysusEditor::paint (juce::Graphics& g)
     // The level that reaches the curve (the sound times DRIVE): 0 dB is where the curves turn over; above it the sound is saturated hard. The lamp is the output reaching 0 dBFS.
     {
         const auto glass = meterArea.toFloat();
-        hw::drawGlass (g, glass, 4.0f, colours::amber);
+        hw::drawGlass (g, glass, 4.0f, colours::highlight);
         hw::drawLabel (g, "DRIVE LEVEL", { (int) glass.getX() + 6, (int) glass.getY() + 4, (int) glass.getWidth() - 12, 11 }, juce::Justification::left, colours::dim, 8.0f);
         const auto bar = glass.reduced (30.0f, 0.0f).withTrimmedTop (22.0f).withTrimmedBottom (42.0f).withTrimmedLeft (4.0f);
         const auto yOf = [&] (float dbv) { return bar.getBottom() - bar.getHeight() * (juce::jlimit (kMeterMinDb, kMeterMaxDb, dbv) - kMeterMinDb) / (kMeterMaxDb - kMeterMinDb); };
         g.setFont (ui::lcdFont (9.5f));
         for (int d = -36; d <= 12; d += 12)
         {
-            g.setColour (d == 0 ? colours::glassGrid.brighter (0.6f) : colours::glassGrid);
+            g.setColour (d == 0 ? colours::glassGrid.darker (0.30f) : colours::glassGrid);
             g.drawHorizontalLine ((int) yOf ((float) d), glass.getX() + 28.0f, bar.getRight());
             g.setColour (colours::dim);
             g.drawText (juce::String (d), juce::Rectangle<float> (glass.getX() + 2.0f, yOf ((float) d) - 7.0f, 24.0f, 14.0f), juce::Justification::centredRight);
         }
         const float top = yOf (drivenDb), turn = yOf (0.0f);
-        g.setColour (colours::amber.withAlpha (0.85f));
+        g.setColour (colours::highlight.withAlpha (0.85f));
         g.fillRect (bar.getX(), std::max (top, turn), bar.getWidth(), bar.getBottom() - std::max (top, turn)); // up to the turning point
         if (top < turn)
         {
             g.setColour (colours::bad.withAlpha (0.9f));
             g.fillRect (bar.getX(), top, bar.getWidth(), turn - top); // beyond it: hard saturation
         }
-        g.setColour (colours::amber);
+        g.setColour (colours::highlight);
         g.setFont (ui::lcdFont (11.0f));
         g.drawText (drivenDb < -59.0f ? juce::String ("-inf") : (drivenDb > 0.05f ? "+" : "") + juce::String (drivenDb, 1), juce::Rectangle<float> (glass.getX(), glass.getBottom() - 38.0f, glass.getWidth(), 14.0f), juce::Justification::centred);
         const juce::Point<float> lamp { glass.getX() + 22.0f, glass.getBottom() - 12.0f };

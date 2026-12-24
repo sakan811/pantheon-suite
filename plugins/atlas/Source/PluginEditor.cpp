@@ -294,19 +294,19 @@ void AtlasEditor::paint (juce::Graphics& g)
         const bool heard = solo == 0u || (solo & (1u << b)) != 0u;
         const std::pair<double, double> range { l.edgeHz[(size_t) band], l.edgeHz[(size_t) (band + 1)] };
         hw::drawLabel (g, "Band " + juce::String (band + 1), { s.bounds.getX() + 16, s.bounds.getY() + 10, 90, 14 }, juce::Justification::left,
-                       heard ? colours::amber : colours::dim, 10.5f);
+                       heard ? colours::highlight : colours::dim, 10.5f);
         hw::drawLabel (g, hzName (range.first) + " - " + hzName (range.second), { s.bounds.getRight() - 116, s.bounds.getY() + 10, 100, 14 },
                        juce::Justification::right, colours::dim, 8.5f);
 
         // The reduction meter: a bar that grows from the right, and the number.
         const auto m = s.meter.toFloat();
-        hw::drawGlass (g, m, 3.0f, colours::amber);
+        hw::drawGlass (g, m, 3.0f, colours::highlight);
         const float share = juce::jlimit (0.0f, 1.0f, std::fabs (s.shownReduction) / gui::kMeterRangeDb);
-        g.setColour ((s.shownReduction < 0.0f ? colours::accent : colours::amber).withAlpha (0.55f)); // teal: lifting
+        g.setColour ((s.shownReduction < 0.0f ? colours::accent : colours::highlight).withAlpha (0.55f)); // mauve: lifting
         const auto bar = m.reduced (3.0f).withTrimmedLeft (m.getWidth() * 0.55f); // the left of the window is the read-out's
         g.fillRect (bar.withTrimmedLeft (bar.getWidth() * (1.0f - share)));
         g.setFont (ui::lcdFont (11.5f));
-        g.setColour (colours::amber);
+        g.setColour (colours::highlight);
         juce::String text = std::fabs (s.shownReduction) < 0.05f ? juce::String ("0.0 dB")
                                                                   : (s.shownReduction > 0.0f ? "-" : "+") + juce::String (std::fabs (s.shownReduction), 1) + " dB";
         if ((delta & (1u << b)) != 0u)
@@ -316,15 +316,15 @@ void AtlasEditor::paint (juce::Graphics& g)
         g.drawText (text, s.meter.reduced (8, 0), juce::Justification::centredLeft);
         hw::drawGlassOverlay (g, m, 3.0f, false);
 
-        // Where the band's level has been (1 dB bins, -60 to 0, the knob's own range) and where the threshold is: the line is teal when AUTO T moves it.
+        // Where the band's level has been (1 dB bins, -60 to 0, the knob's own range) and where the threshold is: the line is mauve when AUTO T moves it.
         const auto h = s.histogram.toFloat();
-        hw::drawGlass (g, h, 3.0f, colours::amber);
+        hw::drawGlass (g, h, 3.0f, colours::highlight);
         const auto plot = h.reduced (3.0f);
         float most = 1.0e-6f;
         for (float v : s.shownLevels)
             most = std::max (most, v);
         const float binWidth = plot.getWidth() / (float) Engine::kHistogramBins;
-        g.setColour (colours::amber.withAlpha (0.55f));
+        g.setColour (colours::highlight.withAlpha (0.55f));
         for (int k = 0; k < Engine::kHistogramBins; ++k)
         {
             const float height = std::pow (s.shownLevels[(size_t) k] / most, 0.6f) * plot.getHeight();

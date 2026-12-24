@@ -9,18 +9,18 @@
 
 namespace hestia::gui
 {
-// The display. Above, the level of this stem (filled, teal) and of each other stem of the mix (a line in its own colour) in the thirty bands; under
+// The display. Above, the level of this stem (filled, mauve) and of each other stem of the mix (a line in its own colour) in the thirty bands; under
 // it, a strip that says who owns each band (the colour of the stem with the biggest claim there, brighter the bigger the claim); under that, the
-// cut this stem is making in each band, in amber, hanging from 0 dB. It is what the engine reads and decides, not another analysis: the levels are
+// cut this stem is making in each band, in pink, hanging from 0 dB. It is what the engine reads and decides, not another analysis: the levels are
 // the ones the stems publish to each other. Everything here runs on the editor's timer; nothing on the audio thread.
 class SpaceView : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     explicit SpaceView (HestiaProcessor& p) : proc (p)
     {
-        setTooltip ("The space of the mix, low to high across.\nTop: this stem (teal) and the other stems of the mix, each in its colour: how loud each is in each third-octave band. "
-                    "The sidechain, if one is connected, is the white line.\nThe strip: who owns each band, by the stem with the biggest claim there.\nBottom: the cut this stem makes, "
-                    "in amber: it gives up a band only where a stem with a bigger claim is playing.\nRight: how far back each stem sits (its DEPTH), front at the top.\nA stem is called by its track's name when the host tells it, otherwise by its role.");
+        setTooltip ("The space of the mix, low to high across.\nTop: this stem (mauve) and the other stems of the mix, each in its colour: how loud each is in each third-octave band. "
+                    "The sidechain, if one is connected, is the dark brown line.\nThe strip: who owns each band, by the stem with the biggest claim there.\nBottom: the cut this stem makes, "
+                    "in pink: it gives up a band only where a stem with a bigger claim is playing.\nRight: how far back each stem sits (its DEPTH), front at the top.\nA stem is called by its track's name when the host tells it, otherwise by its role.");
     }
 
     float xForHz (double hz) const noexcept { return plot().getX() + ui::FreqAxis::toNormalised ((float) hz) * plot().getWidth(); }
@@ -160,7 +160,7 @@ public:
             const float h = juce::jlimit (0.0f, 1.0f, -cut[(size_t) k] / kCutRangeDb) * cutPane.getHeight();
             if (h < 0.5f)
                 continue;
-            g.setColour (colours::amber.withAlpha (0.8f));
+            g.setColour (colours::highlight.withAlpha (0.8f));
             g.fillRect (juce::Rectangle<float> (bandWidth - 1.5f, h).withX (xForBand (k) - (bandWidth - 1.5f) * 0.5f).withY (cutPane.getY()));
         }
 

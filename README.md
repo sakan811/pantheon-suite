@@ -63,16 +63,18 @@ Alongside the 11-stage mastering chain sit **Hestia Space** (inter-stem spacer),
 
 ### UI colour legend (`Hardware.h`)
 
+Every surface is one of four colours: cream `#FBEBDA` (faceplates), pink `#F8BED7` (header plate, lit switches), mauve `#C092AD` (lit data) and brown `#92745B` (knobs, outlines, screws). Text and thin lines are deeper shades of them, dark enough to read:
+
 | Swatch | Hex | Role | Meaning |
 |---|---|---|---|
-| 🩵 | `#37E3C5` | `accent` | Target bands, scope traces, corrected pitch curves, active display data |
-| 🟡 | `#FFB347` | `amber` | Digital numeric read-outs, lit switches, playhead, sung pitch traces |
-| 🟢 | `#5FD68C` | `good` | Passing verdicts, in-tune notes, nominal signal levels, active correction |
-| 🟠 | `#F2A33A` | `warn` | Caution verdicts, slightly off-pitch notes, hot meters, foot warning strip |
-| 🔴 | `#EF4A3D` | `bad` | Failing verdicts, `CLIP` / `OUT PEAK` over `0 dB`, active `REC`, out-of-tune notes |
-| ⚪ | `#EAE3D0` | `text` | Engraved faceplate labels (`#1D1C1A` / `#2C2A27` metal, `#090D0D` glass), bright read-outs |
-| 🔘 | `#9F9680` | `dim` | Secondary engraved labels, graticule ticks, unlit switches, informational strip notes |
-| ⬛ | `#1C2A29` | `glassGrid` | Recessed glass graticules and reference lines (`#090D0D` `glass` background) |
+| 🟣 | `#7D4A86` | `accent` | Target bands, scope traces, corrected pitch curves, active display data |
+| 🩷 | `#B0366E` | `highlight` | Digital numeric read-outs, lit switches, playhead, sung pitch traces |
+| 🟢 | `#3B7546` | `good` | Passing verdicts, in-tune notes, nominal signal levels, active correction |
+| 🟠 | `#A3540C` | `warn` | Caution verdicts, slightly off-pitch notes, hot meters, foot warning strip |
+| 🔴 | `#BB2A25` | `bad` | Failing verdicts, `CLIP` / `OUT PEAK` over `0 dB`, active `REC`, out-of-tune notes |
+| 🟤 | `#46301F` | `text` | Engraved faceplate labels (`#F1DCC6` / `#FBEBDA` metal, `#FFF8F0` glass), the strongest traces |
+| 🟤 | `#7A5C44` | `dim` | Secondary engraved labels, graticule ticks, unlit switches, informational strip notes |
+| ⬜ | `#ECD9C8` | `glassGrid` | Recessed glass graticules and reference lines (`#FFF8F0` `glass` background) |
 
 ## Try it
 

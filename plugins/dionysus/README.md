@@ -25,7 +25,7 @@ Six-curve harmonic saturator for mixing and mastering with asymmetric bias, wet-
 
 | View | What to look at |
 |---|---|
-| ![Dionysus Warmth](docs/screenshot.png) | Tape `+16 dB` drive, `+25%` bias, `85%` mix, `4x` OS: odd amber, even teal harmonics. |
+| ![Dionysus Warmth](docs/screenshot.png) | Tape `+16 dB` drive, `+25%` bias, `85%` mix, `4x` OS: odd pink, even mauve harmonics. |
 
 ### UI colour legend
 
@@ -33,18 +33,18 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Swatch | Hex | UI Element | Meaning |
 |---|---|---|---|
-| 🟡 | `#FFB347` | Transfer curve (`IN / OUT`), odd harmonic bars (`3rd, 5th, 7th...`), `DRIVE LEVEL` bar (`<= 0 dB`) & text readout, lit switches (`AUTO GAIN`, `DELTA`, etc.) | Static saturation waveshaper, symmetric odd-order harmonics, and drive level up to the curve's `0 dB` turnover point |
-| 🔵 | `#37E3C5` | Even harmonic bars (`2nd, 4th, 6th...`), transfer curve glass border | Asymmetric even-order harmonics introduced by **BIAS** or the **Diode** curve |
-| 🔴 | `#EF4A3D` | `DRIVE LEVEL` bar above `0 dB` & `CLIP` lamp (`0 dBFS` hold, 1 s) | Signal hitting the curve's nonlinear turnover/saturation zone (`> 0 dB`), or output reaching `0 dBFS` |
-| 🟠 | `#F2A33A` | Warning notes in bottom advice strip | `DELTA` left on, `MIX` at `0%`, or hard curves (**Clip / Fold / Transformer**) at `>= 12 dB` Drive without oversampling |
+| 🩷 | `#B0366E` | Transfer curve (`IN / OUT`), odd harmonic bars (`3rd, 5th, 7th...`), `DRIVE LEVEL` bar (`<= 0 dB`) & text readout, lit switches (`AUTO GAIN`, `DELTA`, etc.) | Static saturation waveshaper, symmetric odd-order harmonics, and drive level up to the curve's `0 dB` turnover point |
+| 🟣 | `#7D4A86` | Even harmonic bars (`2nd, 4th, 6th...`) | Asymmetric even-order harmonics introduced by **BIAS** or the **Diode** curve |
+| 🔴 | `#BB2A25` | `DRIVE LEVEL` bar above `0 dB` & `CLIP` lamp (`0 dBFS` hold, 1 s) | Signal hitting the curve's nonlinear turnover/saturation zone (`> 0 dB`), or output reaching `0 dBFS` |
+| 🟠 | `#A3540C` | Warning notes in bottom advice strip | `DELTA` left on, `MIX` at `0%`, or hard curves (**Clip / Fold / Transformer**) at `>= 12 dB` Drive without oversampling |
 
 ## Try it
 
 | Setting | What you see / hear / measure |
 |---|---|
 | Play track → press **Set Drive** | Listens `1 s` before **Drive**; sets **Drive** so loudest peak hits `0 dB` on meter (`NO AUDIO` on silence). |
-| **Tape** (`+14 dB` Drive, `0%` Bias, `8x`) | Odd harmonics only: `3rd -9.1 dB`, `5th -27.4 dB`, `2nd -228 dB` (amber bars only); RMS stays within `0.008 dB` with **Auto Gain**. |
-| **Tape** (`+14 dB` Drive, `60%` Bias, `8x`) | Teal even bars appear (`2nd -8.0 dB`); `10 Hz` HPF strips DC (`mean 2e-9`). |
+| **Tape** (`+14 dB` Drive, `0%` Bias, `8x`) | Odd harmonics only: `3rd -9.1 dB`, `5th -27.4 dB`, `2nd -228 dB` (pink bars only); RMS stays within `0.008 dB` with **Auto Gain**. |
+| **Tape** (`+14 dB` Drive, `60%` Bias, `8x`) | Mauve even bars appear (`2nd -8.0 dB`); `10 Hz` HPF strips DC (`mean 2e-9`). |
 | *Parallel Grit* (`120 Hz` **Low Cut**, **Mix** `< 100%`) | Bass `< 120 Hz` stays clean via delayed dry path; only `> 120 Hz` saturates with zero combs. |
 | **Clip** (`+24 dB` Drive, `7 kHz` sine) across OS modes | `13 kHz` alias drops from `-12.2 dB` (`1x`) → `-23.3 dB` (`1x ADAA`) → `-44.5 dB` (`2x`) → `-54.8 dB` (`4x`) → `-57.0 dB` (`8x`). |
 
@@ -52,7 +52,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 > **1-click gain staging:** Press **SET DRIVE** during playback to target `0 dB` on the **DRIVE LEVEL** meter, then dial **Mix** back for parallel warmth.
 
 > [!NOTE]
-> **Odd vs Even harmonics:** **Bias** (or **Diode**) shifts the working point for teal even harmonics; a `10 Hz` high-pass strips the DC offset automatically.
+> **Odd vs Even harmonics:** **Bias** (or **Diode**) shifts the working point for mauve even harmonics; a `10 Hz` high-pass strips the DC offset automatically.
 
 > [!IMPORTANT]
 > **Oversampling vs ADAA:** Hard curves at `>= 12 dB` alias at `1x`—prefer **2x–8x** (`32 / 40 / 44` samples, host-compensated); `1x` **ADAA** adds `-2 dB` @ `10 kHz` roll-off and is ignored at `2x–8x`.

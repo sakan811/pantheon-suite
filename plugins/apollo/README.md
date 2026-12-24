@@ -6,7 +6,7 @@ Eight-band parametric equaliser for mixing and mastering with Minimum or Linear 
 
 ![Apollo Curve Showcase](docs/showcase.gif)
 
-*Live editor on the `-18` to `+18 dB` glass: dragging nodes updates the amber composite curve, per-band responses, and pre/post spectrum traces.*
+*Live editor on the `-18` to `+18 dB` glass: dragging nodes updates the pink composite curve, per-band responses, and pre/post spectrum traces.*
 
 ## Theme
 
@@ -21,28 +21,28 @@ Eight-band parametric equaliser for mixing and mastering with Minimum or Linear 
 
 | View | Capture | What to look at |
 |---|---|---|
-| **Main Editor** | ![Apollo Curve](docs/screenshot.png) | Gain Match active, cream post-EQ and dim pre-EQ traces, and teal Side bell. |
-| **Paste from Themis** | ![Paste from Themis](docs/themis.png) | PASTE fills free bands and draws the dashed teal Themis reference curve behind the analyser. |
-| **Linear Phase + Delta** | ![Delta](docs/delta.png) | Linear phase (`48.0 ms` delay) with DELTA on: bright trace shows only output minus input. |
+| **Main Editor** | ![Apollo Curve](docs/screenshot.png) | Gain Match active, dark brown post-EQ and dim pre-EQ traces, and mauve Side bell. |
+| **Paste from Themis** | ![Paste from Themis](docs/themis.png) | PASTE fills free bands and draws the dashed mauve Themis reference curve behind the analyser. |
+| **Linear Phase + Delta** | ![Delta](docs/delta.png) | Linear phase (`48.0 ms` delay) with DELTA on: dark trace shows only output minus input. |
 
 **UI colour legend** — see [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shared `Hardware.h` hex codes (`ApolloUi.h` assigns each band HSV hue `fromHSV(fmod(0.08 + 0.125 * band, 1), 0.6, 0.95)`):
 
 | Swatch | Hex | UI Element | Meaning |
 |---|---|---|---|
-| 🟡 | `#FFB347` | Composite Stereo/Mid EQ curve, `GAIN MATCH` gain readout, lit `LISTEN` / `DELTA` / `A / B` / `UNDO` buttons | Combined filter magnitude actually running on Stereo/Mid; active monitoring & loudness compensation |
-| 🔵 | `#37E3C5` | Side EQ curve, dashed Themis reference curve, `ANALYZER` button & `TARGET` pill | Side-channel filter response (shown when any band targets Mid/Side), pasted Themis target shape, and analyser toggle |
-| ⚪ | `#EAE3D0` | Selected node outer ring, post-EQ analyser trace | Currently selected band (`#1–8`) and live spectrum *after* the EQ |
-| 🔘 | `#9F9680` | Pre-EQ analyser trace, disabled band labels | Live spectrum *before* the EQ and bypassed band strips |
-| 🟠 | `#F2A33A` | Warning notes in bottom advice strip | Active `DELTA` or `LISTEN` monitor warning, single-band boosts `>= 9 dB`, or overlapping octave boosts `>= 12 dB` |
+| 🩷 | `#B0366E` | Composite Stereo/Mid EQ curve, `GAIN MATCH` gain readout, lit `LISTEN` / `DELTA` / `A / B` / `UNDO` buttons | Combined filter magnitude actually running on Stereo/Mid; active monitoring & loudness compensation |
+| 🟣 | `#7D4A86` | Side EQ curve, dashed Themis reference curve, `ANALYZER` button & `TARGET` pill | Side-channel filter response (shown when any band targets Mid/Side), pasted Themis target shape, and analyser toggle |
+| 🟤 | `#46301F` | Selected node outer ring, post-EQ analyser trace | Currently selected band (`#1–8`) and live spectrum *after* the EQ |
+| 🟤 | `#7A5C44` | Pre-EQ analyser trace, disabled band labels | Live spectrum *before* the EQ and bypassed band strips |
+| 🟠 | `#A3540C` | Warning notes in bottom advice strip | Active `DELTA` or `LISTEN` monitor warning, single-band boosts `>= 9 dB`, or overlapping octave boosts `>= 12 dB` |
 
 ## Try it
 
 | Recipe / Gesture | What you see / hear / measure |
 |---|---|
 | Double-click empty glass / drag node / wheel over node / `Delete` | Enables first free band there / sweeps **Freq** & **Gain** / adjusts **Q** / disables selected band (`CLEAR ALL` bypasses all in one undo step). |
-| Copy EQ in [Themis](../themis/README.md), set **AMOUNT** (`50%` or `100%`), click **PASTE** | Places bands in free slots scaled by **Amount** (`-4 dB` bell -> `-2.00 dB` at `50%`), draws dashed teal reference curve (right-click glass to clear). |
+| Copy EQ in [Themis](../themis/README.md), set **AMOUNT** (`50%` or `100%`), click **PASTE** | Places bands in free slots scaled by **Amount** (`-4 dB` bell -> `-2.00 dB` at `50%`), draws dashed mauve reference curve (right-click glass to clear). |
 | Toggle **GAIN MATCH** while boosting (`+9 dB` shelf on noise) | Settles in ~`0.6 s` (`±12 dB` cap), returning level to `+0.03 dB` (Min) / `+0.02 dB` (Linear) so loudness does not fool your ear. |
-| Switch **Phase** to `Linear`, engage **DELTA** | Header displays `Delay 48.0 ms` (`2304` samples at 48 kHz); bright trace and audio output only `output - input` aligned by latency. |
+| Switch **Phase** to `Linear`, engage **DELTA** | Header displays `Delay 48.0 ms` (`2304` samples at 48 kHz); dark trace and audio output only `output - input` aligned by latency. |
 | Click **LISTEN** (`+6 dB` `1 kHz` bell selected) | Solos selected band through a bandpass (`1 kHz` `+6.00 dB`, `100 Hz` / `10 kHz` ~`26 dB` down); follows selection and exits when window closes. |
 
 > [!TIP]

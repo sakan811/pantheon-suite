@@ -114,17 +114,17 @@ juce::String slotWetSuffix (float wet)
 
 juce::juce_wchar lowerCase (juce::juce_wchar c) { return (c >= 'A' && c <= 'Z') ? c + ('a' - 'A') : c; }
 
-// The tempo field's look: a glass display, amber figures, no outline of its own.
+// The tempo field's look: a glass display, deep pink figures, the bezel's brown round it.
 void styleField (juce::TextEditor& field)
 {
     field.setFont (ui::lcdFont (14.0f));
     field.setJustification (juce::Justification::centred);
     field.setColour (juce::TextEditor::backgroundColourId, colours::glass);
-    field.setColour (juce::TextEditor::textColourId, colours::amber);
-    field.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
-    field.setColour (juce::TextEditor::focusedOutlineColourId, colours::amber);
-    field.setColour (juce::TextEditor::highlightColourId, colours::amber.withAlpha (0.35f));
-    field.setColour (juce::TextEditor::highlightedTextColourId, colours::amber);
+    field.setColour (juce::TextEditor::textColourId, colours::highlight);
+    field.setColour (juce::TextEditor::outlineColourId, colours::brown);
+    field.setColour (juce::TextEditor::focusedOutlineColourId, colours::highlight);
+    field.setColour (juce::TextEditor::highlightColourId, colours::highlight.withAlpha (0.35f));
+    field.setColour (juce::TextEditor::highlightedTextColourId, colours::highlight);
     field.setInputRestrictions (6, "0123456789.");
     field.setSelectAllWhenFocused (true);
 }
@@ -1002,7 +1002,7 @@ MainComponent::MainComponent (Options options) : opts (options)
     masterClipLamp.onClick = [this] { clearMasterClip(); };
     addAndMakeVisible (masterFxButton);
     masterFxButton.setClickingTogglesState (false);
-    masterFxButton.lamp = colours::amber;
+    masterFxButton.lamp = colours::highlight;
     masterFxButton.setWantsKeyboardFocus (false);
     masterFxButton.setTooltip ("Master bus FX chain");
     masterFxButton.onClick = [this] { showMasterMenu(); };
@@ -1077,7 +1077,7 @@ MainComponent::MainComponent (Options options) : opts (options)
 
     for (int i = 0; i < signatures.size(); ++i)
         signatureBox.addItem (signatures[i], i + 1);
-    signatureBox.setColour (juce::ComboBox::textColourId, colours::amber);
+    signatureBox.setColour (juce::ComboBox::textColourId, colours::highlight);
     signatureBox.onChange = [this]
     {
         const int index = signatureBox.getSelectedItemIndex();
@@ -5142,8 +5142,8 @@ void MainComponent::paint (juce::Graphics& g)
     // the position read-out, on glass
     if (clip.intersects (positionBox))
     {
-        ui::hw::drawGlass (g, positionBox.toFloat(), 3.0f, colours::amber);
-        g.setColour (colours::amber);
+        ui::hw::drawGlass (g, positionBox.toFloat(), 3.0f, colours::highlight);
+        g.setColour (colours::highlight);
         g.setFont (ui::lcdFont (14.0f));
         g.drawText (positionText (session, position()), positionBox.reduced (8, 0), juce::Justification::centredRight);
         ui::hw::drawGlassOverlay (g, positionBox.toFloat(), 3.0f, false);
@@ -5177,7 +5177,7 @@ void MainComponent::paint (juce::Graphics& g)
         ui::hw::drawLabel (g, "latency " + juce::String (monitorLatencyMs(), 1) + " ms", monitorLatencyArea (monitorStrip), juce::Justification::centredRight,
                            colours::dim, 10.0f);
     }
-    // the master section: its label, and the stereo meter's bars (the track meter's ballistics and colours, on the kit's dark slot)
+    // the master section: its label, and the stereo meter's bars (the track meter's ballistics and colours, on the kit's slot)
     const juce::Rectangle<int> masterLabelArea { kMargin, kRowC, 50, 28 };
     if (clip.intersects (masterLabelArea))
         ui::hw::drawLabel (g, "MASTER", masterLabelArea, juce::Justification::centredLeft, colours::dim, 10.5f);
@@ -5185,7 +5185,7 @@ void MainComponent::paint (juce::Graphics& g)
     {
         for (const auto* bar : { &masterBarLeft, &masterBarRight })
         {
-            g.setColour (juce::Colours::black.withAlpha (0.85f));
+            g.setColour (colours::panelEdge);
             g.fillRoundedRectangle (bar->expanded (0.0f, 1.0f), 2.0f);
         }
         paintLevelBar (g, masterBarLeft, masterLeft);

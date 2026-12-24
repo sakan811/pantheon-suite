@@ -18,9 +18,9 @@ namespace hep::gui
 inline constexpr const char* kProjectWord = "Hephaestus";
 inline constexpr const char* kPluginWord = "Forge";
 
-// Saturate bands are lit amber (the colour of a digital read-out), harmonic fill bands teal (phosphor).
+// Saturate bands are deep pink (the colour of a digital read-out), harmonic fill bands deep mauve (the data's).
 inline juce::Colour forMode (hep::BandMode mode)
 {
-    return mode == hep::BandMode::fill ? colours::accent : colours::amber;
+    return mode == hep::BandMode::fill ? colours::accent : colours::highlight;
 }
 } // namespace hep::gui

@@ -6,7 +6,7 @@ True-peak look-ahead limiter for mastering: raises loudness and holds every samp
 
 ![Aegis Ceiling Showcase](docs/showcase.gif)
 
-*Live editor over a beat-driven programme: amber reduction trace over 9 s (`-18` to `0 dB`), IN/OUT bars in teal, and latched MAX / OUT PEAK readouts.*
+*Live editor over a beat-driven programme: pink reduction trace over 9 s (`-18` to `0 dB`), IN/OUT bars in mauve, and latched MAX / OUT PEAK readouts.*
 
 ## Theme
 
@@ -21,16 +21,16 @@ True-peak look-ahead limiter for mastering: raises loudness and holds every samp
 
 | View | Capture | What to look at |
 |---|---|---|
-| **Main Editor** | ![Aegis Ceiling](docs/screenshot.png) | Gain `+8 dB`, `-1.0 dBTP` ceiling: amber reduction hits `-9.8 dB` MAX; strip warns squashed. |
+| **Main Editor** | ![Aegis Ceiling](docs/screenshot.png) | Gain `+8 dB`, `-1.0 dBTP` ceiling: pink reduction hits `-9.8 dB` MAX; strip warns squashed. |
 
 **UI colour legend** — see [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shared `Hardware.h` hex codes (`AegisUi.h` sets `-18 dB` reduction depth and `-36 dBFS` bar floor):
 
 | Swatch | Hex | UI Element | Meaning |
 |---|---|---|---|
-| 🟡 | `#FFB347` | Reduction trace, `REDUCTION` / `MAX` / `OUT PEAK` read-outs, ceiling mark on `OUT` bar, lit switches (`TRUE PEAK`, `A / B`, `UNDO`), glass border | Active gain reduction (hanging from top over last 9 s), digital read-outs, ceiling threshold marker, and engaged controls |
-| 🔵 | `#37E3C5` | `IN` and `OUT` level bars | Live input and output peak levels (floor `-36 dBFS`) when below `0 dBFS` / ceiling |
-| 🔴 | `#EF4A3D` | `OUT PEAK` read-out & `OUT` / `IN` bar clipping | `OUT PEAK` exceeded the ceiling (held until **CLEAR** or ceiling/true-peak change), or `IN` level exceeded `0 dBFS` |
-| 🟠 | `#F2A33A` | Warning notes in bottom advice strip | Actionable warnings: `TRUE PEAK` off, `DELTA` or `MATCH` left on, ceiling above `-0.3 dBTP`, or `>= 6 dB` reduction |
+| 🩷 | `#B0366E` | Reduction trace, `REDUCTION` / `MAX` / `OUT PEAK` read-outs, ceiling mark on `OUT` bar, lit switches (`TRUE PEAK`, `A / B`, `UNDO`) | Active gain reduction (hanging from top over last 9 s), digital read-outs, ceiling threshold marker, and engaged controls |
+| 🟣 | `#7D4A86` | `IN` and `OUT` level bars | Live input and output peak levels (floor `-36 dBFS`) when below `0 dBFS` / ceiling |
+| 🔴 | `#BB2A25` | `OUT PEAK` read-out & `OUT` / `IN` bar clipping | `OUT PEAK` exceeded the ceiling (held until **CLEAR** or ceiling/true-peak change), or `IN` level exceeded `0 dBFS` |
+| 🟠 | `#A3540C` | Warning notes in bottom advice strip | Actionable warnings: `TRUE PEAK` off, `DELTA` or `MATCH` left on, ceiling above `-0.3 dBTP`, or `>= 6 dB` reduction |
 
 ## Try it
 

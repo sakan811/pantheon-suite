@@ -30,8 +30,8 @@ An 8-band dynamic equaliser with per-band Stereo/L/R/M/S placement, self/sidecha
 | **Linear Phase** | ![Linear phase](docs/linear.png) | *Warm Tube Lift* in **Linear HQ**: zero phase shift, `9216`-sample delay, `SAT OFF` lamp. |
 | **Dynamic Band** | ![A dynamic band](docs/dynamics.png) | *De-Esser* (`7.2 kHz` bell): `−7 dB` range bar, live gain dot, `Self`/`Sidechain` key. |
 | **Solo Modes** | ![Solo](docs/solo.png) | Low-mid and midrange soloed (shaded), Band 2 in **CURVE** solo; top-left pill clears. |
-| **Masking & Resonances** | ![Masking and resonances](docs/masking.png) | Teal peer/sidechain spectrum, `6 dB` clash zones, and orange standing resonance markers. |
-| **Reference & Match** | ![A reference and a match](docs/reference.png) | **LEARN REF** + **MATCH EQ**: dashed reference, six matched bands (`3.8 → 1.5 dB` RMS). |
+| **Masking & Resonances** | ![Masking and resonances](docs/masking.png) | Mauve peer/sidechain spectrum, `6 dB` clash zones, and orange standing resonance markers. |
+| **Reference & Match** | ![A reference and a match](docs/reference.png) | **LEARN REF** + **MATCH EQ**: dashed reference, six matched bands (`3.8 → 1.6 dB` RMS). |
 
 ### UI colour legend
 
@@ -39,13 +39,13 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Swatch | Hex | UI Element | Meaning |
 |---|---|---|---|
-| 🟡 | `#ffb347` | Stereo nodes & curve, SAT lamp, active pills (`SOLO`, `LEARNING`), `GAIN MATCH` readout | Default **Stereo** band placement (`colours::amber`), active status pills, and positive dynamic boost readout |
-| 🔵 | `#7fb2ff` | **Left** nodes & curve (`L`) | Band acting on Left channel only ([IrisUi.h](Source/UI/IrisUi.h)) |
-| 🌸 | `#ff8fa3` | **Right** nodes & curve (`R`) | Band acting on Right channel only ([IrisUi.h](Source/UI/IrisUi.h)) |
-| 🩵 | `#37e3c5` | **Mid** nodes & curve (`M`), sidechain trace, masking clash zones, dashed reference curve | **Mid** (`(L+R)/2`) placement (`colours::accent`), other track's spectrum, clash zones, reference target, and negative dynamic gain reduction readout |
-| 🟣 | `#b48cff` | **Side** nodes & curve (`S`) | **Side** (`(L−R)/2`) placement ([IrisUi.h](Source/UI/IrisUi.h)) |
-| 🟠 | `#f2a33a` | Resonance markers | Standing narrow resonances (`colours::warn`) |
-| ⚪ | `#eae3d0` / `#9f9680` | Output trace (`#eae3d0`), input trace & average (`#9f9680`), white dynamic dot | Post-EQ spectrum (cream), pre-EQ spectrum (dim), and live dynamic gain dot |
+| 🩷 | `#b0366e` | Stereo nodes & curve, SAT lamp, active pills (`SOLO`, `LEARNING`), `GAIN MATCH` readout | Default **Stereo** band placement (`colours::highlight`), active status pills, and positive dynamic boost readout |
+| 🔵 | `#2f68b5` | **Left** nodes & curve (`L`) | Band acting on Left channel only ([IrisUi.h](Source/UI/IrisUi.h)) |
+| 🔴 | `#b8432f` | **Right** nodes & curve (`R`) | Band acting on Right channel only ([IrisUi.h](Source/UI/IrisUi.h)) |
+| 🟣 | `#7d4a86` | **Mid** nodes & curve (`M`), sidechain trace, masking clash zones, dashed reference curve | **Mid** (`(L+R)/2`) placement (`colours::accent`), other track's spectrum, clash zones, reference target, and negative dynamic gain reduction readout |
+| 🟢 | `#2f7d72` | **Side** nodes & curve (`S`) | **Side** (`(L−R)/2`) placement ([IrisUi.h](Source/UI/IrisUi.h)) |
+| 🟠 | `#a3540c` | Resonance markers | Standing narrow resonances (`colours::warn`) |
+| 🟤 | `#46301f` / `#7a5c44` | Output trace (`#46301f`), input trace & average (`#7a5c44`), dark dynamic dot | Post-EQ spectrum (dark), pre-EQ spectrum (dim), and live dynamic gain dot |
 
 ## Try it
 
@@ -53,7 +53,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 |---|---|
 | Double-click display / drag (`Shift` fine) / wheel (`Q`/slope) / double-click node / `Del` | Inserts bell at clicked gain, adjusts freq/gain/Q, resets node to `0 dB` & `Q 1.0`, or removes band (`CLEAR ALL` clears all in 1 undo step). |
 | **DYNAMIC** on + `Above` + **Sidechain** (`Range -4 dB` at kick fundamental) | External key ducks bass only while kick hits (`-12.00 dB` when SC loud, `+0.000 dB` when silent); click `N OTHER IRIS FOUND` pill for zero-routing peer masking. |
-| Double-click orange resonance marker or teal `MASK` label | Inserts narrow dynamic bell on standing peak (`≥ 6 dB` above `1/12–1/3` oct mean) or static bell for `6 dB` clash clearance (`≤ 12 dB`). |
+| Double-click orange resonance marker or mauve `MASK` label | Inserts narrow dynamic bell on standing peak (`≥ 6 dB` above `1/12–1/3` oct mean) or static bell for `6 dB` clash clearance (`≤ 12 dB`). |
 | **LEARN REF** (`≥ 3 s` playback) → **LEARN REF** → **MATCH EQ** (or **PASTE** from Themis) | Fits up to `6` stereo bands (`≤ 12 dB`, `Q 0.4–2.0`) over `~2/3` octave; **PASTE AMOUNT** (`0–100%`) scales pasted gains. |
 | **BAND** / **CURVE** / **DELTA** / **GAIN MATCH** / **6 Region Solos** (`Alt`-click solos 1) | Audits band filter, band diff, `wet − dry`, `0.6 s` RMS match (`±12 dB` cap), or LR4 crossovers (`min ratio 1.2`). |
 

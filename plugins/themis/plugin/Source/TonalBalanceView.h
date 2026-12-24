@@ -310,7 +310,7 @@ private:
                     juce::Justification::left);
     }
 
-    // The held curve (HOLD CURVE): a pale, wide ghost behind the live trace (the device preview is the dashed line), with the live
+    // The held curve (HOLD CURVE): a wide, soft ghost behind the live trace (the device preview is the dashed line), with the live
     // curve's display smoothing and tilt.
     void drawHeld (juce::Graphics& g) const
     {
@@ -324,7 +324,7 @@ private:
         g.strokePath (ghost, juce::PathStrokeType (1.4f));
         g.setColour (colours::text.withAlpha (0.85f));
         g.setFont (ui::font (12.0f));
-        g.drawText ("Held curve (pale ghost)", annotationRow (device != nullptr ? 2 : 1, false), juce::Justification::left);
+        g.drawText ("Held curve (brown ghost)", annotationRow (device != nullptr ? 2 : 1, false), juce::Justification::left);
     }
 
     void drawMeasured (juce::Graphics& g) const
@@ -338,7 +338,7 @@ private:
             const auto c = colours::forLevel (themis::translation::toleranceLevel (sm[s] - target.medianDb[s], target.halfWidthDb[s] * tolerance));
             const juce::Line<float> segment (xFor (themis::BandGrid::centreHz (i)), yFor (sm[s] + tiltDb (i)), xFor (themis::BandGrid::centreHz (i + 1)),
                                              yFor (sm[s + 1] + tiltDb (i + 1)));
-            g.setColour (c.withAlpha (0.16f)); // phosphor glow
+            g.setColour (c.withAlpha (0.16f)); // a soft halo
             g.drawLine (segment, 7.0f);
             g.setColour (c);
             g.drawLine (segment, 2.2f);
@@ -402,7 +402,7 @@ private:
                 cell.drawEmpty (g);
                 continue;
             }
-            cell.drawNote (g, name, juce::String (value, 1) + " dB", colours::amber);
+            cell.drawNote (g, name, juce::String (value, 1) + " dB", colours::highlight);
         }
     }
 
@@ -443,7 +443,7 @@ private:
     {
         if (device == nullptr)
             return;
-        g.setColour (juce::Colours::black.withAlpha (0.28f));
+        g.setColour (colours::panelEdge.withAlpha (0.45f));
         const float loX = xFor (deviceLoHz), hiX = xFor (deviceHiHz);
         if (loX > plot.getX() + 1.0f)
             g.fillRect (plot.getX(), plot.getY(), loX - plot.getX(), plot.getHeight());

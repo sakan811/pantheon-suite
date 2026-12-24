@@ -27,10 +27,10 @@ Six-band stereo imager for mixing and mastering with per-band side width, Mid/Si
 
 | Swatch | Hex | UI Element | Meaning |
 |---|---|---|---|
-| 🔵 | `#37E3C5` | Width bars above knobs, goniometer point cloud, `MIN` correlation mark (when safe) | Band side-width profile (`0–200%`) and live stereo vectorscope (`M` up, `S` across, `L/R` diagonals) |
-| 🟡 | `#FFB347` | `100%` unity line on width display, correlation meter bar (safe range), lit `UNDO` / `LISTEN` buttons | Recorded side width reference (`100%`), positive/safe correlation (`-0.1` to `+1.0`), and active header controls |
-| 🔴 | `#EF4A3D` | Correlation bar & `MIN` hold when `< -0.1` | Out-of-phase audio (`correlation < -0.1`) that thins out or cancels when summed to mono |
-| 🟠 | `#F2A33A` | Warning notes in bottom advice strip | `LISTEN` not set to `Stereo`, correlation `< -0.1`, bass band `> 150%` with `MONO BELOW` off, or `SIDE > +6 dB` |
+| 🟣 | `#7D4A86` | Width bars above knobs, goniometer point cloud, `MIN` correlation mark (when safe) | Band side-width profile (`0–200%`) and live stereo vectorscope (`M` up, `S` across, `L/R` diagonals) |
+| 🩷 | `#B0366E` | `100%` unity line on width display, correlation meter bar (safe range), lit `UNDO` / `LISTEN` buttons | Recorded side width reference (`100%`), positive/safe correlation (`-0.1` to `+1.0`), and active header controls |
+| 🔴 | `#BB2A25` | Correlation bar & `MIN` hold when `< -0.1` | Out-of-phase audio (`correlation < -0.1`) that thins out or cancels when summed to mono |
+| 🟠 | `#A3540C` | Warning notes in bottom advice strip | `LISTEN` not set to `Stereo`, correlation `< -0.1`, bass band `> 150%` with `MONO BELOW` off, or `SIDE > +6 dB` |
 
 ## Try it
 

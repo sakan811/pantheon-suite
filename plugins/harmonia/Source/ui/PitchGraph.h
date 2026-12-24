@@ -7,7 +7,7 @@
 #include "HarmoniaUi.h"
 
 // Scrolling pitch display: piano-roll lanes for the notes the tuner may use, the singer's
-// own pitch (amber) and the corrected pitch (teal), on a window of glass.
+// own pitch (deep pink) and the corrected pitch (mauve), on a window of glass.
 class PitchGraph : public juce::Component, private juce::Timer
 {
 public:

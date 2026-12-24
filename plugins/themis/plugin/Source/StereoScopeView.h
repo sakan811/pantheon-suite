@@ -85,13 +85,13 @@ private:
         const auto c = sq.getCentre();
         const float radius = sq.getWidth() * 0.5f;
 
-        g.setColour (juce::Colours::black.withAlpha (0.55f)); // the round bezel the tube sits in
+        g.setColour (colours::brown.withAlpha (0.55f)); // the round bezel the tube sits in
         g.fillEllipse (sq.expanded (5.0f));
         g.setGradientFill (juce::ColourGradient (colours::bezelLit, sq.getX(), sq.getY(), colours::bezelShade, sq.getRight(), sq.getBottom(), false));
         g.fillEllipse (sq.expanded (4.0f));
-        g.setGradientFill (juce::ColourGradient (colours::glass.interpolatedWith (colours::accent, 0.07f), c.x, c.y, colours::glass.darker (0.4f), sq.getX(), sq.getY(), true));
+        g.setGradientFill (juce::ColourGradient (colours::glass, c.x, c.y, colours::glass.interpolatedWith (colours::accent, 0.05f), sq.getX(), sq.getY(), true));
         g.fillEllipse (sq);
-        g.setColour (colours::glassGrid.brighter (0.25f));
+        g.setColour (colours::glassGrid.darker (0.12f));
         g.drawEllipse (sq, 1.0f);
         g.drawEllipse (sq.reduced (radius * 0.5f), 1.0f); // half scale
         g.drawLine (c.x - radius, c.y, c.x + radius, c.y, 1.0f);
@@ -110,7 +110,7 @@ private:
         tag ("R", c.x + d + 8.0f, c.y - d - 8.0f);
         tag ("S", sq.getRight() + 11.0f, c.y);
         g.setFont (ui::lcdFont (10.0f));
-        g.setColour (colours::amber.withAlpha (0.85f));
+        g.setColour (colours::highlight.withAlpha (0.85f));
         g.drawText (autoScale ? "AUTO" : "0 dBFS", juce::Rectangle<int> (juce::roundToInt (sq.getX()), juce::roundToInt (sq.getBottom()) - 13,
                                                                      juce::roundToInt (sq.getWidth()), 12),
                     juce::Justification::centred);
@@ -122,15 +122,15 @@ private:
         tube.addEllipse (sq);
         g.saveState();
         g.reduceClipRegion (tube);
-        g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.0f), c.x, c.y, juce::Colours::black.withAlpha (0.4f), sq.getX(), sq.getY(), true));
+        g.setGradientFill (juce::ColourGradient (colours::brown.withAlpha (0.0f), c.x, c.y, colours::brown.withAlpha (0.22f), sq.getX(), sq.getY(), true));
         g.fillEllipse (sq);
-        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.06f), sq.getX(), sq.getY(), juce::Colours::white.withAlpha (0.0f), c.x, c.y, false));
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.25f), sq.getX(), sq.getY(), juce::Colours::white.withAlpha (0.0f), c.x, c.y, false));
         g.fillEllipse (sq);
         g.restoreState();
     }
 
     // The beam: plot units -> pixels, with auto-scale putting the recent peak at the circle's edge and the fixed scale putting
-    // full-scale mono there. Older samples are fainter, and every dot has a glow round it, like a phosphor trace.
+    // full-scale mono there. Older samples are fainter, and every dot has a halo round it, like ink in paper.
     void drawTrace (juce::Graphics& g, juce::Point<float> c, float radius) const
     {
         const float reference = autoScale ? std::max (peakRadius, kMinRadius) : kFullScaleRadius;
@@ -161,7 +161,7 @@ private:
         constexpr float kWarnAnti = 0.0f, kBadAnti = 0.3f; // anti-correlation (-correlation) beyond which the verdict worsens
         constexpr float kSweep = 0.62f;                    // radians either side of centre
         const auto dial = area.reduced (2.0f, 0.0f);
-        ui::hw::drawGlass (g, dial, 4.0f, colours::amber);
+        ui::hw::drawGlass (g, dial, 4.0f, colours::highlight);
 
         const float radius = dial.getWidth() * 0.62f;
         const juce::Point<float> pivot (dial.getCentreX(), dial.getY() + 12.0f + radius);
@@ -202,7 +202,7 @@ private:
             const auto level = themis::translation::classify (-correlation, kWarnAnti, kBadAnti);
             const auto tip = at (juce::jlimit (-1.0f, 1.0f, correlation), radius - 4.0f);
             const auto base = at (juce::jlimit (-1.0f, 1.0f, correlation), radius - 30.0f);
-            g.setColour (juce::Colours::black.withAlpha (0.6f)); // the needle's shadow
+            g.setColour (colours::shade.withAlpha (0.25f)); // the needle's shadow
             g.drawLine ({ base + juce::Point<float> (1.5f, 1.5f), tip + juce::Point<float> (1.5f, 1.5f) }, 2.0f);
             g.setColour (colours::text);
             g.drawLine ({ base, tip }, 1.6f);

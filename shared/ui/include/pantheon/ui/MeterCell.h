@@ -39,7 +39,7 @@ struct MeterCell
     {
         drawWindow (g);
         const auto bar = window().reduced (5.0f, 0.0f).withTrimmedTop (5.0f).withHeight (kBarHeight);
-        g.setColour (juce::Colours::black.withAlpha (0.85f));
+        g.setColour (colours::panelEdge);
         g.fillRoundedRectangle (bar.expanded (0.0f, 1.0f), 2.0f);
         g.setColour (colours::dim.withAlpha (0.55f)); // scale ticks along the bottom of the slot
         for (int i = 0; i <= 4; ++i)
@@ -103,7 +103,7 @@ struct MeterCell
     juce::Rectangle<int> readoutBounds() const { return belowBar().reduced (5.0f, 0.0f).toNearestInt(); }
 
 private:
-    void drawWindow (juce::Graphics& g) const { hw::drawGlass (g, window(), 3.0f, colours::amber); }
+    void drawWindow (juce::Graphics& g) const { hw::drawGlass (g, window(), 3.0f, colours::highlight); }
     void drawGlassOverlay (juce::Graphics& g) const { hw::drawGlassOverlay (g, window(), 3.0f, false); }
 };
 } // namespace ui

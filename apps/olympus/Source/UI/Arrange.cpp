@@ -106,12 +106,12 @@ class ArrangeLamp : public juce::TextButton
 {
 public:
     using juce::TextButton::TextButton;
-    juce::Colour lamp = colours::amber;
+    juce::Colour lamp = colours::highlight;
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
         ui::hw::drawPushButton (g, getLocalBounds().toFloat(), getToggleState(), lamp, down, highlighted, isEnabled());
         g.setFont (ui::labelFont (juce::jmin (10.0f, (float) getHeight() * 0.5f)));
-        g.setColour (getToggleState() && lamp.getPerceivedBrightness() > 0.5f ? colours::lampInk : colours::text);
+        g.setColour (getToggleState() ? colours::lampInk : colours::text);
         g.drawText (getButtonText().toUpperCase(), getLocalBounds().translated (0, down ? 1 : 0), juce::Justification::centred);
     }
 };
@@ -384,7 +384,7 @@ public:
             }
             view.edited();
         };
-        fxButton.lamp = colours::amber;
+        fxButton.lamp = colours::highlight;
         fxButton.setTooltip ("The plugins of this track");
         fxButton.onClick = [this] { if (view.onTrackMenu) view.onTrackMenu (index); };
         removeButton.lamp = colours::bad;
@@ -401,7 +401,7 @@ public:
         };
         inputButton.setTooltip ("The device input this track records. Click to choose it.");
         inputButton.onClick = [this] { if (view.onInputMenu) view.onInputMenu (index); };
-        // MON cycles OFF, AUTO, IN, OFF; its lamp is amber on AUTO and green on IN (the lamps of the kit's colours)
+        // MON cycles OFF, AUTO, IN, OFF; its lamp is pink on AUTO and green on IN (the lamps of the kit's colours)
         monitorButton.setTooltip ("Input monitoring: OFF, AUTO (hear the input while stopped or recording) or IN (always). "
                                   "The input is heard after the track's plugins and their latency; use headphones, speakers feed back.");
         monitorButton.onClick = [this]
@@ -419,7 +419,7 @@ public:
         addChildComponent (instButton);
         addChildComponent (autoTargetButton);
         takesButton.setClickingTogglesState (true);
-        takesButton.lamp = colours::amber;
+        takesButton.lamp = colours::highlight;
         takesButton.setWantsKeyboardFocus (false);
         takesButton.setTooltip ("Show each take of this track under it: drag across a take's lane to comp a range from it, click its label to put it on top.");
         takesButton.onClick = [this]
@@ -586,12 +586,12 @@ public:
     }
 
     // The lane's mode button: its text is the mode, its lamp is lit while the lane writes.
-    // The MON button: lit amber on AUTO, green on IN, unlit on OFF; enabled for an audio track only (a bus has no MON, a MIDI track no input).
+    // The MON button: lit pink on AUTO, green on IN, unlit on OFF; enabled for an audio track only (a bus has no MON, a MIDI track no input).
     void setMonitor (MonitorMode mode, bool audioTrack)
     {
         monitorMode = mode;
         monitorButton.setToggleState (mode != MonitorMode::Off, juce::dontSendNotification);
-        monitorButton.lamp = mode == MonitorMode::In ? colours::good : colours::amber;
+        monitorButton.lamp = mode == MonitorMode::In ? colours::good : colours::highlight;
         monitorButton.setEnabled (audioTrack);
         monitorButton.setVisible (! isBus);
     }
@@ -644,7 +644,7 @@ public:
         ui::hw::fillMetal (g, area, base);
         g.setColour (stripColour);
         g.fillRect (0.0f, 0.0f, 4.0f, area.getHeight());
-        g.setColour (juce::Colours::black.withAlpha (0.6f));
+        g.setColour (colours::brown.withAlpha (0.6f));
         g.fillRect (area.removeFromBottom (1.0f));
         if (isBus)
         {
@@ -924,7 +924,7 @@ int ArrangeView::headerDropLineY (const ArrangeSnapshot& s) const
 void ArrangeView::paintOverChildren (juce::Graphics& g)
 {
     if (headerDropTarget() < 0) return;
-    g.setColour (colours::amber);
+    g.setColour (colours::highlight);
     g.fillRect (0, headerDropLineY (*snapshotPtr()) - 1, getWidth(), 3);
 }
 
@@ -1239,7 +1239,7 @@ void ArrangeView::paintTakeLanes (juce::Graphics& g, const ArrangeSnapshot& s, d
         const int ci = lanes[(size_t) k];
         const auto& c = clips[(size_t) ci];
         const auto r = takeLaneRect (s, track, k);
-        g.setColour (colours::panel.darker (0.25f));
+        g.setColour (colours::background);
         g.fillRect (r);
         const int x0 = sampleToX ((double) c.start, pps), x1 = sampleToX ((double) c.end(), pps);
         const juce::Rectangle<int> body (x0, r.getY() + 2, juce::jmax (2, x1 - x0), r.getHeight() - 4);
@@ -1261,7 +1261,7 @@ void ArrangeView::paintTakeLanes (juce::Graphics& g, const ArrangeSnapshot& s, d
         if (mode == Mode::takeComp && track == dragTakeTrack && ci == dragTakeClip)
         {
             const int a = sampleToX ((double) juce::jmin (takeAnchor, takeCurrent), pps), b = sampleToX ((double) juce::jmax (takeAnchor, takeCurrent), pps);
-            g.setColour (colours::amber);
+            g.setColour (colours::highlight);
             g.drawRect (juce::Rectangle<int> (a, body.getY(), juce::jmax (2, b - a), body.getHeight()), 2);
         }
         g.setColour (colours::dim.withAlpha (0.25f));
@@ -1830,7 +1830,7 @@ void ArrangeView::paintClip (juce::Graphics& g, const ArrangeSnapshot& s, double
     // fades: the silence above the curve
     const float fadeInX = r.getX() + (float) clip.fadeIn * (float) pps;
     const float fadeOutX = r.getRight() - (float) clip.fadeOut * (float) pps;
-    g.setColour (juce::Colours::black.withAlpha (0.45f));
+    g.setColour (colours::panelEdge.withAlpha (0.45f));
     if (clip.fadeIn > 0)
     {
         juce::Path p;
@@ -1852,7 +1852,7 @@ void ArrangeView::paintClip (juce::Graphics& g, const ArrangeSnapshot& s, double
 
     if (clip.mute)
     {
-        g.setColour (juce::Colours::black.withAlpha (0.45f));
+        g.setColour (colours::panelEdge.withAlpha (0.45f));
         g.fillRoundedRectangle (r, 3.0f);
     }
 
@@ -1875,22 +1875,22 @@ void ArrangeView::paintClip (juce::Graphics& g, const ArrangeSnapshot& s, double
     // fade handles, at the top
     if (clip.fadeIn > 0)
     {
-        g.setColour (colours::amber);
+        g.setColour (colours::highlight);
         g.fillRect (fadeInX - 3.0f, r.getY(), 6.0f, 6.0f);
     }
     else if (r.getWidth() >= 28.0f)
     {
-        g.setColour (colours::amber.withAlpha (0.45f));
+        g.setColour (colours::highlight.withAlpha (0.45f));
         g.fillRect (r.getX() + (float) kEdgeGrab, r.getY(), 6.0f, 6.0f);
     }
     if (clip.fadeOut > 0)
     {
-        g.setColour (colours::amber);
+        g.setColour (colours::highlight);
         g.fillRect (fadeOutX - 3.0f, r.getY(), 6.0f, 6.0f);
     }
     else if (r.getWidth() >= 28.0f)
     {
-        g.setColour (colours::amber.withAlpha (0.45f));
+        g.setColour (colours::highlight.withAlpha (0.45f));
         g.fillRect (r.getRight() - (float) kEdgeGrab - 6.0f, r.getY(), 6.0f, 6.0f);
     }
 
@@ -1898,7 +1898,7 @@ void ArrangeView::paintClip (juce::Graphics& g, const ArrangeSnapshot& s, double
     if (showClipGain)
         paintGainLine (g, pps, clip, rect);
 
-    g.setColour (selectedNow ? colours::amber : colours::panelEdge);
+    g.setColour (selectedNow ? colours::highlight : colours::panelEdge);
     g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, selectedNow ? 2.0f : 1.0f);
     g.restoreState();
 }
@@ -1953,7 +1953,7 @@ void ArrangeView::paintGainLine (juce::Graphics& g, double pps, const Clip& clip
             line.lineTo (x, y);
         first = false;
     }
-    g.setColour (colours::amber.withAlpha (0.9f));
+    g.setColour (colours::highlight.withAlpha (0.9f));
     g.strokePath (line, juce::PathStrokeType (1.2f));
     for (const auto& p : clip.gainEnv)
     {
@@ -1983,7 +1983,7 @@ void ArrangeView::paintCrossfades (juce::Graphics& g, const ArrangeSnapshot& s, 
         g.drawLine (x0, top, x1, bottom, 1.0f);
         g.drawLine (x0, bottom, x1, top, 1.0f);
     };
-    g.setColour (colours::amber.withAlpha (0.55f));
+    g.setColour (colours::highlight.withAlpha (0.55f));
     for (size_t j = 0; j < clips.size(); ++j)
     {
         const Clip& l = clips[j];
@@ -2071,11 +2071,11 @@ void ArrangeView::paintMidiClip (juce::Graphics& g, const ArrangeSnapshot& s, do
 
     if (clip.mute)
     {
-        g.setColour (juce::Colours::black.withAlpha (0.45f));   // as a muted audio clip
+        g.setColour (colours::panelEdge.withAlpha (0.45f));   // as a muted audio clip
         g.fillRoundedRectangle (r, 3.0f);
     }
 
-    g.setColour (selectedNow ? colours::amber : colours::accent.withAlpha (0.55f));
+    g.setColour (selectedNow ? colours::highlight : colours::accent.withAlpha (0.55f));
     g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, selectedNow ? 2.0f : 1.0f);
     g.restoreState();
 }
@@ -2109,7 +2109,7 @@ void ArrangeView::paintAutomationLane (juce::Graphics& g, const ArrangeSnapshot&
         }
     }
 
-    juce::Colour curveColour = colours::amber;
+    juce::Colour curveColour = colours::highlight;
     if (t.activeAutoTarget == "pan")
         curveColour = colours::accent;
     else if (t.activeAutoTarget.startsWith ("plugin:"))
@@ -2219,16 +2219,16 @@ void ArrangeView::paint (juce::Graphics& g)
     const double leftSample = scrollSamples, rightSample = xToSample (width, pps);
 
     // the column on the left, above the lanes
-    ui::hw::fillMetal (g, juce::Rectangle<float> (0.0f, 0.0f, (float) kHeaderWidth, (float) top), colours::panel.darker (0.15f));
+    ui::hw::fillMetal (g, juce::Rectangle<float> (0.0f, 0.0f, (float) kHeaderWidth, (float) top), colours::background);
     ui::hw::drawLabel (g, "Tracks  " + juce::String (count), { 10, 0, kHeaderWidth - 20, kRulerHeight }, juce::Justification::centredLeft, colours::dim, 10.0f);
     ui::hw::drawLabel (g, s.loopOn ? "Loop on" : "Loop off  (click)", { 10, kRulerHeight, kHeaderWidth - 20, kLoopHeight },
-                       juce::Justification::centredLeft, s.loopOn ? colours::amber : colours::dim, 10.0f);
+                       juce::Justification::centredLeft, s.loopOn ? colours::highlight : colours::dim, 10.0f);
     ui::hw::drawLabel (g, "Markers  " + juce::String ((int) s.markers.size()), { 10, kRulerHeight + kLoopHeight + kPunchHeight, kHeaderWidth - 20, kMarkerHeight },
                        juce::Justification::centredLeft, colours::dim, 10.0f);
-    g.setColour (juce::Colours::black.withAlpha (0.6f));
+    g.setColour (colours::brown.withAlpha (0.6f));
     g.fillRect (kHeaderWidth - 1, 0, 1, top);
 
-    g.setColour (colours::background.darker (0.2f));
+    g.setColour (colours::glass);
     g.fillRect (timeline);
 
     g.saveState();
@@ -2244,7 +2244,7 @@ void ArrangeView::paint (juce::Graphics& g)
         const auto lane = juce::Rectangle<float> ((float) kHeaderWidth, (float) (y + 1), (float) (width - kHeaderWidth), (float) (kLaneHeight - 2)).reduced (2.0f, 0.0f);
         if (tr.kind == TrackKind::Bus)
         {
-            ui::hw::drawGlass (g, lane, 3.0f, colours::amber);
+            ui::hw::drawGlass (g, lane, 3.0f, colours::highlight);
             g.setColour (colours::accent.withAlpha (0.04f));
             g.fillRoundedRectangle (lane, 3.0f);
 
@@ -2311,18 +2311,18 @@ void ArrangeView::paint (juce::Graphics& g)
         {
             const int y = trackTop (s, dragHoverTrack);
             const auto lane = juce::Rectangle<float> ((float) kHeaderWidth, (float) (y + 1), (float) (width - kHeaderWidth), (float) (kLaneHeight - 2)).reduced (2.0f, 0.0f);
-            g.setColour (colours::amber.withAlpha (0.12f));
+            g.setColour (colours::highlight.withAlpha (0.12f));
             g.fillRoundedRectangle (lane, 3.0f);
-            g.setColour (colours::amber.withAlpha (0.8f));
+            g.setColour (colours::highlight.withAlpha (0.8f));
             g.drawRoundedRectangle (lane.reduced (0.5f), 3.0f, 1.5f);
         }
         else
         {
             const auto dropArea = juce::Rectangle<float> ((float) kHeaderWidth, (float) top, (float) juce::jmax (0, width - kHeaderWidth),
                                                           (float) juce::jmax (0, height - top - kScrollStripHeight)).reduced (4.0f);
-            g.setColour (colours::amber.withAlpha (0.08f));
+            g.setColour (colours::highlight.withAlpha (0.08f));
             g.fillRoundedRectangle (dropArea, 4.0f);
-            g.setColour (colours::amber.withAlpha (0.7f));
+            g.setColour (colours::highlight.withAlpha (0.7f));
             g.drawRoundedRectangle (dropArea.reduced (0.5f), 4.0f, 1.5f);
         }
     }
@@ -2331,7 +2331,7 @@ void ArrangeView::paint (juce::Graphics& g)
     if (s.loopEnd > s.loopStart)
     {
         const int x0 = sampleToX ((double) s.loopStart, pps), x1 = sampleToX ((double) s.loopEnd, pps);
-        g.setColour (colours::amber.withAlpha (s.loopOn ? 0.10f : 0.04f));
+        g.setColour (colours::highlight.withAlpha (s.loopOn ? 0.10f : 0.04f));
         g.fillRect (x0, top, x1 - x0, height - top);
     }
 
@@ -2392,28 +2392,28 @@ void ArrangeView::paint (juce::Graphics& g)
     for (const auto& m : s.markers)
     {
         const int x = sampleToX ((double) m.start, pps);
-        g.setColour (colours::amber.withAlpha (0.45f));
+        g.setColour (colours::highlight.withAlpha (0.45f));
         g.drawVerticalLine (x, (float) kRulerHeight + kLoopHeight, (float) height);
     }
 
     // playhead
     const int px = sampleToX (playhead, pps);
-    g.setColour (colours::amber);
+    g.setColour (colours::highlight);
     g.fillRect (px - 1, kRulerHeight, 2, height - kRulerHeight);
 
     // marquee selection rectangle
     if (mode == Mode::marquee && ! marqueeRect.isEmpty())
     {
         const auto mr = marqueeRect.toFloat();
-        g.setColour (colours::amber.withAlpha (0.14f));
+        g.setColour (colours::highlight.withAlpha (0.14f));
         g.fillRect (mr);
-        g.setColour (colours::amber.withAlpha (0.75f));
+        g.setColour (colours::highlight.withAlpha (0.75f));
         g.drawRect (mr, 1.0f);
     }
     g.restoreState();
 
     // the ruler
-    g.setColour (colours::panel.darker (0.25f));
+    g.setColour (colours::background);
     g.fillRect (kHeaderWidth, 0, juce::jmax (0, width - kHeaderWidth), kRulerHeight);
     {
         const double bpm = s.tempo.bpmAtSample (leftSample);
@@ -2445,7 +2445,7 @@ void ArrangeView::paint (juce::Graphics& g)
     {
         const int x = sampleToX (s.tempo.beatsToSamples (s.tempo.points[i].beat), pps);
         if (x < kHeaderWidth || x > width) continue;
-        g.setColour (colours::amber);
+        g.setColour (colours::highlight);
         g.fillRect (x, 0, 2, kRulerHeight);
         g.setFont (ui::lcdFont (10.0f));
         g.drawText (juce::String (s.tempo.points[i].bpm, 1) + (s.tempo.rampsFrom (i) ? " >" : ""), x + 4, 0, 60, 12, juce::Justification::centredLeft); // ">": it glides to the next
@@ -2467,7 +2467,7 @@ void ArrangeView::paint (juce::Graphics& g)
     if (s.loopEnd > s.loopStart)
     {
         const int x0 = sampleToX ((double) s.loopStart, pps), x1 = sampleToX ((double) s.loopEnd, pps);
-        g.setColour (colours::amber.withAlpha (s.loopOn ? 0.75f : 0.25f));
+        g.setColour (colours::highlight.withAlpha (s.loopOn ? 0.75f : 0.25f));
         g.fillRect (x0, kRulerHeight + 4, juce::jmax (2, x1 - x0), kLoopHeight - 8);
     }
 
@@ -2489,14 +2489,14 @@ void ArrangeView::paint (juce::Graphics& g)
     {
         const int x = sampleToX ((double) m.start, pps);
         if (x < kHeaderWidth - 60 || x > width) continue;
-        g.setColour (colours::amber);
+        g.setColour (colours::highlight);
         g.fillRect (x, markerTop + 2, 2, kMarkerHeight - 4);
         g.setFont (ui::labelFont (9.5f));
         g.drawText (m.name, x + 5, markerTop + 4, 160, kMarkerHeight - 6, juce::Justification::centredLeft);
     }
 
     // the playhead's head, in the ruler
-    g.setColour (colours::amber);
+    g.setColour (colours::highlight);
     if (px >= kHeaderWidth - 1 && px <= width)
         g.fillRect (px - 4, 0, 9, 6);
 
@@ -2507,11 +2507,11 @@ void ArrangeView::paint (juce::Graphics& g)
         float thumbX = 0.0f, thumbW = 0.0f;
         double totalSamples = 1.0;
         scrollThumbMetrics (s, pps, thumbX, thumbW, totalSamples);
-        g.setColour (colours::panel.darker (0.35f));
+        g.setColour (colours::background);
         g.fillRect (strip);
-        g.setColour (juce::Colours::black.withAlpha (0.5f));
+        g.setColour (colours::brown.withAlpha (0.5f));
         g.fillRect (strip.getX(), strip.getY(), strip.getWidth(), 1);
-        g.setColour (colours::amber.withAlpha (mode == Mode::scrollX ? 0.75f : 0.45f));
+        g.setColour (colours::highlight.withAlpha (mode == Mode::scrollX ? 0.75f : 0.45f));
         g.fillRoundedRectangle (thumbX, (float) strip.getY() + 1.5f, thumbW, (float) strip.getHeight() - 3.0f, 2.5f);
     }
 }
@@ -4344,7 +4344,7 @@ juce::PopupMenu ArrangeView::trackNameMenuItems (int track) const
     colourMenu.addItem (menuColourAuto, "Auto", true, t.colour == 0);
     for (size_t k = 0; k < palette.size(); ++k)
         colourMenu.addColouredItem ((int) menuColourFirst + (int) k, palette[k].name, juce::Colour (palette[k].argb), true,
-                                    t.colour == palette[k].argb);
+                                    currentColour (t.colour) == palette[k].argb);
 
     juce::PopupMenu editMenu;
     editMenu.addItem (menuGroupRename, "Name...", inGroup);

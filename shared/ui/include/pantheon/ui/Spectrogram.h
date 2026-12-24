@@ -26,7 +26,7 @@ public:
         next = 0;
     }
 
-    // One moment: `levels` holds columns() values; `floor` and `ceiling` are the levels drawn as dark glass and as full light.
+    // One moment: `levels` holds columns() values; `floor` and `ceiling` are the levels drawn as empty glass and as full ink.
     void push (const float* levels, float floor, float ceiling)
     {
         juce::Image::BitmapData data (image, 0, next, image.getWidth(), 1, juce::Image::BitmapData::writeOnly);
@@ -53,14 +53,14 @@ public:
         piece (0, next, area.getY() + split, area.getHeight() - split);
     }
 
-    // Dark glass, through the phosphor colour, to amber and a near-white for the loudest.
+    // Pale glass, through pink and mauve, to deep mauve and dark ink for the loudest: darker is always louder.
     static juce::Colour colourFor (float t) noexcept
     {
         t = juce::jlimit (0.0f, 1.0f, t);
-        // Most of a programme sits in the middle of the range: that part stays dark, so what is loud is what lights up.
+        // Most of a programme sits in the middle of the range: that part stays pale, so what is loud is what stands out.
         struct Stop { float at; juce::Colour colour; };
-        const Stop stops[] = { { 0.0f, colours::glass }, { 0.35f, colours::accent.withMultipliedBrightness (0.22f) }, { 0.6f, colours::accent.withMultipliedBrightness (0.55f) },
-                               { 0.78f, colours::accent }, { 0.92f, colours::amber }, { 1.0f, colours::text } };
+        const Stop stops[] = { { 0.0f, colours::glass }, { 0.35f, colours::pink.interpolatedWith (colours::glass, 0.55f) }, { 0.6f, colours::pink },
+                               { 0.78f, colours::mauve }, { 0.92f, colours::accent }, { 1.0f, colours::text } };
         int i = 0;
         while (i < 4 && t > stops[i + 1].at)
             ++i;

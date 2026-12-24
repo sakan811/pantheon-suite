@@ -59,10 +59,10 @@ struct SlotInfo
     float wet = 1.0f;
 };
 
-// Vertical hardware meter bar (-60 to 0 dBFS): green, amber above -12 dB, red above -3 dB, with held peak marker.
+// Vertical hardware meter bar (-60 to 0 dBFS): green, orange above -12 dB, red above -3 dB, with held peak marker.
 void paintVerticalLevelBar (juce::Graphics& g, const juce::Rectangle<float>& bar, const MeterBallistics& meter)
 {
-    g.setColour (juce::Colours::black.withAlpha (0.85f));
+    g.setColour (colours::panelEdge);
     g.fillRoundedRectangle (bar.expanded (1.0f, 0.0f), 2.0f);
     g.setColour (colours::dim.withAlpha (0.45f));
     for (int i = 0; i <= 4; ++i)
@@ -97,13 +97,13 @@ class MixerStripLamp : public juce::TextButton
 {
 public:
     using juce::TextButton::TextButton;
-    juce::Colour lamp = colours::amber;
+    juce::Colour lamp = colours::highlight;
 
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
         ui::hw::drawPushButton (g, getLocalBounds().toFloat(), getToggleState(), lamp, down, highlighted, isEnabled());
         g.setFont (ui::labelFont (juce::jmin (9.5f, (float) getHeight() * 0.5f)));
-        g.setColour (getToggleState() && lamp.getPerceivedBrightness() > 0.5f ? colours::lampInk : colours::text);
+        g.setColour (getToggleState() ? colours::lampInk : colours::text);
         g.drawText (getButtonText().toUpperCase(), getLocalBounds().translated (0, down ? 1 : 0), juce::Justification::centred);
     }
 };
@@ -150,7 +150,7 @@ public:
         g.setFont (ui::labelFont (9.0f));
         const auto ink = missing ? colours::bad
                        : bypassed ? colours::dim
-                       : (getToggleState() && lamp.getPerceivedBrightness() > 0.5f ? colours::lampInk : colours::text);
+                       : (getToggleState() ? colours::lampInk : colours::text);
         g.setColour (ink);
         g.drawFittedText (getButtonText().toUpperCase(), getLocalBounds().reduced (4, 0).translated (0, down ? 1 : 0),
                           juce::Justification::centred, 1);
@@ -201,7 +201,7 @@ void syncSlotButtons (MixerView& view,
         auto* btn = buttons.add (new MixerSlotButton());
         btn->setClickingTogglesState (false);
         btn->setWantsKeyboardFocus (false);
-        btn->lamp = colours::amber;
+        btn->lamp = colours::highlight;
         container.addAndMakeVisible (btn);
     }
     for (int i = 0; i < (int) infos.size(); ++i)
@@ -352,7 +352,7 @@ public:
 
         // Ø: both channels inverted at the source, before the chain
         polarityButton.setClickingTogglesState (true);
-        polarityButton.lamp = colours::amber;
+        polarityButton.lamp = colours::highlight;
         polarityButton.setTooltip (juce::String (juce::CharPointer_UTF8 ("Polarity (\xC3\x98): invert both channels, at the track's source")));
         polarityButton.setWantsKeyboardFocus (false);
         polarityButton.onClick = [this]
@@ -410,7 +410,7 @@ public:
         addAndMakeVisible (faderSlider);
 
         dbLabel.setFont (ui::lcdFont (10.0f));
-        dbLabel.setColour (juce::Label::textColourId, colours::amber);
+        dbLabel.setColour (juce::Label::textColourId, colours::highlight);
         dbLabel.setJustificationType (juce::Justification::centred);
         dbLabel.setText ("+0.0 dB", juce::dontSendNotification);
         addAndMakeVisible (dbLabel);
@@ -627,7 +627,7 @@ public:
         addAndMakeVisible (faderSlider);
 
         dbLabel.setFont (ui::lcdFont (10.0f));
-        dbLabel.setColour (juce::Label::textColourId, colours::amber);
+        dbLabel.setColour (juce::Label::textColourId, colours::highlight);
         dbLabel.setJustificationType (juce::Justification::centred);
         dbLabel.setText ("+0.0 dB", juce::dontSendNotification);
         addAndMakeVisible (dbLabel);
@@ -702,7 +702,7 @@ public:
     explicit MasterStrip (MixerView& owner) : view (owner)
     {
         titleLabel.setFont (ui::labelFont (11.0f));
-        titleLabel.setColour (juce::Label::textColourId, colours::amber);
+        titleLabel.setColour (juce::Label::textColourId, colours::highlight);
         titleLabel.setJustificationType (juce::Justification::centred);
         titleLabel.setText ("MASTER", juce::dontSendNotification);
         addAndMakeVisible (titleLabel);
@@ -755,7 +755,7 @@ public:
         addAndMakeVisible (faderSlider);
 
         gainLabel.setFont (ui::lcdFont (10.0f));
-        gainLabel.setColour (juce::Label::textColourId, colours::amber);
+        gainLabel.setColour (juce::Label::textColourId, colours::highlight);
         gainLabel.setJustificationType (juce::Justification::centred);
         gainLabel.setText ("+0.0 dB", juce::dontSendNotification);
         addAndMakeVisible (gainLabel);
@@ -868,7 +868,7 @@ public:
     {
         const auto area = getLocalBounds().toFloat();
         ui::hw::fillMetal (g, area, colours::panel.brighter (0.04f));
-        g.setColour (colours::amber.withAlpha (0.35f));
+        g.setColour (colours::highlight.withAlpha (0.35f));
         g.drawRect (getLocalBounds(), 1);
         paintVerticalLevelBar (g, barL, meterL);
         paintVerticalLevelBar (g, barR, meterR);

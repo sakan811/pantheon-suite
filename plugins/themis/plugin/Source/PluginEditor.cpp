@@ -20,7 +20,7 @@ ThemisEditor::ThemisEditor (ThemisProcessor& p)
       avgKnob (p.apvts, params::avgTime, "Averaging", "How much of the track the curve averages. Infinite (the default) is the whole track since Reset; "
                                                       "10 s, 30 s or 2 min follow only the last part you played."),
       toleranceKnob (p.apvts, params::tolerance, "Tolerance", "How wide the green band around the target curve is. 1.00x is the normal width; lower is stricter "
-                                                              "(more of the curve turns amber or red), higher is looser. Double-click for 1.00x."),
+                                                              "(more of the curve turns orange or red), higher is looser. Double-click for 1.00x."),
       ceilingKnob (p.apvts, params::truePeakCeiling, "True-peak ceiling",
                    "The highest peak the master may reach, measured between the samples as an encode would see it. Above it Themis warns (CLIPPING, "
                    "the PEAKS graph and the master plan, whose COPY for Aegis uses this value). -1 dBTP is the usual streaming limit; double-click for it. "
@@ -80,7 +80,7 @@ ThemisEditor::ThemisEditor (ThemisProcessor& p)
     copyEqButton.onClick = [this] { copyTonalEq(); };
     holdButton.setClickingTogglesState (true);
     holdButton.setToggleState (proc.hasHeldCurve(), juce::dontSendNotification);
-    holdButton.setTooltip ("Keep the measured tonal curve as it is now and draw it behind the live one as a pale ghost, to judge a change against what it was: "
+    holdButton.setTooltip ("Keep the measured tonal curve as it is now and draw it behind the live one as a brown ghost, to judge a change against what it was: "
                            "change the master, press Reset, play the same part again and compare the two. Click again to let it go. Not saved with the session.");
     holdButton.onClick = [this] { toggleHeldCurve(); };
     shownCeilingDb = proc.paramReader.truePeakCeilingDb();
@@ -199,15 +199,15 @@ void ThemisEditor::toggleHeldCurve()
         return;
     }
     view.update();
-    setStatus ("Holding the curve as it is now (the pale ghost). Change the master, press Reset, play the same part again and compare.", false);
+    setStatus ("Holding the curve as it is now (the brown ghost). Change the master, press Reset, play the same part again and compare.", false);
 }
 
-// The status window between messages: the first note about how the plugin is being used (a warning in amber), else the tip.
+// The status window between messages: the first note about how the plugin is being used (a warning in orange), else the tip.
 void ThemisEditor::showIdleStatus()
 {
     const auto notes = usage::notesFor (proc.usageState());
     const juce::String text = notes.empty() ? juce::String (usage::idleTip()) : juce::String (notes.front().text);
-    const auto colour = ! notes.empty() && notes.front().severity == ui::Severity::warning ? colours::warn : colours::amber.withAlpha (0.8f);
+    const auto colour = ! notes.empty() && notes.front().severity == ui::Severity::warning ? colours::warn : colours::highlight;
     if (statusLabel.getText() != text || statusLabel.findColour (juce::Label::textColourId) != colour)
     {
         statusLabel.setColour (juce::Label::textColourId, colour);
@@ -217,7 +217,7 @@ void ThemisEditor::showIdleStatus()
 
 void ThemisEditor::setStatus (const juce::String& text, bool isError)
 {
-    statusLabel.setColour (juce::Label::textColourId, isError ? colours::warn : colours::amber.withAlpha (0.8f));
+    statusLabel.setColour (juce::Label::textColourId, isError ? colours::warn : colours::highlight);
     statusLabel.setText (text, juce::dontSendNotification);
     statusTicks = 30 * (isError ? 12 : 20);
 }
@@ -332,7 +332,7 @@ void ThemisEditor::paint (juce::Graphics& g)
     paintVerdictPlate (g);
     paintHeaderGroups (g);
 
-    ui::hw::drawGlass (g, statusWindow.toFloat(), 3.0f, colours::amber);
+    ui::hw::drawGlass (g, statusWindow.toFloat(), 3.0f, colours::highlight);
     ui::hw::drawGlassOverlay (g, statusWindow.toFloat(), 3.0f, false);
 }
 
@@ -353,7 +353,7 @@ void ThemisEditor::paintVerdictPlate (juce::Graphics& g) const
     const auto state = advicePanel.verdictState();
     const auto colour = colours::forVerdict (state.verdict);
     const auto plate = verdictPlate.toFloat();
-    ui::hw::drawGlass (g, plate, 3.0f, colours::amber);
+    ui::hw::drawGlass (g, plate, 3.0f, colours::highlight);
     ui::hw::drawGlassOverlay (g, plate, 3.0f, false);
 
     const auto text = plate.reduced (8.0f, 0.0f);
@@ -362,7 +362,7 @@ void ThemisEditor::paintVerdictPlate (juce::Graphics& g) const
     g.setColour (colour);
     g.setFont (ui::lcdFont (15.0f, juce::Font::bold));
     g.drawText (juce::String (themis::plan::verdictWord (state.verdict)), area.removeFromTop (17.0f).toNearestInt(), juce::Justification::centredLeft);
-    g.setColour (colours::amber);
+    g.setColour (colours::highlight);
     g.setFont (ui::lcdFont (10.0f));
     g.drawText (advicePanel.plateDetail(), area.toNearestInt(), juce::Justification::centredLeft);
 }
