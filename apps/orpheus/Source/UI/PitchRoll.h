@@ -41,6 +41,7 @@ public:
     std::function<void()> onSelectionChanged, onEdited;
     std::function<void (juce::int64)> onSeek;
     std::function<void()> onNothingToAdd; // a note was asked for where no pitch can be found
+    std::function<void()> onKeptDetected; // a detected note was asked to be removed
     juce::String overlayText;     // shown over the display instead of the notes (analysing ...)
     float overlayProgress = -1.0f;
     bool snapToScale = true;      // dragging moves a note from scale note to scale note
@@ -288,6 +289,31 @@ public:
         for (const auto i : which)
             session.notes[i].reset();
         applyEdit (which);
+    }
+
+    // Takes the selected notes that were added by hand away again (Session::removeAddedNotes); says so when some of them, or all, were not.
+    bool removeAddedSelected()
+    {
+        const auto which = selectedIndices();
+        const bool all = std::all_of (which.begin(), which.end(), [this] (size_t i) { return session.isAddedNote (i); });
+        if (! all && onKeptDetected)
+            onKeptDetected();
+        if (! session.removeAddedNotes (which))
+            return false;
+        std::set<int> left; // the detected ones that were selected too
+        for (const auto& n : session.notes)
+            if (selected.count (n.start) > 0)
+                left.insert (n.start);
+        selected = std::move (left);
+        selectionChanged();
+        editedNow();
+        return true;
+    }
+
+    bool addedNoteSelected() const
+    {
+        const auto which = selectedIndices();
+        return std::any_of (which.begin(), which.end(), [this] (size_t i) { return session.isAddedNote (i); });
     }
 
     void straightenSelected()
@@ -974,6 +1000,7 @@ private:
         m.addItem (1, "Snap to scale", any);
         m.addItem (2, "Straighten (no drift, no vibrato)", any);
         m.addItem (3, "Reset note", any);
+        m.addItem (8, "Remove the note added by hand", addedNoteSelected());
         m.addSeparator();
         m.addItem (4, "Split here", hit >= 0);
         m.addItem (5, "Merge with next", any);
@@ -993,6 +1020,7 @@ private:
                                  case 5: mergeSelected(); break;
                                  case 6: selectAll(); break;
                                  case 7: addNoteAtSample (sampleAtClick); break;
+                                 case 8: removeAddedSelected(); break;
                                  default: break;
                              }
                          });

@@ -38,6 +38,8 @@ public:
     // Saves to the project file the session has (silently), or asks where if it has none yet. Save As always asks.
     bool save();
     void saveAs();
+    void chooseAndExport();
+    void chooseWhere (const juce::String& title, const juce::File& start, const juce::String& wildcard, std::function<void (const juce::File&)> write);
     void saveChosen (const juce::File& chosen); // what Save As does with the name typed in its dialog
     bool saveTo (const juce::File& f);
     // Writes the corrected WAV; warns first (through `ask`) when the result is past full scale and the file would clip.
@@ -53,6 +55,8 @@ public:
     std::function<void (const juce::String&)> reportError;
     // Asks where the audio of a project is now that it is not at `missing`, and calls `found` with the answer, or not at all (the checks replace it).
     std::function<void (const juce::File& missing, std::function<void (const juce::File&)> found)> locateAudio;
+    // The dialog that asks where to write: title, where it starts, what it lists, and what to do with the answer (no file when it was cancelled). Replaceable, as `ask` is.
+    std::function<void (const juce::String& title, const juce::File& start, const juce::String& wildcard, std::function<void (const juce::File&)> done)> askWhere;
     // The window title: the file, and a star while there are edits that are not saved. `onTitleChanged` is called when it changes.
     juce::String windowTitle() const;
     std::function<void()> onTitleChanged;
@@ -106,7 +110,6 @@ private:
     void openNow (const juce::File& f, const juce::File& located = {}); // `located`: where the user says the project's audio is now
     void showOpenMenu();
     void chooseAndOpen();
-    void chooseAndExport();
     void updateTitle();
     void showError (const juce::String& message);
     AdviceInput adviceInput() const;

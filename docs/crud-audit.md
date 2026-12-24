@@ -10,11 +10,7 @@ Nemesis, Hestia, Atlas, Harmonia and Selene that write settings. It did not read
 
 ## 1. Loses the user's work
 
-1 to 10, 45, 46 and 66 are fixed.
-
-| # | Where | What happens | |
-|---|---|---|---|
-| 63 | `apps/orpheus/Source/UI/MainComponent.cpp` (`saveAs`, `chooseAndExport`) | A recording opened from outside while the Save As or Export file dialog is up is what gets written under the name chosen for the one before. The questions that come after the dialog are guarded (`forThisRecording`), the dialog itself is not. | V |
+1 to 10, 45, 46, 63 and 66 are fixed: nothing is left here.
 
 ## 2. Wrong sound or wrong data
 
@@ -38,7 +34,8 @@ Nemesis, Hestia, Atlas, Harmonia and Selene that write settings. It did not read
 
 ## 4. Missing operations
 
-- **55. Orpheus:** a note added by hand (`Session.h:367`) can be taken away by UNDO only; Backspace and RESET just reset it, so after save and reopen it is there for good. (V)
+55 is done.
+
 - **56. Olympus, window:** a MIDI clip cannot be split, copied, cut or duplicated from its menu. "Split at playhead" says that no clip is there, and Duplicate leaves the MIDI clips of a mixed
   selection out without a word. `duplicate_clip` on the server takes both kinds. (V)
 - **57. Olympus:** a track cannot be duplicated, in the window or on the server. (V)

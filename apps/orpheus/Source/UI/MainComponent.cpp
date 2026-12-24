@@ -50,6 +50,12 @@ void styleToggle (juce::TextButton& b)
 MainComponent::MainComponent (bool withAudioDevice)
 {
     locateAudio = [this] (const juce::File& missing, std::function<void (const juce::File&)> found) { chooseAudioOf (missing, std::move (found)); };
+    askWhere = [this] (const juce::String& title, const juce::File& start, const juce::String& wildcard, std::function<void (const juce::File&)> done)
+    {
+        chooser = std::make_unique<juce::FileChooser> (title, start, wildcard);
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [done = std::move (done)] (const juce::FileChooser& fc) { done (fc.getResult()); });
+    };
     setLookAndFeel (&look);
     setWantsKeyboardFocus (true);
 
@@ -60,6 +66,7 @@ MainComponent::MainComponent (bool withAudioDevice)
     roll.onSelectionChanged = [this] { refreshInspector(); updateLoop(); };
     roll.onEdited = [this] { refreshInspector(); };
     roll.onSeek = [this] (juce::int64 s) { seek (s); };
+    roll.onKeptDetected = [this] { say ("Only notes you added yourself are removed. Backspace resets a note."); };
     roll.onNothingToAdd = [this] { say ("No pitch can be found here: nothing was added."); };
 
     for (auto* b : { &openButton, &saveButton, &saveAsButton, &exportButton, &undoButton, &redoButton, &playButton, &rewindButton, &loopButton, &originalButton, &snapButton, &correctAllButton,
@@ -276,7 +283,7 @@ MainComponent::MainComponent (bool withAudioDevice)
     straightenButton.setTooltip ("Remove drift and vibrato from the selected notes");
     splitButton.setTooltip ("Cut the selected note in two at the playhead, or at the pointer if it is over the note (S)");
     mergeButton.setTooltip ("Join the selected note with the next one, or the selected notes into one (M)");
-    resetNoteButton.setTooltip ("Take back everything done to the selected notes (Backspace)");
+    resetNoteButton.setTooltip ("Take back everything done to the selected notes (Backspace). Shift+Backspace removes a note you added yourself");
     snapNoteButton.onClick = [this] { roll.snapSelected(); };
     straightenButton.onClick = [this] { roll.straightenSelected(); };
     resetNoteButton.onClick = [this] { roll.resetSelected(); };
@@ -634,19 +641,26 @@ void MainComponent::saveAs()
     if (! session.isAnalysed() || job != nullptr)
         return;
     const auto start = projectFile != juce::File() ? projectFile : session.file.withFileExtension ("orpheus");
-    chooser = std::make_unique<juce::FileChooser> ("Save project", start, "*.orpheus");
-    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-                          [this] (const juce::FileChooser& fc)
-                          {
-                              if (fc.getResult() != juce::File())
-                                  saveChosen (fc.getResult());
-                          });
+    chooseWhere ("Save project", start, "*.orpheus", [this] (const juce::File& f) { saveChosen (f); });
 }
 
 void MainComponent::saveChosen (const juce::File& chosen)
 {
     const auto target = withExtension (chosen, "orpheus");
     askToReplace (chosen, target, [this, target] { saveTo (target); });
+}
+
+// The file dialog before a write: what is chosen in it is for the recording that was open when it came up (see forThisRecording).
+void MainComponent::chooseWhere (const juce::String& title, const juce::File& start, const juce::String& wildcard, std::function<void (const juce::File&)> write)
+{
+    const auto chosen = std::make_shared<juce::File>();
+    askWhere (title, start, wildcard, [chosen, guarded = forThisRecording ([chosen, write = std::move (write)] { write (*chosen); })] (const juce::File& f)
+              {
+                  if (f == juce::File())
+                      return; // cancelled
+                  *chosen = f;
+                  guarded();
+              });
 }
 
 // A file can be opened from outside while a question is up: the answer was about the recording that was open then, and must not write another one,
@@ -690,16 +704,10 @@ bool MainComponent::saveTo (const juce::File& f)
 
 void MainComponent::chooseAndExport()
 {
-    if (! session.isAnalysed())
+    if (! session.isAnalysed() || job != nullptr)
         return;
     const auto start = session.file.getSiblingFile (session.file.getFileNameWithoutExtension() + "_tuned.wav");
-    chooser = std::make_unique<juce::FileChooser> ("Export corrected audio", start, "*.wav");
-    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-                          [this] (const juce::FileChooser& fc)
-                          {
-                              if (fc.getResult() != juce::File())
-                                  exportTo (fc.getResult());
-                          });
+    chooseWhere ("Export corrected audio", start, "*.wav", [this] (const juce::File& f) { exportTo (f); });
 }
 
 void MainComponent::exportTo (const juce::File& chosen)
@@ -977,7 +985,14 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (character == 'f' && ! mods.isAnyModifierKeyDown()) { roll.fitToSession(); return true; }
     if (character == 'z' && ! mods.isAnyModifierKeyDown()) { roll.zoomToSelection(); return true; }
     if (code == juce::KeyPress::tabKey) { originalButton.setToggleState (! originalButton.getToggleState(), juce::sendNotification); return true; }
-    if (code == juce::KeyPress::backspaceKey || code == juce::KeyPress::deleteKey) { roll.resetSelected(); return true; }
+    if (code == juce::KeyPress::backspaceKey || code == juce::KeyPress::deleteKey)
+    {
+        if (! mods.isShiftDown())
+            roll.resetSelected();
+        else
+            roll.removeAddedSelected();
+        return true;
+    }
     if (code == juce::KeyPress::returnKey) { roll.snapSelected(); return true; }
     if (code == juce::KeyPress::upKey || code == juce::KeyPress::downKey)
     {

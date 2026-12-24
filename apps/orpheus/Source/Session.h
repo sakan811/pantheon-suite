@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <map>
+#include <limits>
 #include <memory>
 #include <functional>
 #include <optional>
@@ -371,7 +372,19 @@ public:
         size_t at = 0;
         while (at < notes.size() && notes[at].start <= frame)
             ++at;
-        const int gapStart = at > 0 ? notes[at - 1].end : 0, gapEnd = at < notes.size() ? notes[at].start : contour.numFrames();
+        int gapStart = at > 0 ? notes[at - 1].end : 0, gapEnd = at < notes.size() ? notes[at].start : contour.numFrames();
+        // A stretch that another note still uses (a piece of an added note was removed) keeps its frames and its pitch: pointed at, it gives the note back; else it bounds
+        // the search.
+        for (const auto& s : found)
+            if (isUsed (s, notes))
+            {
+                if (frame >= s.start && frame < s.end)
+                    return addPiece (at, std::max (gapStart, s.start), std::min (gapEnd, s.end));
+                if (s.end <= frame)
+                    gapStart = std::max (gapStart, s.end);
+                else
+                    gapEnd = std::min (gapEnd, s.start);
+            }
         const auto span = missed::findAt (mono.data(), (int) mono.size(), contour, gapStart, gapEnd, frame, analysisSettingsFor (analysedRange));
         if (span.end <= span.start)
             return -1;
@@ -394,6 +407,50 @@ public:
         notes.insert (notes.begin() + (long) at, makeNote (contour, span.start, span.end));
         changedNote (at);
         return (int) at;
+    }
+
+    // Whether a note was added by hand (addMissedNote), is a piece of one, or several such merged: it begins and ends in stretches of `found`, and nothing was
+    // sung between them. Merged with a detected note it is that one's.
+    bool isAddedNote (size_t i) const
+    {
+        if (i >= notes.size())
+            return false;
+        const auto& n = notes[i];
+        const auto inStretch = [this] (int f) { return std::any_of (found.begin(), found.end(), [f] (const NoteSpan& s) { return f >= s.start && f < s.end; }); };
+        if (! inStretch (n.start) || ! inStretch (n.end - 1))
+            return false;
+        for (int f = n.start; f < n.end; ++f)
+            if (contour.isVoiced (f) && ! inStretch (f))
+                return false;
+        return true;
+    }
+
+    // Takes those of the notes that were added by hand away again, as one step to undo, and with the last note in a stretch the pitch found for it; detected notes
+    // among `which` are left alone. False, and nothing changes, when none was added by hand.
+    bool removeAddedNotes (const std::vector<size_t>& which)
+    {
+        std::vector<Note> gone, left;
+        for (size_t i = 0; i < notes.size(); ++i)
+            (std::find (which.begin(), which.end(), i) != which.end() && isAddedNote (i) ? gone : left).push_back (notes[i]);
+        if (gone.empty())
+            return false;
+        pushUndo();
+        int first = gone.front().start, last = gone.back().end;
+        auto spans = found;
+        spans.erase (std::remove_if (spans.begin(), spans.end(), [&] (const NoteSpan& s)
+                                     {
+                                         const bool touched = std::any_of (gone.begin(), gone.end(), [&s] (const Note& n) { return overlap (n, s); });
+                                         if (! touched || isUsed (s, left))
+                                             return false;
+                                         first = std::min (first, s.start);
+                                         last = std::max (last, s.end);
+                                         return true;
+                                     }),
+                     spans.end());
+        notes = std::move (left);
+        setFound (std::move (spans));
+        changed (first, last);
+        return true;
     }
 
     static std::vector<Note> snappedTo (const std::vector<Note>& source, const Key& key, float amount)
@@ -670,6 +727,23 @@ public:
     }
 
 private:
+    int addPiece (size_t at, int start, int end)
+    {
+        int voiced = 0;
+        for (int f = start; f < end; ++f)
+            voiced += contour.isVoiced (f) ? 1 : 0;
+        if (voiced < missed::kMinFrames)
+            return -1;
+        pushUndo();
+        notes.insert (notes.begin() + (long) at, makeNote (contour, start, end));
+        changedNote (at);
+        return (int) at;
+    }
+    static bool overlap (const Note& n, const NoteSpan& s) { return n.start < s.end && n.end > s.start; }
+    static bool isUsed (const NoteSpan& s, const std::vector<Note>& by)
+    {
+        return std::any_of (by.begin(), by.end(), [&s] (const Note& n) { return overlap (n, s); });
+    }
     // The contour and the marks are the detected ones with these stretches laid over them.
     void setFound (std::vector<NoteSpan> spans)
     {

@@ -804,6 +804,71 @@ int main()
                 back = s.notes[i].identicalTo (whole[i]);
             test::check (back && sameAudio (s.output, s.source), "... and UNDO brings it back whole");
 
+            // taken away again, also in the project that is opened later, and nothing else with it
+            {
+                auto& t = w2->session;
+                auto& r = w2->roll;
+                const auto others = t.notes;
+                test::check (t.isAddedNote (5) && ! t.isAddedNote (4) && ! t.isAddedNote (6), "a reopened project knows which note was added by hand");
+                r.select ({ 4 });
+                w2->keyPressed (juce::KeyPress (juce::KeyPress::backspaceKey, juce::ModifierKeys::shiftModifier, 0));
+                test::check (t.notes.size() == had + 1 && w2->noticeText().contains ("you added yourself"), "Shift+Backspace leaves a detected note, and says why");
+                r.select ({ 5 });
+                r.splitAtSample ((juce::int64) (middle * t.sampleRate));
+                r.select ({ 4, 5, 6 }); // a detected one, and both halves of the added one
+                w2->keyPressed (juce::KeyPress (juce::KeyPress::backspaceKey, juce::ModifierKeys::shiftModifier, 0));
+                test::check (t.notes.size() == had && t.found.empty() && t.contour.midi == contourBefore && t.marks == marksBefore && sameAudio (t.output, t.source) && t.notes[4].identicalTo (others[4]) && r.selectedIndices() == std::vector<size_t> { 4 },
+                             "Shift+Backspace takes the added note away with its pitch and its sound, and no other note");
+                test::check (w2->noticeText().contains ("you added yourself"), "... and says that the detected one stays");
+                auto w3 = makeBare();
+                juce::AudioBuffer<float> third;
+                third.makeCopyOf (s.source);
+                w3->session.adoptAudio (std::move (third), s.sampleRate, juce::File ("phrase.wav"));
+                w3->analyseNow();
+                test::check (w3->session.applyXml (*t.toXml()) && w3->session.notes.size() == had, "... and it stays away in the saved project");
+                w2->undo();
+                test::check (t.notes.size() == had + 2 && t.found.size() == 1, "... one UNDO brings it back as it was, split");
+
+                // One half merged with a detected note: that one keeps the pitch found for it.
+                juce::AudioBuffer<float> whole2;
+                r.select ({ 6 });
+                r.mergeSelected();
+                t.notes[5].reset();        // a note that is added again comes without edits
+                t.notes[6].target += 1.0f; // so that its sound depends on its pitch
+                t.changedAll();
+                whole2.makeCopyOf (t.output);
+                const auto pitch = t.contour.midi;
+                r.select ({ 5, 6 });
+                test::check (t.isAddedNote (5) && ! t.isAddedNote (6) && r.removeAddedSelected() && t.notes.size() == had && t.found.size() == 1 && t.contour.isVoiced (t.notes[5].start),
+                             "a half that was merged with a detected note stays, with its pitch; the other half goes");
+                const int back = t.addMissedNote (t.found[0].start + 2);
+                test::check (back == 5 && t.notes.size() == had + 1 && t.found.size() == 1 && t.contour.midi == pitch && sameAudio (t.output, whole2), "... it can be added again, and the merged one keeps its pitch and its sound");
+                w3->analyseNow();
+                test::check (w3->session.applyXml (*t.toXml()) && sameAudio (w3->session.output, t.output), "... also in the saved project");
+
+                // Two added notes merged are an added note still. (Both halves again, as two stretches a project may hold.)
+                auto two = t.toXml();
+                while (auto* e = two->getChildByName ("Found"))
+                    two->removeChildElement (e, true);
+                while (auto* e = two->getChildByName ("Note"))
+                    two->removeChildElement (e, true);
+                const auto span = t.found[0];
+                const int cut = (span.start + span.end) / 2;
+                for (const auto& [a, b] : { std::pair { span.start, cut - 1 }, std::pair { cut + 1, span.end } })
+                    for (const char* tag : { "Found", "Note" })
+                    {
+                        auto* e = two->createNewChildElement (tag);
+                        e->setAttribute ("start", a);
+                        e->setAttribute ("end", b);
+                    }
+                w3->analyseNow();
+                const bool read = w3->session.applyXml (*two) && w3->session.notes.size() == 2 && w3->session.found.size() == 2;
+                w3->roll.select ({ 0, 1 });
+                w3->roll.mergeSelected();
+                test::check (read && w3->session.notes.size() == 1 && w3->session.isAddedNote (0) && w3->roll.removeAddedSelected() && w3->session.notes.empty() && w3->session.found.empty(),
+                             "two added notes merged into one are taken away as one");
+            }
+
             // a damaged project: the stretch is lost, or thousands of splinters are in its place
             auto lost = s.toXml();
             while (auto* e = lost->getChildByName ("Found"))
@@ -1142,6 +1207,47 @@ int main()
             gAnswer = true;
             w->exportTo (dir.getChildFile ("Mix 1.5"));
             test::check (dotted.getSize() == first, "... and 'replace' writes it");
+
+            // The same for the file dialogs themselves: a name chosen in one that came up for another recording.
+            {
+                const auto dialog = w->askWhere;
+                std::vector<std::function<void (const juce::File&)>> answers;
+                w->askWhere = [&answers] (const juce::String&, const juce::File&, const juce::String&, std::function<void (const juce::File&)> done) { answers.push_back (std::move (done)); };
+                w->saveAs();
+                w->chooseAndExport();
+                const auto project = dir.getChildFile ("Dialog.orpheus"), wav = dir.getChildFile ("Dialog.wav");
+                test::check (answers.size() == 2, "(both dialogs are up)");
+                w->loadFile (dotted); // opened from outside
+                waitIdle (*w);
+                gErrors.clear();
+                answers[0] (project);
+                answers[1] (wav);
+                test::check (w->session.file == dotted && ! project.exists() && ! wav.exists() && gErrors.size() == 2 && gErrors[0].contains ("Another recording"),
+                             "a name chosen in Save As or Export after another recording was opened writes nothing, and says so");
+                answers.clear();
+                gErrors.clear();
+                w->saveAs();
+                w->chooseAndExport();
+                answers[0] ({});
+                answers[1] ({});
+                test::check (gErrors.empty() && ! project.exists() && ! wav.exists(), "... Cancel writes and says nothing");
+                answers[0] (project);
+                answers[1] (wav);
+                test::check (project.existsAsFile() && wav.getSize() > 100000 && gErrors.empty(), "... and with the recording it came up for, it writes");
+                answers.clear();
+                w->reanalyse();
+                const bool analysing = w->isBusy() && w->session.isAnalysed();
+                w->saveAs();
+                w->chooseAndExport();
+                test::check (analysing && answers.empty(), "neither dialog comes up while the recording is analysed again");
+                waitIdle (*w);
+                w->askWhere = dialog;
+                w->loadFile (take);
+                waitIdle (*w);
+                for (auto& n : w->session.notes)
+                    n.gainDb = 3.0f;
+                w->session.changedAll();
+            }
 
             // An answer that comes after another recording was opened writes nothing: here the file to replace is that recording
             for (auto& n : w->session.notes)
