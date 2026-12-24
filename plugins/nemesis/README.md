@@ -54,7 +54,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 > `Inf` holds the band at `THRESH`, while finite `RATIO` (`1 − 1/ratio`, `6 dB` soft knee, Giannoulis, Massberg & Reiss, JAES 2012) softens loud sibilants.
 
 > [!IMPORTANT]
-> **LISTEN** and **DELTA** are monitoring modes (never saved as sound); switch both **off** before bouncing or exporting.
+> **LISTEN** and **DELTA** are monitoring modes (not saved in your own presets, and left as they are by **A / B**, also after *Find the S*, which switches **LISTEN** on); switch both **off** before bouncing or exporting.
 
 > [!WARNING]
 > Taking off `10 dB` or more risks a noticeable lisp (flagged in the bottom strip); switching **LOOK-AHEAD** while playing clears the delay ring (brief gap).

@@ -86,9 +86,10 @@ void HeraProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce
 
 void HeraProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
-    programs.saveTo (apvts.state);
-    ab.saveTo (apvts.state);
-    if (auto xml = apvts.copyState().createXml())
+    auto state = apvts.copyState(); // never into the live tree: the host may save on any thread
+    programs.saveTo (state);
+    ab.saveTo (state);
+    if (auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
 }
 

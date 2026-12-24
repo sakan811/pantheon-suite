@@ -67,9 +67,9 @@ void HermesProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 
 void HermesProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
-    programs.saveTo (apvts.state);
-    ab.saveTo (apvts.state);
-    auto state = apvts.copyState();
+    auto state = apvts.copyState(); // never into the live tree: the host may save on any thread
+    programs.saveTo (state);
+    ab.saveTo (state);
     {
         const juce::ScopedLock sl (referenceLock);
         state.setProperty ("refPath", referencePath, nullptr);

@@ -46,7 +46,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 | **Headroom for stacked chords** | Lower `Master Gain` (e.g. *Velvet Strings* / *Breezy Ensemble* default to `−5.0` / `−5.5 dB`) | Prevents bottom-strip `peak ≥ 0.99` warnings in 16-voice `Poly` or 4-note `Unison`. |
 
 > [!TIP]
-> **Workflow & MIDI:** Step 24 presets with `<` / `>`, use **A/B**, **Undo/Redo** (`Cmd+Z`), and click the `C3–B4` keyboard alongside Pitch Bend, `CC64` sustain, and `CC1` mod wheel.
+> **Workflow & MIDI:** Step 24 presets, then your own, with `<` / `>`, use **A/B**, **Undo/Redo** (`Cmd+Z`), and click the `C3–B4` keyboard alongside Pitch Bend, `CC64` sustain, and `CC1` mod wheel.
 
 > [!NOTE]
 > **Voices & display:** `Poly` runs 16 voices, `Mono` uses last-note legato glide, `Unison` stacks 4 stereo voices (`4` notes max); the oscilloscope triggers on the first rising zero-crossing.
@@ -63,7 +63,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Group / Module | Control | Range / Options | Default | Purpose |
 |---|---|---|---|---|
-| **Header / Analog** | **Preset** | 24 City Pop presets (`<` / `>` wrap) · [your own](../../README.md#your-own-presets-undo-and-ab) | `Init` | Loads all 38 parameters (unspecified return to defaults) |
+| **Header / Analog** | **Preset** | 24 City Pop presets (`<` / `>` step through them and your own, and wrap) · [your own](../../README.md#your-own-presets-undo-and-ab) | `Init` | Loads all 38 parameters (unspecified return to defaults) |
 | **Header / Analog** | **Voice Mode** / **Glide** | `Poly, Mono, Unison` · `0 – 500 ms` | `Poly` · `0 ms` | 16-voice poly, mono legato, or 4-voice stereo unison (`4` notes max); glide time |
 | **Header / Analog** | **Analog Drift** / **Master Gain** | `0 – 100%` · `-24.0 – +12.0 dB` | `20%` · `-3.0 dB` | Per-voice slow pitch/filter drift; master stereo output level |
 | **OSC 1** | **Wave** / **PWM** / **Sub** | `Saw, Pulse, Triangle, Sine` · `5 – 95%` · `0 – 100%` | `Saw` · `50%` · `35%` | PolyBLEP/PolyBLAMP Osc 1 + pulse width + `-1 oct` sub |

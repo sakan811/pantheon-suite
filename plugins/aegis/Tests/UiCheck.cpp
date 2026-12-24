@@ -521,6 +521,26 @@ int main()
         editor.finishAutoGain();
         check (std::fabs (readParams (q.apvts).gainDb - 5.0f) < 1e-3f, fmt ("silence leaves GAIN at 5 dB (it is %.4f)", readParams (q.apvts).gainDb));
         check (ui::hasNote (editor.shownNotes(), "heard nothing", ui::Severity::info), "the strip says that AUTO GAIN heard nothing");
+
+        // Other settings chosen while it listens: its answer belongs to the ones that are gone.
+        juce::MemoryBlock session;
+        q.getStateInformation (session);
+        const std::pair<const char*, std::function<void()>> changes[] { { "a preset", [&] { q.setCurrentProgram (2); } }, { "B of A / B", [&] { q.ab.select (1); } }, { "UNDO", [&] { editor.undoControls().undo(); } },
+                                                                       { "REDO", [&] { editor.undoControls().redo(); } }, { "a session", [&] { q.setStateInformation (session.getData(), (int) session.getSize()); } } };
+        for (const auto& [what, change] : changes)
+        {
+            editor.autoGainButton.onClick();
+            play (q, -6.0, 48000, false);
+            change();
+            const float chosen = readParams (q.apvts).gainDb;
+            pumpUntil ([&] { return ui::hasNote (editor.shownNotes(), "AUTO GAIN stopped: the settings", ui::Severity::info); });
+            check (ui::hasNote (editor.shownNotes(), "AUTO GAIN stopped: the settings", ui::Severity::info) && std::fabs (readParams (q.apvts).gainDb - chosen) < 1e-4f,
+                   juce::String (what).toStdString() + " chosen while AUTO GAIN listens ends it, and GAIN stays as chosen");
+        }
+        q.undo.clearUndoHistory();
+        editor.autoGainButton.onClick();
+        editor.undoControls().undo();
+        check (ui::hasNote (editor.shownNotes(), "AUTO GAIN is listening", ui::Severity::info), "UNDO with nothing to take back does not end it");
     }
 
     // The kit's behaviour that every plugin relies on, checked here on a real processor: what UNDO takes back, a typed value, a preset chosen again, and a session loaded while in use.

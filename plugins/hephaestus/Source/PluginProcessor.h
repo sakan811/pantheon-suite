@@ -46,7 +46,7 @@ public:
     juce::UndoManager undo; // UNDO / REDO of the parameters (shared/ui Undo.h); declared before the state that records into it
     juce::AudioProcessorValueTreeState apvts;
     ui::UserPresets userPresets { apvts, hep::isGlobalParameter }; // the user's own presets (shared/ui UserPresets.h); the host's program list is the factory ones only
-    ui::AbCompare ab { apvts, {}, { &currentProgram, &userPresets } }; // A/B compare (shared/ui AbCompare.h): two settings, one live
+    ui::AbCompare ab { apvts, [] (const juce::String& pid) { return pid == hep::id::delta || pid == hep::id::match; }, { &currentProgram, &userPresets } }; // A/B compare (shared/ui AbCompare.h): two settings, one live
     double currentSampleRate = 48000.0;
 
 private:

@@ -4,6 +4,9 @@
 #pragma once
 
 #include "DSP/Engine.h"
+
+#include <pantheon/ui/Presets.h>
+
 #include <juce_audio_processors/juce_audio_processors.h>
 
 // The single source of truth for parameters: ids, ranges, defaults, choice lists, and readParams().
@@ -425,12 +428,6 @@ inline void applyPreset (juce::AudioProcessorValueTreeState& s, int index)
     const auto& list = presets();
     if (! juce::isPositiveAndBelow (index, (int) list.size()))
         return;
-    // Start from the defaults so a preset does not inherit what the last one left.
-    for (auto* param : s.processor.getParameters())
-        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param))
-            if (! isGlobalParameter (ranged->paramID))
-                setValue (s, ranged->paramID, ranged->convertFrom0to1 (ranged->getDefaultValue()));
-    for (auto& [pid, value] : list[(size_t) index].values)
-        setValue (s, pid, value);
+    ui::writeSettings (s, list[(size_t) index].values, isGlobalParameter);
 }
 } // namespace atlas

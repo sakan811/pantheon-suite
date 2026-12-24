@@ -10,6 +10,7 @@
 #include <pantheon/ui/Presets.h>
 #include <pantheon/ui/Undo.h>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -61,6 +62,27 @@ inline juce::String itemText (const juce::ComboBox& box, int itemId)
     return index >= 0 ? box.getItemText (index) : juce::String();
 }
 
+// How often each parameter was written.
+struct WriteCount : juce::AudioProcessorParameter::Listener
+{
+    explicit WriteCount (juce::AudioProcessor& p) : processor (p), writes ((size_t) p.getParameters().size())
+    {
+        for (auto* param : processor.getParameters())
+            param->addListener (this);
+    }
+    ~WriteCount() override
+    {
+        for (auto* param : processor.getParameters())
+            param->removeListener (this);
+    }
+    void parameterValueChanged (int index, float) override { ++writes[(size_t) index]; }
+    void parameterGestureChanged (int, bool) override {}
+    int most() const { return *std::max_element (writes.begin(), writes.end()); }
+
+    juce::AudioProcessor& processor;
+    std::vector<int> writes;
+};
+
 // `set` is a continuous parameter that presets set; `kept` is one they leave alone (empty when there is none).
 template <class Processor, class Editor>
 void userPresets (const Check& check, const std::function<UserPresets& (Processor&)>& presetsOf, const std::function<PresetBox& (Editor&)>& boxOf, const juce::String& set, const juce::String& kept)
@@ -93,6 +115,18 @@ void userPresets (const Check& check, const std::function<UserPresets& (Processo
 
     check (box.getNumItems() == q.getNumPrograms() + 1 && itemText (box, PresetBox::kSaveId).startsWith ("Save current") && box.getSelectedId() == q.getCurrentProgram() + 1,
            "the preset box lists the factory presets, then SAVE, and shows the current one");
+
+    int most = 0, before0 = q.apvts.state.getNumProperties();
+    juce::MemoryBlock firstSave;
+    q.getStateInformation (firstSave);
+    check (q.apvts.state.getNumProperties() == before0, "saving the session writes nothing into the live state (a host may save on any thread)");
+    for (int i = q.getNumPrograms(); --i >= 0;)
+    {
+        const WriteCount count (q);
+        q.setCurrentProgram (i);
+        most = juce::jmax (most, count.most());
+    }
+    check (most == 1, "a factory preset writes each parameter once at most, never its default first (" + juce::String (most) + ")");
 
     // Save, change, load.
     q.setCurrentProgram (q.getNumPrograms() - 1);
@@ -235,6 +269,30 @@ void userPresets (const Check& check, const std::function<UserPresets& (Processo
     check (mine.current() == "Two", "UNDO goes back to the renamed preset, not to the one that has its old name now");
     saveAs ("One");
 
+    // An older step still: the one that loaded the preset before it was renamed or deleted, with another preset under its old name by now.
+    for (const bool renames : { true, false })
+    {
+        mine.folder().deleteRecursively();
+        move (q.apvts, set, 0.31f);
+        saveAs ("Old");
+        beginUndoStep (q.apvts);
+        q.setCurrentProgram (0);
+        box.choose (idOf ("Old"));
+        typed = "New";
+        box.choose (renames ? PresetBox::kRenameId : PresetBox::kDeleteId);
+        beginUndoStep (q.apvts);
+        move (q.apvts, set, 0.83f);
+        saveAs ("Old");
+        for (int i = 0; i < 3; ++i) // the new one, the second load, the factory preset
+        {
+            flushUndo (q.apvts);
+            q.apvts.undoManager->undo();
+        }
+        check (near (at (set), first) && mine.current() == (renames ? "New" : ""), juce::String ("UNDO of an older step names the preset that was ") + (renames ? "renamed" : "deleted") + ", not the new one under its old name (" + mine.current() + ")");
+    }
+    mine.folder().deleteRecursively();
+    saveAs ("One");
+
     // A / B: the user's own preset is shown in the slot it was chosen in, and Rename and Delete then act on that one.
     q.ab.select (1);
     q.setCurrentProgram (0);
@@ -273,6 +331,12 @@ void userPresets (const Check& check, const std::function<UserPresets& (Processo
                 saveAs ("One");
                 box.choose (idOf ("One"));
                 check (near (aid->getValue(), aid->getDefaultValue()), "a preset saved with " + aid->paramID + " on does not switch it on");
+                move (q.apvts, aid->paramID, 1.0f);
+                q.ab.select (1 - q.ab.active());
+                check (near (aid->getValue(), 1.0f), "A / B leaves " + aid->paramID + " as it is");
+                move (q.apvts, aid->paramID, aid->getDefaultValue());
+                q.ab.select (1 - q.ab.active());
+                check (near (aid->getValue(), aid->getDefaultValue()), "... on the way back too");
             }
 
     // The folder cannot be made: a file is in its place.

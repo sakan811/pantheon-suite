@@ -6,9 +6,11 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <pantheon/ui/Undo.h>
 
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <map>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -42,9 +44,47 @@ public:
     // Names the controls that are for listening, not part of a sound (a DELTA switch): a preset is saved without them, so loading it switches them off, as a factory preset does.
     Keeps listening;
 
-    // Told when a preset has got another name, or none (it was deleted), so that who keeps a name with settings of its own (an A/B slot) does not come back with one
-    // that is another preset's by then.
-    std::function<void (const juce::String& from, const juce::String& to)> onRenamed;
+    // Which preset, not only what it is called: a step of the undo history and an A/B slot hold one, and every copy follows the preset when it is renamed, and is empty
+    // when it is deleted. A new preset that takes the old name is another one. Locked: a host may choose a program or load a session off the message thread while the
+    // editor reads the name.
+    class Name
+    {
+    public:
+        Name() = default;
+        Name (const Name& o) : preset (o.held()) {}
+        Name& operator= (const Name& o)
+        {
+            auto p = o.held();
+            const juce::ScopedLock sl (lock);
+            preset = std::move (p);
+            return *this;
+        }
+        bool operator== (const Name& o) const { return get() == o.get(); }
+        juce::String get() const
+        {
+            const auto p = held();
+            if (p == nullptr)
+                return {};
+            const juce::ScopedLock sl (p->lock);
+            return p->text;
+        }
+
+    private:
+        friend class UserPresets;
+        struct Preset
+        {
+            juce::CriticalSection lock;
+            juce::String text; // empty once it is deleted
+        };
+        std::shared_ptr<Preset> held() const
+        {
+            const juce::ScopedLock sl (lock);
+            return preset;
+        }
+
+        juce::CriticalSection lock;
+        std::shared_ptr<Preset> preset;
+    };
 
     // Where a check keeps its presets instead of the user's folder: set it before the processor's presets are used.
     static juce::File& rootForChecks()
@@ -93,13 +133,12 @@ public:
         }
         if (! xml.writeTo (fileToWrite (name)))
             return false;
-        forgetRename (name);
         // Joins the last undo step, so UNDO of the settings takes their name back too. Not after an UNDO (it would end the redo list) nor with no step to join
         // (UNDO would then change a name only).
         if (auto* um = state.undoManager; um == nullptr || um->canRedo() || ! um->canUndo())
-            currentName = name;
+            currentName = named (name);
         else
-            setWithUndo (state, currentName, Name (name));
+            setWithUndo (state, currentName, named (name));
         return true;
     }
 
@@ -113,20 +152,15 @@ public:
         for (auto* p : xml->getChildWithTagNameIterator ("P"))
             if (const auto v = p->getDoubleAttribute ("v", -1.0); std::isfinite (v) && v >= 0.0)
                 values[p->getStringAttribute ("id")] = (float) juce::jmin (1.0, v);
-        forgetRename (name); // it exists: another instance may have used the old name again
         beginUndoStep (state, "Preset");
         for (auto* param : targets())
         {
             const auto found = values.find (param->paramID);
             const float wanted = found != values.end() ? found->second : param->getDefaultValue();
-            if (std::abs (param->getValue() - wanted) > 1.0e-6f)
-            {
-                param->beginChangeGesture();
-                param->setValueNotifyingHost (wanted);
-                param->endChangeGesture();
-            }
+            writeParameter (*param, wanted);
         }
-        setWithUndo (state, currentName, Name (name));
+        setWithUndo (state, currentName, named (name));
+        settingsLoaded();
         return true;
     }
 
@@ -143,15 +177,7 @@ public:
         xml->setAttribute ("name", to); // the file keeps its own name: only this attribute is read
         if (! xml->writeTo (file))
             return false;
-        if (current() == name)
-            currentName = Name (to); // not a step of its own: the file has the new name whatever UNDO does
-        {
-            const juce::ScopedLock sl (renameLock);
-            renamed.erase (to);
-            renamed[name] = to;
-        }
-        if (onRenamed)
-            onRenamed (name, to);
+        moveTo (name, to); // not a step of its own: the file has the new name whatever UNDO does
         return true;
     }
 
@@ -161,30 +187,33 @@ public:
         const auto file = fileOf (name);
         if (file == juce::File() || ! file.deleteFile())
             return false;
-        if (name == current())
-            currentName = Name();
-        if (onRenamed)
-            onRenamed (name, {});
+        moveTo (name, {});
         return true;
     }
 
-    // The preset last chosen or saved; empty when a factory preset is. A step of the undo history may still hold a name from before a rename: it is followed to the new one.
-    juce::String current() const
-    {
-        auto name = currentName.get();
-        const juce::ScopedLock sl (renameLock);
-        for (size_t i = 0; i < renamed.size(); ++i)
-            if (const auto it = renamed.find (name); it != renamed.end())
-                name = it->second;
-        return name;
-    }
+    // The preset last chosen or saved; empty when a factory preset is.
+    juce::String current() const { return currentName.get(); }
+    Name shown() const { return currentName; } // the same, for what keeps it with settings of its own (an A/B slot)
 
-    // The name that goes with settings loaded some other way (an A/B slot): part of the undo step that is open. Empty when a factory preset was chosen.
-    void setCurrent (const juce::String& name) { setWithUndo (state, currentName, Name (name)); }
+    // The preset that goes with settings loaded some other way (an A/B slot): part of the undo step that is open. Empty when a factory preset was chosen.
+    void setCurrent (const Name& name)
+    {
+        setWithUndo (state, currentName, name);
+        settingsLoaded();
+    }
     void clearCurrent() { setCurrent ({}); }
 
+    // Goes up whenever complete settings are loaded (a preset, the other A/B slot, a session): something that listens before it sets a control (an AUTO button) keeps the
+    // number it began with, and gives up when it is another by then, since its answer belongs to settings that are gone. UNDO and REDO are told by `UndoButtons::onUse`.
+    int loads() const noexcept { return numLoads.load (std::memory_order_acquire); }
+    void settingsLoaded() noexcept { numLoads.fetch_add (1, std::memory_order_release); }
+
     void saveTo (juce::ValueTree& tree) const { tree.setProperty ("userPreset", current(), nullptr); }
-    void loadFrom (const juce::ValueTree& tree) { currentName = tree.getProperty ("userPreset", "").toString(); }
+    void loadFrom (const juce::ValueTree& tree)
+    {
+        currentName = named (tree.getProperty ("userPreset", "").toString());
+        settingsLoaded();
+    }
 
     // How many files in the folder say they are presets and cannot be read, or are something else: left alone, and the box says so.
     int numUnreadable() const
@@ -196,36 +225,33 @@ public:
     }
 
 private:
-    // A host may choose a program or load a session off the message thread while the editor reads the name.
-    class Name
+    // The preset called `name` now.
+    Name named (const juce::String& name)
     {
-    public:
-        Name() = default;
-        Name (const juce::String& t) : text (t) {}
-        Name (const Name& o) : text (o.get()) {}
-        Name& operator= (const Name& o)
+        Name out;
+        if (name.isEmpty())
+            return out;
+        const juce::ScopedLock sl (knownLock);
+        auto& p = known[name];
+        if (p == nullptr)
         {
-            const auto t = o.get();
-            const juce::ScopedLock sl (lock);
-            text = t;
-            return *this;
+            p = std::make_shared<Name::Preset>();
+            p->text = name;
         }
-        bool operator== (const Name& o) const { return get() == o.get(); }
-        juce::String get() const
-        {
-            const juce::ScopedLock sl (lock);
-            return text;
-        }
+        out.preset = p;
+        return out;
+    }
 
-    private:
-        juce::CriticalSection lock;
-        juce::String text;
-    };
-
-    void forgetRename (const juce::String& name)
+    // Everything that holds the preset called `from` shows `to` from now on (nothing, when it is empty), and `from` is free for another.
+    void moveTo (const juce::String& from, const juce::String& to)
     {
-        const juce::ScopedLock sl (renameLock);
-        renamed.erase (name);
+        const auto p = named (from).held();
+        const juce::ScopedLock sl (knownLock);
+        known.erase (from);
+        if (to.isNotEmpty())
+            known[to] = p;
+        const juce::ScopedLock sl2 (p->lock);
+        p->text = to;
     }
 
     juce::String tag() const { return state.processor.getName().upToFirstOccurrenceOf (" ", false, false) + "Preset"; }
@@ -278,7 +304,8 @@ private:
     juce::AudioProcessorValueTreeState& state;
     Keeps keeps;
     Name currentName;
-    juce::CriticalSection renameLock;
-    std::map<juce::String, juce::String> renamed; // old name -> new one, in this instance's life
+    juce::CriticalSection knownLock;
+    std::map<juce::String, std::shared_ptr<Name::Preset>> known; // by the name each has now, in this instance's life
+    std::atomic<int> numLoads { 0 };
 };
 } // namespace ui

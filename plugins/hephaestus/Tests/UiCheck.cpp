@@ -777,6 +777,21 @@ int main()
         check (onCount() == 1, "one UNDO takes back the whole paste");
     }
 
+    std::printf ("\nA / B and the switches that are for listening\n");
+    {
+        HephaestusProcessor q;
+        for (const juce::String& pid : std::initializer_list<juce::String> { id::delta, id::match })
+        {
+            q.ab.select (1);
+            ui::checks::move (q.apvts, pid, 1.0f);
+            q.ab.select (0);
+            const bool stays = q.apvts.getParameter (pid)->getValue() > 0.5f;
+            ui::checks::move (q.apvts, pid, 0.0f);
+            q.ab.select (1);
+            check (stays && q.apvts.getParameter (pid)->getValue() < 0.5f, ("A / B leaves " + pid + " as it is, both ways").toStdString());
+        }
+    }
+
     std::printf ("\nThe user's own presets\n");
     {
         const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };

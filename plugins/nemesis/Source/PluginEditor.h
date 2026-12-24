@@ -53,6 +53,8 @@ private:
     float shownReduction = 0.0f;
     bool awaiting = false;      // FIND was pressed and its answer has not come
     unsigned findCountAtClick = 0;
+    int listenLoads = 0;     // programs.user.loads() when FIND or SET THRESH began: another number means a preset, the other A/B slot or a session was loaded meanwhile
+    void stopListening();    // FIND and SET THRESH give no answer: the settings they listened to are gone
     bool setAwaiting = false;                             // SET THRESH was pressed and its answer has not come
     unsigned setCountAtClick = 0;
     nemesis::Detection setDetectionAtClick = nemesis::Detection::absolute; // the detection it listens for: THRESH is in its units

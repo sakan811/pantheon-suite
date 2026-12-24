@@ -506,6 +506,26 @@ int main()
         check (std::fabs (readParams (q.apvts).ratio - 2.0f) < 1e-3f && std::fabs (readParams (q.apvts).attackMs - 10.0f) < 0.01f && std::fabs (readParams (q.apvts).releaseMs - 150.0f) < 0.1f,
                "... and RATIO, ATTACK and RELEASE stay at 2:1, 10 ms and 150 ms");
 
+        // Other settings chosen while it listens end it: the answer belongs to the ones that are gone.
+        juce::MemoryBlock session;
+        q.getStateInformation (session);
+        const std::pair<const char*, std::function<void()>> changes[] { { "a preset", [&] { q.setCurrentProgram (2); } }, { "B of A / B", [&] { q.ab.select (1); } }, { "UNDO", [&] { editor.undoControls().undo(); } },
+                                                                       { "REDO", [&] { editor.undoControls().redo(); } }, { "a session", [&] { q.setStateInformation (session.getData(), (int) session.getSize()); } } };
+        for (const auto& [what, change] : changes)
+        {
+            editor.autoThresh().onClick();
+            const bool began = waiting();
+            change();
+            const float chosen = readParams (q.apvts).thresholdDb;
+            pumpUntil ([&] { return ! waiting(); });
+            feed (430, [] (int i) { return ((i % 48000) < 4800 ? 1.0f : 0.03f) * (float) std::sin (2.0 * 3.14159265358979 * 1000.0 * i / 48000.0); });
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            check (began && editor.autoThresh().getButtonText() == "STOPPED" && std::fabs (readParams (q.apvts).thresholdDb - chosen) < 1e-4f,
+                   std::string (what) + " chosen while AUTO SETUP listens ends it, and THRESH stays as chosen");
+        }
+        q.ab.select (0);
+        q.setCurrentProgram (0);
+
         // A programme of loud bursts over a quiet tone (0 dB for 100 ms of each second, -30 dB for the rest), with MIX, MAKEUP and the rest set.
         setValue (q.apvts, id::ratio, 4.0f);
         setValue (q.apvts, id::knee, 6.0f);

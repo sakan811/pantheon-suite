@@ -58,6 +58,7 @@ HeraEditor::HeraEditor (HeraProcessor& p)
     for (auto* c : std::initializer_list<juce::Component*> { &threshold, &ratio, &attack, &release, &hold, &knee, &makeup, &mix, &link, &hpf, &detector, &topology, &lookahead, &presetBox, &autoRelease, &autoMakeup, &key, &levelMatch, &deltaButton, &listenButton, &guideButton })
         addAndMakeVisible (*c);
     addAndMakeVisible (undoButtons);
+    undoButtons.onUse = [this] { stopAutoThresh(); };
     addAndMakeVisible (abButtons);
     autoThreshButton.setTooltip ("Play the track: for four seconds this listens to the sound and sets a starting point from it: RATIO, ATTACK and RELEASE from how peaky it is, "
                                  "and THRESH so that the sound is turned down by about 3.5 dB on average (silence is not counted). All four change together, as one undo step. "
@@ -260,6 +261,8 @@ void HeraEditor::timerCallback()
     presetBox.sync();
     deltaButton.setToggleState (proc.engine.delta.load(), juce::dontSendNotification);
     listenButton.setToggleState (proc.engine.scListen.load(), juce::dontSendNotification);
+    if (proc.programs.user.loads() != autoLoads)
+        stopAutoThresh();
     if (autoTicks > 0) // a listening: its answer when the engine says it is done, a timeout when no sound comes at all
     {
         if (proc.engine.autoThreshState() == Engine::AutoState::done)
@@ -286,9 +289,21 @@ void HeraEditor::startAutoThresh()
         return; // already listening
     proc.engine.autoThreshStart();
     autoTicks = 20 * kTimerHz;
+    autoLoads = proc.programs.user.loads();
     autoStatusTicks = 0;
     autoAsked = false;
     autoThreshButton.setButtonText ("LISTENING");
+}
+
+// A preset, the other A/B slot, a session, UNDO or REDO came while it listened: the answer belongs to settings that are gone.
+void HeraEditor::stopAutoThresh()
+{
+    if (autoTicks <= 0)
+        return;
+    autoTicks = 0;
+    proc.engine.autoThreshCancel();
+    autoThreshButton.setButtonText ("STOPPED");
+    autoStatusTicks = 3 * kTimerHz;
 }
 
 // The answer: RATIO, ATTACK, RELEASE and THRESH are set through the host's gestures, inside one undo step. Only the answer `set` moves them; the

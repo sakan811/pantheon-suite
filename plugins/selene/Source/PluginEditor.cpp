@@ -237,17 +237,8 @@ SeleneEditor::SeleneEditor (SeleneProcessor& p)
 
     prevPresetButton.setTooltip ("Previous preset");
     nextPresetButton.setTooltip ("Next preset");
-    const auto stepPreset = [this] (int delta)
-    {
-        const int n = proc.getNumPrograms();
-        if (n <= 0)
-            return;
-        const int nextIdx = (proc.getCurrentProgram() + delta + n) % n;
-        proc.setCurrentProgram (nextIdx);
-        presetBox.sync();
-    };
-    prevPresetButton.onClick = [stepPreset] { stepPreset (-1); };
-    nextPresetButton.onClick = [stepPreset] { stepPreset (1); };
+    prevPresetButton.onClick = [this] { presetBox.step (-1); };
+    nextPresetButton.onClick = [this] { presetBox.step (1); };
 
     for (auto* c : std::initializer_list<juce::Component*> {
              &undoButtons, &abButtons, &presetBox, &prevPresetButton, &nextPresetButton, &voiceMode, &guideButton,
@@ -517,7 +508,7 @@ void SeleneEditor::paint (juce::Graphics& g)
         g.strokePath (trace, juce::PathStrokeType (1.7f));
 
         hw::drawLabel (g, "OSCILLOSCOPE", { (int) glass.getX() + 12, (int) glass.getY() + 5, 130, 12 }, juce::Justification::left, colours::dim, 8.5f);
-        const juce::String presetName = proc.getProgramName (proc.getCurrentProgram());
+        const juce::String presetName = presetBox.getText();
         const juce::String scopeReadout = "VOICES: " + juce::String (shownVoices) + "/" + juce::String (kMaxVoices)
                                           + (presetName.isNotEmpty() ? " | " + presetName : juce::String());
         g.setFont (ui::lcdFont (10.5f));
