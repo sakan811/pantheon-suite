@@ -32,10 +32,10 @@ Never reach green by weakening a test, a threshold or a contract line.
 
 ## 3. Ship and go on
 
-1. Invoke skill `ship` for the topic. It arms the merge and returns; do not wait for CI.
+1. Invoke skill `ship` for the topic. It arms the merge and returns; do not wait for CI. **One pull request is armed at a time**, because two that pass apart can break `main` together: with one still pending, open the next and leave it unarmed until that one lands, then take the new `main` (`ship`, B.1) and arm it.
 2. Start the next topic from a fresh `origin/main`. If it turns out to need a pull request that has not landed, take another topic first; with none left, continue on that pull request's branch.
 3. Before each new topic and once at the end, look at every pull request still open (`ship`, stage D). A red one comes before new work.
 
 ## Report
 
-One line per task: merged, armed (waiting for CI), or stopped and why; the pull request; the checks that ran with their result; what was not checked. Say "merged" only when GitHub says so.
+One line per task: merged, armed (waiting for CI), open behind another, or stopped and why; the pull request; the checks that ran with their result; what was not checked. Say "merged" only when GitHub says so.

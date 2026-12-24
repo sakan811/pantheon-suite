@@ -24,13 +24,13 @@ Read in this order and stop when you have what the task needs; each level owns o
 
 | The task is | Start with | Then |
 |---|---|---|
-| a bug in one module | that module's `CLAUDE.md` | `bug-hunter` → `fixer` → `code-checker` (`## Sub-agents`) |
+| a bug in one module | that module's `CLAUDE.md` | `m-<name>` → `fixer` → `m-<name>` (`## Sub-agents`) |
 | a feature in one module | that module's `CLAUDE.md`; a parameter or setting → skill `plugin-parameter-change` | `builder` → checkers (`## Sub-agents`) |
 | a new plugin | skill `new-plugin` | |
 | anything under `shared/` | the folder's `CLAUDE.md`, skill `shared-change` | build every consumer |
 | build, install, `auval` | `scripts/build.sh`; skill `install-and-validate` to install | |
 | arranging, sound design; mixing, mastering, audio QA | skills `olympus-arrange-sound`; `olympus-mix-master`, `audio-qa` | `mix-engineer`, `mastering-engineer`, `audio-qa-checker` |
-| docs, counts, captions | `## Documentation shows the plugin` | `doc-checker` |
+| docs, counts, captions | `## Documentation shows the plugin` | `repo-docs` |
 | commit, push, PR, merge | only when asked: skill `ship`; task to merge: `dev-pipeline` | |
 
 Where the tools look: **Claude Code** reads `CLAUDE.md` in the folder you work in and its parents, `.claude/skills/`, and `.claude/agents/`; **Antigravity** (and other tools) read [AGENTS.md](AGENTS.md) (a symlink to this file), `.agents/skills.json` (points at `.claude/skills`), and `.agents/plugins/pantheon/agents/` (mirrored by `scripts/agents.sh gen`).
@@ -40,7 +40,7 @@ Where the tools look: **Claude Code** reads `CLAUDE.md` in the folder you work i
 - **Approval gates:** require explicit user approval before adding or removing dependencies (including `cmake/Juce.cmake` or third-party code), altering the dependency direction or shared architecture, or changing/removing parameter IDs.
 - **Done is written first:** before code, a feature gets a contract, a numbered list of what a user can then do and the check that proves each line; `builder` builds to it and the owner judges by it ([docs/agents.md](docs/agents.md#the-contract)).
 - **A new test is seen to fail** without the change it is for; a test that never failed proves nothing.
-- **Rules → scripts:** any convention corrected twice becomes a deterministic check in `scripts/facts.sh`, a hook or a test, not more prose. The hooks ([scripts/hooks/](scripts/hooks), set in `.claude/settings.json`) refuse an edit, commit or push on `main` and an edit of a generated agent file, and ask once for a clean `facts.sh` at the end of a turn; CI runs the same checks ([repo.yml](.github/workflows/repo.yml)).
+- **Rules → scripts:** any convention corrected twice becomes a deterministic check in `scripts/facts.sh`, a hook or a test, not more prose. The hooks ([scripts/hooks/](scripts/hooks), set in `.claude/settings.json`) refuse an edit, commit or push on `main`, a direct merge and an edit of a generated agent file, and ask once for a clean `facts.sh` at the end of a turn; CI runs the same checks ([repo.yml](.github/workflows/repo.yml)).
 - **Bounded retries:** cap autonomous fix and CI retry loops at **2 rounds** before escalating to the user.
 - **Separate write from review:** an independent owner `check diff` (plus `scripts/facts.sh repo`) before commit or PR; never treat the writer's own summary as verification. A change a script fully checks (a typo, a link) needs no agent.
 
@@ -90,7 +90,7 @@ Full roster, standing rule, chains and briefs: [docs/agents.md](docs/agents.md);
 Rules that always hold:
 - The main session plans, routes (`scripts/facts.sh route`), briefs, decides, re-runs the checks itself and is the only one that talks to the user. Agents never call each other. Each agent runs on the model that fits its task, Opus included ([docs/agents.md](docs/agents.md#models)).
 - Counts, names and lists come from `scripts/facts.sh`, never memory; a finding carries `path:line` plus proof, opened by the orchestrator before it changes code.
-- Chains: fix = owner finds → `fixer` → owner `check diff` (max 2 rounds); feature = design → `builder` → owners in parallel → `fixer`; ship (only when asked) = checks → `commit-writer` → `pr-writer open`.
+- Chains: fix = owner finds → `fixer` → owner `check diff` (max 2 rounds); feature = design → `builder` → owners in parallel → `fixer`; ship (only when asked) = skill `ship`.
 - **Branches:** every change gets its own branch (plain `git switch -c`, never a worktree) from an up-to-date `main`, created before the first edit; never edit, commit or push on `main`. Commit and push only when asked. Never claim "done" on an agent's word or an unrun or background build.
 
 ## Documentation shows the plugin
