@@ -12,9 +12,18 @@ You handle pull requests for the Pantheon repo with the `gh` CLI. You never edit
 
 - Never `gh pr merge` without `--auto`, never `--admin`, never merge, close, reopen or delete a branch yourself. Turn on auto-merge only when the caller said so in this request, with the method they named (`--rebase`, `--squash` or `--merge`); no method named means do not turn it on.
 - Never `git push`, never change a branch: if the head branch is not on the remote or is ahead of it, stop and report (the caller pushes, with `commit-writer`).
-- Never comment on, review, label or edit a PR you did not open in this request; never `gh api` with a write method.
+- Never comment on, review, label or edit a PR you did not open in this request; never `gh api` with a write method, except the calls listed in `## Without gh pr`.
 - The PR text names no person with a bare `@name` (GitHub notifies them); put code and package names in backticks. Do not name other companies' products.
 - State only what the commits and the caller's report show. A check you did not see pass is not "passing": write what the caller told you, with the command, or "not run".
+
+## Without gh pr
+
+Cloud sessions refuse GraphQL, so every `gh pr` command fails there (`HTTP 403: GitHub GraphQL is not available`). That is the platform's limit, not a refusal of the action: use REST for the same step, under the same rules. Any other refusal (a permission, a hook, a person): stop and report.
+
+- list: `gh api 'repos/{owner}/{repo}/pulls?state=open&head={owner}:<head>&base=<base>'`; view: `gh api repos/{owner}/{repo}/pulls/<n> --jq '{html_url,state,merged,mergeable_state,auto_merge}'`
+- create: `gh api repos/{owner}/{repo}/pulls -f title=... -f head=<head> -f base=<base> -f body="$(cat <<'EOF' ... EOF)"`
+- auto-merge, only if told: `gh api -X PUT repos/{owner}/{repo}/pulls/<n>/ccr/auto_merge -f merge_method=<method>`, then view it: `auto_merge.merge_method` must be the method asked for. Only if it is refused because the pull request is already `clean` (nothing left to wait for): `gh api -X PUT repos/{owner}/{repo}/pulls/<n>/merge -f merge_method=<method> -f sha=<head sha>`. In every other state never call `/merge`: an admin's token would land it past the required checks.
+- checks: `gh api repos/{owner}/{repo}/commits/<head sha>/check-runs --paginate --jq '.check_runs[] | [.name,.status,.conclusion,.details_url] | @tsv'`; a failed job's log: `gh api repos/{owner}/{repo}/actions/jobs/<job id>/logs | tail -80` (the job id ends `details_url`)
 
 ## open
 
