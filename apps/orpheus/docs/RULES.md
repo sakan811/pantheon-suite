@@ -15,6 +15,7 @@ A field added later is in all of these, or undo, saved state or paste will miss 
 one place that changes the contour after the analysis: it starts from `detected` / `detectedMarks` and lays each span over them with `missed::overlay`; `missed::measure` reads its pitch
 once, from the span's own frames only, so undo, redo and a reopened project give the same samples. Frames that had a pitch keep it, and the marks of other notes stay where they were.
 The limits of `missed::laxer` and `kMinConfidence` were set by measurement (test [11]: found with the breath 3 dB over the voice, nothing found in noise); do not loosen one without the other half of the test.
+`removeAddedNotes` drops a span only with the last note that overlaps it, and `addMissedNote` never replaces a span a note still uses: that note would lose its pitch.
 
 **Untouched is bit-exact.** A frame is `active` (resynthesised) only if its planned shift is above `Plan::activeCents` or its formant moved; everything else is copied
 from the source. Do not "simplify" this to running the PSOLA everywhere with a ratio of 1: it would change every sample of the take and the tests [3] and the UiCheck

@@ -48,7 +48,7 @@ See [Quick launch](../../README.md#quick-launch) to build and run Orpheus (optio
 | **First pass** | Open audio (`~1 s/min` analysis), click **Detect key** (+ **Detect A4**), click **Correct all** | Pulls every note toward scale by **Amount** (live until hand edit/key change); `Tab` flips `ORIGINAL` seamlessly. |
 | **Fine-tune notes** | Drag blob (`Shift` `< 1 ct/px`, `Alt` toggles `SNAP`), or type `-23` / `+2st` in `Shift`; tweak `Drift`, `Vibrato` (`0–200%`), `Transition` (`40 ms`) | Rebuilds only touched stretches (`4 ms` crossfade, loudness matched); unedited notes stay bit-for-bit original. |
 | **Fix cuts / octave jumps** | Pick **Voice** (`wide 65–1100`, `low 65–400`, `mid 100–700`, `high 200–1100 Hz`) + **Re-analyse**, or `S` (Split) / `M` (Merge) | Narrow range blocks octave jumps; notes `< 100 ms` show an info hint in the foot strip. |
-| **Add a note the detector missed** | Double-click the gap (or right-click → *Add the note missed here*, or `N` at the playhead) | The tracker looks again there with laxer limits; the note it finds is edited, saved and undone like any other. |
+| **Add a note the detector missed** | Double-click the gap (or right-click → *Add the note missed here*, or `N` at the playhead) | The tracker looks again there with laxer limits; the note it finds is edited, saved and undone like any other, and taken away again with `Shift+Backspace` (or right-click → *Remove the note added by hand*). |
 | **Copy, save & export** | `Cmd+C` / `Cmd+V` (relative shift + knobs), check `OUT PEAK`, `Cmd+S` (`.orpheus`), `Cmd+E` (**Export**) | `.orpheus` saves relative audio path + `4096`-sample fingerprint; Export writes atomic 24-bit WAV at source rate, never over the recording itself. |
 
 > [!TIP]
@@ -76,7 +76,7 @@ See [Quick launch](../../README.md#quick-launch) to build and run Orpheus (optio
 | **Selected Note** | `Correct` (`0–100%`) · `Shift` (`±12 st` knob, `±24 st` drag/keys) · `Drift` · `Vibrato` (`0–200%`) · `Formant` · `Gain` (`≤ +12 dB`) · `Transition` (`0–100%`, `40 ms` onset blend) | Per-note edits (`NoteModel.h`); `mixed` displays when multi-selected notes differ; `Copy / Paste`, `Select` (`> 5/10/15/25/50 ct`), `Sel (Z)`. |
 | **Transport & File** | `Play` (`Space`) · `Loop` (`L`) · `ORIGINAL` (`Tab`) · `Navigator` (`-`, `+`, `FIT`) · `Piano keys` · `Open` (last `8` in `recent.txt`) · `Save` / `Save as` · `Export` · `OUT PEAK` · `GUIDE` | Gapless playback, audition tones, `200`-step undo, star dirty title (`Session::dirty()`), atomic 24-bit WAV export. A project whose audio has moved asks where it is now (the same recording only) and is then unsaved until **Save** stores the new place. |
 
-- **Keys & mouse:** `Left`/`Right` step notes; `Up`/`Down` move `1 st` (`Shift` `10 ct`, `Alt` `1 ct`); `Enter` snap; `Backspace` reset note; `S`/`M` split/merge; `N` add a missed note at the playhead; `F`/`Z` fit/zoom selection; `Cmd+A/Z/Shift+Z/O/S/Shift+S/E/C/V`; Wheel scrolls time (`Shift` pitch, `Cmd/Ctrl` zoom time, `Alt` zoom pitch).
+- **Keys & mouse:** `Left`/`Right` step notes; `Up`/`Down` move `1 st` (`Shift` `10 ct`, `Alt` `1 ct`); `Enter` snap; `Backspace` reset note; `Shift+Backspace` remove a note you added; `S`/`M` split/merge; `N` add a missed note at the playhead; `F`/`Z` fit/zoom selection; `Cmd+A/Z/Shift+Z/O/S/Shift+S/E/C/V`; Wheel scrolls time (`Shift` pitch, `Cmd/Ctrl` zoom time, `Alt` zoom pitch).
 
 ### Signal flow
 
