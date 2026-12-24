@@ -7,14 +7,14 @@ using namespace harmonia;
 
 namespace
 {
-struct Preset
+struct Style // a STYLE button: three knobs, not a preset (Presets.h)
 {
     const char* name;
     float speed, strength, natural;
 };
 
 // "Natural" is transparent; "Pop" is the audible-but-musical studio sound; "Hard" is the robotic effect.
-const Preset kPresets[3] = {
+const Style kStyles[3] = {
     { "Natural",   55.0f, 100.0f, 85.0f },
     { "Pop",       18.0f, 100.0f, 50.0f },
     { "Hard-tune",  0.0f, 100.0f,  0.0f },
@@ -64,7 +64,7 @@ HarmoniaEditor::HarmoniaEditor (HarmoniaProcessor& p)
             detectedText = "Not sure of the key? Sing a phrase and let Harmonia find it.";
         awaitingKeyResult = false;
     };
-    for (auto* c : std::initializer_list<juce::Component*> { &rangeBox, &bypassButton, &leapButton, &keyBox, &scaleBox, &autoKeyButton, &detectButton, &resetButton, &guideButton, &undoButtons, &abButtons })
+    for (auto* c : std::initializer_list<juce::Component*> { &rangeBox, &bypassButton, &leapButton, &keyBox, &scaleBox, &autoKeyButton, &detectButton, &resetButton, &guideButton, &undoButtons, &abButtons, &presetBox })
         content.addAndMakeVisible (c);
 
     detectedText = "Not sure of the key? Sing a phrase and let Harmonia find it.";
@@ -92,16 +92,16 @@ HarmoniaEditor::HarmoniaEditor (HarmoniaProcessor& p)
 
     content.addAndMakeVisible (graph);
 
-    // ---- style presets ----
+    // ---- styles ----
     for (int i = 0; i < 3; ++i)
     {
-        presetButtons[i].setButtonText (kPresets[i].name);
-        presetButtons[i].onClick = [this, i] { applyPreset (i); };
-        content.addAndMakeVisible (presetButtons[i]);
+        styleButtons[i].setButtonText (kStyles[i].name);
+        styleButtons[i].onClick = [this, i] { applyStyle (i); };
+        content.addAndMakeVisible (styleButtons[i]);
     }
-    presetButtons[0].setTooltip ("Transparent correction. Keeps your vibrato and expression.");
-    presetButtons[1].setTooltip ("Polished modern pop vocal.");
-    presetButtons[2].setTooltip ("Instant snapping: the robotic T-Pain style effect.");
+    styleButtons[0].setTooltip ("Transparent correction. Keeps your vibrato and expression.");
+    styleButtons[1].setTooltip ("Polished modern pop vocal.");
+    styleButtons[2].setTooltip ("Instant snapping: the robotic T-Pain style effect.");
 
     // ---- knobs ----
     setupKnob (0, ids::speed, "SPEED",
@@ -156,6 +156,7 @@ void HarmoniaEditor::resized()
     guideButton.setBounds (resetButton.getRight() + 10, 36, 76, 28);
     undoButtons.setBounds (kLatencyBounds.getX(), 6, ui::UndoButtons::kWidth, 17); // in the strip above the controls, which the captions leave free
     abButtons.setBounds (kLatencyBounds.getX() + ui::UndoButtons::kWidth + 10, 6, ui::AbButtons::kWidth, 17);
+    presetBox.setBounds (abButtons.getRight() + 62, 5, 190, 19);
 
     graph.setBounds (20, kRowTop, 560 + kWide, kRowH);
 
@@ -170,7 +171,7 @@ void HarmoniaEditor::resized()
         noteButtons[i].setBounds (616 + kWide + i * 58, kRowTop + 260, 54, 24);
 
     for (int i = 0; i < 3; ++i)
-        presetButtons[i].setBounds (36, kStyleTop + 40 + i * 40, 130, 32);
+        styleButtons[i].setBounds (36, kStyleTop + 40 + i * 40, 130, 32);
 
     for (int i = 0; i < kNumKnobs; ++i)
         knobs[(size_t) i]->setBounds (kKnobX + i * kKnobW, kKnobTop, kKnobW, kKnobH);
@@ -191,6 +192,7 @@ void HarmoniaEditor::paintContent (juce::Graphics& g)
     g.drawText (latencyText, kLatencyBounds.reduced (6, 0), juce::Justification::centred);
     hw::drawGlassOverlay (g, kLatencyBounds.toFloat(), 3.0f, false);
 
+    hw::drawLabel (g, "Preset", { presetBox.getX() - 48, presetBox.getY() + 3, 42, 12 }, juce::Justification::right, colours::dim, 9.0f);
     hw::drawLabel (g, "Voice", { rangeBox.getX() + 2, rangeBox.getY() - 14, 90, 12 }, juce::Justification::left, colours::dim, 9.0f);
 
     // key and scale
@@ -208,7 +210,7 @@ void HarmoniaEditor::paintContent (juce::Graphics& g)
     // style and the knobs
     hw::drawModule (g, juce::Rectangle<float> (20.0f, (float) kStyleTop, (float) (840 + kWide), (float) kStyleH));
     hw::drawLabel (g, "Style", { 40, kStyleTop + 14, 120, 16 }, juce::Justification::left, colours::text, 10.5f);
-    g.setColour (colours::brown.withAlpha (0.6f)); // a groove between the presets and the knobs
+    g.setColour (colours::brown.withAlpha (0.6f)); // a groove between the styles and the knobs
     g.fillRect (180.0f, (float) kStyleTop + 16.0f, 1.0f, 136.0f);
     g.setColour (juce::Colours::white.withAlpha (0.55f));
     g.fillRect (181.0f, (float) kStyleTop + 16.0f, 1.0f, 136.0f);
@@ -283,12 +285,12 @@ void HarmoniaEditor::noteAction (NoteAction action)
     }
 }
 
-void HarmoniaEditor::applyPreset (int index)
+void HarmoniaEditor::applyStyle (int index)
 {
     ui::beginUndoStep (proc.apvts, "Style");
-    setParam (ids::speed, kPresets[index].speed);
-    setParam (ids::strength, kPresets[index].strength);
-    setParam (ids::natural, kPresets[index].natural);
+    setParam (ids::speed, kStyles[index].speed);
+    setParam (ids::strength, kStyles[index].strength);
+    setParam (ids::natural, kStyles[index].natural);
 }
 
 void HarmoniaEditor::onDetectClicked()
@@ -375,15 +377,17 @@ void HarmoniaEditor::timerCallback()
     else
         statusLabel.setText (detectedText, juce::dontSendNotification);
 
-    // highlight the matching style preset
+    presetBox.sync();
+
+    // highlight the matching style
     const float speed = proc.paramValue (ids::speed);
     const float strength = proc.paramValue (ids::strength);
     const float natural = proc.paramValue (ids::natural);
     for (int i = 0; i < 3; ++i)
     {
-        const bool match = std::abs (speed - kPresets[i].speed) < 0.5f && std::abs (strength - kPresets[i].strength) < 0.5f
-                           && std::abs (natural - kPresets[i].natural) < 0.5f;
-        presetButtons[i].setToggleState (match, juce::dontSendNotification);
+        const bool match = std::abs (speed - kStyles[i].speed) < 0.5f && std::abs (strength - kStyles[i].strength) < 0.5f
+                           && std::abs (natural - kStyles[i].natural) < 0.5f;
+        styleButtons[i].setToggleState (match, juce::dontSendNotification);
     }
 
     // The notes follow the parameters, which change without the editor's help.

@@ -14,6 +14,8 @@
 #include "TestSignals.h"
 #include "WavIO.h"
 
+#include "../../../shared/ui/Tests/PresetChecks.h"
+
 #include <cstdio>
 #include <cstdlib>
 
@@ -337,6 +339,40 @@ static int selftest()
         check (p3.ab.active() == 1, "the active slot is kept with the session", p3.ab.active());
     }
 
+    std::printf ("\nPresets: Default and the user's own\n");
+    {
+        const auto own = [&] (bool ok, const juce::String& what) { check (ok, what.toRawUTF8(), 0); };
+        ui::checks::userPresets<HarmoniaProcessor, HarmoniaEditor> (own, [] (HarmoniaProcessor& p) -> ui::UserPresets& { return p.programs.user; },
+                                                                     [] (HarmoniaEditor& e) -> ui::PresetBox& { return e.presetControl(); }, ids::speed, ids::key);
+
+        // What belongs to the song stays; the singer's sound goes back.
+        HarmoniaProcessor p2;
+        for (auto* param : p2.getParameters())
+            param->setValueNotifyingHost (param->getDefaultValue() < 0.5f ? 1.0f : 0.0f);
+        p2.setCurrentProgram (0);
+        int kept = 0, reset = 0;
+        for (auto* param : p2.getParameters())
+            ++(std::fabs (param->getValue() - param->getDefaultValue()) < 1.0e-4f ? reset : kept);
+        check (p2.getProgramName (0) == "Default" && kept == 17 && reset == 7, "Default leaves the key, the scale, the 12 notes, AUTO KEY, TUNING and the bypass, and resets the rest", kept);
+
+        juce::MemoryBlock mb;
+        p2.getStateInformation (mb);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+        xml->removeAttribute ("program"); // a session from before the presets
+        xml->removeAttribute ("userPreset");
+        juce::AudioProcessor::copyXmlToBinary (*xml, mb);
+        HarmoniaProcessor p3;
+        p3.setStateInformation (mb.getData(), (int) mb.getSize());
+        check (ui::checks::same (ui::checks::settingsOf (p3), ui::checks::settingsOf (p2)) && p3.getCurrentProgram() == 0, "a session from before the presets opens with its own settings", 0);
+
+        HarmoniaEditor e (p2);
+        auto* content = e.presetControl().getParentComponent();
+        bool clear = content->getLocalBounds().contains (e.presetControl().getBounds());
+        for (auto* c : content->getChildren())
+            clear = clear && (c == &e.presetControl() || ! c->getBounds().intersects (e.presetControl().getBounds()));
+        check (clear, "the preset box is in the window and overlaps nothing", 0);
+    }
+
     std::printf ("\nAdvice: the notes that keep a pitch corrector from being used for the wrong job\n");
     {
         using ui::Severity;
@@ -560,6 +596,7 @@ static int processFile (int argc, char** argv)
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
+    const ui::checks::PresetSandbox sandbox; // no check and no picture reads or writes the user's own presets
     if (argc >= 2 && std::string (argv[1]) == "selftest")
         return selftest();
     if (argc >= 3 && std::string (argv[1]) == "snapshot" && std::string (argv[2]) == "--frames")

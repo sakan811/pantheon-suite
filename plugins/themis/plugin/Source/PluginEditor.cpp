@@ -30,7 +30,8 @@ ThemisEditor::ThemisEditor (ThemisProcessor& p)
                          "so a fresh pass of the track is measured on its own. Turn it off to let the measurement run on across stops and starts until you "
                          "press Reset. Playing on from a stop part-way never resets."),
       undoButtons (p.apvts, *this),
-      abButtons (p.ab)
+      abButtons (p.ab),
+      presetBox (p, p.programs.user, params::presets(), "Auto reset is kept, and so is the custom curve: a preset with the target Custom uses the curve that is loaded, or Flat when there is none.")
 {
     setLookAndFeel (&laf);
 
@@ -41,7 +42,7 @@ ThemisEditor::ThemisEditor (ThemisProcessor& p)
     addAndMakeVisible (advicePanel);
     addAndMakeVisible (auditionPanel);
     for (auto* c : std::initializer_list<juce::Component*> { &targetBox, &avgKnob, &deviceBox, &deviceLabel, &loudnessBox, &loudnessLabel, &learnButton, &closestButton, &saveButton, &loadButton,
-                                                              &copyEqButton, &holdButton, &resetButton, &statusLabel, &toleranceKnob, &ceilingKnob, &resetOnPlayButton, &guideButton, &undoButtons, &abButtons })
+                                                              &copyEqButton, &holdButton, &resetButton, &statusLabel, &toleranceKnob, &ceilingKnob, &resetOnPlayButton, &guideButton, &undoButtons, &abButtons, &presetBox })
         addAndMakeVisible (c);
 
     deviceBox.setTooltip ("Preview how the balance would translate to a typical playback device (approximate response; "
@@ -114,6 +115,7 @@ ThemisEditor::~ThemisEditor()
 
 void ThemisEditor::timerCallback()
 {
+    presetBox.sync();
     if (const float ceiling = proc.paramReader.truePeakCeilingDb(); ceiling != shownCeilingDb) // the verdicts of the graphs and the plan depend on it
     {
         shownCeilingDb = ceiling;
@@ -342,6 +344,7 @@ void ThemisEditor::paintHeaderGroups (juce::Graphics& g) const
     ui::hw::drawLabel (g, gui::kTargetCaption, captionTarget, juce::Justification::left, colours::text, 9.5f);
     ui::hw::drawLabel (g, gui::kJudgeCaption, captionJudge, juce::Justification::left, colours::text, 9.5f);
     ui::hw::drawLabel (g, gui::kSessionCaption, captionSession, juce::Justification::left, colours::text, 9.5f);
+    ui::hw::drawLabel (g, "PRESET", captionPreset, juce::Justification::right, colours::dim, 9.5f);
     gui::drawEngravedRule (g, ruleTarget);
     gui::drawEngravedRule (g, ruleJudge);
     gui::drawEngravedRule (g, ruleRows);
@@ -418,6 +421,10 @@ void ThemisEditor::resized()
     abButtons.setBounds (steps.removeFromRight (ui::AbButtons::kWidth));
     steps.removeFromRight (10);
     undoButtons.setBounds (steps.removeFromRight (ui::UndoButtons::kWidth));
+    steps.removeFromRight (10);
+    presetBox.setBounds (steps.removeFromRight (190));
+    steps.removeFromRight (6);
+    captionPreset = steps.removeFromRight (50).withTop (captionJudge.getY());
     avgKnob.setBounds (judge.removeFromLeft (kKnobWidth));
     judge.removeFromLeft (8);
     toleranceKnob.setBounds (judge.removeFromLeft (kKnobWidth));

@@ -20,7 +20,8 @@ Source/dsp/PitchCorrector.h   the target note, Speed / Strength / Natural / Note
 Source/dsp/KeyTracker.h       Auto key: a pitch-class histogram that forgets in seconds of singing, matched to major and minor profiles
 Source/dsp/Scales.h           note masks (12 bits, bit 0 = C), the scale table, key names
 Source/dsp/Kernels.h, Rings.h SIMD-friendly sums (kLanes independent partial sums), the mirror ring buffer
-Source/PluginProcessor.*      parameters (`ids::`), host glue, the key-learn handshake with the editor
+Source/Presets.h              the parameter ids (`ids::`), the factory preset and what every preset keeps
+Source/PluginProcessor.*      parameters, host glue, the key-learn handshake with the editor
 Source/ui/                    `PitchGraph` and `NoteKeyboard` are the plugin's own (on `ui::hw` glass)
 Tests/                        `dsp_test`, `tune_wav`, `pitch_track`, `stress_corrector`, `DevTool` (selftest, snapshot, process a WAV), `TestSignals.h` (synthetic voice), `WavIO.h`
 ```
@@ -35,6 +36,7 @@ Tests/                        `dsp_test`, `tune_wav`, `pitch_track`, `stress_cor
 - Formants stay because the grains are re-spaced, not resampled
 - The note mask is the single truth for "which notes"
 - Undo and A/B
+- Presets leave the song alone
 - Key detection is a handshake
 - LEAP HOLD is opt-in and Off by default
 - Voice range follows the tuning

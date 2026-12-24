@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Parameters.h"
+#include "Presets.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -49,10 +50,14 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
 
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram (int) override {}
-    const juce::String getProgramName (int) override { return {}; }
+    int getNumPrograms() override { return programs.count(); }
+    int getCurrentProgram() override { return programs.current(); }
+    void setCurrentProgram (int index) override
+    {
+        ui::beginUndoStep (apvts, "Preset");
+        programs.set (index);
+    }
+    const juce::String getProgramName (int index) override { return programs.name (index); }
     void changeProgramName (int, const juce::String&) override {}
 
     void getStateInformation (juce::MemoryBlock& destData) override;
@@ -186,7 +191,8 @@ public:
 
     juce::UndoManager undo; // UNDO / REDO of the settings and the custom curve (shared/ui Undo.h); declared before the state that records into it
     juce::AudioProcessorValueTreeState apvts;
-    ui::AbCompare ab { apvts }; // A / B of the settings (shared/ui AbCompare.h), not of the audio nor of the one custom curve; after apvts
+    ui::Programs programs { apvts, params::presets(), params::keepsParameter }; // the presets, the user's own among them (shared/ui Presets.h); after apvts
+    ui::AbCompare ab { apvts, {}, programs.shown() }; // A / B of the settings (shared/ui AbCompare.h), not of the audio nor of the one custom curve; after apvts
     params::Reader paramReader;
 
 private:

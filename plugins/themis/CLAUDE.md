@@ -83,6 +83,7 @@ Two layers with a hard dependency direction: `plugin/` → `core/`, never the re
 - Editor (PluginEditor and its panels)
 - Held curve and auto reset (processor, not saved)
 - Undo and A/B (processor)
+- Presets (processor)
 - Built-in target names and the `target` choice (Custom last)
 
 Tests:

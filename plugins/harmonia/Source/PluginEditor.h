@@ -11,6 +11,7 @@
 
 #include <pantheon/ui/AbCompare.h>
 #include <pantheon/ui/Advice.h>
+#include <pantheon/ui/Presets.h>
 #include <pantheon/ui/Resize.h>
 #include <pantheon/ui/Undo.h>
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -27,6 +28,7 @@ public:
     juce::TextButton& detect() noexcept { return detectButton; }                        // for the selftest
     ui::UndoButtons& undoControls() noexcept { return undoButtons; }                   // for the selftest
     ui::AbButtons& abControls() noexcept { return abButtons; }                          // for the selftest
+    ui::PresetBox& presetControl() noexcept { return presetBox; }                       // for the selftest
     juce::String status() const { return statusLabel.getText(); }                       // for the selftest
     std::vector<ui::Note> notes() const { return harmonia::adviceFor (adviceInput()); } // what the strip under the controls says, for the selftest
 
@@ -59,7 +61,7 @@ private:
     void setParam (const juce::String& id, float plainValue);
     void toggleNote (int pitchClass);
     void setNotes (uint16_t mask); // switches to Custom and sets the twelve note switches
-    void applyPreset (int index);
+    void applyStyle (int index);
     void onDetectClicked();
     juce::String makeLatencyText() const;
     void setupKnob (int index, const char* id, const juce::String& title, const juce::String& tip);
@@ -78,8 +80,9 @@ private:
     juce::TextButton resetButton { "RESET" };
     ui::UndoButtons undoButtons { proc.apvts, *this };
     ui::AbButtons abButtons { proc.ab };
+    ui::PresetBox presetBox { proc, proc.programs.user, harmonia::presets(), "The key, scale, notes, AUTO KEY and TUNING are kept: they belong to the song." };
     ui::GuideButton guideButton { harmonia::guideTitle(), harmonia::guideText() };
-    juce::TextButton presetButtons[3];
+    juce::TextButton styleButtons[3];
     juce::TextButton noteButtons[4];
     int lastRealScale = harmonia::kMajorScale; // the scale last chosen that was not Custom: what the SCALE button returns to
     juce::Label statusLabel;

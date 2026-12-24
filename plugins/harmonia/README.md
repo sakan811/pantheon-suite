@@ -81,6 +81,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 | **Formant** | `-6.0` to `+6.0 st` | `0.0 st` | Shifts vocal character without changing pitch (`0` = untouched voice) |
 | **Tuning (A4)** | `415.0–466.0 Hz` | `440.0 Hz` | Reference pitch for non-440 Hz tracks |
 | **Voice** | `Auto` (`75–1200 Hz`), `Low` (`75–440 Hz`), `Mid` (`100–780 Hz`), `High` (`180–1200 Hz`) | `Auto` | Narrows pitch search (tops sit a whole tone above `G4, F5, C6`, scaled with **Tuning**) |
+| **Preset** | `Default`, your own | `Default` | **Save current settings as...** keeps the voice's settings under a name, for every session; key, scale, notes, **Auto Key** and **Tuning** belong to the song and are left as they are |
 | **Bypass / Reset / Guide / Undo / A-B** | Toggles & actions | `Off` / `A` | Latency-matched **Bypass**, history **Reset**, **GUIDE**, **UNDO/REDO**, **A/B** |
 
 ### Signal flow
@@ -111,7 +112,7 @@ in ──► 46 ms look-ahead ──┬──► YIN detect (~24 kHz LP copy, fu
 | Note Hold (`70 ms`) cut brief (`< 120 ms`) flickers on the Earth Angel stem from **134 to 36** | |
 | **Leap Hold** (`dsp_test` 7d3, Linux g++ C++17): `2`-st step **20 ms** on vs **76 ms** off (bound `0.3 × 70 ms = 21 ms`); `3`-st **20 ms**; `1`-st **76 ms** both; `0.5`-st never switches; off bit-identical over `18,000` hops. `stress_corrector` (5 seeds): `12.5 %` wrong-note, `5.2` flips, `34.1 c` bias → **12.8 %**, **5.8**, **33.9 c** (`±150 c` vibrato moves `1.5 % → 1.8 %`) | |
 | **NaN / Inf** treated as silence: finite output, identical `1 s` later (`dsp_test` section 9) | |
-| Key detect race, idle withdrawal, held MIDI + host reset, `ALL/NONE/INVERT/SCALE`, `UNDO/REDO`, `A/B`, saved window size (`HarmoniaDevTool selftest`) | |
+| Key detect race, idle withdrawal, held MIDI + host reset, `ALL/NONE/INVERT/SCALE`, `UNDO/REDO`, `A/B`, user presets, saved window size (`HarmoniaDevTool selftest`) | |
 
 ### Limits
 
@@ -145,7 +146,7 @@ Installs to `~/Library/Audio/Plug-Ins/VST3/Harmonia Pitch.vst3` and `~/Library/A
 
 ```text
 Source/dsp/        JUCE-free engine: Scales, KeyTracker, PitchDetector, PitchCorrector, AutoTuneEngine, Kernels, Rings
-Source/            PluginProcessor, PluginEditor, Advice.h
+Source/            PluginProcessor, PluginEditor, Presets.h, Advice.h
 Source/ui/         PitchGraph, NoteKeyboard, HarmoniaUi.h (kit is shared/ui)
 Tests/             dsp_test, tune_wav, pitch_track, stress_corrector, DevTool, TestSignals.h, WavIO.h
 scripts/           build.sh, build_tests.sh, toolchain.sh

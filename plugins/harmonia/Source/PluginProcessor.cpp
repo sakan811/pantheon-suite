@@ -275,6 +275,7 @@ juce::AudioProcessorEditor* HarmoniaProcessor::createEditor()
 void HarmoniaProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
+    programs.saveTo (state);
     ab.saveTo (state);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
@@ -288,6 +289,7 @@ void HarmoniaProcessor::setStateInformation (const void* data, int sizeInBytes)
             const auto tree = juce::ValueTree::fromXml (*xml);
             ab.loadFrom (tree);
             apvts.replaceState (tree);
+            programs.loadFrom (tree); // a session from before the presets names none: it opens on Default, with its own settings
         }
 }
 
