@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 The Pantheon authors
 #
-# Tests guard.py and finish.sh in a throwaway repository. CI runs it (.github/workflows/repo.yml).
+# Tests guard.py, finish.sh and ../merge.sh in a throwaway repository (GitHub is a stand-in `gh`). CI runs it (.github/workflows/repo.yml).
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
@@ -33,6 +33,26 @@ expect 2 "commit in a subshell"                 bash_call '(git commit -m x)'
 expect 0 "a commit in another repository (cd)"  bash_call 'cd /tmp && git commit -m x'
 expect 0 "a commit in another repository (-C)"  bash_call 'git -C /tmp commit -m x'
 expect 2 "a worktree"                           bash_call 'git worktree add ../x'
+expect 2 "a direct merge"                       bash_call 'gh pr merge 1 --rebase'
+expect 2 "an admin merge"                       bash_call 'cd . && gh pr merge 1 --auto --admin'
+expect 2 "auto-merge not through merge.sh"      bash_call 'gh pr merge 1 --auto --rebase'
+expect 2 "... nor through the API"              bash_call 'gh api -X PUT repos/o/r/pulls/1/ccr/auto_merge -f merge_method=rebase'
+expect 0 "auto-merge off"                       bash_call 'gh pr merge 1 --disable-auto; gh api -X DELETE repos/o/r/pulls/1/ccr/auto_merge'
+expect 0 "merge.sh"                             bash_call 'scripts/merge.sh 1 rebase'
+expect 0 "help on merging"                      bash_call 'gh pr merge --help'
+expect 2 "a merge in a loop"                    bash_call 'for n in 1 2; do gh pr merge $n --rebase; done'
+expect 2 "a merge in a condition"               bash_call 'if gh pr merge 1 --rebase; then echo; fi'
+expect 2 "a merge with -R first"                bash_call 'gh pr -R o/r merge 1 --rebase'
+expect 2 "a merge over two lines"               bash_call $'gh api -X PUT \\\n  repos/o/r/pulls/1/merge'
+expect 2 "a GraphQL merge"                      bash_call "gh api graphql -f query='mutation { mergePullRequest(input: {}) { x } }'"
+expect 0 "a comment that names the path"        bash_call 'gh api repos/o/r/issues/1/comments -f body="/pulls/1/merge"'
+expect 0 "main in a shell comment"              bash_call 'git push origin topic # not main'
+expect 2 "a merge through the API"              bash_call 'gh api -X PUT repos/{owner}/{repo}/pulls/1/merge'
+expect 2 "... with the path quoted"             bash_call 'gh api "repos/{owner}/{repo}/pulls/$n/merge" --method PUT -f sha=x'
+expect 2 "main moved through the API"           bash_call 'gh api -XPATCH repos/o/r/git/refs/heads/main -f sha=x'
+expect 0 "asking whether it is merged"          bash_call 'gh api repos/o/r/pulls/1/merge'
+expect 0 "opening a pull request"               bash_call 'gh api repos/{owner}/{repo}/pulls -f title="gh pr merge 1" -f head=x'
+expect 2 "push to a quoted main"                bash_call 'git push origin "main"'
 expect 2 "an edit on main"                      edit_call "$tmp/README.md"
 expect 0 "an ignored file on main"              edit_call "$tmp/build/x"
 expect 0 "a file outside the repository"        edit_call "/tmp/other.txt"
@@ -49,4 +69,50 @@ expect 2 "a stop with a FAIL"                   stop_call false
 expect 0 "... asks once only"                   stop_call true
 printf '#!/bin/sh\necho "ok x - y"\n' > "$tmp/scripts/facts.sh"
 expect 0 "a stop with no FAIL"                  stop_call false
+
+# merge.sh: `gh` answers from these variables and logs each write
+cp "$here/../merge.sh" "$tmp/scripts/"; mkdir "$tmp/bin"; git init -q --bare "$tmp/origin.git"
+git -C "$tmp" remote add origin "$tmp/origin.git"; git -C "$tmp" push -q origin main topic
+cat > "$tmp/bin/gh" <<'GH'
+#!/usr/bin/env bash
+sha=$(git rev-parse topic); armed=none; merged=false
+[ -f "$LOG" ] && { grep -qE "PUT.*auto_merge|--auto" "$LOG" && armed=rebase; grep -q '/merge ' "$LOG" && merged=true; }
+[ -n "${ARMED:-}" ] && ! grep -qs DELETE "$LOG" && armed=$ARMED
+if [ -n "${MOVES:-}" ] && [[ "$*" == *"/pulls/1 --jq"* ]]; then [ -e "$LOG.seen" ] && HEAD_SHA=1111; touch "$LOG.seen"; fi
+case "$*" in
+    "pr merge"*|*"-X DELETE"*) echo "$*" >> "$LOG" ;;
+    *"-X PUT"*auto_merge*) [ -n "${LOCAL:-}" ] && { echo "HTTP 404"; exit 1; }; [ "$STATE" = clean ] && { echo "clean status (HTTP 422)"; exit 1; }; echo "$*" >> "$LOG" ;;
+    *"-X PUT"*)             echo "$*" >> "$LOG" ;;
+    *check-runs*)           printf "$RUNS" ;;
+    *branches/main*)        echo linux ;;
+    *"pulls?"*)             echo "$OTHERS" ;;
+    *)                      echo "open $merged false main topic ${HEAD_SHA:-$sha} $OWN $STATE $armed ${REBASEABLE:-null}" ;;
+esac
+GH
+chmod +x "$tmp/bin/gh"
+merge() # wanted exit code, what it is, the write expected ("" for none), then the variables that differ from a good pull request
+{
+    local want=$1 what=$2 wrote=$3 log="$tmp/log"; shift 3; rm -f "$log" "$log.seen"
+    expect "$want" "$what" env PATH="$tmp/bin:$PATH" LOG="$log" STATE=blocked OWN=true OTHERS= 'RUNS=in_progress\tnone\tlinux\n' "$@" "$tmp/scripts/merge.sh" 1
+    if [ -n "$wrote" ]; then grep -q "$wrote" "$log" 2>/dev/null; else [ ! -e "$log" ]; fi || { echo "FAIL $what: wrote $(cat "$log" 2>/dev/null || echo nothing)"; fails=$((fails + 1)); }
+}
+green='RUNS=completed\tsuccess\tlinux\n'
+merge 0 "checks running: armed"                 auto_merge
+merge 0 "all green: merged at that commit"      "/merge .*sha=" STATE=clean "$green"
+merge 1 "clean, but a check still runs"         "" STATE=clean
+merge 1 "clean, but the required one never ran" "" STATE=clean 'RUNS=completed\tsuccess\tfacts\n'
+merge 1 "a check that is not required failed"   "" 'RUNS=completed\tfailure\tfacts\n'
+merge 1 "another pull request is armed"         "" OTHERS=7
+merge 0 "no cloud route, checks running: armed" "pr merge 1 --auto" LOCAL=1
+merge 1 "... an optional check still runs"      "" LOCAL=1 STATE=unstable 'RUNS=completed\tsuccess\tlinux\nin_progress\tnone\tfacts\n'
+merge 1 "armed, then a check failed: disarmed"  "DELETE" ARMED=rebase 'RUNS=completed\tfailure\tfacts\n'
+merge 1 "armed, but not this clone's: left"     "" ARMED=rebase HEAD_SHA=0000
+merge 1 "GitHub cannot rebase it"               "" REBASEABLE=false
+merge 1 "a push while arming: disarmed"         "DELETE" MOVES=1
+merge 1 "a push while merging: not merged"      "" MOVES=1 STATE=clean "$green"
+merge 1 "a fork"                                "" OWN=false
+merge 1 "not this clone's commit"               "" HEAD_SHA=0000
+git -C "$tmp" -c user.name=t -c user.email=t@example.com commit-tree -p main -m newer "main^{tree}" > "$tmp/newer"
+git -C "$tmp" push -q origin "$(cat "$tmp/newer"):refs/heads/main"
+merge 1 "main moved on"                         ""
 [ "$fails" = 0 ] || exit 1
