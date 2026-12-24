@@ -31,7 +31,7 @@ Read in this order and stop when you have what the task needs; each level owns o
 | build, install, `auval` | `scripts/build.sh`; skill `install-and-validate` to install | |
 | arranging, sound design; mixing, mastering, audio QA | skills `olympus-arrange-sound`; `olympus-mix-master`, `audio-qa` | `mix-engineer`, `mastering-engineer`, `audio-qa-checker` |
 | docs, counts, captions | `## Documentation shows the plugin` | `doc-checker` |
-| commit, push, PR | only when asked: `## Sub-agents` (ship chain) | |
+| commit, push, PR, merge | only when asked: skill `ship`; task to merge: `dev-pipeline` | |
 
 Where the tools look: **Claude Code** reads `CLAUDE.md` in the folder you work in and its parents, `.claude/skills/`, and `.claude/agents/`; **Antigravity** (and other tools) read [AGENTS.md](AGENTS.md) (a symlink to this file), `.agents/skills.json` (points at `.claude/skills`), and `.agents/plugins/pantheon/agents/` (mirrored by `scripts/agents.sh gen`).
 
@@ -81,7 +81,7 @@ Shared defaults across all 16 plugins and 2 apps (module `CLAUDE.md` files only 
 
 ## Skills
 
-Long, rarely needed procedures live in [.claude/skills/](.claude/skills) (`.agents/skills.json` points other tools at them). **Invoke a matching skill with the Skill tool before you start, unprompted, and follow its steps**; each skill's `description` says when. Names: `new-plugin`, `plugin-parameter-change` (any `Parameters.h` edit, new control or setting), `shared-change` (any edit under `shared/`), `install-and-validate` (replaces plugins in `~/Library/Audio/Plug-Ins`; allowed when a task asks to build and install, name what is replaced first; never changes `*_INSTALL_AFTER_BUILD`), `agent-routing`, `olympus-mix-master`, `olympus-arrange-sound`, `audio-qa`. A new skill is listed here and its `description` starts with the request it answers. Do not copy a skill's steps into this file.
+Long, rarely needed procedures live in [.claude/skills/](.claude/skills) (`.agents/skills.json` points other tools at them). **Invoke a matching skill with the Skill tool before you start, unprompted, and follow its steps**; each skill's `description` says when. Names: `new-plugin`, `plugin-parameter-change` (any `Parameters.h` edit, new control or setting), `shared-change` (any edit under `shared/`), `install-and-validate` (replaces plugins in `~/Library/Audio/Plug-Ins`; allowed when a task asks to build and install, name what is replaced first; never changes `*_INSTALL_AFTER_BUILD`), `agent-routing`, `dev-pipeline`, `ship`, `olympus-mix-master`, `olympus-arrange-sound`, `audio-qa`. A new skill is listed here and its `description` starts with the request it answers. Do not copy a skill's steps into this file.
 
 ## Sub-agents: the main session is the orchestrator
 
