@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The Pantheon authors
+
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include <pantheon/ui/Scaled.h>
+
+AetherProcessor::AetherProcessor()
+    : AudioProcessor (BusesProperties()
+                          .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
+                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts (*this, &undo, "STATE", aether::createLayout())
+{
+}
+
+bool AetherProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    const auto in = layouts.getMainInputChannelSet(), out = layouts.getMainOutputChannelSet();
+    const auto mono = juce::AudioChannelSet::mono(), stereo = juce::AudioChannelSet::stereo();
+    return (out == stereo && (in == stereo || in == mono)) || (out == mono && in == mono);
+}
+
+void AetherProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    engine.prepare (sampleRate);
+    monoRight.assign ((size_t) std::max (samplesPerBlock, 1), 0.0f);
+}
+
+double AetherProcessor::getTailLengthSeconds() const { return aether::tailSeconds (aether::readParams (apvts)); }
+
+void AetherProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const auto params = aether::readParams (apvts);
+    const int n = buffer.getNumSamples();
+    if (getMainBusNumOutputChannels() >= 2 && buffer.getNumChannels() >= 2)
+    {
+        if (getMainBusNumInputChannels() == 1)
+            buffer.copyFrom (1, 0, buffer, 0, 0, n); // one channel in: the same sound on both sides
+        engine.process (buffer.getWritePointer (0), buffer.getWritePointer (1), n, params);
+    }
+    else if (buffer.getNumChannels() >= 1)
+    {
+        // Mono: both channels of the engine get the signal and what comes out of both is heard, in pieces the scratch channel holds (a host may send
+        // more than it promised). The dry sound is the same on both, so the half of the sum is the dry sound itself.
+        auto* x = buffer.getWritePointer (0);
+        for (int start = 0; start < n;)
+        {
+            const int m = std::min (n - start, (int) monoRight.size());
+            if (m <= 0)
+                break; // not prepared: nothing to chunk with, and the loop would never advance
+            std::copy (x + start, x + start + m, monoRight.begin());
+            engine.process (x + start, monoRight.data(), m, params);
+            for (int i = 0; i < m; ++i)
+                x[start + i] = 0.5f * (x[start + i] + monoRight[(size_t) i]);
+            start += m;
+        }
+    }
+}
+
+void AetherProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    // No latency to keep: the sound passes as it is, on both sides when one channel becomes two.
+    if (getMainBusNumInputChannels() == 1 && buffer.getNumChannels() >= 2)
+        buffer.copyFrom (1, 0, buffer, 0, 0, buffer.getNumSamples());
+}
+
+void AetherProcessor::getStateInformation (juce::MemoryBlock& dest)
+{
+    programs.saveTo (apvts.state);
+    ab.saveTo (apvts.state);
+    if (auto xml = apvts.copyState().createXml())
+        copyXmlToBinary (*xml, dest);
+}
+
+void AetherProcessor::setStateInformation (const void* data, int size)
+{
+    if (auto xml = getXmlFromBinary (data, size))
+        if (xml->hasTagName (apvts.state.getType()))
+        {
+            apvts.replaceState (juce::ValueTree::fromXml (*xml));
+            ab.loadFrom (apvts.state);
+            programs.loadFrom (apvts.state);
+        }
+}
+
+juce::AudioProcessorEditor* AetherProcessor::createEditor() { return new ui::ScaledEditor<AetherEditor> (*this, apvts.state, *this); }
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new AetherProcessor(); }
