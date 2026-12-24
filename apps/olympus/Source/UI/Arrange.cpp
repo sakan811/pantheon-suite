@@ -3568,16 +3568,22 @@ void ArrangeView::splitAtPlayhead()
 
     const auto inside = [&] (ClipRef r)
     {
-        if (r.isMidi || ! r.valid() || ! juce::isPositiveAndBelow (r.track, (int) s.tracks.size())
-            || ! juce::isPositiveAndBelow (r.clip, (int) s.tracks[(size_t) r.track].clips.size()))
-            return false;
-        const auto& c = s.tracks[(size_t) r.track].clips[(size_t) r.clip];
-        return at > c.start && at < c.end();
+        if (! r.valid() || ! juce::isPositiveAndBelow (r.track, (int) s.tracks.size())) return false;
+        const auto& t = s.tracks[(size_t) r.track];
+        const auto within = [&] (const auto& clips) { return juce::isPositiveAndBelow (r.clip, (int) clips.size()) && at > clips[(size_t) r.clip].start && at < clips[(size_t) r.clip].end(); };
+        return r.isMidi ? within (t.midiClips) : within (t.clips);
+    };
+    const auto split = [&] (ClipRef r) -> ClipRef
+    {
+        if (! r.isMidi) return editor.splitClip (r.track, r.clip, at, error);
+        const auto right = editor.splitMidiClip (r.track, r.clip, at, error);
+        return { right.track, right.clip, true };
     };
 
-    if (selected.valid() && inside (selected))
+    for (const auto ref : { ClipRef { selected.track, selected.clip, false }, ClipRef { selectedMidi.track, selectedMidi.clip, true } })
     {
-        const auto right = editor.splitClip (selected.track, selected.clip, at, error);
+        if (! inside (ref)) continue;
+        const auto right = split (ref);
         if (right.valid()) selectSingleClip (right);
         else report (error);
         edited();
@@ -3587,10 +3593,11 @@ void ArrangeView::splitAtPlayhead()
     bool any = false;
     beginGesture ("Split clip");
     for (int t = 0; t < (int) s.tracks.size(); ++t)
-        for (int c = (int) s.tracks[(size_t) t].clips.size() - 1; c >= 0; --c)
-            if (inside ({ t, c })) { editor.splitClip (t, c, at, error); any = true; }
+        for (const bool midi : { false, true })
+            for (int c = (int) (midi ? s.tracks[(size_t) t].midiClips.size() : s.tracks[(size_t) t].clips.size()) - 1; c >= 0; --c)
+                if (inside ({ t, c, midi })) { split ({ t, c, midi }); any = true; }
     endGesture();
-    if (! any) report ("No clip is under the playhead.");
+    report (any ? error : juce::String ("No clip is under the playhead.")); // a clip that could not be split says why; no error says nothing
     clearSelection();
     edited();
 }
@@ -3622,27 +3629,40 @@ void ArrangeView::duplicateSelected()
     if (sel.empty()) return;
     if (refusedByRender()) return;
     juce::String error;
+    const auto duplicate = [&] (ClipRef r) -> ClipRef
+    {
+        if (! r.isMidi) return editor.duplicateClip (r.track, r.clip, error);
+        const auto copy = editor.duplicateMidiClip (r.track, r.clip, error);
+        return { copy.track, copy.clip, true };
+    };
     if (sel.size() == 1)
     {
-        if (sel[0].isMidi) return;
-        const auto copy = editor.duplicateClip (sel[0].track, sel[0].clip, error);
+        const auto copy = duplicate (sel[0]);
         if (copy.valid()) selectSingleClip (copy);
         else report (error);
         edited();
         return;
     }
+    const auto s = snapshot();
     for (const auto& r : sel) // all or none, as a paste
-        if (! r.isMidi && session.tracks[(size_t) r.track]->frozen)
+    {
+        if (! juce::isPositiveAndBelow (r.track, (int) s.tracks.size())
+            || ! juce::isPositiveAndBelow (r.clip, (int) (r.isMidi ? s.tracks[(size_t) r.track].midiClips.size() : s.tracks[(size_t) r.track].clips.size())))
+        {
+            clearSelection(); // a clip of the selection is gone
+            return;
+        }
+        if (session.tracks[(size_t) r.track]->frozen)
         {
             report ("Track '" + session.tracks[(size_t) r.track]->name + "' is frozen: a copy on it would never be heard. Unfreeze it, or leave its clips out. Nothing was duplicated.");
             return;
         }
+    }
     std::vector<ClipRef> copies;
     beginGesture ("Duplicate clips");
     for (const auto& r : sel)
     {
-        if (r.isMidi) continue;
-        const auto copy = editor.duplicateClip (r.track, r.clip, error);
+        const auto copy = duplicate (r);
         if (copy.valid()) copies.push_back (copy);
         else { report (error); break; }
     }
@@ -3835,6 +3855,11 @@ juce::PopupMenu ArrangeView::midiClipMenuItems (const MidiClip& mc) const
     juce::PopupMenu menu;
     menu.addItem (1, "Edit in Piano Roll");
     menu.addItem (2, "Quantize");
+    menu.addSeparator();
+    menu.addItem (8, "Split at playhead");
+    menu.addItem (9, "Duplicate");
+    menu.addItem (10, "Copy");
+    menu.addItem (11, "Cut");
     menu.addItem (5, mc.mute ? "Unmute" : "Mute");
     menu.addItem (6, "Rename...");
     menu.addItem (7, "Lock to beats", true, mc.beatLocked);
@@ -3914,6 +3939,30 @@ void ArrangeView::midiClipAction (MidiClipRef ref, int action)
         }
         case 7:
             if (! editor.setMidiClipLock (ref.track, ref.clip, ! s.tracks[(size_t) ref.track].midiClips[(size_t) ref.clip].beatLocked, error)) report (error);
+            edited();
+            return;
+        case 8:
+        {
+            const auto& mc = s.tracks[(size_t) ref.track].midiClips[(size_t) ref.clip];
+            if (playhead > (double) mc.start && playhead < (double) mc.end())
+            {
+                selectSingleClip ({ ref.track, ref.clip, true });
+                splitAtPlayhead();
+            }
+            else report ("The playhead is not inside that clip.");
+            return;
+        }
+        case 9:
+            if (const auto copy = editor.duplicateMidiClip (ref.track, ref.clip, error); copy.valid()) selectSingleClip ({ copy.track, copy.clip, true });
+            else report (error);
+            edited();
+            return;
+        case 10:
+            if (! editor.copyClip ({ ref.track, ref.clip, true }, error)) report (error);
+            return;
+        case 11:
+            if (editor.cutClip ({ ref.track, ref.clip, true }, error)) clearSelection();
+            else report (error);
             edited();
             return;
         default:

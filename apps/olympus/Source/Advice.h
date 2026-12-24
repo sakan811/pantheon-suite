@@ -27,7 +27,7 @@ inline const char* guideText()
            "tempo change moves the grid, not the audio.\n\n"
            "Keys: Space plays and stops, Return rewinds, Home and End go to the start and the end, comma and full stop go to the marker before and "
            "after the playhead, L loops, M adds a marker, R records, Delete removes the selected clip, Cmd+D duplicates it, Cmd+C, Cmd+X and Cmd+V "
-           "copy, cut and paste it (the paste lands at the playhead), Cmd+Z and Shift+Cmd+Z undo and redo, Cmd+S saves.\n\n"
+           "copy, cut and paste it (the paste lands at the playhead); in the Piano Roll these keys act on the selected notes or controller points. Cmd+Z and Shift+Cmd+Z undo and redo, Cmd+S saves.\n\n"
            "MONITORING: the MONITOR strip holds the plugins the headphones hear, such as a headphone correction plugin (a VST3, or an Audio Unit on "
            "macOS). They run on playback only: they are never in a render, the stems or the mix, and they are saved on this computer, not in the "
            "project. They do not process what you record or the files you write. Use them last, and bypass them (CORRECTION) to check the mix by "

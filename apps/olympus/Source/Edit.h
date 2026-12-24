@@ -485,6 +485,85 @@ public:
         return { track, clip + 1 };
     }
 
+    // The same for a MIDI clip: the left piece stays the clip it is (its identity), the right one is another clip. A note that sounds over the cut
+    // ends there and goes on in the right piece from its start, and what a controller says at the cut (a pedal held, a bend) is said again at that
+    // start, so the right piece plays the same wherever it is played from or moved to. The note in the right piece is a note of its own: its attack
+    // is heard at the cut. A frozen track refuses it: its audio would not follow.
+    MidiClipRef splitMidiClip (int track, int clip, juce::int64 at, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        MidiClip* mc = midiClipAt (track, clip, error);
+        if (mc == nullptr) return {};
+        if (session.tracks[(size_t) track]->frozen) { error = "Track " + juce::String (track) + " is frozen: it plays its frozen audio, so its clips are not split. Unfreeze it first."; return {}; }
+        if (at <= mc->start || at >= mc->end()) { error = "The split point must be inside the clip (after " + juce::String (mc->start) + ", before " + juce::String (mc->end()) + ")."; return {}; }
+        MidiClip right = *mc;
+        right.identity = {};
+        session.placeStart (right.start, right.beatTicks, right.beatLocked, at);
+        const juce::int64 cut = right.start; // where the right half really starts, as in splitClip
+        if (cut <= mc->start || cut >= mc->end()) { error = "The split point snaps to a beat outside the clip: split nearer its middle."; return {}; }
+        auto before = captureIfNeeded (track);
+        right.length = mc->end() - cut;
+        right.notes.clear();
+        right.controllers.clear();
+
+        const double startBeats = session.tempo.samplesToBeats ((double) mc->start);
+        const double cutBeats = session.tempo.samplesToBeats ((double) cut) - startBeats;
+        // sides are taken in samples, as they are played: a beat on the cut may be a fraction of a sample to either side of it
+        const auto sampleOf = [&] (double beat) { return (juce::int64) std::llround (session.tempo.beatsToSamples (startBeats + beat)); };
+
+        std::vector<MidiNote> leftNotes;
+        for (const auto& note : mc->notes)
+        {
+            const double end = note.startBeat + note.durationBeats;
+            const bool startsLeft = sampleOf (note.startBeat) < cut;
+            if (startsLeft)
+            {
+                leftNotes.push_back (note);
+                if (sampleOf (end) <= cut) continue;
+                leftNotes.back().durationBeats = cutBeats - note.startBeat;
+            }
+            MidiNote rest = note;
+            rest.startBeat = juce::jmax (0.0, note.startBeat - cutBeats);
+            rest.durationBeats = end - juce::jmax (cutBeats, note.startBeat); // the end stays where it was, also when the start was a fraction before the cut
+            right.notes.push_back (rest);
+        }
+
+        // a controller a fraction of a sample before its clip is not played, so the first beat must not round to there
+        const double edge = session.tempo.beatsToSamples (session.tempo.samplesToBeats ((double) cut)) < (double) cut ? 1.0e-7 : 0.0;
+        std::vector<MidiController> leftControllers, held, onTheCut, rightControllers;
+        for (auto c : mc->controllers)
+        {
+            if (sampleOf (c.beat) < cut)
+            {
+                leftControllers.push_back (c);
+                const auto found = std::find_if (held.begin(), held.end(), [&] (const MidiController& h) { return sameControl (h, c); });
+                if (found == held.end()) held.push_back (c);
+                else if (c.beat >= found->beat) *found = c;
+                continue;
+            }
+            if (sampleOf (c.beat) == cut) onTheCut.push_back (c);
+            c.beat = juce::jmax (edge, c.beat - cutBeats);
+            rightControllers.push_back (c);
+        }
+        for (auto h : held)
+        {
+            const bool rests = h.value == 0 && (h.kind == MidiController::Kind::Bend || h.number == 64); // a pedal that is up or a wheel at rest needs no word
+            const bool setThere = std::any_of (onTheCut.begin(), onTheCut.end(), [&] (const MidiController& c) { return sameControl (c, h); });
+            if (rests || setThere) continue;
+            h.beat = edge;
+            right.controllers.push_back (h);
+        }
+        right.controllers.insert (right.controllers.end(), rightControllers.begin(), rightControllers.end());
+
+        mc->length = cut - mc->start;
+        mc->notes = std::move (leftNotes);
+        mc->controllers = std::move (leftControllers);
+        auto& clips = session.tracks[(size_t) track]->midiClips;
+        clips.insert (clips.begin() + clip + 1, std::move (right));
+        record (before, "Split MIDI clip");
+        return { track, clip + 1 };
+    }
+
     // Moves a clip along its track. The start is not before 0.
     bool moveClip (int track, int clip, juce::int64 newStart, juce::String& error)
     {
@@ -2083,12 +2162,13 @@ public:
         return true;
     }
 
+    static bool sameControl (const MidiController& a, const MidiController& b) { return a.kind == b.kind && a.number == b.number && a.channel == b.channel; }
+
     // Moves the controllers `deltaBeats` earlier with the clip's left edge. Those that fall before the edge go, but the last value of each
     // one (its kind, number and channel) is still in force there, so it is set on the edge: a pedal held over the cut stays held.
     static void trimControllersStart (std::vector<MidiController>& list, double deltaBeats)
     {
         constexpr double kEdge = 1e-6;
-        const auto sameControl = [] (const MidiController& a, const MidiController& b) { return a.kind == b.kind && a.number == b.number && a.channel == b.channel; };
         std::vector<MidiController> held, kept;
         for (auto c : list)
         {

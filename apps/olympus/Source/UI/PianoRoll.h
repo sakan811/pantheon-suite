@@ -90,6 +90,7 @@ public:
     juce::Rectangle<int> noteGridBoundsForTest() const { return noteGridBounds(); }
     juce::Point<int> pianoKeyCenterForTest (int pitch) const;
     int selectedNotesCountForTest() const { return (int) selectedNotes.size(); }
+    const std::vector<MidiController>& selectedControllersForTest() const { return selectedControllers; }
     int clipEndXForTest() const;
     juce::String lengthTextForTest() const { return lengthLabel.getText(); }
     void setScaleForTest (int scaleIndex);
@@ -113,7 +114,7 @@ public:
     bool keyPressed (const juce::KeyPress& key) override;
 
 private:
-    enum class Mode { none, moveNote, resizeNote, resizeClipEnd, velocity, previewKey, marquee, controllerPoint };
+    enum class Mode { none, moveNote, resizeNote, resizeClipEnd, velocity, previewKey, marquee, controllerPoint, controllerRange, refused };
 
     struct OrigNote
     {
@@ -138,6 +139,8 @@ private:
     bool centeredOnce = false;
 
     std::vector<int> selectedNotes;
+    std::vector<MidiNote> followedNotes;           // the notes selectedNotes numbers (followNotes)
+    double followedStart = 0.0;                    // the beat their clip started at
     std::vector<OrigNote> origNotes;
     Mode mode = Mode::none;
     int dragNote = -1;
@@ -152,7 +155,8 @@ private:
     juce::Point<int> marqueeOrigin;
     juce::Rectangle<int> marqueeRect;
     std::vector<int> marqueeInitialSelection;
-    std::vector<MidiNote> copiedNotes;
+    std::vector<MidiNote> copiedNotes;             // the roll's clipboard holds notes or points, whichever was copied last
+    std::vector<MidiController> copiedControllers; // of one controller, their beats from the first
     int activeScaleIndex = 0;
     bool scaleLock = false;
     bool showGhostNotes = false;
@@ -165,10 +169,18 @@ private:
     bool stepDialogOpen = false;
     std::vector<MidiController> controllerOrig;   // the clip's controllers when a point's drag began
     int dragController = -1;                      // the point dragged: its index in controllerOrig
+    // The selected points of the lane, by value: an edit sorts the list by beat, so an index would become another point's. Never at the same
+    // time as selected notes, so that the keys act on what is lit.
+    std::vector<MidiController> selectedControllers;
+    std::vector<MidiController> rangeInitialSelection;
 
     std::shared_ptr<const PianoRollSnapshot> snapshotPtr() const;
     const MidiClip* findTargetLocked() const;
     MidiClipRef editRef() const;
+    void followNotes (const PianoRollSnapshot& s);
+    void setFollowed (const PianoRollSnapshot& s);
+    void beginDrag (Mode kind, const juce::String& label);
+    void endDrag();
     double clipBeats (const PianoRollSnapshot& s) const;
     juce::Rectangle<int> toolbarBounds() const;
     juce::Rectangle<int> rulerBounds() const;
@@ -183,7 +195,13 @@ private:
     int controllerIndexAt (const PianoRollSnapshot& s, juce::Point<int> p) const;
     int ctrlValueToY (int value) const;
     int yToCtrlValue (int y) const;
-    void setControllerList (const std::vector<MidiController>& list, const juce::String& label);
+    bool setControllerList (const std::vector<MidiController>& list, const juce::String& label);
+    bool isControllerSelected (const MidiController& c) const;
+    void selectControllers (std::vector<MidiController> points);
+    void removeSelectedControllers (const juce::String& verb);
+    void copySelectedControllers();
+    void pasteControllers();
+    bool refusedByRender();
     void controllerPress (const PianoRollSnapshot& s, const juce::MouseEvent& e);
     void openStepDialog();
     void applySteps (const StepDialog& d);
@@ -201,6 +219,7 @@ private:
     int hitNoteAt (const PianoRollSnapshot& s, juce::Point<int> p) const;
     bool isSelected (int index) const;
     void toggleSelection (int index);
+    void selectNotes (std::vector<int> indices);
     void applyVelocitySweep (const PianoRollSnapshot& s, int x0, int v0, int x1, int v1);
 
     void sendPreviewNoteOn (int pitch, int velocity = 100);
@@ -216,6 +235,8 @@ private:
     void selectAllNotes();
     void duplicateSelectedNotes();
     void copySelectedNotes();
+    void cutSelectedNotes();
+    double pasteBeat (const PianoRollSnapshot& s) const;
     void pasteNotes();
     void syncToolbar (const PianoRollSnapshot& s);
     void edited();

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace olympus::gui
 {
@@ -90,6 +91,11 @@ int typedWhole (const juce::String& text)
     return (t.isNotEmpty() && t.length() <= 6 && t.containsOnly ("0123456789")) ? t.getIntValue() : -1;
 }
 
+bool samePoint (const MidiController& a, const MidiController& b)
+{
+    return std::abs (a.beat - b.beat) < 1.0e-9 && a.kind == b.kind && a.number == b.number && a.value == b.value && a.channel == b.channel;
+}
+
 Grid nextPianoRollGrid (Grid g)
 {
     switch (g)
@@ -131,6 +137,7 @@ PianoRollView::PianoRollView (Session& s, Editor& e) : session (s), editor (e)
     snapButton.setTooltip ("Snap note moves and edits to the grid.");
     snapButton.onClick = [this]
     {
+        if (refusedByRender()) return;
         const auto sp = snapshotPtr();
         editor.setSnap (! sp->snapOn);
         edited();
@@ -144,8 +151,9 @@ PianoRollView::PianoRollView (Session& s, Editor& e) : session (s), editor (e)
     quantizeButton.setTooltip ("Quantize selected notes (or all notes if none selected) to the current grid.");
     quantizeButton.onClick = [this]
     {
-        if (! targetRef.valid()) return;
+        if (! targetRef.valid() || refusedByRender()) return;
         const auto sp = snapshotPtr();
+        followNotes (*sp);
         juce::String error;
         if (! editor.quantizeMidiNotes (editRef().track, editRef().clip, selectedNotes, sp->grid, 1.0, error))
             report (error);
@@ -170,19 +178,20 @@ PianoRollView::PianoRollView (Session& s, Editor& e) : session (s), editor (e)
 
     ctrlButton.setWantsKeyboardFocus (false);
     ctrlButton.setClickingTogglesState (true);
-    ctrlButton.setTooltip ("Show the controller lane under the velocity lane: click to add a point, drag to move it, Alt+click to delete it.");
-    ctrlButton.onClick = [this] { resized(); repaint(); };
+    ctrlButton.setTooltip ("Show the controller lane under the velocity lane: click to add a point, drag to move it, Alt+click to delete it. A click on a point selects it, "
+                           "Shift+click adds it or takes it away, Shift+drag selects a range; Delete, Cmd+C, Cmd+X and Cmd+V act on the selected points.");
+    ctrlButton.onClick = [this] { selectedControllers.clear(); resized(); repaint(); };
 
     for (int i = 0; i < kNumControllers; ++i)
         controllerBox.addItem (kControllerChoices[i].label, i + 1);
     controllerBox.setSelectedItemIndex (0, juce::dontSendNotification);
     controllerBox.setWantsKeyboardFocus (false);
     controllerBox.setTooltip ("The controller the lane shows.");
-    controllerBox.onChange = [this] { repaint(); };
+    controllerBox.onChange = [this] { selectedControllers.clear(); repaint(); }; // a point that is not drawn is not acted on
 
     const auto stepBars = [this] (int deltaBars)
     {
-        if (! targetRef.valid()) return;
+        if (! targetRef.valid() || refusedByRender()) return;
         const auto sp = snapshotPtr();
         if (! sp->valid) return;
         const double bpb = sp->tempo.beatsPerBarAt (sp->tempo.samplesToBeats ((double) sp->clip.start));
@@ -242,10 +251,12 @@ void PianoRollView::setTarget (MidiClipRef ref)
     targetRef = ref;
     targetIdentity.reset();
     selectedNotes.clear();
+    selectedControllers.clear();
     scrollBeats = 0.0;
     lastSnapshotRevision = 0;
     lastSnapshot.reset();
     const auto sp = snapshotPtr();
+    setFollowed (*sp);
     syncToolbar (*sp);
     if (! centeredOnce && noteGridBounds().getHeight() > 0)
     {
@@ -267,6 +278,7 @@ void PianoRollView::clearTarget()
     targetRef = {};
     targetIdentity.reset();
     selectedNotes.clear();
+    selectedControllers.clear();
     lastSnapshotRevision = 0;
     lastSnapshot.reset();
     lengthLabel.setText ({}, juce::dontSendNotification);
@@ -411,11 +423,51 @@ void PianoRollView::refresh()
         if (onClose) onClose();
         return;
     }
-    selectedNotes.erase (std::remove_if (selectedNotes.begin(), selectedNotes.end(),
-                                         [&] (int idx) { return ! juce::isPositiveAndBelow (idx, (int) sp->clip.notes.size()); }),
-                         selectedNotes.end());
+    followNotes (*sp);
+    selectedControllers.erase (std::remove_if (selectedControllers.begin(), selectedControllers.end(), [&] (const MidiController& c)
+                                               { return std::none_of (sp->clip.controllers.begin(), sp->clip.controllers.end(), [&] (const MidiController& p) { return samePoint (p, c); }); }),
+                               selectedControllers.end());
     syncToolbar (*sp);
     repaint();
+}
+
+void PianoRollView::setFollowed (const PianoRollSnapshot& s)
+{
+    followedNotes = s.clip.notes;
+    followedStart = s.valid ? s.tempo.samplesToBeats ((double) s.clip.start) : 0.0;
+}
+
+// The selection holds numbers, and an edit made elsewhere (a split of the clip, UNDO, the server) gives the notes other ones: each selected note
+// is found again by its place in the song, pitch and channel, and one that is gone is let go, so that Delete never takes a note that was not selected.
+void PianoRollView::followNotes (const PianoRollSnapshot& s)
+{
+    if (! s.valid) return;
+    const auto& now = s.clip.notes;
+    const auto was = std::move (followedNotes);
+    const double startWas = followedStart;
+    setFollowed (s);
+    if (selectedNotes.empty()) return;
+    std::vector<int> found;
+    for (const int idx : selectedNotes)
+    {
+        if (was.size() == now.size()) // moved, resized or transposed: the numbers stand
+        {
+            if (juce::isPositiveAndBelow (idx, (int) now.size())) found.push_back (idx);
+            continue;
+        }
+        if (! juce::isPositiveAndBelow (idx, (int) was.size())) continue;
+        const auto& n = was[(size_t) idx];
+        for (int i = 0; i < (int) now.size(); ++i)
+        {
+            const auto& c = now[(size_t) i];
+            if (std::abs (followedStart + c.startBeat - startWas - n.startBeat) < 1.0e-3 && c.pitch == n.pitch && c.channel == n.channel && std::find (found.begin(), found.end(), i) == found.end())
+            {
+                found.push_back (i);
+                break;
+            }
+        }
+    }
+    selectedNotes = std::move (found);
 }
 
 void PianoRollView::syncToolbar (const PianoRollSnapshot& s)
@@ -454,12 +506,14 @@ void PianoRollView::syncToolbar (const PianoRollSnapshot& s)
 
 void PianoRollView::edited()
 {
+    setFollowed (*snapshotPtr()); // the roll's own edit has set the selection already
     refresh();
     if (onStructure) onStructure();
 }
 
 void PianoRollView::cycleGrid()
 {
+    if (refusedByRender()) return;
     const auto sp = snapshotPtr();
     editor.setGrid (nextPianoRollGrid (sp->grid));
     edited();
@@ -475,7 +529,7 @@ void PianoRollView::showGridMenu()
     juce::Component::SafePointer<PianoRollView> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&gridButton), [safe] (int result)
     {
-        if (safe == nullptr || result <= 0) return;
+        if (safe == nullptr || result <= 0 || safe->refusedByRender()) return;
         const Grid choicesInner[] = { Grid::Quarter, Grid::Eighth, Grid::Sixteenth, Grid::ThirtySecond };
         safe->editor.setGrid (choicesInner[result - 1]);
         safe->edited();
@@ -576,7 +630,7 @@ void PianoRollView::selectAllNotes()
 {
     const auto sp = snapshotPtr();
     if (! sp->valid) return;
-    selectedNotes.clear();
+    selectNotes ({});
     selectedNotes.reserve (sp->clip.notes.size());
     for (int i = 0; i < (int) sp->clip.notes.size(); ++i)
         selectedNotes.push_back (i);
@@ -585,7 +639,7 @@ void PianoRollView::selectAllNotes()
 
 void PianoRollView::duplicateSelectedNotes()
 {
-    if (! targetRef.valid() || selectedNotes.empty())
+    if (! targetRef.valid() || selectedNotes.empty() || refusedByRender())
         return;
     const auto sp = snapshotPtr();
     if (! sp->valid) return;
@@ -605,7 +659,7 @@ void PianoRollView::duplicateSelectedNotes()
     juce::String error;
     const auto created = editor.duplicateMidiNotes (editRef().track, editRef().clip, selectedNotes, span, error);
     if (! created.empty())
-        selectedNotes = created;
+        selectNotes (created);
     else if (error.isNotEmpty())
         report (error);
     edited();
@@ -634,30 +688,49 @@ void PianoRollView::copySelectedNotes()
         copy.startBeat -= minStart;
         copiedNotes.push_back (copy);
     }
+    copiedControllers.clear();
+}
+
+void PianoRollView::cutSelectedNotes()
+{
+    if (! targetRef.valid() || selectedNotes.empty() || refusedByRender())
+        return;
+    copySelectedNotes();
+    juce::String error;
+    int deleted = 0;
+    beginGesture ("Cut MIDI notes");
+    if (editor.deleteMidiNotes (editRef().track, editRef().clip, selectedNotes, deleted, error))
+        selectedNotes.clear();
+    else
+        report (error);
+    endGesture();
+    edited();
+}
+
+// Where a paste goes, in beats from the clip's start: the playhead when it is inside the clip, else the start.
+double PianoRollView::pasteBeat (const PianoRollSnapshot& s) const
+{
+    if (s.tempo.sampleRate <= 0.0)
+        return 0.0;
+    const double beat = s.tempo.samplesToBeats (playhead) - s.tempo.samplesToBeats ((double) s.clip.start);
+    return beat >= 0.0 && beat < clipBeats (s) ? beat : 0.0;
 }
 
 void PianoRollView::pasteNotes()
 {
-    if (! targetRef.valid() || copiedNotes.empty())
+    if (! targetRef.valid() || copiedNotes.empty() || refusedByRender())
         return;
     const auto sp = snapshotPtr();
     if (! sp->valid) return;
 
-    double pasteBeat = 0.0;
-    if (sp->tempo.sampleRate > 0.0)
-    {
-        const double phBeat = sp->tempo.samplesToBeats (playhead) - sp->tempo.samplesToBeats ((double) sp->clip.start);
-        if (phBeat >= 0.0 && phBeat < clipBeats (*sp))
-            pasteBeat = phBeat;
-    }
-
+    const double from = pasteBeat (*sp);
     beginGesture ("Paste MIDI notes");
     std::vector<int> pasted;
     pasted.reserve (copiedNotes.size());
     juce::String error;
     for (const auto& n : copiedNotes)
     {
-        const int idx = editor.addMidiNote (editRef().track, editRef().clip, pasteBeat + n.startBeat,
+        const int idx = editor.addMidiNote (editRef().track, editRef().clip, from + n.startBeat,
                                             n.durationBeats, n.pitch, n.velocity, n.channel, error);
         if (idx >= 0)
             pasted.push_back (idx);
@@ -666,15 +739,17 @@ void PianoRollView::pasteNotes()
     }
     endGesture();
     if (! pasted.empty())
-        selectedNotes = std::move (pasted);
+        selectNotes (std::move (pasted));
     edited();
 }
 
 void PianoRollView::runToolsAction (int actionId)
 {
     if (! targetRef.valid()) return;
+    if (actionId != 7 && actionId != 8 && actionId != 13 && refusedByRender()) return; // 7 asks for itself, 8 only selects and 13 only shows
     const auto sp = snapshotPtr();
     if (! sp->valid) return;
+    followNotes (*sp);
     juce::String error;
     switch (actionId)
     {
@@ -963,8 +1038,15 @@ bool PianoRollView::isSelected (int index) const
     return std::find (selectedNotes.begin(), selectedNotes.end(), index) != selectedNotes.end();
 }
 
+void PianoRollView::selectNotes (std::vector<int> indices)
+{
+    selectedNotes = std::move (indices);
+    selectedControllers.clear();
+}
+
 void PianoRollView::toggleSelection (int index)
 {
+    selectedControllers.clear();
     auto it = std::find (selectedNotes.begin(), selectedNotes.end(), index);
     if (it != selectedNotes.end())
         selectedNotes.erase (it);
@@ -1001,7 +1083,7 @@ void PianoRollView::addNoteForTest (double startBeat, double durationBeats, int 
     juce::String error;
     const int idx = editor.addMidiNote (editRef().track, editRef().clip, startBeat, durationBeats, pitch, velocity, error);
     if (idx >= 0)
-        selectedNotes = { idx };
+        selectNotes ({ idx });
     else
         report (error);
     edited();
@@ -1378,6 +1460,13 @@ void PianoRollView::paint (juce::Graphics& g)
         g.drawHorizontalLine (baseline, (float) ctl.getX(), (float) ctl.getRight());
         if (s.valid)
         {
+            if (mode == Mode::controllerRange && ! marqueeRect.isEmpty())
+            {
+                g.setColour (colours::highlight.withAlpha (0.14f));
+                g.fillRect (marqueeRect);
+                g.setColour (colours::highlight.withAlpha (0.8f));
+                g.drawRect (marqueeRect, 1);
+            }
             for (const auto& c : s.clip.controllers)
             {
                 if (! isShownController (c)) continue;
@@ -1385,10 +1474,17 @@ void PianoRollView::paint (juce::Graphics& g)
                 if (cx < ctl.getX() - 8 || cx > ctl.getRight() + 8)
                     continue;
                 const int vy = ctrlValueToY (c.value);
-                g.setColour (colours::accent.withAlpha (0.85f));
+                const bool sel = isControllerSelected (c);
+                const auto colour = sel ? colours::highlight : colours::accent;
+                g.setColour (colour.withAlpha (0.85f));
                 g.fillRect (cx - 1, juce::jmin (baseline, vy), 3, juce::jmax (2, std::abs (vy - baseline)));
-                g.setColour (colours::accent);
+                g.setColour (colour);
                 g.fillEllipse ((float) cx - 3.5f, (float) vy - 3.5f, 7.0f, 7.0f);
+                if (sel)
+                {
+                    g.setColour (colours::text);
+                    g.drawEllipse ((float) cx - 4.0f, (float) vy - 4.0f, 8.0f, 8.0f, 1.0f);
+                }
             }
         }
         g.restoreState();
@@ -1466,7 +1562,7 @@ void PianoRollView::mouseDoubleClick (const juce::MouseEvent& e)
 
     const auto sp = snapshotPtr();
     if (! sp->valid) return;
-    if (hitNoteAt (*sp, p) >= 0)
+    if (hitNoteAt (*sp, p) >= 0 || refusedByRender())
         return;
 
     const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid, sp->tempo.samplesToBeats ((double) sp->clip.start)));
@@ -1477,7 +1573,7 @@ void PianoRollView::mouseDoubleClick (const juce::MouseEvent& e)
     juce::String error;
     const int idx = editor.addMidiNote (editRef().track, editRef().clip, beat, step, pitch, 100, error);
     if (idx >= 0)
-        selectedNotes = { idx };
+        selectNotes ({ idx });
     else
         report (error);
     edited();
@@ -1509,6 +1605,8 @@ void PianoRollView::mouseDown (const juce::MouseEvent& e)
             controllerPress (*sp, e);
         return;
     }
+    if (targetRef.valid())
+        followNotes (*snapshotPtr()); // before the press adds to the selection
 
     if (e.mods.isPopupMenu())
     {
@@ -1520,7 +1618,7 @@ void PianoRollView::mouseDown (const juce::MouseEvent& e)
                 const int hit = hitNoteAt (*sp, p);
                 if (hit >= 0 && ! isSelected (hit))
                 {
-                    selectedNotes = { hit };
+                    selectNotes ({ hit });
                     repaint();
                 }
             }
@@ -1544,6 +1642,7 @@ void PianoRollView::mouseDown (const juce::MouseEvent& e)
     const auto vel = velocityLaneBounds();
     if (vel.contains (p))
     {
+        if (refusedByRender()) return;
         mode = Mode::velocity;
         beginGesture ("Edit MIDI velocity");
         lastVelX = p.x;
@@ -1559,8 +1658,7 @@ void PianoRollView::mouseDown (const juce::MouseEvent& e)
     const int clipEndX = juce::roundToInt (beatToX (clipBeats (*sp)));
     if (ruler.contains (p) && std::abs (p.x - clipEndX) <= kEdgeGrab)
     {
-        mode = Mode::resizeClipEnd;
-        beginGesture ("Resize MIDI clip");
+        beginDrag (Mode::resizeClipEnd, "Resize MIDI clip");
         return;
     }
 
@@ -1576,7 +1674,7 @@ void PianoRollView::mouseDown (const juce::MouseEvent& e)
                 double splitBeat = juce::jmax (0.0, xToBeat (p.x));
                 if (sp->snapOn)
                     splitBeat = std::floor (splitBeat / step + 0.5 + TempoMap::kGridEps) * step;
-                if (splitBeat > n.startBeat + 0.05 && splitBeat < n.startBeat + n.durationBeats - 0.05)
+                if (splitBeat > n.startBeat + 0.05 && splitBeat < n.startBeat + n.durationBeats - 0.05 && ! refusedByRender())
                 {
                     const double firstDur = splitBeat - n.startBeat;
                     const double secondDur = (n.startBeat + n.durationBeats) - splitBeat;
@@ -1587,7 +1685,7 @@ void PianoRollView::mouseDown (const juce::MouseEvent& e)
                         const int newIdx = editor.addMidiNote (editRef().track, editRef().clip, splitBeat, secondDur,
                                                                n.pitch, n.velocity, n.channel, error);
                         if (newIdx >= 0)
-                            selectedNotes = { newIdx };
+                            selectNotes ({ newIdx });
                         else
                             report (error);
                     }
@@ -1603,7 +1701,7 @@ void PianoRollView::mouseDown (const juce::MouseEvent& e)
             if (e.mods.isShiftDown())
                 toggleSelection (hit);
             else if (! isSelected (hit))
-                selectedNotes = { hit };
+                selectNotes ({ hit });
 
             if (isSelected (hit))
             {
@@ -1625,13 +1723,11 @@ void PianoRollView::mouseDown (const juce::MouseEvent& e)
 
                 if (nr.getRight() - p.x <= kEdgeGrab && p.x >= nr.getX() + nr.getWidth() / 2)
                 {
-                    mode = Mode::resizeNote;
-                    beginGesture (selectedNotes.size() > 1 ? "Resize MIDI notes" : "Resize MIDI note");
+                    beginDrag (Mode::resizeNote, selectedNotes.size() > 1 ? "Resize MIDI notes" : "Resize MIDI note");
                 }
                 else
                 {
-                    mode = Mode::moveNote;
-                    beginGesture (selectedNotes.size() > 1 ? "Move MIDI notes" : "Move MIDI note");
+                    beginDrag (Mode::moveNote, selectedNotes.size() > 1 ? "Move MIDI notes" : "Move MIDI note");
                 }
             }
             repaint();
@@ -1639,15 +1735,14 @@ void PianoRollView::mouseDown (const juce::MouseEvent& e)
         }
         if (std::abs (p.x - clipEndX) <= kEdgeGrab)
         {
-            mode = Mode::resizeClipEnd;
-            beginGesture ("Resize MIDI clip");
+            beginDrag (Mode::resizeClipEnd, "Resize MIDI clip");
             return;
         }
         mode = Mode::marquee;
         marqueeOrigin = p;
         marqueeRect = { p.x, p.y, 0, 0 };
         marqueeInitialSelection = e.mods.isShiftDown() ? selectedNotes : std::vector<int>{};
-        selectedNotes = marqueeInitialSelection;
+        selectNotes (marqueeInitialSelection);
         repaint();
     }
 }
@@ -1667,6 +1762,13 @@ void PianoRollView::mouseDrag (const juce::MouseEvent& e)
 
     if (mode == Mode::none || ! targetRef.valid())
         return;
+
+    if (mode == Mode::refused)   // the press only selected; it is the drag that would edit
+    {
+        mode = Mode::none;
+        refusedByRender();
+        return;
+    }
 
     const auto sp = snapshotPtr();
     if (! sp->valid) return;
@@ -1816,7 +1918,22 @@ void PianoRollView::mouseDrag (const juce::MouseEvent& e)
         auto list = controllerOrig;
         list[(size_t) dragController].beat = beat;
         list[(size_t) dragController].value = yToCtrlValue (p.y);
+        selectControllers ({ list[(size_t) dragController] });
         setControllerList (list, "Move MIDI controller");
+    }
+    else if (mode == Mode::controllerRange)
+    {
+        const auto lane = controllerLaneBounds();
+        const int x = lane.getConstrainedPoint (p).x;
+        marqueeRect = { juce::jmin (marqueeOrigin.x, x), lane.getY(), std::abs (x - marqueeOrigin.x), lane.getHeight() };
+        selectedControllers = rangeInitialSelection;
+        for (const auto& c : sp->clip.controllers)
+        {
+            const int cx = juce::roundToInt (beatToX (c.beat));
+            if (isShownController (c) && cx >= marqueeRect.getX() && cx <= marqueeRect.getRight() && ! isControllerSelected (c))
+                selectedControllers.push_back (c);
+        }
+        selectControllers (selectedControllers);
     }
     else if (mode == Mode::velocity)
     {
@@ -1834,7 +1951,7 @@ void PianoRollView::mouseUp (const juce::MouseEvent& e)
     if (e.source.getIndex() != dragSourceIndex) return;
     dragSourceIndex = -1;
     sendPreviewNoteOff();
-    if (mode == Mode::marquee)
+    if (mode == Mode::marquee || mode == Mode::controllerRange)
     {
         mode = Mode::none;
         marqueeRect = {};
@@ -1843,14 +1960,27 @@ void PianoRollView::mouseUp (const juce::MouseEvent& e)
         return;
     }
     const bool wasEdit = (mode == Mode::moveNote || mode == Mode::resizeNote || mode == Mode::resizeClipEnd || mode == Mode::velocity || mode == Mode::controllerPoint);
+    endDrag();
+    if (wasEdit)
+        edited();
+}
+
+// While a render runs the press selects and the drag is refused: a gesture takes the lock the render holds.
+void PianoRollView::beginDrag (Mode kind, const juce::String& label)
+{
+    mode = session.renderRunning() ? Mode::refused : kind;
+    if (mode == kind) beginGesture (label);
+}
+
+void PianoRollView::endDrag()
+{
     mode = Mode::none;
     dragNote = -1;
     origNotes.clear();
     controllerOrig.clear();
     dragController = -1;
+    marqueeRect = {};
     endGesture();
-    if (wasEdit)
-        edited();
 }
 
 void PianoRollView::applyVelocitySweep (const PianoRollSnapshot& s, int x0, int v0, int x1, int v1)
@@ -1878,8 +2008,9 @@ void PianoRollView::applyVelocitySweep (const PianoRollSnapshot& s, int x0, int 
     }
 }
 
-// A press in the controller lane: on a point it starts a move (Alt or right-click deletes it instead); on empty space it adds a point at
-// the snapped beat, its value from the height. Each action is one undo step.
+// A press in the controller lane: on a point it selects it and starts a move (Alt or right-click deletes it instead); on empty space it adds a
+// point at the snapped beat, its value from the height. Each action is one undo step. With Shift it only selects: on a point it adds it or takes
+// it away, on empty space it starts a range.
 void PianoRollView::controllerPress (const PianoRollSnapshot& s, const juce::MouseEvent& e)
 {
     const auto p = e.getPosition();
@@ -1892,12 +2023,30 @@ void PianoRollView::controllerPress (const PianoRollSnapshot& s, const juce::Mou
         setControllerList (list, "Delete MIDI controller");
         return;
     }
+    if (e.mods.isShiftDown())
+    {
+        auto points = selectedControllers;
+        if (hit < 0)
+        {
+            mode = Mode::controllerRange;
+            marqueeOrigin = p;
+            rangeInitialSelection = std::move (points);
+            return;
+        }
+        const auto& point = s.clip.controllers[(size_t) hit];
+        if (isControllerSelected (point))
+            points.erase (std::remove_if (points.begin(), points.end(), [&] (const MidiController& c) { return samePoint (c, point); }), points.end());
+        else
+            points.push_back (point);
+        selectControllers (std::move (points));
+        return;
+    }
     if (hit >= 0)
     {
-        mode = Mode::controllerPoint;
+        selectControllers ({ s.clip.controllers[(size_t) hit] });
         dragController = hit;
         controllerOrig = s.clip.controllers;
-        beginGesture ("Move MIDI controller");
+        beginDrag (Mode::controllerPoint, "Move MIDI controller");
         return;
     }
     const double step = juce::jmax (0.125, s.tempo.gridBeats (s.grid, s.tempo.samplesToBeats ((double) s.clip.start)));
@@ -1913,15 +2062,87 @@ void PianoRollView::controllerPress (const PianoRollSnapshot& s, const juce::Mou
     c.channel = 1;
     auto list = s.clip.controllers;
     list.push_back (c);
-    setControllerList (list, "Add MIDI controller");
+    if (setControllerList (list, "Add MIDI controller"))
+        selectControllers ({ c });
 }
 
-void PianoRollView::setControllerList (const std::vector<MidiController>& list, const juce::String& label)
+// Every edit of the lane goes through here.
+bool PianoRollView::setControllerList (const std::vector<MidiController>& list, const juce::String& label)
 {
+    if (refusedByRender()) return false;
     juce::String error;
-    if (! editor.setMidiControllers (editRef().track, editRef().clip, list, label, error))
-        report (error);
+    const bool ok = editor.setMidiControllers (editRef().track, editRef().clip, list, label, error);
+    if (! ok) report (error);
     edited();
+    return ok;
+}
+
+bool PianoRollView::isControllerSelected (const MidiController& c) const
+{
+    return std::any_of (selectedControllers.begin(), selectedControllers.end(), [&] (const MidiController& s) { return samePoint (s, c); });
+}
+
+void PianoRollView::selectControllers (std::vector<MidiController> points)
+{
+    selectedControllers = std::move (points);
+    if (! selectedControllers.empty()) selectedNotes.clear();
+    repaint();
+}
+
+void PianoRollView::removeSelectedControllers (const juce::String& verb)
+{
+    const auto sp = snapshotPtr();
+    if (! sp->valid) return;
+    auto list = sp->clip.controllers;
+    list.erase (std::remove_if (list.begin(), list.end(), [this] (const MidiController& c) { return isControllerSelected (c); }), list.end());
+    setControllerList (list, verb + (selectedControllers.size() == 1 ? " MIDI controller" : " MIDI controllers"));
+}
+
+void PianoRollView::copySelectedControllers()
+{
+    if (selectedControllers.empty()) return;
+    copiedControllers = selectedControllers;
+    double first = std::numeric_limits<double>::max();
+    for (const auto& c : copiedControllers) first = juce::jmin (first, c.beat);
+    for (auto& c : copiedControllers) c.beat -= first;
+    copiedNotes.clear();
+}
+
+// The copied points where notes are pasted. A point past the clip's end would never play, so it is left out; one that is there already at a
+// pasted point's beat gives way to it, because only the later of the two would be heard.
+void PianoRollView::pasteControllers()
+{
+    const auto sp = snapshotPtr();
+    if (! sp->valid || copiedControllers.empty() || refusedByRender()) return;
+    if (! controllerLaneShown() || ! isShownController (copiedControllers.front()))
+    {
+        for (const auto& choice : kControllerChoices)
+            if (choice.bend == (copiedControllers.front().kind == MidiController::Kind::Bend) && (choice.bend || choice.number == copiedControllers.front().number))
+                report ("The copied points are for " + juce::String (choice.label) + ": show that controller in the CTRL lane to paste them.");
+        return;
+    }
+    const double from = pasteBeat (*sp), end = clipBeats (*sp);
+    auto list = sp->clip.controllers;
+    std::vector<MidiController> pasted;
+    for (auto c : copiedControllers)
+    {
+        c.beat += from;
+        if (c.beat >= end - 1.0e-9) continue;
+        list.erase (std::remove_if (list.begin(), list.end(), [&] (const MidiController& o)
+                                    { return std::abs (o.beat - c.beat) < 1.0e-9 && o.kind == c.kind && o.number == c.number && o.channel == c.channel; }), list.end());
+        pasted.push_back (c);
+    }
+    list.insert (list.end(), pasted.begin(), pasted.end());
+    if (setControllerList (list, pasted.size() == 1 ? "Paste MIDI controller" : "Paste MIDI controllers"))
+        selectControllers (std::move (pasted));
+}
+
+// An edit takes the session lock, which a render holds to its end (as ArrangeView::refusedByRender).
+bool PianoRollView::refusedByRender()
+{
+    if (! session.renderRunning()) return false;
+    report ("A render is running: wait for it or cancel it first.");
+    return true;
 }
 
 // The Steps dialog: the test seam answers it when set; otherwise a modal box asks, and OK writes the notes.
@@ -1972,7 +2193,7 @@ void PianoRollView::openStepDialog()
 // clip, else 0. Refusals are shown and change nothing.
 void PianoRollView::applySteps (const StepDialog& d)
 {
-    if (! targetRef.valid()) return;
+    if (! targetRef.valid() || refusedByRender()) return;
     const auto sp = snapshotPtr();
     if (! sp->valid) return;
 
@@ -2035,7 +2256,7 @@ void PianoRollView::applySteps (const StepDialog& d)
         report (error);
         return;
     }
-    selectedNotes.clear();
+    selectNotes ({});
     for (int i = 0; i < (int) notes.size(); ++i)
         selectedNotes.push_back (first + i);
     edited();
@@ -2071,22 +2292,46 @@ bool PianoRollView::keyPressed (const juce::KeyPress& key)
     const bool cmd = mods.isCommandDown() || mods.isCtrlDown();
     const auto is = [text, code] (juce::juce_wchar c) { return text == c || lowerCase ((juce::juce_wchar) code) == c; };
 
+    const bool deletes = code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey;
+    if (targetRef.valid())
+    {
+        followNotes (*snapshotPtr());
+        if (deletes || (cmd && (is ('d') || is ('x') || is ('v'))))
+            endDrag(); // the drag would go on from the list it began with, and put back what the key takes away
+    }
+
     if (cmd)
     {
         if (! targetRef.valid())
             return false;
         if (is ('a')) { selectAllNotes(); return true; }
         if (is ('d')) { duplicateSelectedNotes(); return true; }
-        if (is ('c')) { copySelectedNotes(); return true; }
-        if (is ('v')) { pasteNotes(); return true; }
+        const bool points = ! selectedControllers.empty();
+        if (is ('c')) { if (points) copySelectedControllers(); else copySelectedNotes(); return true; }
+        if (is ('x')) // taken here also with nothing selected: the window's Cmd+X would cut the clip
+        {
+            if (! points) cutSelectedNotes();
+            else if (! refusedByRender())
+            {
+                copySelectedControllers();
+                removeSelectedControllers ("Cut");
+            }
+            return true;
+        }
+        if (is ('v')) { if (copiedControllers.empty()) pasteNotes(); else pasteControllers(); return true; }
         return false;
     }
 
-    if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey)
+    if (deletes)
     {
         if (! targetRef.valid())
             return false;
-        if (selectedNotes.empty())
+        if (! selectedControllers.empty())
+        {
+            removeSelectedControllers ("Delete");
+            return true;
+        }
+        if (selectedNotes.empty() || refusedByRender())
             return true;
         std::sort (selectedNotes.begin(), selectedNotes.end(), std::greater<int>());
         selectedNotes.erase (std::unique (selectedNotes.begin(), selectedNotes.end()), selectedNotes.end());
@@ -2104,7 +2349,7 @@ bool PianoRollView::keyPressed (const juce::KeyPress& key)
     {
         if (! targetRef.valid())
             return false;
-        if (selectedNotes.empty())
+        if (selectedNotes.empty() || refusedByRender())
             return true;
         const int dir = (code == juce::KeyPress::upKey ? 1 : -1);
         juce::String error;
@@ -2137,7 +2382,7 @@ bool PianoRollView::keyPressed (const juce::KeyPress& key)
     {
         if (! targetRef.valid())
             return false;
-        if (selectedNotes.empty())
+        if (selectedNotes.empty() || refusedByRender())
             return true;
         const auto sp = snapshotPtr();
         if (! sp->valid)
@@ -2152,7 +2397,7 @@ bool PianoRollView::keyPressed (const juce::KeyPress& key)
     }
     if (code == juce::KeyPress::escapeKey)
     {
-        selectedNotes.clear();
+        selectNotes ({});
         repaint();
         return true;
     }

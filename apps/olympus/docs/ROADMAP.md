@@ -67,7 +67,7 @@ Olympus embeds no script language: its scripting surface is **the MCP server**, 
 
 ### Window controls missing for shipped tools
 
-Playlists, ripple, region effects, scenes, solo-isolate and solo-safe, insert points, mute points, stereo width, stretch, and parallel tracks are MCP-only. So are deleting an automation lane, a marker's lock to beats, copying a plugin chain, strip silence, conforming a clip to the tempo, strumming, and duplicating a MIDI clip.
+Playlists, ripple, region effects, scenes, solo-isolate and solo-safe, insert points, mute points, stereo width, stretch, and parallel tracks are MCP-only. So are deleting an automation lane, a marker's lock to beats, copying a plugin chain, strip silence, conforming a clip to the tempo, and strumming.
 
 ### Not adopted, on purpose
 
