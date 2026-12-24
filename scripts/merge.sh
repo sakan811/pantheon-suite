@@ -8,7 +8,7 @@
 #   scripts/merge.sh <number> off                     turn auto-merge off
 #
 # An admin's token can merge past red checks, so this refuses (exit 1, with the reason) unless the pull request is this clone's own branch,
-# holds the newest main, has no failed check (required or not) and is the only one armed: two that pass apart can break main together. It
+# holds the newest main, has no failed check (required or not), has every CI check required on main and is the only one armed: two that pass apart can break main together. It
 # merges directly only when GitHub has nothing left to wait for and every check has finished. A refusal turns auto-merge off again when the pull
 # request is ours. scripts/hooks/guard.py refuses the other ways an agent would ordinarily type.
 set -uo pipefail
@@ -50,10 +50,13 @@ checks() { gh api "$api/commits/$sha/check-runs?per_page=100" --paginate --jq '.
 runs=$(checks) || no "cannot read the checks"
 bad=$(awk -F'\t' '$1 == "completed" && $2 !~ /^(success|skipped|neutral)$/ { print $3 }' <<< "$runs" | sort -u | tr '\n' ' ')
 [ -z "$bad" ] || no "failed: $bad"
+required=$(gh api "$api/branches/main" --jq '.protection.required_status_checks.contexts[]') && [ -n "$required" ] || no "cannot read the required checks"
+all=$(scripts/facts.sh checks "$sha") && [ -n "$all" ] || no "cannot list the CI checks of $sha"
+loose=$(grep -vxFf <(echo "$required") <<< "$all" | paste -sd, -)
+[ -z "$loose" ] || no "main does not require: $loose. GitHub would not wait for them; the owner adds them in the branch protection"
 finished() # every required check has run, and no check is running or failed
 {
-    local required c
-    required=$(gh api "$api/branches/main" --jq '.protection.required_status_checks.contexts[]') && [ -n "$required" ] || no "cannot read the required checks"
+    local c
     runs=$(checks) || no "cannot read the checks"
     while IFS= read -r c; do awk -F'\t' -v c="$c" '$3 == c { f = 1 } END { exit !f }' <<< "$runs" || no "the required check $c has not run"; done <<< "$required"
     bad=$(awk -F'\t' '$1 != "completed" || $2 !~ /^(success|skipped|neutral)$/ { print $3 }' <<< "$runs" | sort -u | tr '\n' ' ')

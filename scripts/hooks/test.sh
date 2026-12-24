@@ -71,7 +71,10 @@ printf '#!/bin/sh\necho "ok x - y"\n' > "$tmp/scripts/facts.sh"
 expect 0 "a stop with no FAIL"                  stop_call false
 
 # merge.sh: `gh` answers from these variables and logs each write
-cp "$here/../merge.sh" "$tmp/scripts/"; mkdir "$tmp/bin"; git init -q --bare "$tmp/origin.git"
+cp "$here/../merge.sh" "$here/../facts.sh" "$tmp/scripts/"; mkdir -p "$tmp/bin" "$tmp/.github/workflows"
+printf 'on:\n  pull_request:\njobs:\n  changes:\n  build:\n    name: linux\n  facts:\n' > "$tmp/.github/workflows/ci.yml"
+printf 'on:\n  push:\njobs:\n  nightly:\n' > "$tmp/.github/workflows/push.yml"
+git -C "$tmp" add .github; git -C "$tmp" -c user.name=t -c user.email=t@example.com commit -q -m ci; git init -q --bare "$tmp/origin.git"
 git -C "$tmp" remote add origin "$tmp/origin.git"; git -C "$tmp" push -q origin main topic
 cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -84,7 +87,7 @@ case "$*" in
     *"-X PUT"*auto_merge*) [ -n "${LOCAL:-}" ] && { echo "HTTP 404"; exit 1; }; [ "$STATE" = clean ] && { echo "clean status (HTTP 422)"; exit 1; }; echo "$*" >> "$LOG" ;;
     *"-X PUT"*)             echo "$*" >> "$LOG" ;;
     *check-runs*)           printf "$RUNS" ;;
-    *branches/main*)        echo linux ;;
+    *branches/main*)        printf "${REQUIRED-linux\nfacts\n}" ;;
     *"pulls?"*)             echo "$OTHERS" ;;
     *)                      echo "open $merged false main topic ${HEAD_SHA:-$sha} $OWN $STATE $armed ${REBASEABLE:-null}" ;;
 esac
@@ -96,7 +99,7 @@ merge() # wanted exit code, what it is, the write expected ("" for none), then t
     expect "$want" "$what" env PATH="$tmp/bin:$PATH" LOG="$log" STATE=blocked OWN=true OTHERS= 'RUNS=in_progress\tnone\tlinux\n' "$@" "$tmp/scripts/merge.sh" 1
     if [ -n "$wrote" ]; then grep -q "$wrote" "$log" 2>/dev/null; else [ ! -e "$log" ]; fi || { echo "FAIL $what: wrote $(cat "$log" 2>/dev/null || echo nothing)"; fails=$((fails + 1)); }
 }
-green='RUNS=completed\tsuccess\tlinux\n'
+green='RUNS=completed\tsuccess\tlinux\ncompleted\tskipped\tfacts\n'
 merge 0 "checks running: armed"                 auto_merge
 merge 0 "all green: merged at that commit"      "/merge .*sha=" STATE=clean "$green"
 merge 1 "clean, but a check still runs"         "" STATE=clean
@@ -110,6 +113,8 @@ merge 1 "armed, but not this clone's: left"     "" ARMED=rebase HEAD_SHA=0000
 merge 1 "GitHub cannot rebase it"               "" REBASEABLE=false
 merge 1 "a push while arming: disarmed"         "DELETE" MOVES=1
 merge 1 "a push while merging: not merged"      "" MOVES=1 STATE=clean "$green"
+merge 1 "a CI check main does not require"     "" 'REQUIRED=linux\n'
+merge 1 "no protection to read"                 "" REQUIRED=
 merge 1 "a fork"                                "" OWN=false
 merge 1 "not this clone's commit"               "" HEAD_SHA=0000
 git -C "$tmp" -c user.name=t -c user.email=t@example.com commit-tree -p main -m newer "main^{tree}" > "$tmp/newer"

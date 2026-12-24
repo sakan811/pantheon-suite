@@ -47,14 +47,17 @@ jobs:
           if [ "$EVENT" = pull_request ] || [ "$EVENT" = push ]; then
             if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null \
                && files=$(git diff --name-only "$BASE" "$GITHUB_SHA"); then
-              grep -Eq '^apps/olympus/|^plugins/[^/]*/CMakeLists\.txt$|^shared/ui/|^cmake/|^\.github/workflows/olympus\.yml$' <<< "$files" || relevant=false
+              grep -Eq '^apps/olympus/|^plugins/[^/]*/CMakeLists\.txt$|^shared/|^cmake/|^\.github/workflows/olympus\.yml$' <<< "$files" || relevant=false
             fi
           fi
           echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
 
   linux:
+    # A name of its own: with one name for every plugin, GitHub takes the first to report for all of them.
+    name: linux (olympus)
     needs: changes
-    if: needs.changes.outputs.relevant == 'true'
+    # A `changes` job that failed counts as relevant: a job skipped because of it would report success.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.relevant == 'true') }}
     # The session, render, project file and MCP server (OlympusTests), the window driven with synthetic events (OlympusUiCheck). The app and the server programs are not built here.
     # No audio device and no display are needed.
     runs-on: ubuntu-latest

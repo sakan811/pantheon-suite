@@ -8,7 +8,7 @@ Merge method: the one the user named, else `rebase` (it keeps the commits by top
 
 ## A. Commit
 
-1. Gate, on exactly what will be committed: `scripts/facts.sh repo`, `scripts/facts.sh suite`, and `scripts/build.sh <name> check` for each module changed. Reuse a result only if nothing changed since. Any `FAIL` or red check: stop, fix it first (`docs/agents.md`, fix chain). This matters more here than elsewhere: not every CI job is a required check, so a merge can land past a red one.
+1. Gate, on exactly what will be committed: `scripts/facts.sh repo`, `scripts/facts.sh suite`, and `scripts/build.sh <name> check` for each module changed. Reuse a result only if nothing changed since. Any `FAIL` or red check: stop, fix it first (`docs/agents.md`, fix chain). CI is the second look, not the first.
 2. **Review**, unless `dev-pipeline` already had this same diff reviewed: every owner `scripts/facts.sh route` names, `check diff`, in parallel. Open each finding at its line; a confirmed one is fixed before the commit. Only a change that a script fully checks (a typo, a link) skips this.
 3. Not on `main`, and the branch's last pull request is not already merged (then branch again from `origin/main`).
 4. `commit-writer` with the paths, the attribution lines of this session and, if stage B follows, "push". One small topic: commit it yourself.
