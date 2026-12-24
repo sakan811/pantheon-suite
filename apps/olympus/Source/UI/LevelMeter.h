@@ -24,7 +24,7 @@ struct MeterBallistics
     }
 };
 
-// Paints a meter bar across `bar` (-60 to 0 dBFS): the level in green, amber above -12 dB, red above -3 dB, and the held mark.
+// Paints a meter bar across `bar` (-60 to 0 dBFS): the level in green, orange above -12 dB, red above -3 dB, and the held mark.
 inline void paintLevelBar (juce::Graphics& g, const juce::Rectangle<float>& bar, const MeterBallistics& meter)
 {
     const auto x = [&bar] (float db) { return bar.getX() + bar.getWidth() * juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f); };

@@ -137,7 +137,7 @@ public:
             b.setButtonText (i == 0 ? "A" : "B");
             b.setTooltip (i == 0 ? "Setting A. Switching keeps what you have set in the one you leave, so the two can be compared while you listen."
                                  : "Setting B. The first time it is a copy of A: change it, then switch back and forth to compare. Not saved with the session.");
-            b.setColour (juce::TextButton::buttonOnColourId, colours::amber);
+            b.setColour (juce::TextButton::buttonOnColourId, colours::highlight);
             b.onClick = [this, i]
             {
                 ab.select (i);

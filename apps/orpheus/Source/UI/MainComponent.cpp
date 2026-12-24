@@ -291,7 +291,7 @@ MainComponent::MainComponent (bool withAudioDevice)
         offBox.addItem (juce::String (cents) + " ct", cents);
     offBox.setSelectedId (15, juce::dontSendNotification);
     offBox.setTooltip ("How far from the nearest note of the scale counts as out of tune.");
-    selectOffButton.setTooltip ("Select the notes whose pitch, as it is now, is more than this far from the nearest note of the scale (the amber and red ones).");
+    selectOffButton.setTooltip ("Select the notes whose pitch, as it is now, is more than this far from the nearest note of the scale (the orange and red ones).");
     selectOffButton.onClick = [this]
     {
         const double limit = offBox.getSelectedId();
@@ -1178,8 +1178,8 @@ void MainComponent::paint (juce::Graphics& g)
     ui::hw::drawNameplate (g, nameplate, kProjectWord, kSecondWord, "Offline pitch editor", session.isAnalysed() && job == nullptr, 24.0f);
 
     // the clock
-    ui::hw::drawGlass (g, timeBox.toFloat(), 3.0f, colours::amber);
-    g.setColour (colours::amber);
+    ui::hw::drawGlass (g, timeBox.toFloat(), 3.0f, colours::highlight);
+    g.setColour (colours::highlight);
     g.setFont (ui::lcdFont (19.0f, juce::Font::bold));
     g.drawText (timeText ((double) playback.position() / std::max (1.0, session.sampleRate)), timeBox.reduced (8, 0), juce::Justification::centred);
     ui::hw::drawGlassOverlay (g, timeBox.toFloat(), 3.0f, false);
@@ -1194,8 +1194,8 @@ void MainComponent::paint (juce::Graphics& g)
     if (infoLine.isNotEmpty() || noticeShown)
     {
         const auto box = notePanel.reduced (84, 9).withHeight (20).withTrimmedRight (110);
-        ui::hw::drawGlass (g, box.toFloat(), 3.0f, colours::amber);
-        g.setColour (colours::amber);
+        ui::hw::drawGlass (g, box.toFloat(), 3.0f, colours::highlight);
+        g.setColour (colours::highlight);
         g.setFont (ui::lcdFont (11.5f));
         g.drawText (noticeShown ? notice : infoLine, box.reduced (8, 0), juce::Justification::centredLeft, true);
         ui::hw::drawGlassOverlay (g, box.toFloat(), 3.0f, false);
@@ -1208,8 +1208,8 @@ void MainComponent::paint (juce::Graphics& g)
         peakBox = notePanel.reduced (20, 9).withHeight (20).removeFromRight (150);
         const double db = 20.0 * std::log10 (std::max (1.0e-6, (double) session.outputPeak()));
         const bool clips = db > 0.001;
-        ui::hw::drawGlass (g, peakBox.toFloat(), 3.0f, clips ? colours::bad : colours::amber);
-        g.setColour (clips ? colours::bad : colours::amber);
+        ui::hw::drawGlass (g, peakBox.toFloat(), 3.0f, clips ? colours::bad : colours::highlight);
+        g.setColour (clips ? colours::bad : colours::highlight);
         g.setFont (ui::lcdFont (11.5f));
         g.drawText ("OUT PEAK " + (db < -90.0 ? juce::String ("--") : (db > 0.0 ? "+" : "") + numberText (db, 1)) + " dB", peakBox.reduced (8, 0), juce::Justification::centredLeft, true);
         ui::hw::drawGlassOverlay (g, peakBox.toFloat(), 3.0f, false);

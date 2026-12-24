@@ -1441,8 +1441,8 @@ int main (int argc, char** argv)
                 const Pair pairs[] = {
                     { "silkscreen labels on the faceplate", colours::text, colours::panel },
                     { "engraved captions on the faceplate", colours::dim, colours::panel },
-                    { "amber read-outs on the glass", colours::amber, colours::glass },
-                    { "teal graph line on the glass", colours::accent, colours::glass },
+                    { "deep pink read-outs on the glass", colours::highlight, colours::glass },
+                    { "deep mauve graph line on the glass", colours::accent, colours::glass },
                     { "dim labels on the glass", colours::dim, colours::glass },
                     { "silkscreen text on the glass", colours::text, colours::glass },
                     { "good verdict text on the glass", colours::forLevel (themis::Level::good), colours::glass },

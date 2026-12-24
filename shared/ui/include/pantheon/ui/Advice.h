@@ -8,7 +8,7 @@
 
 namespace ui
 {
-// The notes of a panel: a lamp-coloured dot (amber for a warning, dim for information) and one line each, the first `maxLines`
+// The notes of a panel: a lamp-coloured dot (orange for a warning, dim for information) and one line each, the first `maxLines`
 // that fit `area`. Draw them where the panel has room under its controls.
 inline void drawNotes (juce::Graphics& g, juce::Rectangle<int> area, const std::vector<Note>& notes, int maxLines = 3)
 {
@@ -33,7 +33,7 @@ inline constexpr int kNoteStripHeight = 36;
 
 inline void drawNoteStrip (juce::Graphics& g, juce::Rectangle<int> area, const std::vector<Note>& notes)
 {
-    hw::drawGlass (g, area.toFloat(), 3.0f, colours::amber);
+    hw::drawGlass (g, area.toFloat(), 3.0f, colours::highlight);
     const auto inside = area.reduced (14, 4);
     if (notes.empty())
     {

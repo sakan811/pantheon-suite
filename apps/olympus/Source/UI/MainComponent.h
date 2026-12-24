@@ -69,7 +69,7 @@ public:
     {
         ui::hw::drawPushButton (g, getLocalBounds().toFloat(), getToggleState(), lamp, down, highlighted, isEnabled());
         g.setFont (ui::labelFont (10.0f));
-        g.setColour (missing ? colours::bad : (getToggleState() && lamp.getPerceivedBrightness() > 0.5f ? colours::lampInk : colours::text));
+        g.setColour (missing ? colours::bad : (getToggleState() ? colours::lampInk : colours::text));
         g.drawFittedText (getButtonText().toUpperCase(), getLocalBounds().reduced (8, 0).translated (0, down ? 1 : 0), juce::Justification::centred, 1);
     }
 
@@ -451,8 +451,8 @@ public:
         juce::String text;
         void paint (juce::Graphics& g) override
         {
-            g.fillAll (juce::Colours::black.withAlpha (0.72f));
-            g.setColour (juce::Colours::white);
+            g.fillAll (colours::background.withAlpha (0.90f));
+            g.setColour (colours::text);
             g.setFont (juce::FontOptions (18.0f));
             g.drawFittedText (text, getLocalBounds().reduced (40), juce::Justification::centred, 4);
         }

@@ -25,7 +25,7 @@ Algorithmic reverb with four spaces, a decay time that is measured rather than n
 
 | View | What to look at |
 |---|---|
-| ![Aether Hall](docs/screenshot.png) | A hall at `2.40 s`: bass rings `3.12 s` (**LOW X** `1.30`), treble `1.08 s` (**HIGH X** `0.45`), the pale bars are the early reflections, and the tail falls between hits. |
+| ![Aether Hall](docs/screenshot.png) | A hall at `2.40 s`: bass rings `3.12 s` (**LOW X** `1.30`), treble `1.08 s` (**HIGH X** `0.45`), the brown bars are the early reflections, and the tail falls between hits. |
 
 ### UI colour legend
 
@@ -33,9 +33,9 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Swatch | Hex | UI Element | Meaning |
 |---|---|---|---|
-| 🔵 | `#37E3C5` | **MIDDLE** line in **HOW A CLICK DIES AWAY** | Decay between `250 Hz` and `4 kHz` (`colours::accent`) |
-| 🟡 | `#FFB347` | **THE REVERB, LAST 8 S** trace, readouts, lit switches | Level of the reverb over time, and digital readouts (`colours::amber`) |
-| 🟠 | `#F2A33A` | **BASS** line, advice strip warning dots | Decay under `250 Hz`, and active warnings (`MIX 0 %`, bass left in the reverb) (`colours::warn`) |
+| 🟣 | `#7D4A86` | **MIDDLE** line in **HOW A CLICK DIES AWAY** | Decay between `250 Hz` and `4 kHz` (`colours::accent`) |
+| 🩷 | `#B0366E` | **THE REVERB, LAST 8 S** trace, readouts, lit switches | Level of the reverb over time, and digital readouts (`colours::highlight`) |
+| 🟠 | `#A3540C` | **BASS** line, advice strip warning dots | Decay under `250 Hz`, and active warnings (`MIX 0 %`, bass left in the reverb) (`colours::warn`) |
 
 ## Try it
 
@@ -43,7 +43,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 |---|---|
 | *Vocal Plate* on a send | Dense and bright, `35 ms` behind the voice, `4 dB` lower while it sings. |
 | *Drum Room* on a drum bus, **EARLY** up and down | `0.5 s` of room; more **EARLY** brings the walls closer. |
-| **HIGH X** from `0.50` to `1.00` | The pale **TREBLE** line meets the blue one: the tail turns from soft to glassy. |
+| **HIGH X** from `0.50` to `1.00` | The dark brown **TREBLE** line meets the mauve one: the tail turns from soft to glassy. |
 | *Mix Glue Room* on a send every track feeds a little | Heard when you mute it: the tracks seem to stand in one room. |
 | *Endless Pad* on a held note | `12 s` of moving wash. |
 

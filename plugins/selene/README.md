@@ -31,10 +31,10 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Swatch | Hex | UI Element | Meaning |
 |---|---|---|---|
-| 🩵 | `#37e3c5` | `kFilterCurve` (`FILTER RESPONSE` trace & fill), active white audition keys, lit switches | Static ZDF filter frequency response (`20 Hz – 20 kHz`, `−36` to `+18 dB`) and held white keys |
-| 🟡 | `#ffb347` | `kScopeTrace` (`OSCILLOSCOPE` trace & fill), dashed filter env peak curve, LCD readouts, active black keys | Triggered output waveform, maximum envelope sweep (`ENV AMT`), active voice/preset readouts, and held black keys |
-| 🟣 | `#b388ff` | `kChorusGlow` (`SeleneUi.h`) | Twilight City Pop accent colour defined for chorus/shimmer styling |
-| 🟠 | `#f2a33a` | Bottom note strip warnings | Alerts for output peak `≥ 0.99` / `Master Gain ≥ +6 dB`, `Resonance ≥ 90%`, or `Cutoff < 120 Hz` with low env/keytrack |
+| 🟣 | `#7d4a86` | `kFilterCurve` (`FILTER RESPONSE` trace & fill), active white audition keys, lit switches | Static ZDF filter frequency response (`20 Hz – 20 kHz`, `−36` to `+18 dB`) and held white keys |
+| 🩷 | `#b0366e` | `kScopeTrace` (`OSCILLOSCOPE` trace & fill), dashed filter env peak curve, LCD readouts, active black keys | Triggered output waveform, maximum envelope sweep (`ENV AMT`), active voice/preset readouts, and held black keys |
+| 🟣 | `#6a54b0` | `kChorusGlow` (`SeleneUi.h`) | Twilight City Pop accent colour defined for chorus/shimmer styling |
+| 🟠 | `#a3540c` | Bottom note strip warnings | Alerts for output peak `≥ 0.99` / `Master Gain ≥ +6 dB`, `Resonance ≥ 90%`, or `Cutoff < 120 Hz` with low env/keytrack |
 
 ## Try it
 

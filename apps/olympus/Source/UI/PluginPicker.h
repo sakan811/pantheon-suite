@@ -43,8 +43,8 @@ public:
         searchBox.setColour (juce::TextEditor::backgroundColourId, colours::glass);
         searchBox.setColour (juce::TextEditor::textColourId, colours::text);
         searchBox.setColour (juce::TextEditor::outlineColourId, colours::panelEdge);
-        searchBox.setColour (juce::TextEditor::focusedOutlineColourId, colours::amber);
-        searchBox.setColour (juce::TextEditor::highlightColourId, colours::amber.withAlpha (0.35f));
+        searchBox.setColour (juce::TextEditor::focusedOutlineColourId, colours::highlight);
+        searchBox.setColour (juce::TextEditor::highlightColourId, colours::highlight.withAlpha (0.35f));
         searchBox.setColour (juce::TextEditor::highlightedTextColourId, colours::text);
         searchBox.onTextChange = [this] { applyFilter(); };
         searchBox.onReturnKey = [this]
@@ -201,7 +201,7 @@ private:
             return;
         const auto& entry = entries[(size_t) filtered[(size_t) rowNumber]];
         if (rowIsSelected)
-            g.fillAll (colours::amber.darker (0.55f));
+            g.fillAll (colours::pink);
         else if ((rowNumber & 1) != 0)
             g.fillAll (colours::panel.withAlpha (0.25f));
 
@@ -218,7 +218,7 @@ private:
             g.drawText (entry.maker, makerArea, juce::Justification::centredRight, true);
         }
         g.setFont (ui::font (13.0f));
-        g.setColour (rowIsSelected ? colours::text : colours::amber);
+        g.setColour (rowIsSelected ? colours::text : colours::highlight);
         g.drawText (entry.name, bounds, juce::Justification::centredLeft, true);
     }
 

@@ -7,7 +7,7 @@
 
 namespace orpheus::gui
 {
-// The whole recording on one line, under the display: its waveform, a tick for every note, the playhead, and a bright window that is the
+// The whole recording on one line, under the display: its waveform, a tick for every note, the playhead, and an outlined window that is the
 // part the display shows. Drag the window to scroll; drag either edge to zoom; click anywhere else to bring that place to the middle.
 class Navigator : public juce::Component, private juce::Timer
 {
@@ -63,7 +63,7 @@ public:
             {
                 const float y = area.getBottom() - 3.0f - (hi > lo ? (n.target - lo) / (hi - lo) : 0.5f) * (area.getHeight() - 6.0f);
                 const float x0 = xOf (n.start * session.contour.hop / session.sampleRate), x1 = xOf (n.end * session.contour.hop / session.sampleRate);
-                g.setColour (n.edited() ? colours::accent : colours::amber);
+                g.setColour (n.edited() ? colours::accent : colours::highlight);
                 g.fillRect (x0, y - 1.0f, std::max (2.0f, x1 - x0), 2.0f);
             }
         }
@@ -77,7 +77,7 @@ public:
         g.fillRect (view.getX() - 1.0f, view.getY() + 4.0f, 3.0f, view.getHeight() - 8.0f); // the grips at the two ends
         g.fillRect (view.getRight() - 2.0f, view.getY() + 4.0f, 3.0f, view.getHeight() - 8.0f);
 
-        g.setColour (colours::amber);
+        g.setColour (colours::highlight);
         g.drawVerticalLine ((int) xOf ((double) playback.position() / session.sampleRate), area.getY(), area.getBottom());
         g.restoreState();
         ui::hw::drawGlassOverlay (g, all, 4.0f);

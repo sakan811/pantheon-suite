@@ -6,7 +6,7 @@ A gain-staging, ITU-R BS.1770-4 / EBU R128 loudness, true-peak, and level-matche
 
 ![Hermes Level Showcase](docs/showcase.gif)
 
-*Momentary (dim) and short-term (amber) loudness scrolling against the integrated line (teal), `-14 / -23 LUFS` targets, and the red true-peak alarm above `-1 dBTP`.*
+*Momentary (dim) and short-term (pink) loudness scrolling against the integrated line (mauve), `-14 / -23 LUFS` targets, and the red true-peak alarm above `-1 dBTP`.*
 
 ## Theme
 
@@ -33,12 +33,12 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Swatch | Hex | UI Element | Meaning |
 |---|---|---|---|
-| 🟡 | `#FFB347` | **Short-term** (`3 s`) graph trace, digital readouts, lit switches | `3 s` loudness trajectory and safe meter values (`colours::amber`) |
-| 🔵 | `#37E3C5` | **Integrated** loudness line, **Reference** seek/progress bar | Gated integrated loudness level and reference playback position (`colours::accent`) |
-| 🟢 | `#5FD68C` | `-14 LUFS` & `-23 LUFS` graph target lines | Streaming (`-14`) and EBU R128 broadcast (`-23`) reference marks (`colours::good`) |
-| 🔴 | `#EF4A3D` | **TRUE PEAK** / **SAMPLE PEAK** alarm values | Over limit (`TRUE PEAK > -1.0 dBTP` or `SAMPLE PEAK ≥ 0.0 dBFS`) (`colours::bad`) |
-| 🟠 | `#F2A33A` | Advice strip warning dots, missing-reference status | Active monitor (`LISTEN ≠ Stereo`, `REF` on/empty) or loudness/peak warning (`> -1 dBTP`, `> -9 LUFS`) (`colours::warn`) |
-| ⚫ | `#9F9680` | **Momentary** (`400 ms`) trace | Fast `400 ms` loudness trace (`colours::dim`) |
+| 🩷 | `#B0366E` | **Short-term** (`3 s`) graph trace, digital readouts, lit switches | `3 s` loudness trajectory and safe meter values (`colours::highlight`) |
+| 🟣 | `#7D4A86` | **Integrated** loudness line, **Reference** seek/progress bar | Gated integrated loudness level and reference playback position (`colours::accent`) |
+| 🟢 | `#3B7546` | `-14 LUFS` & `-23 LUFS` graph target lines | Streaming (`-14`) and EBU R128 broadcast (`-23`) reference marks (`colours::good`) |
+| 🔴 | `#BB2A25` | **TRUE PEAK** / **SAMPLE PEAK** alarm values | Over limit (`TRUE PEAK > -1.0 dBTP` or `SAMPLE PEAK ≥ 0.0 dBFS`) (`colours::bad`) |
+| 🟠 | `#A3540C` | Advice strip warning dots, missing-reference status | Active monitor (`LISTEN ≠ Stereo`, `REF` on/empty) or loudness/peak warning (`> -1 dBTP`, `> -9 LUFS`) (`colours::warn`) |
+| 🟤 | `#7A5C44` | **Momentary** (`400 ms`) trace | Fast `400 ms` loudness trace (`colours::dim`) |
 
 ## Try it
 

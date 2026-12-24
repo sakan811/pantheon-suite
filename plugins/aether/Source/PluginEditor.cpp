@@ -148,7 +148,7 @@ void AetherEditor::paint (juce::Graphics& g)
     ui::drawNoteStrip (g, noteStrip, notes());
     drawDecay (g);
     const auto ducked = shownDuck > 0.05f ? "   DUCK -" + juce::String (shownDuck, 1) + " dB" : juce::String();
-    history.draw (g, historyArea.toFloat(), "THE REVERB, LAST 8 S" + ducked, colours::amber);
+    history.draw (g, historyArea.toFloat(), "THE REVERB, LAST 8 S" + ducked, colours::highlight);
 }
 
 void AetherEditor::timerCallback()

@@ -33,9 +33,9 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Swatch | Hex | UI Element | Meaning |
 |---|---|---|---|
-| 🔵 | `#37E3C5` | Bars in **WHERE THE ECHOES OF A CLICK FALL** | Each echo: height is its level, up is left, down is right (`colours::accent`) |
-| 🟡 | `#FFB347` | **THE ECHOES, LAST 8 S** trace, readouts, lit switches | Level of the echoes over time, and digital readouts (`colours::amber`) |
-| 🟠 | `#F2A33A` | Advice strip warning dots | Active warnings (`MIX 0 %`, `FEEDBACK` from `95 %`, **LOW CUT** above **HIGH CUT**) (`colours::warn`) |
+| 🟣 | `#7D4A86` | Bars in **WHERE THE ECHOES OF A CLICK FALL** | Each echo: height is its level, up is left, down is right (`colours::accent`) |
+| 🩷 | `#B0366E` | **THE ECHOES, LAST 8 S** trace, readouts, lit switches | Level of the echoes over time, and digital readouts (`colours::highlight`) |
+| 🟠 | `#A3540C` | Advice strip warning dots | Active warnings (`MIX 0 %`, `FEEDBACK` from `95 %`, **LOW CUT** above **HIGH CUT**) (`colours::warn`) |
 
 ## Try it
 

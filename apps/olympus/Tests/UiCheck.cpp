@@ -39,6 +39,12 @@ bool gReloadAnswer = false;                    // "Reload" when true
 bool gReplaceAnswer = false;                   // "Replace" when true
 std::vector<juce::String> gReplaceAsked;       // the questions askReplace got
 
+// How far two colours are from each other: the sum of the differences of their channels.
+int colourDistance (juce::Colour a, juce::Colour b)
+{
+    return std::abs (a.getRed() - b.getRed()) + std::abs (a.getGreen() - b.getGreen()) + std::abs (a.getBlue() - b.getBlue());
+}
+
 juce::File tempFolder()
 {
     static auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("olympus-uicheck-" + juce::String (juce::Time::currentTimeMillis()));
@@ -337,6 +343,10 @@ int main()
     std::setvbuf (stdout, nullptr, _IOLBF, 0);   // a crash then leaves the last line printed in the CI log, not the last 4 KiB lost
     juce::ScopedJuceInitialiser_GUI gui;
 
+    std::printf ("[0] Track colours\n");
+    test::check (olympus::gui::trackColour (0xff37e3c5u, 3) == colours::accent && olympus::gui::trackColour (0xff9f9680u, 0).getARGB() == olympus::gui::trackPalette()[11].argb,
+                 "a colour saved before the light palette is painted as today's colour of the same menu entry");
+    test::check (olympus::gui::trackColour (0xff123456u, 0).getARGB() == 0xff123456u, "a colour that was never in the menu is painted as it is");
     std::printf ("[1] Window shape\n");
     test::check (ui::hasEditorAspect (MainComponent::kDesignWidth, MainComponent::kDesignHeight) && MainComponent::kDesignWidth % 8 == 0, "16:10, the design width a multiple of 8");
 
@@ -5405,7 +5415,7 @@ int main()
 
     // [63] Software input monitoring (F6): an armed track plays its device inputs through its chain while the transport is stopped (In always,
     // Auto stopped), its clips when Auto plays without a take, its input when Auto records; Off and an unarmed track are silent; a mono input is on
-    // both sides; a chain's gain applies to it; the MON button cycles OFF, AUTO, IN and lights amber and green; the header paints
+    // both sides; a chain's gain applies to it; the MON button cycles OFF, AUTO, IN and lights pink and green; the header paints
     std::printf ("[63] Software input monitoring (F6): In while stopped, Off and unarmed silent, Auto stopped and recording, Auto playing plays the clip, a mono input, a plugin's gain, MON cycles and lights, paint\n");
     {
         juce::String error;
@@ -5511,7 +5521,7 @@ int main()
             w->stopRecording();
         }
         {
-            // the MON button: OFF, AUTO (amber), IN (green), OFF; enabled on an audio track; the header paints with it lit
+            // the MON button: OFF, AUTO (pink), IN (green), OFF; enabled on an audio track; the header paints with it lit
             auto w = makeWindow();
             w->session.addEmptyTrack ("Mon");
             w->refreshNow();
@@ -5521,8 +5531,8 @@ int main()
             press (*mon);
             w->refreshNow();
             test::check (w->session.tracks[0]->monitor == MonitorMode::Auto && mon->getToggleState()
-                             && static_cast<LampButton*> (mon)->lamp == colours::amber,
-                         "OFF to AUTO: lit, amber");
+                             && static_cast<LampButton*> (mon)->lamp == colours::highlight,
+                         "OFF to AUTO: lit, pink");
             press (*mon);
             w->refreshNow();
             test::check (w->session.tracks[0]->monitor == MonitorMode::In && mon->getToggleState()
@@ -5710,13 +5720,9 @@ int main()
                 const auto ground = pic.getPixelAt (px, lane.getY() + 1);
                 const auto seen = pic.getPixelAt (px, lane.getCentreY());
                 const auto lit = ground.interpolatedWith (colour, 0.8f), dim = ground.interpolatedWith (colour, 0.16f);
-                const auto distance = [] (juce::Colour a, juce::Colour b)
-                {
-                    return std::abs (a.getRed() - b.getRed()) + std::abs (a.getGreen() - b.getGreen()) + std::abs (a.getBlue() - b.getBlue());
-                };
-                test::check (distance (seen, lit) * 4 < distance (seen, dim),
+                test::check (colourDistance (seen, lit) * 4 < colourDistance (seen, dim),
                              test::fmt ("take 2's lane is lit where its comp plays (0.9 s): distance to lit %d, to dim %d",
-                                        distance (seen, lit), distance (seen, dim)));
+                                        colourDistance (seen, lit), colourDistance (seen, dim)));
             }
 
             // a click on a label promotes its take: take 1 goes above every clip of the track
@@ -6797,7 +6803,7 @@ int main()
         view.trackHeaderForTest (0)->mouseDrag (mouseAtComp (*view.trackHeaderForTest (0), { empty.x, top (1) + 60 - top (0) }));
         const int line = view.headerDropLineForTest();
         const auto picture = view.createComponentSnapshot (view.getLocalBounds());
-        test::check (line == top (2) && order() == "move-a move-b midi" && picture.getPixelAt (130, line) == colours::amber && picture.getPixelAt (700, line) == colours::amber,
+        test::check (line == top (2) && order() == "move-a move-b midi" && picture.getPixelAt (130, line) == colours::highlight && picture.getPixelAt (700, line) == colours::highlight,
                      "over its lower half the line is under it, across the headers and the lanes (y " + juce::String (line) + ")");
         view.trackHeaderForTest (0)->mouseUp (mouseAtComp (*view.trackHeaderForTest (0), empty));
         w->refreshNow();
@@ -6996,7 +7002,7 @@ int main()
             int lit = 0;
             for (int y = 0; y < image.getHeight(); ++y)
                 for (int x = 0; x < image.getWidth(); ++x)
-                    if (const auto c = image.getPixelAt (x, y); c.getSaturation() > 0.4f && c.getBrightness() > 0.5f) ++lit;
+                    if (const auto c = image.getPixelAt (x, y); colourDistance (c, colours::accent) < colourDistance (c, colours::background)) ++lit;
             return lit;
         };
         const int unlit = pictureOf();
@@ -7090,23 +7096,25 @@ int main()
         };
         const auto& mc = w->session.tracks[1]->midiClips[0];
         const auto& clip = w->session.tracks[0]->clips[0];
-        // the brightness of the clip's body, away from its name and note
+        // how far the clip's body, away from its name and note, is from the veil a muted clip is covered with
         const auto shade = [&] (int track)
         {
             const auto img = view.createComponentSnapshot (view.getLocalBounds());
             const int top = view.getLocalPoint (view.trackHeaderForTest (track), juce::Point<int>()).y;
-            return img.getPixelAt (view.sampleXForTest (90000), top + 60).getBrightness();
+            return img.getPixelAt (view.sampleXForTest (90000), top + 60).withAlpha (1.0f);
         };
         w->editor.moveClip (0, 0, 80000, error);
-        const float midiBefore = shade (1), audioBefore = shade (0);
+        const auto midiBefore = shade (1), audioBefore = shade (0);
         const int depth = w->editor.undoDepthForTest();
         test::check (item (true, 5) == "Mute" && item (true, 6) == "Rename..." && item (true, 7) == "Lock to beats" && item (false, 16) == "Lock to beats", "the menus offer them, unticked");
         view.openMidiClipActionForTest ({ 1, 0 }, 5);
         view.openClipActionForTest ({ 0, 0 }, 5);
-        const float midiAfter = shade (1), audioAfter = shade (0);
+        const auto midiAfter = shade (1), audioAfter = shade (0);
         test::check (mc.mute && w->editor.undoLabel() == "Mute clip" && item (true, 5) == "Unmute", "Mute mutes the MIDI clip, and the menu then says Unmute");
-        test::check (midiAfter < midiBefore * 0.7f && midiAfter > 0.0f && audioAfter < audioBefore * 0.7f,
-                     test::fmt ("a muted MIDI clip is dimmed as a muted audio clip is (%.3f to %.3f, audio %.3f to %.3f)", (double) midiBefore, (double) midiAfter, (double) audioBefore, (double) audioAfter));
+        const auto toVeil = [] (juce::Colour c) { return colourDistance (c, colours::panelEdge); };
+        test::check (toVeil (midiAfter) < toVeil (midiBefore) * 0.7f && toVeil (audioAfter) < toVeil (audioBefore) * 0.7f,
+                     test::fmt ("a muted MIDI clip is veiled as a muted audio clip is (distance to the veil %d to %d, audio %d to %d)",
+                                toVeil (midiBefore), toVeil (midiAfter), toVeil (audioBefore), toVeil (audioAfter)));
 
         view.openMidiClipActionForTest ({ 1, 0 }, 6);
         test::check (view.hasOpenDialog(), "Rename... asks for the name");

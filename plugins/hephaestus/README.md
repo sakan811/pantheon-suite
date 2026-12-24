@@ -6,7 +6,7 @@ Six-band mastering harmonic forge that either saturates inside a band or adaptiv
 
 ![Hephaestus Forge Showcase](docs/showcase.gif)
 
-*Live input and output spectra respond as Saturate (amber) and Harmonic Fill (teal) bands shape the harmonic balance.*
+*Live input and output spectra respond as Saturate (pink) and Harmonic Fill (mauve) bands shape the harmonic balance.*
 
 ## Theme
 
@@ -25,7 +25,7 @@ Six-band mastering harmonic forge that either saturates inside a band or adaptiv
 
 | View | What to look at |
 |---|---|
-| ![Hephaestus Forge](docs/screenshot.png) | *808 Sub Fill* on `52 Hz` sub: teal band fills missing `104` and `156 Hz`. |
+| ![Hephaestus Forge](docs/screenshot.png) | *808 Sub Fill* on `52 Hz` sub: mauve band fills missing `104` and `156 Hz`. |
 
 ### UI colour legend
 
@@ -33,10 +33,10 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Swatch | Hex | UI Element | Meaning |
 |---|---|---|---|
-| 🟡 | `#FFB347` | **Saturate** band frame, `HARMONICS ADDED` zone, mode button, active chip, off-screen `SOLO: BAND` alert | Band-passed waveshaper difference summed onto latency-matched dry (`colours::amber`) |
-| 🔵 | `#37E3C5` | **Harmonic Fill** band frame, `HARMONICS ADDED` & `ADAPT LISTENS HERE` zones, mode button, active chip | Adaptive H2–H5 generator (`colours::accent`) |
-| ⚪ | `#EAE3D0` | Output spectrum trace & fill, active main-band solo switch | Processed output spectrum (`colours::text`) |
-| ⚫ | `#9F9680` | Input spectrum trace & fill | Pre-processing input trace (`colours::dim`) |
+| 🩷 | `#B0366E` | **Saturate** band frame, `HARMONICS ADDED` zone, mode button, active chip, off-screen `SOLO: BAND` alert | Band-passed waveshaper difference summed onto latency-matched dry (`colours::highlight`) |
+| 🟣 | `#7D4A86` | **Harmonic Fill** band frame, `HARMONICS ADDED` & `ADAPT LISTENS HERE` zones, mode button, active chip | Adaptive H2–H5 generator (`colours::accent`) |
+| 🟤 | `#46301F` | Output spectrum trace & fill, active main-band solo switch | Processed output spectrum (`colours::text`) |
+| 🟤 | `#7A5C44` | Input spectrum trace & fill | Pre-processing input trace (`colours::dim`) |
 
 ## Try it
 

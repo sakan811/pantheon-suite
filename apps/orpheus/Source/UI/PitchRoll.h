@@ -15,9 +15,9 @@ namespace orpheus::gui
 // The window onto the recording: a piano roll with the notes the singer sang as blobs, the sung pitch drawn through them, and the
 // waveform under it.
 //
-//   amber line   the pitch as sung, every 5 ms
-//   teal line    the pitch after the edit (drawn where it differs from the sung one by more than half a cent)
-//   blob         a note, where it will be sung: green when it sits on a note of the scale to within 8 cents, amber to 25, red beyond
+//   pink line    the pitch as sung, every 5 ms
+//   mauve line   the pitch after the edit (drawn where it differs from the sung one by more than half a cent)
+//   blob         a note, where it will be sung: green when it sits on a note of the scale to within 8 cents, orange to 25, red beyond
 //   dashed blob  where the note was sung, shown while it has been moved
 //
 // Drag a blob up or down to move it (it snaps to the scale; Shift moves it at a tenth of the speed, Alt reverses the snapping), double-click to
@@ -31,7 +31,7 @@ public:
         setOpaque (false);
         pitchBar.setAutoHide (false);
         pitchBar.setColour (juce::ScrollBar::thumbColourId, colours::dim.withAlpha (0.55f));
-        pitchBar.setColour (juce::ScrollBar::trackColourId, juce::Colours::black.withAlpha (0.25f));
+        pitchBar.setColour (juce::ScrollBar::trackColourId, colours::panelEdge.withAlpha (0.25f));
         pitchBar.addListener (this);
         addAndMakeVisible (pitchBar);
     }
@@ -198,7 +198,7 @@ public:
         }
     }
 
-    // Selects the notes whose pitch, as it is now (after the edits), is more than `cents` from the nearest note of the scale: the amber and
+    // Selects the notes whose pitch, as it is now (after the edits), is more than `cents` from the nearest note of the scale: the orange and
     // red ones. Returns how many; if none, the selection is left as it was.
     int selectOffScale (double cents)
     {
@@ -392,15 +392,15 @@ public:
             const bool black = isBlack (k);
             if (black && ! scaled)
             {
-                g.setColour (juce::Colours::black.withAlpha (0.22f));
+                g.setColour (colours::panelEdge.withAlpha (0.22f));
                 g.fillRect ((float) graph.getX(), y - (float) rowH * 0.5f, (float) graph.getWidth(), (float) rowH);
             }
             else if (scaled && ! inScale)
             {
-                g.setColour (juce::Colours::black.withAlpha (0.34f));
+                g.setColour (colours::panelEdge.withAlpha (0.45f));
                 g.fillRect ((float) graph.getX(), y - (float) rowH * 0.5f, (float) graph.getWidth(), (float) rowH);
             }
-            g.setColour ((pitchClassOf (k) == 0 ? colours::dim.withAlpha (0.55f) : colours::glassGrid.brighter (inScale && scaled ? 0.5f : 0.0f)));
+            g.setColour ((pitchClassOf (k) == 0 ? colours::dim.withAlpha (0.55f) : colours::glassGrid.darker (inScale && scaled ? 0.20f : 0.0f)));
             g.drawHorizontalLine ((int) y, (float) graph.getX(), (float) graph.getRight());
             if (scaled && inScale && pitchClassOf (k) == session.key.root)
             {
@@ -422,9 +422,9 @@ public:
         if (playback.looping.load() && playback.loopEnd.load() > playback.loopStart.load())
         {
             const float x0 = (float) xOfSample ((double) playback.loopStart.load()), x1 = (float) xOfSample ((double) playback.loopEnd.load());
-            g.setColour (colours::amber.withAlpha (0.07f));
+            g.setColour (colours::highlight.withAlpha (0.07f));
             g.fillRect (x0, (float) graph.getY(), x1 - x0, (float) graph.getHeight());
-            g.setColour (colours::amber.withAlpha (0.35f));
+            g.setColour (colours::highlight.withAlpha (0.35f));
             g.drawVerticalLine ((int) x0, (float) graph.getY(), (float) graph.getBottom());
             g.drawVerticalLine ((int) x1, (float) graph.getY(), (float) graph.getBottom());
         }
@@ -499,7 +499,7 @@ public:
                 else
                     plannedOpen = false;
             }
-            g.setColour (colours::amber.withAlpha (0.62f));
+            g.setColour (colours::highlight.withAlpha (0.62f));
             g.strokePath (sung, juce::PathStrokeType (1.2f));
             g.setColour (colours::accent);
             g.strokePath (planned, juce::PathStrokeType (1.7f));
@@ -534,9 +534,9 @@ public:
                 g.setFont (ui::lcdFont (11.0f));
                 const int w = textWidth (g.getCurrentFont(), text) + 14;
                 const auto box = juce::Rectangle<float> ((float) graph.getX() + 8.0f, (float) graph.getBottom() - 24.0f, (float) w, 18.0f);
-                g.setColour (juce::Colours::black.withAlpha (0.72f));
+                g.setColour (colours::glass.withAlpha (0.90f));
                 g.fillRoundedRectangle (box, 3.0f);
-                g.setColour (drag.started ? colours::accent : colours::amber);
+                g.setColour (drag.started ? colours::accent : colours::highlight);
                 g.drawText (text, box.toNearestInt().reduced (7, 0), juce::Justification::centredLeft, false);
             }
         }
@@ -1019,7 +1019,7 @@ private:
         const auto area = waveArea();
         g.saveState();
         g.reduceClipRegion (area);
-        g.setColour (juce::Colours::black.withAlpha (0.25f));
+        g.setColour (colours::panelEdge.withAlpha (0.25f));
         g.fillRect (area);
         const float mid = (float) area.getCentreY(), half = (float) area.getHeight() * 0.46f;
         g.setColour (colours::accent.withAlpha (0.55f));
@@ -1049,7 +1049,7 @@ private:
         const auto ruler = getLocalBounds().withTrimmedLeft (kKeysWidth).removeFromTop (kRulerHeight);
         g.saveState();
         g.reduceClipRegion (ruler);
-        g.setColour (juce::Colours::black.withAlpha (0.35f));
+        g.setColour (colours::panelEdge.withAlpha (0.35f));
         g.fillRect (ruler);
         const double step = niceStep (80.0 / pxPerSec);
         g.setFont (ui::lcdFont (10.0f));
@@ -1074,7 +1074,7 @@ private:
         const auto keys = getLocalBounds().removeFromLeft (kKeysWidth).withTrimmedTop (kRulerHeight).withTrimmedBottom (kWaveHeight);
         g.saveState();
         g.reduceClipRegion (keys.expanded (0, 0));
-        g.setColour (colours::background.darker (0.2f));
+        g.setColour (colours::panelEdge);
         g.fillRect (keys);
         if (session.isAnalysed())
         {
@@ -1085,18 +1085,18 @@ private:
             {
                 const bool black = isBlack (k), inScale = session.key.allows (k);
                 const auto cell = juce::Rectangle<float> ((float) keys.getX(), (float) (yOfMidi (k + grid) - rowH * 0.5), (float) keys.getWidth() - 3.0f, (float) rowH);
-                g.setColour (black ? juce::Colour (0xff23211e) : juce::Colour (0xffd9d2bd).withMultipliedBrightness (inScale || ! scaled ? 1.0f : 0.55f));
+                g.setColour (black ? colours::brown.darker (0.2f) : inScale || ! scaled ? colours::glass : colours::panelEdge.interpolatedWith (colours::glass, 0.35f));
                 g.fillRect (cell.reduced (0.0f, 0.5f).withTrimmedRight (black ? 14.0f : 0.0f));
                 if (rowH >= 11.0 && (! black || rowH >= 15.0))
                 {
                     g.setFont (ui::lcdFont (9.5f, pitchClassOf (k) == 0 ? juce::Font::bold : juce::Font::plain));
-                    g.setColour (black ? colours::dim : juce::Colour (0xff3a362e));
+                    g.setColour (black ? colours::glass : colours::text);
                     if (pitchClassOf (k) == 0 || rowH >= 14.0)
                         g.drawText (juce::String (noteName (k)), cell.toNearestInt().withTrimmedLeft (4), juce::Justification::centredLeft, false);
                 }
                 if (scaled && inScale)
                 {
-                    g.setColour (colours::amber);
+                    g.setColour (colours::highlight);
                     g.fillEllipse (cell.getRight() - 9.0f, cell.getCentreY() - 2.0f, 4.0f, 4.0f);
                 }
             }

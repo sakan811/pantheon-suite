@@ -18,7 +18,7 @@ inline constexpr float kFilterMaxHz = 20000.0f;
 inline constexpr float kFilterFloorDb = -36.0f;
 inline constexpr float kFilterCeilDb = 18.0f;
 
-inline const juce::Colour kFilterCurve { 0xff37e3c5 };   // teal phosphor filter curve
-inline const juce::Colour kScopeTrace { 0xffffb347 };    // warm amber scope trace
-inline const juce::Colour kChorusGlow { 0xffb388ff };    // twilight City Pop violet accent
+inline const juce::Colour kFilterCurve { colours::accent };    // the filter curve: the kit's data colour
+inline const juce::Colour kScopeTrace { colours::highlight };  // the scope trace: the kit's read-out colour
+inline const juce::Colour kChorusGlow { 0xff6a54b0 };         // twilight City Pop violet accent
 } // namespace selene::gui

@@ -24,8 +24,8 @@ An offline pitch editor for solo vocals with Viterbi pitch tracking, piano-roll 
 
 | View | Preview | What to look at |
 |---|---|---|
-| **Detected Notes** | ![Orpheus Pitch Editor](docs/screenshot.png) | Nine C-major notes colour-coded by cent offset, `5 ms` amber pitch line, vibrato, and note knobs. |
-| **After Correct All** | ![After Correct all](docs/corrected.png) | Teal snapped notes, dashed original ghosts, `50%` / `−23 ct` selected note, unsaved foot strip. |
+| **Detected Notes** | ![Orpheus Pitch Editor](docs/screenshot.png) | Nine C-major notes colour-coded by cent offset, `5 ms` pink pitch line, vibrato, and note knobs. |
+| **After Correct All** | ![After Correct all](docs/corrected.png) | Mauve snapped notes, dashed original ghosts, `50%` / `−23 ct` selected note, unsaved foot strip. |
 
 ### UI colour legend
 
@@ -33,11 +33,11 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Swatch | Hex | UI Element | Meaning |
 |---|---|---|---|
-| 🩵 | `#37E3C5` | Corrected note blobs & pitch trace | Snapped/edited notes and resulting target pitch curve (`colours::accent`) |
-| 🟡 | `#FFB347` | Sung pitch trace (`5 ms`), numeric LCDs, lit switches | Detected input pitch contour, readouts, and active controls (`colours::amber`) |
-| 🟢 | `#5FD68C` | In-tune note blobs | Within `8 cents` of the chosen scale (`colours::good`) |
-| 🟠 | `#F2A33A` | Slightly off-pitch blobs & foot warning strip | `8–25 cents` from scale; amber notes for `ORIGINAL`, unsaved edits, or `> 5 st` shifts (`colours::warn`) |
-| 🔴 | `#EF4A3D` | Out-of-tune blobs & `OUT PEAK` overload | `> 25 cents` from scale; `OUT PEAK` red when output exceeds `0 dB` (`colours::bad`) |
+| 🟣 | `#7D4A86` | Corrected note blobs & pitch trace | Snapped/edited notes and resulting target pitch curve (`colours::accent`) |
+| 🩷 | `#B0366E` | Sung pitch trace (`5 ms`), numeric LCDs, lit switches | Detected input pitch contour, readouts, and active controls (`colours::highlight`) |
+| 🟢 | `#3B7546` | In-tune note blobs | Within `8 cents` of the chosen scale (`colours::good`) |
+| 🟠 | `#A3540C` | Slightly off-pitch blobs & foot warning strip | `8–25 cents` from scale; orange notes for `ORIGINAL`, unsaved edits, or `> 5 st` shifts (`colours::warn`) |
+| 🔴 | `#BB2A25` | Out-of-tune blobs & `OUT PEAK` overload | `> 25 cents` from scale; `OUT PEAK` red when output exceeds `0 dB` (`colours::bad`) |
 
 ## Try it
 

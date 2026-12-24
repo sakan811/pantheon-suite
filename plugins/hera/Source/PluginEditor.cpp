@@ -176,7 +176,7 @@ void HeraEditor::paint (juce::Graphics& g)
             g.setColour (colours::dim);
             g.drawText (juce::String (d), juce::Rectangle<float> (xOf ((float) d) - 14.0f, r.getBottom() + 3.0f, 28.0f, 11.0f), juce::Justification::centred);
         }
-        g.setColour (colours::glassGrid.brighter (0.6f));
+        g.setColour (colours::glassGrid.darker (0.30f));
         g.drawLine (xOf (gui::kCurveMinDb), yOf (gui::kCurveMinDb), xOf (gui::kCurveMaxDb), yOf (gui::kCurveMaxDb));
         // Where the compression starts: the knee band (THRESH plus or minus half the KNEE on the input) and THRESH itself, a line down and a line across the whole display.
         {
@@ -198,7 +198,7 @@ void HeraEditor::paint (juce::Graphics& g)
             const float dbOut = juce::jlimit (gui::kCurveMinDb, gui::kCurveMaxDb, dbIn - (float) topologyReductionDb (dbIn, params.thresholdDb, params.ratio, params.kneeDb, feedback) + (float) makeupDb);
             i == 0 ? curve.startNewSubPath (xOf (dbIn), yOf (dbOut)) : curve.lineTo (xOf (dbIn), yOf (dbOut));
         }
-        g.setColour (colours::amber);
+        g.setColour (colours::highlight);
         g.strokePath (curve, juce::PathStrokeType (1.8f));
         if (inDb > gui::kCurveMinDb)
         {
@@ -212,7 +212,7 @@ void HeraEditor::paint (juce::Graphics& g)
     // The reduction of the last ten seconds, hanging from the top.
     {
         const auto glass = historyArea.toFloat();
-        hw::drawGlass (g, glass, 4.0f, colours::amber);
+        hw::drawGlass (g, glass, 4.0f, colours::highlight);
         const auto r = glass.reduced (40.0f, 18.0f).withTrimmedRight (86.0f);
         g.setFont (ui::lcdFont (10.0f));
         for (int d = 0; d <= (int) gui::kReductionRangeDb; d += 6)
@@ -229,9 +229,9 @@ void HeraEditor::paint (juce::Graphics& g)
             area.lineTo (r.getX() + r.getWidth() * (float) i / (float) (kHistory - 1), r.getY() + r.getHeight() * juce::jlimit (0.0f, 1.0f, history[(size_t) i] / gui::kReductionRangeDb));
         area.lineTo (r.getRight(), r.getY());
         area.closeSubPath();
-        g.setColour (colours::amber.withAlpha (0.35f));
+        g.setColour (colours::highlight.withAlpha (0.35f));
         g.fillPath (area);
-        g.setColour (colours::amber);
+        g.setColour (colours::highlight);
         g.strokePath (area, juce::PathStrokeType (1.4f));
         g.setFont (ui::lcdFont (13.0f));
         g.drawText (shownReduction < 0.05f ? juce::String ("0.0 dB") : "-" + juce::String (shownReduction, 1) + " dB", juce::Rectangle<float> (r.getRight() + 6.0f, r.getY(), 80.0f, 16.0f),
@@ -239,7 +239,7 @@ void HeraEditor::paint (juce::Graphics& g)
         hw::drawLabel (g, "REDUCTION", { (int) r.getRight() + 8, (int) r.getY() + 16, 74, 12 }, juce::Justification::left, colours::dim, 8.5f);
         if (params.match) // what LEVEL MATCH is applying now
         {
-            g.setColour (colours::amber);
+            g.setColour (colours::highlight);
             g.setFont (ui::lcdFont (11.0f));
             g.drawText (juce::String (proc.engine.matchDb.load (std::memory_order_relaxed), 1) + " dB", juce::Rectangle<float> (r.getRight() + 6.0f, r.getY() + 40.0f, 80.0f, 14.0f), juce::Justification::centredLeft);
             hw::drawLabel (g, "LEVEL MATCH", { (int) r.getRight() + 8, (int) r.getY() + 54, 74, 12 }, juce::Justification::left, colours::dim, 8.5f);

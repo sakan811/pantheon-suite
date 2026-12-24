@@ -18,19 +18,19 @@ namespace iris::gui
 inline constexpr const char* kProjectWord = "Iris";
 inline constexpr const char* kPluginWord = "Prism";
 
-// A band on both channels is amber (the colour of a digital read-out); one channel or one half of the image has its own colour,
+// A band on both channels is deep pink (the colour of a digital read-out); one channel or one half of the image has its own colour,
 // so the curve and the node of a Mid band can be told from a Side band at a glance.
 inline juce::Colour forPlacement (Placement place)
 {
     switch (place)
     {
-        case Placement::stereo: return colours::amber;
-        case Placement::left:   return juce::Colour (0xff7fb2ff);
-        case Placement::right:  return juce::Colour (0xffff8fa3);
+        case Placement::stereo: return colours::highlight;
+        case Placement::left:   return juce::Colour (0xff2f68b5);
+        case Placement::right:  return juce::Colour (0xffb8432f);
         case Placement::mid:    return colours::accent;
-        case Placement::side:   return juce::Colour (0xffb48cff);
+        case Placement::side:   return juce::Colour (0xff2f7d72);
     }
-    return colours::amber;
+    return colours::highlight;
 }
 
 // One letter for the node: S(tereo) is the default and goes without.

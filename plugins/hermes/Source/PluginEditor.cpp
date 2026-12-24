@@ -252,7 +252,7 @@ void HermesEditor::paint (juce::Graphics& g)
     // The readings.
     {
         const auto glass = readouts.toFloat();
-        hw::drawGlass (g, glass, 4.0f, colours::amber);
+        hw::drawGlass (g, glass, 4.0f, colours::highlight);
         struct Cell { const char* name; juce::String value; bool alarm; };
         const Cell cells[] = { { "MOMENTARY", readout (momentary, "LUFS"), false }, { "SHORT-TERM", readout (shortTerm, "LUFS"), false }, { "INTEGRATED", readout (integrated, "LUFS"), false },
                                { "RANGE", range <= 0.0f ? juce::String ("--") : juce::String (range, 1) + " LU", false }, { "TRUE PEAK", readout (truePeak, "dBTP"), truePeak > gui::kNothing && truePeak > -1.0f },
@@ -269,13 +269,13 @@ void HermesEditor::paint (juce::Graphics& g)
                 hw::drawLabel (g, "MAX " + (top < gui::kNothing ? juce::String ("--") : juce::String (top, 1)), c.toNearestInt().withHeight (12).translated (-4, 2), juce::Justification::right, colours::dim, 8.5f);
             }
             g.setFont (ui::lcdFont (i < 3 ? 19.0f : 16.0f));
-            g.setColour (cells[i].alarm ? colours::bad : colours::amber);
+            g.setColour (cells[i].alarm ? colours::bad : colours::highlight);
             g.drawText (cells[i].value, c.withTrimmedTop (16.0f).reduced (4.0f, 0.0f), juce::Justification::centredLeft);
         }
         hw::drawGlassOverlay (g, glass, 4.0f, false);
     }
 
-    // The last minute of loudness: the momentary (dim), the short-term (amber), the integrated (a line); -14 and -23 marked.
+    // The last minute of loudness: the momentary (dim), the short-term (deep pink), the integrated (a line); -14 and -23 marked.
     {
         const auto glass = graph.toFloat();
         hw::drawGlass (g, glass, 4.0f, colours::accent);
@@ -310,7 +310,7 @@ void HermesEditor::paint (juce::Graphics& g)
             g.strokePath (p, juce::PathStrokeType (thickness));
         };
         trace (momentaryHistory, colours::dim, 1.0f);
-        trace (shortTermHistory, colours::amber, 1.8f);
+        trace (shortTermHistory, colours::highlight, 1.8f);
         if (integrated > gui::kNothing)
         {
             g.setColour (colours::accent);

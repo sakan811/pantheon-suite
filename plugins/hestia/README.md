@@ -6,7 +6,7 @@ A zero-latency stem spacer for mixing that dynamically carves room across thirty
 
 ![Hestia Space Showcase](docs/showcase.gif)
 
-*Coordinating a vocal against kick, bass, and guitar stems: live spectra, the `OWNER` band strip, amber `CUT` bars, and the `DEPTH` map.*
+*Coordinating a vocal against kick, bass, and guitar stems: live spectra, the `OWNER` band strip, pink `CUT` bars, and the `DEPTH` map.*
 
 ## Theme
 
@@ -33,11 +33,11 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Swatch | Hex / Formula | UI Element | Meaning |
 |---|---|---|---|
-| 🔵 | `#37E3C5` | **This stem** spectrum & fill, owned bands in `OWNER` strip, legend & ringed **DEPTH** dot | Active instance's energy, band ownership, and front-to-back position (`colours::accent`) |
-| 🟡 | `#FFB347` | **CUT** bars (`0` to `-18 dB`), lit **Sidechain input** label | Dynamic attenuation currently carved by this stem, or active external sidechain (`colours::amber`) |
+| 🟣 | `#7D4A86` | **This stem** spectrum & fill, owned bands in `OWNER` strip, legend & ringed **DEPTH** dot | Active instance's energy, band ownership, and front-to-back position (`colours::accent`) |
+| 🩷 | `#B0366E` | **CUT** bars (`0` to `-18 dB`), lit **Sidechain input** label | Dynamic attenuation currently carved by this stem, or active external sidechain (`colours::highlight`) |
 | 🎨 | `HSV(fmod(0.58 + 0.137×slot, 1), 0.55, 0.95)` | **Other stems** on the mix bus (traces, `OWNER` strip, legend, **DEPTH** dots) | Stable per-slot colour for up to `32` stems (`hestia::gui::stemColour`) |
-| ⚪ | `#EAE3D0` | **Sidechain** spectrum & `OWNER` strip, ring on this stem's **DEPTH** dot | External sidechain stem (`colours::text`) |
-| 🟠 | `#F2A33A` | Advice strip warning dots | Active alerts (`DELTA` on, `MIX Off`/alone, `CARVE ≥ 9 dB` hollow cut, `CARVE 0 & DEPTH 0`) (`colours::warn`) |
+| 🟤 | `#46301F` | **Sidechain** spectrum & `OWNER` strip, ring on this stem's **DEPTH** dot | External sidechain stem (`colours::text`) |
+| 🟠 | `#A3540C` | Advice strip warning dots | Active alerts (`DELTA` on, `MIX Off`/alone, `CARVE ≥ 9 dB` hollow cut, `CARVE 0 & DEPTH 0`) (`colours::warn`) |
 
 ## Try it
 

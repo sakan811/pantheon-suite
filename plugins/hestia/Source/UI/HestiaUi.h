@@ -19,5 +19,5 @@ inline constexpr float kSpectraFloorDb = -90.0f, kSpectraCeilingDb = 0.0f; // th
 inline constexpr float kCutRangeDb = 18.0f;                  // the bottom of the cut pane (the largest CARVE)
 
 // The colour of another stem, by the slot it holds on the bus: the same stem keeps its colour while it plays.
-inline juce::Colour stemColour (int slot) { return juce::Colour::fromHSV (std::fmod (0.58f + 0.137f * (float) slot, 1.0f), 0.55f, 0.95f, 1.0f); }
+inline juce::Colour stemColour (int slot) { return juce::Colour::fromHSV (std::fmod (0.93f + 0.137f * (float) slot, 1.0f), 0.60f, 0.66f, 1.0f); }
 } // namespace hestia::gui

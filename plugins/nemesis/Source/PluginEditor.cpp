@@ -182,9 +182,9 @@ void NemesisEditor::paint (juce::Graphics& g)
         filled.lineTo (r.getRight(), r.getBottom());
         filled.lineTo (r.getX(), r.getBottom());
         filled.closeSubPath();
-        g.setColour ((params.listen ? colours::accent : colours::amber).withAlpha (0.25f));
+        g.setColour ((params.listen ? colours::accent : colours::highlight).withAlpha (0.25f));
         g.fillPath (filled);
-        g.setColour (params.listen ? colours::accent : colours::amber);
+        g.setColour (params.listen ? colours::accent : colours::highlight);
         g.strokePath (curve, juce::PathStrokeType (1.6f));
         hw::drawLabel (g, "WHAT IT LISTENS TO", { (int) glass.getX() + 40, (int) glass.getY() + 4, 150, 11 }, juce::Justification::left, colours::dim, 8.0f);
         hw::drawGlassOverlay (g, glass, 4.0f, false);
@@ -193,7 +193,7 @@ void NemesisEditor::paint (juce::Graphics& g)
     // The reduction of the last eight seconds, hanging from the top.
     {
         const auto glass = historyArea.toFloat();
-        hw::drawGlass (g, glass, 4.0f, colours::amber);
+        hw::drawGlass (g, glass, 4.0f, colours::highlight);
         const auto r = glass.reduced (34.0f, 16.0f).withTrimmedRight (74.0f);
         g.setFont (ui::lcdFont (10.0f));
         for (int d = 0; d <= (int) gui::kReductionRangeDb; d += 6)
@@ -210,9 +210,9 @@ void NemesisEditor::paint (juce::Graphics& g)
             area.lineTo (r.getX() + r.getWidth() * (float) i / (float) (kHistory - 1), r.getY() + r.getHeight() * juce::jlimit (0.0f, 1.0f, history[(size_t) i] / gui::kReductionRangeDb));
         area.lineTo (r.getRight(), r.getY());
         area.closeSubPath();
-        g.setColour (colours::amber.withAlpha (0.35f));
+        g.setColour (colours::highlight.withAlpha (0.35f));
         g.fillPath (area);
-        g.setColour (colours::amber);
+        g.setColour (colours::highlight);
         g.strokePath (area, juce::PathStrokeType (1.4f));
         g.setFont (ui::lcdFont (13.0f));
         g.drawText (shownReduction < 0.05f ? juce::String ("0.0 dB") : "-" + juce::String (shownReduction, 1) + " dB", juce::Rectangle<float> (r.getRight() + 6.0f, r.getY(), 70.0f, 16.0f),

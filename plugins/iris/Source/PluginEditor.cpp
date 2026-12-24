@@ -144,7 +144,7 @@ IrisEditor::IrisEditor (IrisProcessor& p)
     // Header.
 
     learnRefButton.setClickingTogglesState (false);
-    learnRefButton.setColour (juce::TextButton::buttonOnColourId, colours::amber);
+    learnRefButton.setColour (juce::TextButton::buttonOnColourId, colours::highlight);
     deltaButton.setClickingTogglesState (true);
     deltaButton.setTooltip ("Listen to only what the equaliser changes (output minus input). Not saved with the project; "
                             "a band solo takes over from it.");
@@ -301,7 +301,7 @@ juce::String IrisEditor::dynamicsHint() const
                + db (value (ids.threshold)) + "." + suggestion;
     if (s.verdict == DynamicsUsage::Verdict::pinned)
         return "ALWAYS AT FULL RANGE, so it acts as a static band (level " + db (s.minLevelDb) + " to " + db (s.maxLevelDb) + ")." + suggestion;
-    return "GAIN is where the band rests. While the level is past the threshold the gain moves towards GAIN + RANGE. The display shows the range as a bar and the live gain as a white dot.";
+    return "GAIN is where the band rests. While the level is past the threshold the gain moves towards GAIN + RANGE. The display shows the range as a bar and the live gain as a dark dot.";
 }
 
 iris::AdviceInput IrisEditor::adviceInput() const
@@ -454,7 +454,7 @@ void IrisEditor::paint (juce::Graphics& g)
     if (params.match) // what Gain Match is doing to the level right now
     {
         const float db = proc.engine.matchDb.load (std::memory_order_relaxed);
-        hw::drawLabel (g, "Applying " + juce::String (db, 1) + " dB", { matchButton.getX() + 2, matchButton.getY() - 14, 130, 12 }, juce::Justification::left, colours::amber, 9.0f);
+        hw::drawLabel (g, "Applying " + juce::String (db, 1) + " dB", { matchButton.getX() + 2, matchButton.getY() - 14, 130, 12 }, juce::Justification::left, colours::highlight, 9.0f);
     }
 
     const int band = view.getSelectedBand();
@@ -482,7 +482,7 @@ void IrisEditor::paint (juce::Graphics& g)
         const bool on = isBandOn (proc.apvts, i);
         const auto c = forPlacement (bandPlacement (proc.apvts, i));
 
-        hw::drawPushButton (g, r, on, i == band ? c : c.withMultipliedBrightness (0.7f));
+        hw::drawPushButton (g, r, on, i == band ? c : c.interpolatedWith (colours::panel, 0.35f));
         if (i == band)
         {
             g.setColour (colours::text);
@@ -521,7 +521,7 @@ void IrisEditor::paint (juce::Graphics& g)
     // Dynamics panel: what the band hears and what it does about it, then the explanation.
     {
         const auto dyn = panelBounds[(size_t) Panel::dynamics];
-        hw::drawGlass (g, dynReadout.toFloat(), 3.0f, colours::amber);
+        hw::drawGlass (g, dynReadout.toFloat(), 3.0f, colours::highlight);
         if (dynamicOn)
         {
             const float live = proc.engine.dynamicDb[band].load (std::memory_order_relaxed);
@@ -531,11 +531,11 @@ void IrisEditor::paint (juce::Graphics& g)
             g.fillRoundedRectangle (bar, 2.0f);
             const float range = juce::jmax (1.0f, std::fabs ((float) b.dyn.rangeDb));
             const float len = juce::jlimit (-1.0f, 1.0f, live / range) * bar.getWidth() * 0.5f;
-            g.setColour (live < 0.0f ? colours::accent : colours::amber);
+            g.setColour (live < 0.0f ? colours::accent : colours::highlight);
             g.fillRect (len < 0.0f ? bar.getCentreX() + len : bar.getCentreX(), bar.getY(), std::fabs (len), bar.getHeight());
             g.setColour (colours::dim);
             g.drawVerticalLine (juce::roundToInt (bar.getCentreX()), bar.getY() - 2.0f, bar.getBottom() + 2.0f);
-            g.setColour (colours::amber);
+            g.setColour (colours::highlight);
             g.setFont (ui::lcdFont (11.5f));
             // The level is the sidechain's while the band listens to one that is connected: say so, or the reading looks wrong against the display.
             const bool keyed = proc.apvts.getRawParameterValue (bandIds (band).listen)->load() > 0.5f && proc.sidechainConnected.load (std::memory_order_relaxed);
@@ -565,8 +565,8 @@ void IrisEditor::paint (juce::Graphics& g)
         const bool sat = satChosen && ! linear; // SAT only runs in Zero Latency (the shaper is not a linear filter)
         hw::drawLabel (g, "Phase", { phaseBox.getX() + 2, phaseBox.getY() - 14, 100, 12 }, juce::Justification::left, colours::dim, 9.0f);
         hw::drawLabel (g, "Style", { styleBox.getX() + 2, styleBox.getY() - 14, 100, 12 }, juce::Justification::left, colours::dim, 9.0f);
-        hw::drawLamp (g, { (float) out.getRight() - 24.0f, (float) out.getY() + 17.0f }, 4.0f, colours::amber, sat);
-        hw::drawLabel (g, sat ? "SAT" : satChosen ? "SAT OFF" : "CLEAN", { out.getRight() - 90, out.getY() + 10, 56, 14 }, juce::Justification::right, sat ? colours::amber : colours::dim, 9.5f);
+        hw::drawLamp (g, { (float) out.getRight() - 24.0f, (float) out.getY() + 17.0f }, 4.0f, colours::highlight, sat);
+        hw::drawLabel (g, sat ? "SAT" : satChosen ? "SAT OFF" : "CLEAN", { out.getRight() - 90, out.getY() + 10, 56, 14 }, juce::Justification::right, sat ? colours::highlight : colours::dim, 9.5f);
         g.setColour (colours::dim);
         g.setFont (juce::FontOptions (11.5f));
         const auto hint = linear ? "Delay " + juce::String (latency) + " samples, " + juce::String (juce::roundToInt (1000.0 * latency / proc.currentSampleRate)) + " ms"
@@ -576,8 +576,8 @@ void IrisEditor::paint (juce::Graphics& g)
 
     ui::drawNoteStrip (g, noteStrip, adviceFor (adviceInput()));
 
-    // Level meters: two bars in one window of glass, green until -6 dBFS, amber to -0.5, red above.
-    hw::drawGlass (g, meterArea.toFloat(), 3.0f, colours::amber);
+    // Level meters: two bars in one window of glass, green until -6 dBFS, orange to -0.5, red above.
+    hw::drawGlass (g, meterArea.toFloat(), 3.0f, colours::highlight);
     const auto drawMeter = [&] (juce::Rectangle<int> r, float level, const juce::String& name)
     {
         hw::drawLabel (g, name, r.removeFromLeft (26), juce::Justification::centredRight, colours::dim, 8.5f);

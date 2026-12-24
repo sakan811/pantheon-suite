@@ -6,7 +6,7 @@ One-to-six-band dynamic processor on a live spectrogram with PEAK/JUMPS detectio
 
 ![Atlas Span Showcase](docs/showcase.gif)
 
-*Live spectrogram scrolling downward over 6 s while amber downward reduction and teal upward lift shade each band from the top.*
+*Live spectrogram scrolling downward over 6 s while pink downward reduction and mauve upward lift shade each band from the top.*
 
 ## Theme
 
@@ -21,18 +21,18 @@ One-to-six-band dynamic processor on a live spectrogram with PEAK/JUMPS detectio
 
 | View | Capture | What to look at |
 |---|---|---|
-| **Main Editor** | ![Atlas Span](docs/screenshot.png) | Six bands on live spectrogram: red PEAK, orange JUMPS, teal Upward band 3, amber reduction. |
+| **Main Editor** | ![Atlas Span](docs/screenshot.png) | Six bands on live spectrogram: red PEAK, orange JUMPS, mauve Upward band 3, pink reduction. |
 
-**UI colour legend** — see [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shared `Hardware.h` hex codes (`AtlasUi.h` sets `kMeterRangeDb = 24.0f`; spectrogram maps `#090D0D` -> `#37E3C5` -> `#FFB347` -> `#EAE3D0` via `Spectrogram.h`):
+**UI colour legend** — see [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shared `Hardware.h` hex codes (`AtlasUi.h` sets `kMeterRangeDb = 24.0f`; the spectrogram goes from glass `#FFF8F0` through pink `#F8BED7`, mauve `#C092AD` and `#7D4A86` to `#46301F`, darker is louder: `Spectrogram.h`):
 
 | Swatch | Hex | UI Element | Meaning |
 |---|---|---|---|
-| 🟡 | `#FFB347` | Downward reduction shade & meter bar, heard band numbers, histogram bars, active strip buttons | Downward gain reduction hanging from top of band (`0..24 dB`), band level histogram (`-60..0 dB`), and engaged switches |
-| 🔵 | `#37E3C5` | Upward lift shade & `+x dB` meter readout, `AUTO T` threshold marker line, spectrogram mid-energy | Upward compression lifting quiet passages (`<= +12 dB`), dynamic threshold line when **AUTO T** is active |
-| 🔴 | `#EF4A3D` | `PEAK +x` triangles on spectrogram | Narrow sustained resonance (`>= 6 dB` above `1/6–1/2 oct` neighbourhood over 3 s, up to 4 markers) — pointer only, no audio change |
-| 🟠 | `#F2A33A` | `JUMPS x dB` underline bars, learning/notice text, warning notes in advice strip | Region leaping `>= 10 dB` over its 3 s average (`>= 1/4 oct`, up to 3 markers; **click to split & learn**), plus strip warnings (`>= 12 dB` cut, upward+MATCH, etc.) |
-| ⚪ | `#EAE3D0` | Band divider handles/lines, fixed `THRESH` line on histogram, spectrogram peak intensity | Crossover handles (`40 Hz–16 kHz`), static threshold indicator on `-60..0 dB` histogram |
-| 🔘 | `#9F9680` | Muted/un-soloed band numbers | Bands muted by another band's **SOLO** |
+| 🩷 | `#B0366E` | Downward reduction shade & meter bar, heard band numbers, histogram bars, active strip buttons | Downward gain reduction hanging from top of band (`0..24 dB`), band level histogram (`-60..0 dB`), and engaged switches |
+| 🟣 | `#7D4A86` | Upward lift shade & `+x dB` meter readout, `AUTO T` threshold marker line, loud spectrogram energy | Upward compression lifting quiet passages (`<= +12 dB`), dynamic threshold line when **AUTO T** is active |
+| 🔴 | `#BB2A25` | `PEAK +x` triangles on spectrogram | Narrow sustained resonance (`>= 6 dB` above `1/6–1/2 oct` neighbourhood over 3 s, up to 4 markers) — pointer only, no audio change |
+| 🟠 | `#A3540C` | `JUMPS x dB` underline bars, learning/notice text, warning notes in advice strip | Region leaping `>= 10 dB` over its 3 s average (`>= 1/4 oct`, up to 3 markers; **click to split & learn**), plus strip warnings (`>= 12 dB` cut, upward+MATCH, etc.) |
+| 🟤 | `#46301F` | Band divider handles/lines, fixed `THRESH` line on histogram, spectrogram peak intensity | Crossover handles (`40 Hz–16 kHz`), static threshold indicator on `-60..0 dB` histogram |
+| 🟤 | `#7A5C44` | Muted/un-soloed band numbers | Bands muted by another band's **SOLO** |
 
 ## Try it
 
@@ -41,14 +41,14 @@ One-to-six-band dynamic processor on a live spectrogram with PEAK/JUMPS detectio
 | Play track, press **LEARN ALL** (8 s) | First 4 s calibrates **THRESH**, **RATIO**, **ATTACK**, **RELEASE** per band; next 4 s sets **OUTPUT** to match input loudness (`-0.028 dB` on noise). |
 | Copy `curve` from [Themis](../themis/README.md), press **TARGET** | Lowers **THRESH** on over-target bands (up to `12 dB` cut) and sets **OUTPUT** to equal loudness; leaves under-target bands alone. |
 | Double-click band / drag divider / double-click divider / click **JUMPS** | Splits band / moves crossover (`40 Hz–16 kHz`, min `1.2x` apart) / joins bands / creates splits around leaping region and runs **LEARN**. |
-| Switch band to **Upward**, `2:1`, `-30 dB` **THRESH** | Lifts levels below threshold (teal shade & `+x dB` meter, `+5 dB` at `10 dB` under, capped `+12 dB`, gated `30–40 dB` under). |
+| Switch band to **Upward**, `2:1`, `-30 dB` **THRESH** | Lifts levels below threshold (mauve shade & `+x dB` meter, `+5 dB` at `10 dB` under, capped `+12 dB`, gated `30–40 dB` under). |
 | Enable **AUTO T** (`-6 dB`) + **AUTO R** (`200 ms`) | **AUTO T** tracks 3 s band level (`4.49 dB` cut even `20 dB` quieter); **AUTO R** recovers `0.25x` on hits (`48 ms`) vs `2.5x` on sustained (`339 ms`). |
 
 > [!TIP]
 > **1-click calibration:** Play your track and press **LEARN ALL** (8 s two-pass calibration) or paste a [Themis](../themis/README.md) `curve` (`Copy EQ`) and press **TARGET**.
 
 > [!NOTE]
-> **Spectrogram gestures:** Double-click a band to split, drag cream dividers (`40 Hz–16 kHz`, min `1.2x` ratio) to move crossovers, double-click a divider to join, or click **JUMPS** to split and learn.
+> **Spectrogram gestures:** Double-click a band to split, drag brown dividers (`40 Hz–16 kHz`, min `1.2x` ratio) to move crossovers, double-click a divider to join, or click **JUMPS** to split and learn.
 
 > [!IMPORTANT]
 > **Upward safety:** Upward mode caps at `+12 dB` and fades out `30–40 dB` below **THRESH** to spare noise; leave **MATCH** off on upward bands or it pulls the lift back down.

@@ -33,9 +33,9 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Swatch | Hex | UI Element | Meaning |
 |---|---|---|---|
-| 🟡 | `#FFB347` | Transfer curve, 10 s gain-reduction trace & fill, **REDUCTION** & **LEVEL MATCH** readouts, lit switches | Active compression curve (`IN`/`OUT`), live gain reduction (`0` to `-24 dB`), and digital readouts (`colours::amber`) |
-| 🔵 | `#37E3C5` | Operating-point lamp, shaded soft-knee zone | Current input/output level dot and `THRESH ± 0.5 × KNEE` transition band (`colours::accent`) |
-| 🟠 | `#F2A33A` | Advice strip warning dots | Active warnings (`≥ 10 dB` pumping, `RATIO 1:1`, `THRESH ≥ -1 dB`, unrouted `KEY`, `DELTA`/`SC LISTEN` on) (`colours::warn`) |
+| 🩷 | `#B0366E` | Transfer curve, 10 s gain-reduction trace & fill, **REDUCTION** & **LEVEL MATCH** readouts, lit switches | Active compression curve (`IN`/`OUT`), live gain reduction (`0` to `-24 dB`), and digital readouts (`colours::highlight`) |
+| 🟣 | `#7D4A86` | Operating-point lamp, shaded soft-knee zone | Current input/output level dot and `THRESH ± 0.5 × KNEE` transition band (`colours::accent`) |
+| 🟠 | `#A3540C` | Advice strip warning dots | Active warnings (`≥ 10 dB` pumping, `RATIO 1:1`, `THRESH ≥ -1 dB`, unrouted `KEY`, `DELTA`/`SC LISTEN` on) (`colours::warn`) |
 
 ## Try it
 

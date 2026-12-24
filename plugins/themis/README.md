@@ -25,24 +25,24 @@ A mastering check suite in one plugin that weighs tonal balance, translation, ph
 |---|---|---|
 | **Full Suite** | ![Themis Verdict](docs/screenshot.png) | `FAULTS` plate (`3 FIX, 5 CHECK`), red `CLIPPING`, `PHASE CHECK` comb, `SIDE` solo, `COPY` chips. |
 | **All Graph Tabs** | ![Every tab of the LEVEL and FUNDAMENTAL graphs](docs/graphs.png) | All `LEVEL` and `FUNDAMENTAL` history tabs with traffic-light verdicts, target zones, and burst pointer. |
-| **Held Curve** | ![The tonal view with a held curve](docs/hold.png) | `HOLD CURVE` pale ghost behind live trace, `TILT` slope, and dashed *Phone speaker* preview. |
+| **Held Curve** | ![The tonal view with a held curve](docs/hold.png) | `HOLD CURVE` brown ghost behind live trace, `TILT` slope, and dashed *Phone speaker* preview. |
 
 ### UI colour legend
 
-See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shared `Hardware.h` hex codes (`ThemisUi.h` defines `palette::*` and `#f06a5e`).
+See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shared `Hardware.h` hex codes (`ThemisUi.h` defines `palette::*`).
 
 | Swatch | Hex | UI Element | Meaning |
 |---|---|---|---|
-| 🟢 | `#5fd68c` | `OK` / `CLEAR` lamps, green tonal/mono-fold segments, `on target` / `typical` / `balanced` zones | Within target/safe rule-of-thumb limits (`colours::good`) |
-| 🟠 | `#f2a33a` | `CHECK` lamps, warning segments, `S`olo & `COMPARE` (`ON`/`LOAD`/`REF`) buttons, warning zones (`ceiling–0 dBTP`, `squashed`, `sub-heavy`, `< 40 Hz`) | Worth checking by ear or active solo/compare monitoring (`colours::warn`) |
-| 🔴 | `#ef4a3d` / `#f06a5e` | `FIX` / `FAULTS` lamps (`#ef4a3d`), `FIX` label text (`#f06a5e`, 4.72:1 contrast), `M`ute buttons, `OUTPUT ALTERED` outline, `CLIPPING` & `> 0 dB` zone | Objective fault, clipping/over-`0 dBTP`, mute, or altered output warning |
-| 🩵 | `#37e3c5` | Target median & tolerance band, Stereo vectorscope trace, Spectrogram mid-ramp | Reference target envelope (`colours::accent`) and stereo goniometer phosphor |
-| 🟡 | `#ffb347` | LCD readouts, `HOLD CURVE` / `COPY ALL` / `SNAP` / `HEAR` lit buttons, `CREST PER BAND` values, Spectrogram upper ramp | Digital numbers, active plan chips, and upper spectrogram intensity (`colours::amber`) |
-| ⚪ | `#eae3d0` / `#9f9680` | `HOLD CURVE` ghost, `TILT` & `ALL` dashed lines, `FUND vs HARM`, vectorscope needle, bright spectrogram peaks | Held reference trace, broadband slope/sum, and scope/spectrogram markers |
-| 🔵 | `#3987e5` | Graph series: `LOW`, `MID`, `LEFT`, `SAMPLE PEAK`, `SHORT-TERM`, `FUND`; `dynamic` & `harmonic-rich` zones | Categorical graph slot 1 (`palette::blue`) |
-| 🟠 | `#d95926` | Graph series: `LOW-MID`, `SIDE`, `RIGHT`, `TRUE PEAK`, `HARMONICS` | Categorical graph slot 2 (`palette::orange`) |
-| 🟢 | `#199e70` | Graph series: `HIGH-MID`, `CREST`, `PITCH` | Categorical graph slot 3 (`palette::aqua`) |
-| 🟡 | `#c98500` | Graph series: `HIGH` | Categorical graph slot 4 (`palette::yellow`) |
+| 🟢 | `#3b7546` | `OK` / `CLEAR` lamps, green tonal/mono-fold segments, `on target` / `typical` / `balanced` zones | Within target/safe rule-of-thumb limits (`colours::good`) |
+| 🟠 | `#a3540c` | `CHECK` lamps, warning segments, `S`olo & `COMPARE` (`ON`/`LOAD`/`REF`) buttons, warning zones (`ceiling–0 dBTP`, `squashed`, `sub-heavy`, `< 40 Hz`) | Worth checking by ear or active solo/compare monitoring (`colours::warn`) |
+| 🔴 | `#bb2a25` | `FIX` / `FAULTS` lamps and label text, `M`ute buttons, `OUTPUT ALTERED` outline, `CLIPPING` & `> 0 dB` zone | Objective fault, clipping/over-`0 dBTP`, mute, or altered output warning |
+| 🟣 | `#7d4a86` | Target median & tolerance band, Stereo vectorscope trace, loud end of the Spectrogram | Reference target envelope (`colours::accent`) and the stereo scope's trace |
+| 🩷 | `#b0366e` | LCD readouts, `HOLD CURVE` / `COPY ALL` / `SNAP` / `HEAR` lit buttons, `CREST PER BAND` values | Digital numbers and active plan chips (`colours::highlight`) |
+| 🟤 | `#46301f` / `#7a5c44` | `HOLD CURVE` ghost, `TILT` & `ALL` dashed lines, `FUND vs HARM`, vectorscope needle, loudest spectrogram peaks | Held reference trace, broadband slope/sum, and scope/spectrogram markers |
+| 🔵 | `#2a68bd` | Graph series: `LOW`, `MID`, `LEFT`, `SAMPLE PEAK`, `SHORT-TERM`, `FUND`; `dynamic` & `harmonic-rich` zones | Categorical graph slot 1 (`palette::blue`) |
+| 🟠 | `#c24a17` | Graph series: `LOW-MID`, `SIDE`, `RIGHT`, `TRUE PEAK`, `HARMONICS` | Categorical graph slot 2 (`palette::orange`) |
+| 🟢 | `#107a55` | Graph series: `HIGH-MID`, `CREST`, `PITCH` | Categorical graph slot 3 (`palette::aqua`) |
+| 🟡 | `#946400` | Graph series: `HIGH` | Categorical graph slot 4 (`palette::yellow`) |
 
 ## Try it
 
@@ -50,7 +50,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 |---|---|---|
 | **Judge a whole master** | Place last after limiter; `Deliver for = Streaming -14`, `Ceiling = −1.0 dBTP`, `Averaging = Infinite`, `Auto reset = On`; play `≥ 20 s` | **MASTER PLAN** fills worst-first (`FIX`/`CHECK`/`OK`); `−1.0 dBTP` leaves `~1 dB` room before MP3/AAC encoding. |
 | **Audition & hand off fixes** | Click `HEAR` on a plan item, then `COPY` (`COPY ALL` for one-shot paste, `TEXT` / `Shift-TEXT` for report) | Solos `SIDE`/band in `AUDITION`; pastes EQ/fill to Iris, Apollo, Hephaestus, width to Castor, ceiling/gain to Aegis. |
-| **Compare before/after & refs** | Click `HOLD CURVE` → `Reset` → play; or `SNAP`; or `STREAM ON` / `LOAD` + `REF` (`≤ 6 min` file) | Ghost `#eae3d0` trace stays behind live curve; `SNAP` diffs faults (kept when the window closes, not saved); `COMPARE` matches loudness without altering meters. |
+| **Compare before/after & refs** | Click `HOLD CURVE` → `Reset` → play; or `SNAP`; or `STREAM ON` / `LOAD` + `REF` (`≤ 6 min` file) | Ghost `#46301f` trace stays behind live curve; `SNAP` diffs faults (kept when the window closes, not saved); `COMPARE` matches loudness without altering meters. |
 | **Custom target & device preview** | `Learn from tracks…` (`wav/aiff/flac/ogg`, + `mp3/m4a` on macOS), `Closest` (`≥ 20 s`), or `Translate to` | Builds `.themiscurve` average/tolerance; `Closest` picks nearest built-in; `Translate to` shows `DEVICE LOSS: NOT IN PLAN`. |
 
 > [!IMPORTANT]
@@ -97,7 +97,7 @@ in ─┬─► [Lock-free ring] ──► (Background FFT thread: 16384-pt @ 48
 
 - **Core DSP (`make test`):** K-weighting vs ITU table; `−20 LUFS` sine at `44.1 / 48 / 96 kHz`; EBU Tech 3342 `10 LU` & `5 LU` LRA (`20 LU` gate); `8×` true-peak reader (`≤ 0.11 dB` low across `64/80` phases at `0.02–0.5 fs` vs `0.69 dB` on `4×`); core limiter on Nyquist white noise (`−0.5` to `−0.8 dBTP` vs `+0.3 dBTP` on `4×`, against `256`-tap sinc); per-band crest (`3.01 dB` sine, `15.0 dB` on `122.5 Hz` burst, `8.3, 10.2, 10.7, 11.6, 11.9, 11.2 dB` pink noise in `ThemisSmoke`); mono fold (`0 dB` mono, `−3 dB` uncorrelated); phase coherence (`~0.99` clean delay, `~0.92` over `−20 dB` noise, `0.0–0.65` multi-source → `"other"`); DC offset (`20 Hz` FS = none, `1%` FS = `−40 dBFS`); block dynamics, silence edges, event log (`64`-entry cap), `COPY ALL`, `Copy EQ`, rings, harshness, usage notes, and level words.
 - **Audio thread cost:** `processBlock` copies in a few µs; `8×` true-peak meter benchmarked at `1.75%` of one core (`48 kHz` stereo, vs `1.3%` for `4×`).
-- **Plugin & UI (`ThemisSmoke` + `auval`):** Universal `arm64 + x86_64` VST3 + AU builds with zero warnings; `auval -v aufx Thms Thmi` passes; `ThemisSmoke` verifies bit-exact pass-through, Solo/Mute (`BASS` solo `−6 dB @ 250 Hz`, `−25 dB @ 500 Hz`, `−48 dB @ 1 kHz`; `LOW-MID` `354 Hz` `−3.9 dB`, `1 kHz` `~1 dB` down), `STREAM ON`, `CLOSEST`, state/custom-curve round-trip, `UNDO` / `REDO` / `A` / `B`, `68` controls (`≥ 20 × 12 px`, `50` under `24 × 24 px`), and contrast (`≥ 3:1`, lowest `4.72:1`, dim captions `4.87:1` faceplate / `6.65:1` glass).
+- **Plugin & UI (`ThemisSmoke` + `auval`):** Universal `arm64 + x86_64` VST3 + AU builds with zero warnings; `auval -v aufx Thms Thmi` passes; `ThemisSmoke` verifies bit-exact pass-through, Solo/Mute (`BASS` solo `−6 dB @ 250 Hz`, `−25 dB @ 500 Hz`, `−48 dB @ 1 kHz`; `LOW-MID` `354 Hz` `−3.9 dB`, `1 kHz` `~1 dB` down), `STREAM ON`, `CLOSEST`, state/custom-curve round-trip, `UNDO` / `REDO` / `A` / `B`, `68` controls (`≥ 20 × 12 px`, `50` under `24 × 24 px`), and contrast (`≥ 3:1`, lowest `4.70:1`, dim captions `5.23:1` faceplate / `5.79:1` glass).
 
 ### Limits
 

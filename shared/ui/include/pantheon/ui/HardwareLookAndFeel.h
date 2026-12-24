@@ -9,28 +9,41 @@
 class HardwareLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
-    HardwareLookAndFeel()
+    // What the kit does not draw itself (linear sliders, text fields, scroll bars, message boxes) takes the palette from here.
+    static ColourScheme colourScheme()
     {
+        return { colours::background, colours::glass, colours::glass, colours::brown, colours::text, colours::mauve, colours::lampInk, colours::pink, colours::text };
+    }
+
+    HardwareLookAndFeel() : juce::LookAndFeel_V4 (colourScheme())
+    {
+        // A message box (GUIDE, a preset's name, a question) belongs to no editor and uses JUCE's default look: recolour that object rather than
+        // replace it, so nothing is left pointing at this one when the editor closes.
+        if (auto* standard = dynamic_cast<juce::LookAndFeel_V4*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
+            standard->setColourScheme (colourScheme());
         setColour (juce::ResizableWindow::backgroundColourId, colours::background);
-        setColour (juce::Slider::textBoxTextColourId, colours::amber);
+        setColour (juce::Slider::backgroundColourId, colours::panelEdge);
+        setColour (juce::Slider::trackColourId, colours::mauve);
+        setColour (juce::Slider::thumbColourId, colours::brown);
+        setColour (juce::Slider::textBoxTextColourId, colours::highlight);
         setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         setColour (juce::Label::textColourId, colours::text);
         setColour (juce::ComboBox::backgroundColourId, colours::glass);
-        setColour (juce::ComboBox::textColourId, colours::amber);
+        setColour (juce::ComboBox::textColourId, colours::highlight);
         setColour (juce::ComboBox::outlineColourId, juce::Colours::transparentBlack);
         setColour (juce::ComboBox::arrowColourId, colours::dim);
         setColour (juce::PopupMenu::backgroundColourId, colours::glass);
-        setColour (juce::PopupMenu::textColourId, colours::amber);
+        setColour (juce::PopupMenu::textColourId, colours::highlight);
         setColour (juce::PopupMenu::headerTextColourId, colours::dim);
-        setColour (juce::PopupMenu::highlightedBackgroundColourId, colours::amber.darker (0.55f));
+        setColour (juce::PopupMenu::highlightedBackgroundColourId, colours::pink);
         setColour (juce::PopupMenu::highlightedTextColourId, colours::text);
         setColour (juce::TextButton::buttonColourId, colours::panelEdge);
-        setColour (juce::TextButton::buttonOnColourId, colours::amber);
+        setColour (juce::TextButton::buttonOnColourId, colours::highlight);
         setColour (juce::TextButton::textColourOffId, colours::text);
         setColour (juce::TextButton::textColourOnId, colours::lampInk);
         setColour (juce::TooltipWindow::backgroundColourId, colours::glass);
         setColour (juce::TooltipWindow::textColourId, colours::text);
-        setColour (juce::TooltipWindow::outlineColourId, colours::amber.withAlpha (0.45f));
+        setColour (juce::TooltipWindow::outlineColourId, colours::highlight.withAlpha (0.45f));
     }
 
     // ---- push switches --------------------------------------------------------------------------
@@ -42,11 +55,8 @@ public:
     void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool down) override
     {
         const auto lit = b.getToggleState();
-        const auto litColour = findColour (juce::TextButton::buttonOnColourId);
-        // dark print on a bright lamp, light print on a dark one
-        const auto on = litColour.getPerceivedBrightness() > 0.5f ? findColour (juce::TextButton::textColourOnId) : colours::text;
         g.setFont (getTextButtonFont (b, b.getHeight()));
-        g.setColour ((lit ? on : findColour (juce::TextButton::textColourOffId)).withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.45f));
+        g.setColour ((lit ? findColour (juce::TextButton::textColourOnId) : findColour (juce::TextButton::textColourOffId)).withMultipliedAlpha (b.isEnabled() ? 1.0f : 0.45f));
         g.drawText (b.getButtonText().toUpperCase(), b.getLocalBounds().translated (0, down ? 1 : 0), juce::Justification::centred);
     }
 
@@ -67,12 +77,12 @@ public:
     void drawComboBox (juce::Graphics& g, int width, int height, bool down, int, int, int, int, juce::ComboBox& box) override
     {
         const auto area = juce::Rectangle<float> (0.0f, 0.0f, static_cast<float> (width), static_cast<float> (height)).reduced (1.0f);
-        ui::hw::drawGlass (g, area, 3.0f, colours::amber);
+        ui::hw::drawGlass (g, area, 3.0f, colours::highlight);
         const auto c = juce::Point<float> (area.getRight() - 12.0f, area.getCentreY());
         juce::Path arrows;
         arrows.addTriangle (c.x - 3.5f, c.y - 1.5f, c.x + 3.5f, c.y - 1.5f, c.x, c.y - 5.0f);
         arrows.addTriangle (c.x - 3.5f, c.y + 1.5f, c.x + 3.5f, c.y + 1.5f, c.x, c.y + 5.0f);
-        g.setColour (box.isMouseOver() || down ? colours::amber : colours::dim);
+        g.setColour (box.isMouseOver() || down ? colours::highlight : colours::dim);
         g.fillPath (arrows);
         ui::hw::drawGlassOverlay (g, area, 3.0f, false);
     }

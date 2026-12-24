@@ -94,7 +94,7 @@ int AuditionKeyboard::noteAtPoint (juce::Point<int> pt) const noexcept
 void AuditionKeyboard::paint (juce::Graphics& g)
 {
     const auto well = getLocalBounds().toFloat();
-    g.setColour (juce::Colours::black.withAlpha (0.65f));
+    g.setColour (colours::brown.withAlpha (0.65f));
     g.fillRoundedRectangle (well, 3.0f);
 
     int whiteIdx = 0;
@@ -105,13 +105,13 @@ void AuditionKeyboard::paint (juce::Graphics& g)
             continue;
         const auto r = whiteKeyRect (whiteIdx);
         const bool on = keyboardState.isNoteOnForChannels (0xffff, note);
-        const juce::Colour top = on ? colours::accent.brighter (0.15f) : juce::Colour (0xff49453e);
-        const juce::Colour bot = on ? colours::accent.darker (0.25f) : juce::Colour (0xff312e29);
+        const juce::Colour top = on ? colours::mauve.brighter (0.15f) : colours::glass;
+        const juce::Colour bot = on ? colours::mauve : colours::cream;
         g.setGradientFill (juce::ColourGradient (top, 0.0f, r.getY(), bot, 0.0f, r.getBottom(), false));
         g.fillRoundedRectangle (r, 2.0f);
-        g.setColour (juce::Colours::white.withAlpha (on ? 0.35f : 0.10f));
+        g.setColour (juce::Colours::white.withAlpha (on ? 0.35f : 0.80f));
         g.drawHorizontalLine (juce::roundToInt (r.getY() + 1.0f), r.getX() + 1.0f, r.getRight() - 1.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.75f));
+        g.setColour (colours::brown);
         g.drawRoundedRectangle (r, 2.0f, 1.0f);
 
         if (note == 48 || note == 60)
@@ -130,11 +130,11 @@ void AuditionKeyboard::paint (juce::Graphics& g)
             continue;
         const auto r = blackKeyRect (note);
         const bool on = keyboardState.isNoteOnForChannels (0xffff, note);
-        const juce::Colour top = on ? colours::amber.brighter (0.25f) : juce::Colour (0xff23211e);
-        const juce::Colour bot = on ? colours::amber.darker (0.35f) : juce::Colour (0xff0d0c0b);
+        const juce::Colour top = on ? colours::pink : colours::brown.darker (0.35f);
+        const juce::Colour bot = on ? colours::pink.darker (0.10f) : colours::brown.darker (0.80f);
         g.setGradientFill (juce::ColourGradient (top, 0.0f, r.getY(), bot, 0.0f, r.getBottom(), false));
         g.fillRoundedRectangle (r, 2.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.85f));
+        g.setColour (colours::shade);
         g.drawRoundedRectangle (r, 2.0f, 1.0f);
     }
 }
@@ -409,7 +409,7 @@ void SeleneEditor::paint (juce::Graphics& g)
         }
         for (int d = -36; d <= 12; d += 12)
         {
-            g.setColour (d == 0 ? colours::glassGrid.brighter (0.4f) : colours::glassGrid);
+            g.setColour (d == 0 ? colours::glassGrid.darker (0.20f) : colours::glassGrid);
             g.drawHorizontalLine ((int) yOf (d), r.getX(), r.getRight());
             g.setColour (colours::dim);
             g.drawText (d > 0 ? "+" + juce::String (d) : juce::String (d),
@@ -420,7 +420,7 @@ void SeleneEditor::paint (juce::Graphics& g)
         const double fs = std::max (proc.getSampleRate(), 8000.0);
         const int steps = std::max (1, (int) r.getWidth());
 
-        // Optional dashed amber curve showing peak filter envelope modulation
+        // Optional dashed pink curve showing peak filter envelope modulation
         if (std::fabs (params.filterEnvAmt) > 0.01f)
         {
             EngineParams envParams = params;
@@ -437,7 +437,7 @@ void SeleneEditor::paint (juce::Graphics& g)
             juce::Path dashed;
             const float dashLengths[2] { 4.0f, 4.0f };
             juce::PathStrokeType (1.2f).createDashedStroke (dashed, envCurve, dashLengths, 2);
-            g.setColour (colours::amber.withAlpha (0.55f));
+            g.setColour (colours::highlight.withAlpha (0.55f));
             g.fillPath (dashed);
         }
 
@@ -466,7 +466,7 @@ void SeleneEditor::paint (juce::Graphics& g)
         const juce::String filterReadout = filterModeNames[(int) params.filterMode] + " | " + cutoffText + " | "
                                            + juce::String (juce::roundToInt (params.resonance * 100.0f)) + "%";
         g.setFont (ui::lcdFont (10.5f));
-        g.setColour (colours::amber);
+        g.setColour (colours::highlight);
         g.drawText (filterReadout, juce::Rectangle<float> (glass.getX() + 170.0f, glass.getY() + 4.0f, glass.getWidth() - 182.0f, 14.0f),
                     juce::Justification::centredRight);
 
@@ -487,7 +487,7 @@ void SeleneEditor::paint (juce::Graphics& g)
         for (const float level : { -0.5f, 0.0f, 0.5f })
         {
             const float y = r.getCentreY() - level * (r.getHeight() * 0.45f);
-            g.setColour (level == 0.0f ? colours::glassGrid.brighter (0.4f) : colours::glassGrid);
+            g.setColour (level == 0.0f ? colours::glassGrid.darker (0.20f) : colours::glassGrid);
             g.drawHorizontalLine ((int) y, r.getX(), r.getRight());
         }
 
@@ -521,7 +521,7 @@ void SeleneEditor::paint (juce::Graphics& g)
         const juce::String scopeReadout = "VOICES: " + juce::String (shownVoices) + "/" + juce::String (kMaxVoices)
                                           + (presetName.isNotEmpty() ? " | " + presetName : juce::String());
         g.setFont (ui::lcdFont (10.5f));
-        g.setColour (colours::amber);
+        g.setColour (colours::highlight);
         g.drawText (scopeReadout, juce::Rectangle<float> (glass.getX() + 140.0f, glass.getY() + 4.0f, glass.getWidth() - 152.0f, 14.0f),
                     juce::Justification::centredRight);
 

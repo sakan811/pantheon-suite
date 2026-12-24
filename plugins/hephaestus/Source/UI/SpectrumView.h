@@ -15,9 +15,9 @@ namespace hep::gui
 // The logarithmic frequency axis shared by everything the view draws (the kit's).
 using FreqAxis = ui::FreqAxis;
 
-// Input (dim) vs output (cream) spectrum, with the user's bands drawn over it. Bands are made and
+// Input (dim) vs output (ink) spectrum, with the user's bands drawn over it. Bands are made and
 // edited here: double-click to add one, drag an edge to resize it, drag its body to move it,
-// right-click for its mode and Remove. Saturate bands are amber, harmonic fill bands teal.
+// right-click for its mode and Remove. Saturate bands are deep pink, harmonic fill bands mauve.
 //
 // Analysis and defaults follow the analyzer of a typical parametric EQ: 8192-point FFT, fast attack, selectable
 // release, a 90 dB range and a 4.5 dB/oct tilt around 1 kHz. Range, speed and tilt are chosen from
@@ -54,7 +54,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         const auto window = getLocalBounds().toFloat();
-        ui::hw::drawGlass (g, window, 4.0f, colours::amber);
+        ui::hw::drawGlass (g, window, 4.0f, colours::highlight);
 
         const auto plot = plotArea();
         g.saveState();
@@ -361,9 +361,9 @@ private:
 
             // Number tab, with what the adaptive fill is doing right now.
             const auto tab = tabs[(size_t) i];
-            g.setColour (isSelected ? tint : tint.withAlpha (0.45f));
+            g.setColour (isSelected ? tint : colours::lit (tint));
             g.fillRoundedRectangle (tab, 3.0f);
-            g.setColour (colours::glass);
+            g.setColour (isSelected ? colours::glass : colours::lampInk);
             g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
             g.drawText (tabLabel (i), tab, juce::Justification::centred, false);
         }
@@ -414,7 +414,7 @@ private:
         g.drawHorizontalLine ((int) y, x0, x1);
         g.drawVerticalLine ((int) x0, y - 4.0f, y + 4.0f);
         g.drawVerticalLine ((int) x1, y - 4.0f, y + 4.0f);
-        // A dark pill behind the text keeps it readable over the traces and the band edges.
+        // A pale pill behind the text keeps it readable over the traces and the band edges.
         const juce::FontOptions font (9.5f, juce::Font::bold);
         juce::GlyphArrangement glyphs;
         glyphs.addLineOfText (juce::Font (font), text, 0.0f, 0.0f);
@@ -422,7 +422,7 @@ private:
         const auto pill = juce::Rectangle<float> (textWidth, 12.0f).withCentre ({ 0.5f * (x0 + x1), y - 10.0f });
         g.setColour (colours::glass.withAlpha (0.8f));
         g.fillRoundedRectangle (pill, 3.0f);
-        g.setColour (line);
+        g.setColour (line.withAlpha (1.0f));
         g.setFont (juce::Font (font));
         g.drawText (text, pill, juce::Justification::centred, false);
     }

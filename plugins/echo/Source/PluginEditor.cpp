@@ -122,7 +122,7 @@ void EchoEditor::drawRepeats (juce::Graphics& g) const
         if (t > 0.0)
             g.drawText (grid >= 500.0 ? juce::String (t / 1000.0, 1) + " s" : juce::String ((int) t) + " ms", juce::Rectangle<float> (xOf (t) - 24.0f, r.getBottom() + 2.0f, 48.0f, 11.0f), juce::Justification::centred);
     }
-    g.setColour (colours::glassGrid.brighter (0.4f));
+    g.setColour (colours::glassGrid.darker (0.20f));
     g.drawHorizontalLine ((int) middle, r.getX(), r.getRight());
     g.setColour (colours::dim);
     g.drawText ("L", juce::Rectangle<float> (glass.getX() + 6.0f, r.getY(), 14.0f, 14.0f), juce::Justification::centred);
@@ -147,7 +147,7 @@ void EchoEditor::drawRepeats (juce::Graphics& g) const
         bar (e.msRight, e.right * gains.wet, false, colours::accent);
     }
     const auto gap = (step < 100.0 ? juce::String (step, 1) + " ms" : juce::String (juce::roundToInt (step)) + " ms") + (p.sync ? "  " + divisionNames[p.division] + " AT " + juce::String (bpm > 1.0 ? bpm : kDefaultBpm, 1) + " BPM" : juce::String());
-    g.setColour (colours::amber);
+    g.setColour (colours::highlight);
     g.setFont (ui::lcdFont (13.0f));
     g.drawText (gap, r.withHeight (16.0f).withTrimmedRight (6.0f), juce::Justification::topRight);
     hw::drawLabel (g, "WHERE THE ECHOES OF A CLICK FALL", { (int) glass.getX() + 28, (int) glass.getY() + 4, 260, 11 }, juce::Justification::left, colours::dim, 8.0f);
@@ -164,7 +164,7 @@ void EchoEditor::paint (juce::Graphics& g)
     ui::drawNoteStrip (g, noteStrip, notes());
     drawRepeats (g);
     const auto ducked = shownDuck > 0.05f ? "   DUCK -" + juce::String (shownDuck, 1) + " dB" : juce::String();
-    history.draw (g, historyArea.toFloat(), "THE ECHOES, LAST 8 S" + ducked, colours::amber);
+    history.draw (g, historyArea.toFloat(), "THE ECHOES, LAST 8 S" + ducked, colours::highlight);
 }
 
 void EchoEditor::timerCallback()

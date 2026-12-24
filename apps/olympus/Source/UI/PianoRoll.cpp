@@ -125,7 +125,7 @@ PianoRollView::PianoRollView (Session& s, Editor& e) : session (s), editor (e)
     setOpaque (true);
     setWantsKeyboardFocus (true);
 
-    snapButton.lamp = colours::amber;
+    snapButton.lamp = colours::highlight;
     snapButton.setClickingTogglesState (false);
     snapButton.setWantsKeyboardFocus (false);
     snapButton.setTooltip ("Snap note moves and edits to the grid.");
@@ -1035,7 +1035,7 @@ void PianoRollView::paint (juce::Graphics& g)
     // Top toolbar
     const auto tb = toolbarBounds();
     ui::hw::fillMetal (g, tb.toFloat(), colours::panel);
-    g.setColour (juce::Colours::black.withAlpha (0.6f));
+    g.setColour (colours::brown.withAlpha (0.6f));
     g.fillRect (0, tb.getBottom() - 1, getWidth(), 1);
 
     const auto title = s.valid ? (s.trackName + "  \xe2\x80\x94  " + s.clip.name) : juce::String ("Piano Roll");
@@ -1051,13 +1051,13 @@ void PianoRollView::paint (juce::Graphics& g)
 
     // Left corner above piano keys
     ui::hw::fillMetal (g, juce::Rectangle<float> (0.0f, (float) kToolbarHeight, (float) kKeyWidth, (float) kRulerHeight),
-                       colours::panel.darker (0.15f));
+                       colours::background);
     ui::hw::drawLabel (g, "PITCH", { 4, kToolbarHeight, kKeyWidth - 8, kRulerHeight }, juce::Justification::centred, colours::dim, 9.0f);
 
     // Beat ruler
-    g.setColour (colours::panel.darker (0.25f));
+    g.setColour (colours::background);
     g.fillRect (ruler);
-    g.setColour (juce::Colours::black.withAlpha (0.6f));
+    g.setColour (colours::brown.withAlpha (0.6f));
     g.fillRect (ruler.getX(), ruler.getBottom() - 1, ruler.getWidth(), 1);
 
     const auto& activeScale = kScales[juce::jlimit (0, kNumScales - 1, activeScaleIndex)];
@@ -1076,14 +1076,14 @@ void PianoRollView::paint (juce::Graphics& g)
             if (y + kRowHeight < grid.getY() || y > grid.getBottom())
                 continue;
             const bool black = isBlackKey (p);
-            g.setColour (black ? colours::background.darker (0.35f) : colours::glass.brighter (0.04f));
+            g.setColour (black ? colours::panel.interpolatedWith (colours::background, 0.5f) : colours::glass);
             g.fillRect (grid.getX(), y, grid.getWidth(), kRowHeight);
             if (activeScaleIndex > 0)
             {
                 const int pc = ((p % 12) + 12) % 12;
                 if (pc == activeScale.root)
                 {
-                    g.setColour (colours::amber.withAlpha (0.07f));
+                    g.setColour (colours::highlight.withAlpha (0.07f));
                     g.fillRect (grid.getX(), y, grid.getWidth(), kRowHeight);
                 }
                 else if ((activeScale.mask & (1u << pc)) != 0u)
@@ -1093,7 +1093,7 @@ void PianoRollView::paint (juce::Graphics& g)
                 }
                 else
                 {
-                    g.setColour (colours::background.darker (0.65f).withAlpha (0.45f));
+                    g.setColour (colours::panelEdge.withAlpha (0.55f));
                     g.fillRect (grid.getX(), y, grid.getWidth(), kRowHeight);
                 }
             }
@@ -1106,12 +1106,12 @@ void PianoRollView::paint (juce::Graphics& g)
         if (clipEndX < grid.getRight())
         {
             const int sx = juce::jmax (grid.getX(), clipEndX);
-            g.setColour (juce::Colours::black.withAlpha (0.35f));
+            g.setColour (colours::panelEdge.withAlpha (0.35f));
             g.fillRect (sx, grid.getY(), grid.getRight() - sx, grid.getHeight());
         }
         if (s.valid)
         {
-            g.setColour (colours::amber.withAlpha (0.85f));
+            g.setColour (colours::highlight.withAlpha (0.85f));
             g.fillRect (clipEndX - 1, grid.getY(), 2, grid.getHeight());
         }
 
@@ -1163,10 +1163,10 @@ void PianoRollView::paint (juce::Graphics& g)
                     continue;
                 const bool sel = isSelected (i);
                 const float velAlpha = 0.55f + 0.45f * ((float) juce::jlimit (1, 127, note.velocity) / 127.0f);
-                const auto fill = (sel ? colours::amber : colours::accent).withAlpha (velAlpha);
+                const auto fill = (sel ? colours::pink : colours::mauve).withAlpha (velAlpha);
                 g.setColour (fill);
                 g.fillRoundedRectangle (nr.toFloat(), 2.5f);
-                g.setColour (sel ? colours::text : colours::accent.brighter (0.3f));
+                g.setColour (sel ? colours::highlight : colours::accent);
                 g.drawRoundedRectangle (nr.toFloat().reduced (0.5f), 2.5f, sel ? 1.5f : 1.0f);
                 if (nr.getWidth() >= 30)
                 {
@@ -1181,9 +1181,9 @@ void PianoRollView::paint (juce::Graphics& g)
         if (mode == Mode::marquee && ! marqueeRect.isEmpty())
         {
             const auto mr = marqueeRect.toFloat();
-            g.setColour (colours::amber.withAlpha (0.14f));
+            g.setColour (colours::highlight.withAlpha (0.14f));
             g.fillRect (mr);
-            g.setColour (colours::amber.withAlpha (0.8f));
+            g.setColour (colours::highlight.withAlpha (0.8f));
             g.drawRect (mr, 1.0f);
         }
         g.restoreState();
@@ -1214,7 +1214,7 @@ void PianoRollView::paint (juce::Graphics& g)
         if (s.valid)
         {
             const int clipEndX = juce::roundToInt (beatToX (clipBeats (s)));
-            g.setColour (colours::amber);
+            g.setColour (colours::highlight);
             g.fillRect (clipEndX - 1, ruler.getY(), 2, ruler.getHeight());
         }
         g.restoreState();
@@ -1234,12 +1234,12 @@ void PianoRollView::paint (juce::Graphics& g)
                 continue;
             const bool black = isBlackKey (p);
             const bool active = (previewPitch == p);
-            const auto keyColour = active ? colours::amber : (black ? colours::background.darker (0.55f) : colours::panel.brighter (0.30f));
+            const auto keyColour = active ? colours::pink : (black ? colours::brown : colours::glass);
             g.setColour (keyColour);
             g.fillRect (kb.getX(), y, kb.getWidth() - 1, kRowHeight - 1);
             if (black && ! active)
             {
-                g.setColour (colours::panel.brighter (0.22f));
+                g.setColour (colours::glass);
                 g.fillRect (kb.getRight() - 16, y, 15, kRowHeight - 1);
             }
             g.setColour (colours::panelEdge);
@@ -1252,11 +1252,11 @@ void PianoRollView::paint (juce::Graphics& g)
             }
             if (activeScaleIndex > 0 && (((p % 12) + 12) % 12) == activeScale.root)
             {
-                g.setColour (active ? colours::lampInk : colours::amber.withAlpha (0.85f));
+                g.setColour (active ? colours::lampInk : colours::highlight.withAlpha (0.85f));
                 g.fillEllipse ((float) (kb.getRight() - 10), (float) y + (float) kRowHeight * 0.5f - 2.5f, 5.0f, 5.0f);
             }
         }
-        g.setColour (juce::Colours::black.withAlpha (0.7f));
+        g.setColour (colours::brown.withAlpha (0.7f));
         g.fillRect (kb.getRight() - 1, kb.getY(), 1, kb.getHeight());
         g.restoreState();
     }
@@ -1264,7 +1264,7 @@ void PianoRollView::paint (juce::Graphics& g)
     // Velocity lane gutter & graph
     const int velTop = vel.getY();
     ui::hw::fillMetal (g, juce::Rectangle<float> (0.0f, (float) velTop, (float) kKeyWidth, (float) vel.getHeight()),
-                       colours::panel.darker (0.15f));
+                       colours::background);
     ui::hw::drawLabel (g, "VEL", { 4, velTop, kKeyWidth - 8, vel.getHeight() }, juce::Justification::centred, colours::dim, 9.5f);
     g.setColour (colours::panelEdge);
     g.fillRect (0, velTop, bounds.getWidth(), 1);
@@ -1289,7 +1289,7 @@ void PianoRollView::paint (juce::Graphics& g)
                     continue;
                 const int vy = velToY (note.velocity);
                 const bool sel = isSelected (i);
-                const auto c = sel ? colours::amber : colours::accent;
+                const auto c = sel ? colours::highlight : colours::accent;
                 g.setColour (c.withAlpha (0.85f));
                 g.drawVerticalLine (cx, (float) vy, (float) (vel.getBottom() - 4));
                 g.fillRect (cx - 1, vy, 3, juce::jmax (2, vel.getBottom() - 4 - vy));
@@ -1305,9 +1305,9 @@ void PianoRollView::paint (juce::Graphics& g)
         if (mode == Mode::velocity)
         {
             const auto badge = juce::Rectangle<int> (vel.getRight() - 62, vel.getY() + 4, 56, 16);
-            g.setColour (colours::panel.darker (0.3f).withAlpha (0.9f));
+            g.setColour (colours::glass.withAlpha (0.9f));
             g.fillRoundedRectangle (badge.toFloat(), 3.0f);
-            g.setColour (colours::amber.withAlpha (0.85f));
+            g.setColour (colours::highlight.withAlpha (0.85f));
             g.drawRoundedRectangle (badge.toFloat(), 3.0f, 1.0f);
             g.setFont (ui::lcdFont (9.5f));
             g.setColour (colours::text);
@@ -1322,7 +1322,7 @@ void PianoRollView::paint (juce::Graphics& g)
     {
         const auto& choice = kControllerChoices[juce::jlimit (0, kNumControllers - 1, controllerBox.getSelectedItemIndex())];
         ui::hw::fillMetal (g, juce::Rectangle<float> (0.0f, (float) ctl.getY(), (float) kKeyWidth, (float) ctl.getHeight()),
-                           colours::panel.darker (0.15f));
+                           colours::background);
         ui::hw::drawLabel (g, choice.tag, { 4, ctl.getY(), kKeyWidth - 8, ctl.getHeight() }, juce::Justification::centred, colours::dim, 9.5f);
         g.setColour (colours::panelEdge);
         g.fillRect (0, ctl.getY(), bounds.getWidth(), 1);

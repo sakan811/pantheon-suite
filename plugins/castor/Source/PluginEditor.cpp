@@ -141,7 +141,7 @@ void CastorEditor::drawWidthGlass (juce::Graphics& g) const
         g.setFont (ui::lcdFont (10.0f));
         g.drawText (juce::String (juce::roundToInt (width * 100.0f)) + "%", column.withHeight (12.0f).withY (juce::jmax (glass.getY() + 1.0f, top - 15.0f)), juce::Justification::centred);
     }
-    g.setColour (colours::amber.withAlpha (0.8f)); // 100%: the sides as recorded
+    g.setColour (colours::highlight.withAlpha (0.8f)); // 100%: the sides as recorded
     g.drawHorizontalLine ((int) yOf (1.0f), glass.getX() + 4.0f, glass.getRight() - 4.0f);
     hw::drawGlassOverlay (g, glass, 4.0f, false);
 }
@@ -186,9 +186,9 @@ void CastorEditor::paint (juce::Graphics& g)
 
     // The correlation: -1 out of phase, 0 wide, +1 mono.
     const auto bar = correlationBar.toFloat();
-    hw::drawGlass (g, bar, 3.0f, colours::amber);
+    hw::drawGlass (g, bar, 3.0f, colours::highlight);
     const float x = bar.getX() + 6.0f + (bar.getWidth() - 12.0f) * (correlation + 1.0f) * 0.5f;
-    g.setColour (correlation < kNegativeCorrelation ? colours::bad : colours::amber);
+    g.setColour (correlation < kNegativeCorrelation ? colours::bad : colours::highlight);
     g.fillRect (x - 2.0f, bar.getY() + 3.0f, 4.0f, bar.getHeight() - 6.0f);
     g.setColour (colours::dim);
     g.setFont (ui::lcdFont (9.0f));

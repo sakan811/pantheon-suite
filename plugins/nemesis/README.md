@@ -6,7 +6,7 @@ A transparent de-esser for vocals and bright instruments with split-band/wideban
 
 ![Nemesis Hush Showcase](docs/showcase.gif)
 
-*Left glass plotting the detector's band-pass response (amber at rest, teal when `LISTEN` is active) while the right glass scrolls 8 seconds of gain reduction.*
+*Left glass plotting the detector's band-pass response (pink at rest, mauve when `LISTEN` is active) while the right glass scrolls 8 seconds of gain reduction.*
 
 ## Theme
 
@@ -33,9 +33,9 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Swatch | Hex | UI Element | Meaning |
 |---|---|---|---|
-| 🟡 | `#ffb347` | Detector curve (`LISTEN` off), reduction trace & fill, lit switches (`DELTA`, `UNDO`) | Active de-essing band, live gain reduction history (`0` to `−24 dB`), and active switches |
-| 🩵 | `#37e3c5` | Detector curve (`LISTEN` on) & left glass frame | Auditioning only the band-pass detector signal (`WHAT IT LISTENS TO`) |
-| 🟠 | `#f2a33a` | Note strip warnings | Alerts when `LISTEN`/`DELTA` are active, `RANGE` is `0 dB`, `THRESH ≥ -3 dB`, or reduction reaches `≥ 10 dB` (lisp risk) |
+| 🩷 | `#b0366e` | Detector curve (`LISTEN` off), reduction trace & fill, lit switches (`DELTA`, `UNDO`) | Active de-essing band, live gain reduction history (`0` to `−24 dB`), and active switches |
+| 🟣 | `#7d4a86` | Detector curve (`LISTEN` on) | Auditioning only the band-pass detector signal (`WHAT IT LISTENS TO`) |
+| 🟠 | `#a3540c` | Note strip warnings | Alerts when `LISTEN`/`DELTA` are active, `RANGE` is `0 dB`, `THRESH ≥ -3 dB`, or reduction reaches `≥ 10 dB` (lisp risk) |
 
 ## Try it
 

@@ -62,7 +62,7 @@ Tests/               TestSignals.h (the synthetic singer)
 
 - `juce::String (x, 0)` is "as many decimals as it takes", not none: use `numberText()` (it printed "-33.9989ct").
 - `juce::Font::getStringWidth` is gone in the JUCE that `cmake/Juce.cmake` pins: `textWidth()` in `OrpheusUi.h`.
-- `HardwareLookAndFeel` finds the lit colour of a button on the look and feel, not on the button, so `button.setColour (buttonOnColourId, ...)` does nothing: every lit switch is amber.
+- `HardwareLookAndFeel` finds the lit colour of a button on the look and feel, not on the button, so `button.setColour (buttonOnColourId, ...)` does nothing: every lit switch is pink.
 - `Button::setToggleState (x, sendNotification)` runs `onClick`; the key handlers rely on it. A `ComboBox` is different: `sendNotification` is *asynchronous* there, so a check that needs `onChange` now uses `sendNotificationSync`.
 - `AlertWindow::showOkCancelBox` with a callback gives 1 for the first button and 0 for the second; the window's `ask` hides it. Anything that would open a dialog in a check goes through `ask` / `reportError`.
 - Shift means "add to the selection" and "drag finely". Which one is known only at mouse-up, so a Shift-press on a selected note starts a drag and removes the note on release if nothing moved
