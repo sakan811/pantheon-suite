@@ -6812,7 +6812,7 @@ int main()
             d.gridIndex = 0;
             return true;
         };
-        press (pr.stepsButton);
+        pr.stepsButton.onClick();   // not press(): a tick of the window's timer in its message loop would put the playhead back to the transport's
         test::check (notesNow().size() == 2 && std::abs (notesNow()[0].startBeat - 2.0) < 1e-6 && std::abs (notesNow()[1].startBeat - 4.0) < 1e-6 && notesNow()[0].pitch == 60,
                      "with the playhead at beat 2 the steps start there (beats 2 and 4, pitch 60 by number)");
         w->editor.undo();
@@ -7409,6 +7409,12 @@ int main()
         test::check (gErrors.empty(), "leaving the field with nothing typed is no refusal");
         w->signatureBox.setSelectedItemIndex (signature == 1 ? 2 : 1, juce::sendNotificationSync);
         test::check (refused() && w->signatureBox.getSelectedItemIndex() == signature, "the time signature box, which goes back");
+        const int gridWas = w->gridBox.getSelectedItemIndex();
+        w->gridBox.setSelectedItemIndex (gridWas == 1 ? 2 : 1, juce::sendNotificationSync);
+        test::check (refused() && w->gridBox.getSelectedItemIndex() == gridWas, "the grid box, which goes back");
+        const bool snapWas = w->session.snapOn;
+        w->snapButton.onClick();
+        test::check (refused() && w->session.snapOn == snapWas, "the Snap button");
         const int markerY = ArrangeView::kRulerHeight + ArrangeView::kLoopHeight + ArrangeView::kPunchHeight + ArrangeView::kMarkerHeight / 2;
         view.mouseDown (mouseAtComp (view, { ArrangeView::kHeaderWidth + 5, markerY }, juce::ModifierKeys::rightButtonModifier));
         test::check (refused() && ! w->isDialogOpen(), "the marker's menu, which does not open");
@@ -7520,10 +7526,16 @@ int main()
         refuses ("Copy", [&] { view.copySelected(); });
         refuses ("Cut", [&] { view.cutSelected(); });
         refuses ("Paste", [&] { view.pasteAtPlayhead(); });
+        view.selectedMidi = { keys, 0 };
+        view.selected = {};
+        refuses ("S on a MIDI clip", [&] { view.splitAtPlayhead(); });
+        refuses ("Duplicate of a MIDI clip", [&] { view.duplicateSelected(); });
+        view.selectedMidi = {};
+        view.selected = { 0, 0, false };
         refuses ("a nudge", [&] { view.keyPressed (juce::KeyPress (juce::KeyPress::rightKey)); });
         for (const int action : { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 15, 16 })
             refuses (("the clip menu's item " + std::to_string (action)).c_str(), [&] { view.clipMenuAction ({ 0, 0, false }, action); });
-        for (const int action : { 2, 3, 5, 7 })
+        for (const int action : { 2, 3, 5, 7, 8, 9, 10, 11 })
             refuses (("the MIDI clip menu's item " + std::to_string (action)).c_str(), [&] { view.openMidiClipActionForTest ({ keys, 0 }, action); });
         for (const int action : { 1, 2, 3, 4 })
             refuses (("the lane menu's item " + std::to_string (action)).c_str(), [&] { view.laneMenuAction (0, 0, action); });
@@ -7573,8 +7585,363 @@ int main()
         fader->setValue (-20.0, juce::sendNotificationSync);
         fader->onDragEnd();
         test::check (std::abs (fader->getValue()) < 0.01 && std::abs (w->session.tracks[0]->gainDb) < 0.01f, "a press that was refused stays refused when the render ends before the release");
-        test::check (w->editor.undoDepthForTest() == depth && w->session.markers.size() == 1 && w->session.tracks.size() == 2 && w->session.tracks[0]->clips.size() == 1, "nothing changed");
+        test::check (w->editor.undoDepthForTest() == depth && w->session.markers.size() == 1 && w->session.tracks.size() == 2 && w->session.tracks[0]->clips.size() == 1 && w->session.tracks[(size_t) keys]->midiClips.size() == 1, "nothing changed");
         passes ("after it an edit works", [&] { view.addMarkerAtPlayhead(); return w->session.markers.size() == 2; });
+    }
+
+    // [79] What an audio clip's menu and keys do, on a MIDI clip: split at the playhead, duplicate, copy and cut, alone and with audio clips.
+    std::printf ("[79] A MIDI clip is split at the playhead, duplicated, copied and cut as an audio clip is, from its menu and from the keys, alone and together with audio clips, each one undo step\n");
+    {
+        juce::String error;
+        auto w = makeCleanWindow();
+        auto& view = w->arrange;
+        w->addTracks ({ makeWav ("both.wav").getFullPathName() });
+        press (w->addMidiButton);
+        w->editor.addMidiClip (1, 0, 96000, "Riff", error);
+        w->editor.addMidiNote (1, 0, 0.0, 4.0, 60, 100, error);
+        w->refreshNow();
+        const auto& audio = w->session.tracks[0]->clips;
+        const auto& midi = w->session.tracks[1]->midiClips;
+        const auto audioLength = audio[0].length;
+        const auto selection = [&] { return view.selectedClips; };
+        const auto selectMidi = [&] { view.clearSelection(); view.selectedMidi = { 1, 0 }; };
+        const auto undoOne = [&] (int depth) { const bool one = w->editor.undoDepthForTest() == depth + 1; w->editor.undo(); w->refreshNow(); return one && w->editor.undoDepthForTest() == depth; };
+        const int depth = w->editor.undoDepthForTest();
+        const auto at = juce::jmin ((juce::int64) 24000, audioLength / 2);
+
+        view.playhead = (double) at;
+        selectMidi();
+        view.splitAtPlayhead();
+        test::check (midi.size() == 2 && midi[0].length == at && midi[1].start == at && midi[1].end() == 96000 && audio.size() == 1 && selection() == std::vector<ClipRef> { { 1, 1, true } },
+                     "S splits the selected MIDI clip alone, and selects the right half");
+        test::check (undoOne (depth) && midi.size() == 1, "in one undo step");
+
+        view.clearSelection();
+        view.splitAtPlayhead();
+        test::check (midi.size() == 2 && audio.size() == 2 && audio[1].start == at && midi[1].start == at, "S with nothing selected splits the audio and the MIDI clip under the playhead");
+        test::check (undoOne (depth) && midi.size() == 1 && audio.size() == 1, "in one undo step");
+
+        gErrors.clear();
+        view.playhead = (double) (audioLength + 96000);
+        view.splitAtPlayhead();
+        test::check (gErrors.size() == 1 && gErrors[0].contains ("No clip is under the playhead"), "past every clip S says that none is under the playhead");
+        w->editor.moveClip (0, 0, 480000, error);
+        w->refreshNow();
+        gErrors.clear();
+        view.playhead = 24000.0;
+        view.clearSelection();
+        view.splitAtPlayhead();
+        test::check (gErrors.empty() && midi.size() == 2, "over a MIDI clip alone it splits it and says nothing");
+        w->editor.undo();
+        w->session.tracks[1]->frozen = true;
+        view.splitAtPlayhead();
+        w->session.tracks[1]->frozen = false;
+        test::check (gErrors.size() == 1 && gErrors[0].contains ("frozen") && midi.size() == 1, "a frozen track's MIDI clip is not split, and the message says why");
+        w->editor.undo();
+        w->refreshNow();
+
+        // the menu
+        const auto items = [&] (ClipRef ref)
+        {
+            juce::StringArray names;
+            const auto menu = view.clipMenuForTest (ref);
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+                if (! it.getItem().isSeparator) names.add (it.getItem().text);
+            return names;
+        };
+        const auto midiItems = items ({ 1, 0, true }), audioItems = items ({ 0, 0, false });
+        const auto run = midiItems.indexOf ("Split at playhead"), audioRun = audioItems.indexOf ("Split at playhead");
+        bool sameOrder = run >= 0 && audioRun >= 0;
+        for (int i = 0; i < 5; ++i) sameOrder = sameOrder && midiItems[run + i] == audioItems[audioRun + i];
+        test::check (sameOrder && midiItems[run + 3] == "Cut", "the MIDI clip's menu has Split at playhead, Duplicate, Copy, Cut and Mute in the audio clip's order: " + midiItems.joinIntoString (", ").toStdString());
+
+        view.playhead = 24000.0;
+        view.clearSelection();
+        view.openMidiClipActionForTest ({ 1, 0 }, 8);
+        test::check (midi.size() == 2 && audio.size() == 1 && selection() == std::vector<ClipRef> { { 1, 1, true } } && undoOne (depth), "Split at playhead splits that clip only and selects the right half");
+        gErrors.clear();
+        view.playhead = 200000.0;
+        view.openMidiClipActionForTest ({ 1, 0 }, 8);
+        test::check (midi.size() == 1 && gErrors.size() == 1 && gErrors[0].contains ("not inside that clip"), "with the playhead elsewhere it says so");
+        view.openMidiClipActionForTest ({ 1, 0 }, 9);
+        test::check (midi.size() == 2 && midi[1].start == 96000 && midi[1].notes.size() == 1 && selection() == std::vector<ClipRef> { { 1, 1, true } } && undoOne (depth), "Duplicate puts a copy after it and selects it");
+        selectMidi();
+        view.openMidiClipActionForTest ({ 1, 0 }, 10);
+        test::check (w->editor.clipboardCount() == 1 && w->editor.clipboardTrack() == 1 && midi.size() == 1 && w->editor.undoDepthForTest() == depth && view.selectedCount() == 1, "Copy takes it to the clipboard and changes nothing");
+        w->editor.clearClipboard();
+        view.openMidiClipActionForTest ({ 1, 0 }, 11);
+        test::check (midi.empty() && w->editor.clipboardCount() == 1 && view.selectedCount() == 0, "Cut takes it to the clipboard, away from the track and out of the selection");
+        test::check (undoOne (depth) && midi.size() == 1, "in one undo step");
+
+        // Cmd+D
+        const juce::KeyPress cmdD ('d', juce::ModifierKeys::commandModifier, 0);
+        selectMidi();
+        w->keyPressed (cmdD);
+        test::check (midi.size() == 2 && midi[1].start == 96000 && selection() == std::vector<ClipRef> { { 1, 1, true } } && undoOne (depth), "Cmd+D duplicates one MIDI clip and selects the copy");
+        const std::vector<ClipRef> mixed { { 0, 0, false }, { 1, 0, true } };
+        view.selectedClips = mixed;
+        w->keyPressed (cmdD);
+        test::check (audio.size() == 2 && midi.size() == 2 && audio[1].start == audioLength && midi[1].start == 96000 && selection() == std::vector<ClipRef> { { 0, 1, false }, { 1, 1, true } },
+                     "Cmd+D on an audio and a MIDI clip duplicates both and selects the copies");
+        test::check (undoOne (depth) && audio.size() == 1 && midi.size() == 1, "in one undo step");
+        for (const int frozen : { 0, 1 })
+        {
+            view.selectedClips = mixed;
+            gErrors.clear();
+            w->session.tracks[(size_t) frozen]->frozen = true;
+            w->keyPressed (cmdD);
+            w->session.tracks[(size_t) frozen]->frozen = false;
+            test::check (audio.size() == 1 && midi.size() == 1 && gErrors.size() == 1 && gErrors[0].contains ("frozen") && w->editor.undoDepthForTest() == depth,
+                         test::fmt ("with the %s clip's track frozen nothing is duplicated, and one message says why", frozen == 0 ? "audio" : "MIDI"));
+        }
+    }
+
+    // [80] The piano roll's Cmd+X, and the controller lane's selection of points.
+    std::printf ("[80] Piano roll: Cmd+X cuts the selected notes; points of the CTRL lane are selected by a click, Shift+click and Shift+drag, and deleted, copied, cut and pasted; notes and points are never selected together; a render refuses\n");
+    {
+        juce::String error;
+        auto w = makeCleanWindow();
+        press (w->addMidiButton);
+        const auto sampleAt = [&] (double beat) { return w->session.tempo.beatsToSamples (beat); };
+        w->editor.addMidiClip (0, 0, (juce::int64) sampleAt (8.0), "Riff", error);
+        w->editor.addMidiNote (0, 0, 1.0, 1.0, 60, 100, error);
+        w->editor.addMidiNote (0, 0, 2.0, 0.5, 64, 90, error);
+        w->editor.addMidiNote (0, 0, 3.0, 1.0, 67, 80, error);
+        w->editor.setGrid (Grid::Quarter);
+        w->refreshNow();
+        w->arrange.mouseDoubleClick (mouseAt (w->arrange, w->arrange.midiClipBounds ({ 0, 0 }).getCentre()));
+        auto& pr = w->pianoRoll;
+        const auto notes = [&] () -> const std::vector<MidiNote>& { return w->session.tracks[0]->midiClips[0].notes; };
+        const auto points = [&] () -> const std::vector<MidiController>& { return w->session.tracks[0]->midiClips[0].controllers; };
+        const auto tidy = [] (double beat) { return std::round (beat * 1.0e6) / 1.0e6; }; // a paste's beat comes from the playhead's sample
+        const auto lit = [&] { std::vector<double> beats; for (const auto& c : pr.selectedControllersForTest()) beats.push_back (tidy (c.beat)); std::sort (beats.begin(), beats.end()); return beats; };
+        const auto beatsNow = [&] { std::vector<double> beats; for (const auto& c : points()) beats.push_back (tidy (c.beat)); return beats; };
+        using Beats = std::vector<double>;
+        const auto cmd = [&] (char c) { return pr.keyPressed (juce::KeyPress (c, juce::ModifierKeys::commandModifier, 0)); };
+        const auto shift = juce::ModifierKeys (juce::ModifierKeys::shiftModifier);
+        const auto click = [&] (juce::Point<int> p, juce::ModifierKeys mods = {}) { pr.mouseDown (mouseAtComp (pr, p, mods)); pr.mouseUp (mouseAtComp (pr, p, mods)); };
+        const auto drag = [&] (juce::Point<int> a, juce::Point<int> b, juce::ModifierKeys mods = {}) { pr.mouseDown (mouseAtComp (pr, a, mods)); pr.mouseDrag (mouseAtComp (pr, b, mods)); pr.mouseUp (mouseAtComp (pr, b, mods)); };
+        const auto depth = [&] { return w->editor.undoDepthForTest(); };
+        pr.playhead = 0.0;
+
+        // Cmd+X on notes
+        int before = depth();
+        test::check (cmd ('x') && notes().size() == 3 && depth() == before && w->session.tracks[0]->midiClips.size() == 1, "Cmd+X with nothing selected does nothing, to the notes and to the clip");
+        click (pr.noteBoundsForTest (0).getCentre());
+        click (pr.noteBoundsForTest (1).getCentre(), shift);
+        test::check (pr.selectedNotesCountForTest() == 2 && cmd ('x') && notes().size() == 1 && notes()[0].pitch == 67 && pr.selectedNotesCountForTest() == 0, "Cmd+X takes the two selected notes away");
+        test::check (depth() == before + 1 && w->editor.undoLabel() == "Cut MIDI notes", "in one undo step");
+        pr.playhead = sampleAt (4.0);
+        cmd ('v');
+        test::check (notes().size() == 3 && tidy (notes()[1].startBeat) == 4.0 && notes()[1].pitch == 60 && tidy (notes()[2].startBeat) == 5.0 && notes()[2].pitch == 64 && notes()[2].velocity == 90, "and Cmd+V puts them at the playhead" + test::fmt (" (%d notes, beat %.3f, rate %.0f)", (int) notes().size(), notes().size() > 1 ? notes()[1].startBeat : -1.0, w->session.sampleRate));
+        w->editor.undo();
+        w->editor.undo();
+        w->refreshNow();
+        test::check (notes().size() == 3, "undo brings them back");
+
+        // the points
+        w->editor.setMidiControllers (0, 0, { { 1.0, MidiController::Kind::Cc, 64, 100, 1 }, { 2.0, MidiController::Kind::Cc, 64, 20, 1 }, { 3.0, MidiController::Kind::Cc, 64, 110, 1 }, { 2.0, MidiController::Kind::Cc, 1, 60, 1 } }, "Set", error);
+        press (pr.ctrlButton);
+        w->refreshNow();
+        const auto pointAt = [&] (double beat, int value) { return pr.controllerPositionForTest (beat, value); };
+        const auto original = beatsNow();
+        before = depth();
+        const auto unlit = pr.createComponentSnapshot (pr.getLocalBounds());
+        click (pointAt (1.0, 100));
+        test::check (lit() == Beats { 1.0 } && points().size() == 4 && depth() == before, "a click on a point selects it and changes nothing");
+        const auto stem = pointAt (1.0, 100).translated (0, 8);
+        const auto lamp = pr.createComponentSnapshot (pr.getLocalBounds()).getPixelAt (stem.x, stem.y);
+        test::check (colourDistance (lamp, colours::highlight) < colourDistance (unlit.getPixelAt (stem.x, stem.y), colours::highlight), "and it is drawn as selected");
+        click (pointAt (3.0, 110), shift);
+        test::check (lit() == Beats { 1.0, 3.0 }, "Shift+click adds one");
+        click (pointAt (1.0, 100), shift);
+        test::check (lit() == Beats { 3.0 }, "and takes one away");
+        click (pointAt (2.0, 20));
+        test::check (lit() == Beats { 2.0 }, "a click without Shift selects that one alone");
+        click (pointAt (0.2, 60));
+        test::check (points().size() == 5 && depth() == before + 1 && w->editor.undoLabel() == "Add MIDI controller", "a click on the empty lane still adds a point");
+        w->editor.undo();
+        w->refreshNow();
+        drag (pointAt (0.6, 60), pointAt (2.4, 60), shift);
+        test::check (lit() == Beats { 1.0, 2.0 } && points().size() == 4 && depth() == before, "Shift+drag on the empty lane selects the points of the lane between its ends in time, whatever their value, and adds none");
+        test::check (std::all_of (pr.selectedControllersForTest().begin(), pr.selectedControllersForTest().end(), [] (const MidiController& c) { return c.number == 64; }), "a point of another controller is not selected with them");
+
+        // notes and points are not selected together
+        click (pr.noteBoundsForTest (0).getCentre());
+        test::check (lit().empty() && pr.selectedNotesCountForTest() == 1, "selecting a note lets go of the points");
+        click (pointAt (1.0, 100));
+        test::check (lit() == Beats { 1.0 } && pr.selectedNotesCountForTest() == 0, "selecting a point lets go of the notes");
+        cmd ('a');
+        test::check (lit().empty() && pr.selectedNotesCountForTest() == 3, "Cmd+A selects the notes and lets go of the point");
+        pr.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+
+        // delete
+        drag (pointAt (0.6, 60), pointAt (2.4, 60), shift);
+        before = depth();
+        pr.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
+        test::check (beatsNow() == Beats { 2.0, 3.0 } && points()[0].number == 1 && notes().size() == 3 && lit().empty() && depth() == before + 1 && w->editor.undoLabel() == "Delete MIDI controllers",
+                     "Delete removes the two selected points, no note and no other controller, in one undo step");
+        w->editor.undo();
+        w->refreshNow();
+        test::check (beatsNow() == original, "one undo brings them back");
+
+        // copy, cut, paste
+        drag (pointAt (0.6, 60), pointAt (2.4, 60), shift);
+        cmd ('c');
+        test::check (points().size() == 4 && depth() == before, "Cmd+C changes nothing");
+        pr.playhead = sampleAt (4.5);
+        cmd ('v');
+        test::check (beatsNow() == Beats { 1.0, 2.0, 2.0, 3.0, 4.5, 5.5 } && points()[4].value == 100 && points()[5].value == 20 && points()[4].number == 64 && lit() == Beats { 4.5, 5.5 }
+                         && notes().size() == 3 && depth() == before + 1 && w->editor.undoLabel() == "Paste MIDI controllers",
+                     "Cmd+V puts the copied points at the playhead, selected, in one undo step");
+        cmd ('v');
+        test::check (points().size() == 6 && depth() == before + 1, "a second paste at the same place adds nothing on top");
+        w->editor.undo();
+        w->refreshNow();
+        pr.playhead = sampleAt (7.5); // of 8
+        cmd ('v');
+        test::check (points().size() == 5 && tidy (points().back().beat) == 7.5, "a point that would land past the clip's end is left out");
+        w->editor.undo();
+        w->refreshNow();
+        drag (pointAt (1.6, 60), pointAt (3.4, 60), shift);
+        before = depth();
+        cmd ('x');
+        test::check (beatsNow() == Beats { 1.0, 2.0 } && points()[1].number == 1 && notes().size() == 3 && depth() == before + 1 && w->editor.undoLabel() == "Cut MIDI controllers", "Cmd+X takes the selected points away in one undo step");
+        gErrors.clear();
+        pr.playhead = sampleAt (4.0);
+        pr.controllerBox.setSelectedItemIndex (1, juce::sendNotificationSync);
+        cmd ('v');
+        test::check (points().size() == 2 && gErrors.size() == 1 && gErrors[0].contains ("Sustain (64)"), "they are not pasted into the lane of another controller, and the message names theirs");
+        pr.controllerBox.setSelectedItemIndex (0, juce::sendNotificationSync);
+        cmd ('v');
+        test::check (beatsNow() == Beats { 1.0, 2.0, 4.0, 5.0 } && points()[2].value == 20 && points()[3].value == 110, "in the sustain lane they are, from the playhead on");
+        pr.controllerBox.setSelectedItemIndex (1, juce::sendNotificationSync);
+        test::check (lit().empty(), "a change of the lane's controller lets go of points that are no longer drawn");
+        pr.controllerBox.setSelectedItemIndex (0, juce::sendNotificationSync);
+        w->editor.undo();
+        w->editor.undo();
+        w->refreshNow();
+
+        // a drag still moves the point pressed, which stays the selected one
+        drag (pointAt (2.0, 20), pointAt (5.0, 90));
+        test::check (beatsNow() == Beats { 1.0, 2.0, 3.0, 5.0 } && lit() == Beats { 5.0 } && w->editor.undoLabel() == "Move MIDI controller", "a drag moves a point past another, and it stays the selected one");
+        w->editor.undo();
+        w->refreshNow();
+        test::check (lit().empty(), "undo of the move leaves no point selected that is not there");
+
+        // Delete in the middle of a point's drag: what the mouse does next does not bring the point back
+        before = depth();
+        pr.mouseDown (mouseAtComp (pr, pointAt (1.0, 100)));
+        pr.mouseDrag (mouseAtComp (pr, pointAt (1.5, 100)));
+        pr.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
+        const auto afterDelete = beatsNow();
+        pr.mouseDrag (mouseAtComp (pr, pointAt (4.0, 100)));
+        pr.mouseUp (mouseAtComp (pr, pointAt (4.0, 100)));
+        test::check (afterDelete == Beats { 2.0, 2.0, 3.0 } && beatsNow() == afterDelete, "a point deleted while it is dragged stays deleted");
+        while (depth() > before) w->editor.undo();
+        w->refreshNow();
+
+        // the clip is split while the roll shows it: the numbers of the notes change, the selected notes do not
+        // the clip's left edge is trimmed past its first note: the selected note is another number and another beat from the start
+        click (pr.noteBoundsForTest (1).getCentre());
+        before = depth();
+        test::check (w->editor.resizeMidiClipStart (0, 0, (juce::int64) sampleAt (2.0), error) && notes().size() == 2 && notes()[0].pitch == 64, "a trim of the left edge takes the first note away");
+        w->refreshNow();
+        pr.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
+        test::check (notes().size() == 1 && notes()[0].pitch == 67, "Delete then takes the note that was selected");
+        while (depth() > before) w->editor.undo();
+        w->refreshNow();
+
+        press (pr.ctrlButton); // the lane away: the grid is high enough for every note
+        w->editor.addMidiNote (0, 0, 5.0, 1.0, 62, 100, error);
+        w->editor.addMidiNote (0, 0, 0.0, 0.5, 58, 100, error); // the last in the list, the first in time
+        w->refreshNow();
+        before = depth();
+        click (pr.noteBoundsForTest (3).getCentre());
+        click (pr.noteBoundsForTest (1).getCentre(), shift);
+        test::check (pr.selectedNotesCountForTest() == 2, "two notes are selected, one on each side of the cut to come");
+        const auto pitches = [&] { std::vector<int> all; for (const auto& n : notes()) all.push_back (n.pitch); return all; };
+        test::check (w->editor.splitMidiClip (0, 0, (juce::int64) sampleAt (4.5), error).valid() && pitches() == std::vector<int> { 60, 64, 67, 58 }, "a split takes the note after the cut out of the open clip");
+        test::check (pr.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey)) && pitches() == std::vector<int> { 60, 67, 58 }, "Delete then takes the selected note that is left, not the one that has the other's number");
+        while (depth() > before) w->editor.undo();
+        w->editor.undo();
+        w->editor.undo();
+        w->refreshNow();
+        test::check (notes().size() == 3 && beatsNow() == original, "undo brings the clip back");
+        press (pr.ctrlButton);
+
+        // during a render, with the lock held as a render holds it
+        w->editor.setGrid (Grid::Eighth); // so that a note of a beat can be split at its middle
+        w->refreshNow();
+        std::atomic<bool> held { false }, release { false }, late { false };
+        std::thread holder ([&]
+        {
+            w->session.renderBusy = true;
+            const juce::ScopedLock sl (w->session.lock);
+            held = true;
+            const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds (20);
+            while (! release)
+            {
+                if (std::chrono::steady_clock::now() > limit) { late = true; break; }
+                std::this_thread::sleep_for (std::chrono::milliseconds (2));
+            }
+            w->session.renderBusy = false;
+        });
+        while (! held)
+            std::this_thread::sleep_for (std::chrono::milliseconds (1));
+        before = depth();
+        const auto refuses = [&] (const char* what, const std::function<void()>& act)
+        {
+            gErrors.clear();
+            act();
+            test::check (! late && gErrors.size() == 1 && gErrors[0].contains ("render is running"), std::string ("during a render: ") + what + test::fmt (" (%d messages)", (int) gErrors.size()));
+        };
+        gErrors.clear();
+        click (pointAt (1.0, 100));
+        click (pointAt (3.0, 110), shift);
+        test::check (! late && gErrors.empty() && lit() == Beats { 1.0, 3.0 }, "during a render points are still selected");
+        refuses ("Delete of points", [&] { pr.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey)); });
+        refuses ("Cmd+X of points", [&] { cmd ('x'); });
+        refuses ("Cmd+V of points", [&] { cmd ('v'); });
+        refuses ("a drag of a point", [&] { drag (pointAt (1.0, 100), pointAt (4.0, 50)); });
+        cmd ('a');
+        refuses ("Cmd+X of notes", [&] { cmd ('x'); });
+        refuses ("Cmd+D of notes", [&] { cmd ('d'); });
+        refuses ("Delete of notes", [&] { pr.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey)); });
+        refuses ("the up arrow", [&] { pr.keyPressed (juce::KeyPress (juce::KeyPress::upKey)); });
+        refuses ("the right arrow", [&] { pr.keyPressed (juce::KeyPress (juce::KeyPress::rightKey)); });
+        press (pr.ctrlButton);
+        const auto noteAt = pr.noteBoundsForTest (0).getCentre();
+        refuses ("a drag of a note", [&] { drag (noteAt, noteAt.translated (60, 0)); });
+        const juce::Point<int> noteEnd { pr.noteBoundsForTest (0).getRight() - 2, noteAt.y };
+        refuses ("a drag of a note's end", [&] { drag (noteEnd, noteEnd.translated (60, 0)); });
+        refuses ("an Alt+click split of a note", [&] { click (noteAt, juce::ModifierKeys (juce::ModifierKeys::altModifier)); });
+        refuses ("a double-click on the empty grid", [&] { pr.mouseDoubleClick (mouseAtComp (pr, noteAt.translated (0, pr.noteBoundsForTest (0).getHeight() * 2))); });
+        refuses ("a sweep of the velocity lane", [&] { const auto lane = pr.velocityLaneBoundsForTest(); drag (lane.getCentre(), lane.getCentre().translated (20, 5)); });
+        const juce::Point<int> clipEnd { pr.clipEndXForTest(), pr.noteGridBoundsForTest().getY() + 4 };
+        refuses ("a drag of the clip's end", [&] { drag (clipEnd, clipEnd.translated (-60, 0)); });
+        for (const int action : { 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12 })
+        {
+            pr.runToolsActionForTest (8); // Select All, which a render does not refuse
+            refuses (("tool " + std::to_string (action)).c_str(), [&] { pr.runToolsActionForTest (action); });
+        }
+        gErrors.clear();
+        const bool ghosts = pr.isGhostNotesForTest();
+        pr.runToolsActionForTest (13);
+        test::check (gErrors.empty() && pr.isGhostNotesForTest() != ghosts, "during a render: Ghost Notes, which edits nothing, still works");
+        pr.runToolsActionForTest (13);
+        refuses ("Snap", [&] { pr.snapButton.onClick(); });
+        refuses ("the grid", [&] { pr.gridButton.onClick(); });
+        refuses ("Quantize", [&] { pr.quantizeButton.onClick(); });
+        refuses ("a shorter clip", [&] { pr.lengthMinusButton.onClick(); });
+        refuses ("a longer clip", [&] { pr.lengthPlusButton.onClick(); });
+        press (pr.ctrlButton);
+        release = true;
+        holder.join();
+        test::check (depth() == before && notes().size() == 3 && beatsNow() == original, "nothing changed");
+        pr.playhead = sampleAt (4.0);
+        cmd ('v');
+        test::check (points().size() == 6 && notes().size() == 3, "and the refused cuts left the roll's clipboard as it was");
     }
 
     tempFolder().deleteRecursively();

@@ -9820,6 +9820,7 @@ void parallelTrackChecks()
 #include "ResourceTests.h"
 #include "JournalTests.h"
 #include "LibraryTests.h"
+#include "MidiSplitTests.h"
 #include "MidiWriteTests.h"
 #include "ExportFormatTests.h"
 #include "ControllerTests.h"
@@ -10077,6 +10078,7 @@ int main (int argc, char* argv[])
     trackMoveChecks();
     crudChecks();
     listenChecks();
+    midiSplitChecks();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");
 }

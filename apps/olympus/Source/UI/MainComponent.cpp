@@ -1033,7 +1033,7 @@ MainComponent::MainComponent (Options options) : opts (options)
     metronomeButton.onClick = [this] { toggleMetronome(); };
     punchButton.onClick = [this] { togglePunch(); };
     countInButton.onClick = [this] { cycleCountIn(); };
-    snapButton.onClick = [this] { editor.setSnap (! session.snapOn); updateTransport(); if (pianoRoll.isVisible()) pianoRoll.refresh(); };
+    snapButton.onClick = [this] { if (refusedByRender()) return; editor.setSnap (! session.snapOn); updateTransport(); if (pianoRoll.isVisible()) pianoRoll.refresh(); };
     undoButton.onClick = [this] { undoEdit(); };
     redoButton.onClick = [this] { redoEdit(); };
     zoomOutButton.onClick = [this] { zoomBy (1.0 / 1.5); };
@@ -1098,6 +1098,12 @@ MainComponent::MainComponent (Options options) : opts (options)
     gridBox.onChange = [this]
     {
         const int index = gridBox.getSelectedItemIndex();
+        if (session.renderRunning())
+        {
+            updateTransport();   // the box shows the project's again
+            refusedByRender();
+            return;
+        }
         if (index >= 0) editor.setGrid ((Grid) index);
         updateTransport();
         arrange.repaint();
