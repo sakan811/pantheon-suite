@@ -120,6 +120,7 @@ void userPresets (const Check& check, const std::function<UserPresets& (Processo
     juce::MemoryBlock firstSave;
     q.getStateInformation (firstSave);
     check (q.apvts.state.getNumProperties() == before0, "saving the session writes nothing into the live state (a host may save on any thread)");
+    move (q.apvts, set, 0.31f); // a plugin whose one factory preset is its defaults would otherwise have nothing to write
     for (int i = q.getNumPrograms(); --i >= 0;)
     {
         const WriteCount count (q);

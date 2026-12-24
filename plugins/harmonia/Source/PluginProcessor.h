@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "Presets.h"
 #include "dsp/AutoTuneEngine.h"
 
 #include <array>
@@ -10,23 +11,6 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <pantheon/ui/AbCompare.h>
 #include <memory>
-
-namespace ids
-{
-inline constexpr const char* key = "key";
-inline constexpr const char* scale = "scale";
-inline constexpr const char* speed = "speed";
-inline constexpr const char* strength = "strength";
-inline constexpr const char* natural = "natural";
-inline constexpr const char* formant = "formant";
-inline constexpr const char* hold = "hold";
-inline constexpr const char* tuning = "tuning";
-inline constexpr const char* range = "range";
-inline constexpr const char* bypass = "bypass";
-inline constexpr const char* autoKey = "autokey";
-inline constexpr const char* leap = "leap"; // version 2: added after the others, so older sessions open with it Off
-inline juce::String note (int pitchClass) { return "note" + juce::String (pitchClass); }
-} // namespace ids
 
 class HarmoniaProcessor : public juce::AudioProcessor
 {
@@ -52,10 +36,14 @@ public:
     // The host restarted or jumped: drop the audio history (done on the audio thread, in processBlock).
     void reset() override { resetRequested.store (true); }
 
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram (int) override {}
-    const juce::String getProgramName (int) override { return {}; }
+    int getNumPrograms() override { return programs.count(); }
+    int getCurrentProgram() override { return programs.current(); }
+    void setCurrentProgram (int index) override
+    {
+        ui::beginUndoStep (apvts, "Preset");
+        programs.set (index);
+    }
+    const juce::String getProgramName (int index) override { return programs.name (index); }
     void changeProgramName (int, const juce::String&) override {}
 
     void getStateInformation (juce::MemoryBlock& destData) override;
@@ -65,7 +53,8 @@ public:
 
     juce::UndoManager undo; // UNDO / REDO of the parameters (shared/ui Undo.h); declared before the state that records into it
     juce::AudioProcessorValueTreeState apvts;
-    ui::AbCompare ab { apvts, [] (const juce::String& id) { return id == ids::bypass; } }; // A/B compare (shared/ui AbCompare.h); the host's bypass is not part of a setting
+    ui::Programs programs { apvts, harmonia::presets(), harmonia::keepsParameter }; // the presets, the user's own among them (shared/ui Presets.h); after apvts
+    ui::AbCompare ab { apvts, [] (const juce::String& id) { return id == ids::bypass; }, programs.shown() }; // A/B compare (shared/ui AbCompare.h); the host's bypass is not part of a setting
 
     // ---- shared with the editor ----
     // Notes the tuner is currently allowed to land on (bit 0 = C): the selected key and scale,

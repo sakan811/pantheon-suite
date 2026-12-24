@@ -6,6 +6,7 @@
 // The optional second image shows every tab of the two history graphs.
 #include "../plugin/Source/PluginEditor.h"
 #include "../plugin/Source/PluginProcessor.h"
+#include "../../../shared/ui/Tests/PresetChecks.h"
 
 #include <cstdio>
 #include <random>
@@ -323,6 +324,7 @@ static int runFrames (const char* outDir)
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
+    const ui::checks::PresetSandbox sandbox; // no check and no picture reads or writes the user's own presets
     if (argc >= 2 && std::string_view (argv[1]) == "--frames")
     {
         if (argc < 3)
@@ -1188,7 +1190,7 @@ int main (int argc, char** argv)
                     auto& undo = window->undoControls();
                     auto& ab = window->abControls();
                     bool clear = undo.isVisible() && ab.isVisible() && window->getLocalBounds().contains (undo.getBounds()) && window->getLocalBounds().contains (ab.getBounds());
-                    for (auto* mine : std::initializer_list<juce::Component*> { &undo, &ab })
+                    for (auto* mine : std::initializer_list<juce::Component*> { &undo, &ab, &window->presetControl() })
                         for (auto* child : window->getChildren())
                             if (child != mine && child->isVisible() && dynamic_cast<ui::ResizeGrips*> (child) == nullptr && dynamic_cast<juce::TooltipWindow*> (child) == nullptr)
                                 clear = clear && !child->getBounds().intersects (mine->getBounds());
@@ -1278,6 +1280,30 @@ int main (int argc, char** argv)
                     undo.undo();
                     CHECK (std::abs (tolerance() - 1.5f) < 0.01f && own.ab.active() == 0, "UNDO takes back the switch, the slot with it");
                 }
+            }
+            {
+                // Presets: Default and the user's own. The curve is not a parameter: a preset with the target Custom uses the one that is loaded.
+                ui::checks::userPresets<ThemisProcessor, ThemisEditor> ([] (bool ok, const juce::String& what) { CHECK (ok, "%s", what.toRawUTF8()); },
+                                                                        [] (ThemisProcessor& p) -> ui::UserPresets& { return p.programs.user; },
+                                                                        [] (ThemisEditor& e) -> ui::PresetBox& { return e.presetControl(); }, params::tolerance, params::resetOnPlay);
+                ThemisProcessor own;
+                const auto& curves = themis::TargetCurve::builtIns();
+                own.setCustomCurve (curves[1], true);
+                CHECK (own.programs.user.save ("Mine"));
+                own.setCustomCurve (curves[2], true);
+                own.setCurrentProgram (0);
+                CHECK (own.getProgramName (0) == "Default" && own.paramReader.value (params::target) == static_cast<float> (params::kDefaultTarget) && own.hasCustomCurve(), "Default selects its target and leaves the custom curve");
+                CHECK (own.programs.user.apply ("Mine") && own.activeTarget().name == curves[2].name, "a preset with the target Custom uses the curve that is loaded, not the one it was saved with");
+
+                juce::MemoryBlock blob;
+                own.getStateInformation (blob);
+                auto xml = juce::AudioProcessor::getXmlFromBinary (blob.getData(), static_cast<int> (blob.getSize()));
+                xml->removeAttribute ("program"); // a session from before the presets
+                xml->removeAttribute ("userPreset");
+                juce::AudioProcessor::copyXmlToBinary (*xml, blob);
+                ThemisProcessor opened;
+                opened.setStateInformation (blob.getData(), static_cast<int> (blob.getSize()));
+                CHECK (ui::checks::same (ui::checks::settingsOf (opened), ui::checks::settingsOf (own)) && opened.programs.user.current().isEmpty(), "a session from before the presets opens with its own settings");
             }
             {
                 // CLOSEST before 20 s of audio, and with no signal at all: it says so and changes nothing.

@@ -72,7 +72,7 @@ inline const themis::DeviceProfile* deviceForChoice (int choice)
 
 // Loudness the master is delivered at: the integrated loudness is judged against this in the master plan. The values are
 // themis::delivery::kLufs (core, the one list); the names are the plugin's words. The first entry is what the big streaming
-// services normalise to. Append only: the index is saved in sessions.
+// services normalise to. Append only: the index is saved in sessions. A preset of the user's holds the choice as 0..1, so a longer list (this one, the targets, the devices, the averaging) shifts what their files choose.
 struct LoudnessTarget
 {
     const char* name;      // the choice text is this plus the value: "Streaming  -14 LUFS"

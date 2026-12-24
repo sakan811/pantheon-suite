@@ -4,10 +4,10 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <pantheon/ui/PresetFiles.h>
 #include <pantheon/ui/Undo.h>
 
 #include <atomic>
-#include <cmath>
 #include <functional>
 #include <map>
 #include <memory>
@@ -87,33 +87,17 @@ public:
     };
 
     // Where a check keeps its presets instead of the user's folder: set it before the processor's presets are used.
-    static juce::File& rootForChecks()
-    {
-        static juce::File root;
-        return root;
-    }
+    static juce::File& rootForChecks() { return PresetFiles::rootForChecks(); }
 
-    juce::File folder() const
-    {
-        const auto root = rootForChecks() != juce::File() ? rootForChecks() : juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Pantheon");
-        return root.getChildFile (state.processor.getName()).getChildFile ("Presets");
-    }
-
-    // Names, sorted, as the user typed them. A file that is not a preset of this plugin is not listed.
-    juce::StringArray names() const
-    {
-        juce::StringArray list;
-        for (auto& f : files())
-            if (const auto name = nameIn (f); name.isNotEmpty())
-                list.addIfNotAlreadyThere (name);
-        list.sortNatural();
-        return list;
-    }
+    // The files themselves (PresetFiles.h), by the product's name.
+    PresetFiles store() const { return PresetFiles (state.processor.getName()); }
+    juce::File folder() const { return store().folder(); }
+    juce::StringArray names() const { return store().names(); }
 
     // What a typed name becomes: trimmed, and cut where it is too long.
     static juce::String tidy (const juce::String& typed) { return typed.trim().substring (0, kMaxNameChars).trimEnd(); }
 
-    bool exists (const juce::String& name) const { return fileOf (name) != juce::File(); }
+    bool exists (const juce::String& name) const { return store().fileOf (name) != juce::File(); }
 
     // Writes (or replaces) the preset called `typed` from the settings as they are, and makes it the current one. False for an empty name or a folder that cannot be written.
     bool save (const juce::String& typed)
@@ -121,7 +105,7 @@ public:
         const auto name = tidy (typed);
         if (name.isEmpty() || ! folder().createDirectory().wasOk())
             return false;
-        juce::XmlElement xml (tag());
+        juce::XmlElement xml (store().tag());
         xml.setAttribute ("name", name);
         for (auto* param : targets())
         {
@@ -145,18 +129,14 @@ public:
     // Sets every parameter once, to its final value (the audio thread never reads a half-applied preset), as one undo step. False when the file is gone or damaged: nothing changes.
     bool apply (const juce::String& name)
     {
-        const auto xml = juce::XmlDocument::parse (fileOf (name));
-        if (xml == nullptr || ! xml->hasTagName (tag()))
+        const auto values = store().valuesOf (name);
+        if (! values)
             return false;
-        std::map<juce::String, float> values;
-        for (auto* p : xml->getChildWithTagNameIterator ("P"))
-            if (const auto v = p->getDoubleAttribute ("v", -1.0); std::isfinite (v) && v >= 0.0)
-                values[p->getStringAttribute ("id")] = (float) juce::jmin (1.0, v);
         beginUndoStep (state, "Preset");
         for (auto* param : targets())
         {
-            const auto found = values.find (param->paramID);
-            const float wanted = found != values.end() ? found->second : param->getDefaultValue();
+            const auto found = values->find (param->paramID);
+            const float wanted = found != values->end() ? found->second : param->getDefaultValue();
             writeParameter (*param, wanted);
         }
         setWithUndo (state, currentName, named (name));
@@ -168,7 +148,7 @@ public:
     bool rename (const juce::String& name, const juce::String& typed)
     {
         const auto to = tidy (typed);
-        const auto file = fileOf (name);
+        const auto file = store().fileOf (name);
         if (to == name)
             return file != juce::File();
         const auto xml = juce::XmlDocument::parse (file);
@@ -184,7 +164,7 @@ public:
     // The settings stay as they are; the box goes back to the factory preset it was on.
     bool remove (const juce::String& name)
     {
-        const auto file = fileOf (name);
+        const auto file = store().fileOf (name);
         if (file == juce::File() || ! file.deleteFile())
             return false;
         moveTo (name, {});
@@ -219,8 +199,9 @@ public:
     int numUnreadable() const
     {
         int n = 0;
-        for (auto& f : files())
-            n += nameIn (f).isEmpty() ? 1 : 0;
+        const auto presets = store();
+        for (auto& f : presets.files())
+            n += presets.nameIn (f).isEmpty() ? 1 : 0;
         return n;
     }
 
@@ -254,10 +235,6 @@ private:
         p->text = to;
     }
 
-    juce::String tag() const { return state.processor.getName().upToFirstOccurrenceOf (" ", false, false) + "Preset"; }
-
-    juce::Array<juce::File> files() const { return folder().findChildFiles (juce::File::findFiles, false, "*.xml"); }
-
     std::vector<juce::RangedAudioParameter*> targets() const
     {
         std::vector<juce::RangedAudioParameter*> out;
@@ -268,28 +245,11 @@ private:
         return out;
     }
 
-    // The name a preset file holds; empty when it is not one.
-    juce::String nameIn (const juce::File& file) const
-    {
-        const auto xml = juce::XmlDocument::parse (file);
-        return xml != nullptr && xml->hasTagName (tag()) ? xml->getStringAttribute ("name").trim() : juce::String(); // an old one may end in a space, where a long name was cut
-    }
-
-    // The file that holds the preset called `name`, whatever the file is called; none when there is no such preset.
-    juce::File fileOf (const juce::String& name) const
-    {
-        if (name.isNotEmpty())
-            for (auto& f : files())
-                if (nameIn (f) == name)
-                    return f;
-        return {};
-    }
-
     // Where to write it: its own file, or a new one. A file name holds less than a preset's name ("My bass" and "My_bass" give the same one, and so do "Bass" and "bass" on
     // a disk that ignores case), so a file that is there already belongs to something else and is left alone.
     juce::File fileToWrite (const juce::String& name) const
     {
-        if (const auto own = fileOf (name); own != juce::File())
+        if (const auto own = store().fileOf (name); own != juce::File())
             return own;
         const auto dir = folder();
         auto stem = juce::File::createLegalFileName (name).replaceCharacter (' ', '_');

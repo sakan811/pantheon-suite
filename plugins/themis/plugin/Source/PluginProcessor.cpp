@@ -312,6 +312,7 @@ void ThemisProcessor::getStateInformation (juce::MemoryBlock& destData)
         if (customCurveValid)
             state.setProperty ("customCurve", juce::String (customCurve.toJson()), nullptr);
     }
+    programs.saveTo (state);
     ab.saveTo (state);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
@@ -345,6 +346,7 @@ void ThemisProcessor::setStateInformation (const void* data, int sizeInBytes)
                 clearReference();
         });
     apvts.replaceState (tree);
+    programs.loadFrom (tree); // a session from before the presets names none: it opens on Default, with its own settings
     ab.loadFrom (tree); // a session from before A / B has no abSlot: it opens on slot 0
 
     // The loaded state replaces the custom curve; one without a (valid) curve must not keep the previous one.
