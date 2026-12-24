@@ -29,7 +29,7 @@ Read in this order and stop when you have what the task needs; each level owns o
 | a new plugin | skill `new-plugin` | |
 | anything under `shared/` | the folder's `CLAUDE.md`, skill `shared-change` | build every consumer |
 | build, install, `auval` | `scripts/build.sh`; skill `install-and-validate` to install | |
-| mixing, mastering, QA of audio | skills `olympus-mix-master`, `audio-qa` | `mix-engineer`, `mastering-engineer`, `audio-qa-checker` |
+| arranging, sound design; mixing, mastering, audio QA | skills `olympus-arrange-sound`; `olympus-mix-master`, `audio-qa` | `mix-engineer`, `mastering-engineer`, `audio-qa-checker` |
 | docs, counts, captions | `## Documentation shows the plugin` | `doc-checker` |
 | commit, push, PR | only when asked: `## Sub-agents` (ship chain) | |
 
@@ -69,7 +69,7 @@ apps/<name>/     one self-contained standalone application each (no plugin forma
 
 ## Module conventions & defaults
 
-Shared defaults across all 14 plugins and 2 apps (module `CLAUDE.md` files only document what is specific to that module):
+Shared defaults across all 16 plugins and 2 apps (module `CLAUDE.md` files only document what is specific to that module):
 
 - **Build & verify defaults:** `scripts/build.sh <name>` is the standard entry point (`check` = `*Tests` + `*UiCheck`; `snap` = `*Snapshot`); `*Tests`, `*UiCheck`, and `*Snapshot` are `EXCLUDE_FROM_ALL`; manual CMake commands and the macOS CLT `SDKROOT` note live in [README.md](README.md#build--develop) and each module's `README.md` (`## Build & develop`), not in `CLAUDE.md`. Definition of done: DSP change → `*Tests` passes and README numbers match; UI/parameter change → `*UiCheck` passes and `docs/screenshot*.png` is regenerated and inspected.
 - **Standalone DSP tests:** Modules with JUCE-free `Source/DSP` compile `Tests/Tests.cpp` directly with `g++ -std=c++20 -O2 -I../../shared/dsp/include -ISource -ITests Tests/Tests.cpp` (also test with `-O3 -march=native` and `-O3 -ffast-math` separately).
@@ -81,7 +81,7 @@ Shared defaults across all 14 plugins and 2 apps (module `CLAUDE.md` files only 
 
 ## Skills
 
-Long, rarely needed procedures live in [.claude/skills/](.claude/skills) (`.agents/skills.json` points other tools at them). **Invoke a matching skill with the Skill tool before you start, unprompted, and follow its steps**; each skill's `description` says when. Names: `new-plugin`, `plugin-parameter-change` (any `Parameters.h` edit, new control or setting), `shared-change` (any edit under `shared/`), `install-and-validate` (replaces plugins in `~/Library/Audio/Plug-Ins`; allowed when a task asks to build and install, name what is replaced first; never changes `*_INSTALL_AFTER_BUILD`), `agent-routing`, `olympus-mix-master`, `audio-qa`. A new skill is listed here and its `description` starts with the request it answers. Do not copy a skill's steps into this file.
+Long, rarely needed procedures live in [.claude/skills/](.claude/skills) (`.agents/skills.json` points other tools at them). **Invoke a matching skill with the Skill tool before you start, unprompted, and follow its steps**; each skill's `description` says when. Names: `new-plugin`, `plugin-parameter-change` (any `Parameters.h` edit, new control or setting), `shared-change` (any edit under `shared/`), `install-and-validate` (replaces plugins in `~/Library/Audio/Plug-Ins`; allowed when a task asks to build and install, name what is replaced first; never changes `*_INSTALL_AFTER_BUILD`), `agent-routing`, `olympus-mix-master`, `olympus-arrange-sound`, `audio-qa`. A new skill is listed here and its `description` starts with the request it answers. Do not copy a skill's steps into this file.
 
 ## Sub-agents: the main session is the orchestrator
 

@@ -27,6 +27,8 @@ Follow the canonical signal-flow order defined in [README.md](../../../README.md
 
 Only insert the stages the source material actually needs; bypass or omit stages whose problem is absent.
 
+Space is not a stage of this chain: `Echo Repeat` (delay) and `Aether Hall` (reverb) go on buses fed by sends, at `MIX 100 %`, while mixing and never on the master; settings are in the `olympus-arrange-sound` skill.
+
 ## Workflow Steps
 
 1. **Analyze source & set targets:**
@@ -47,6 +49,7 @@ Only insert the stages the source material actually needs; bypass or omit stages
    - Verify `Hephaestus Forge` keeps oversampling `>= 2x` (defaults to `4x`) to avoid aliasing.
 
 3. **Tune stage-by-stage & iterate:**
+   `save_snapshot` before each stage. `measure_plugin` says what the stage really does (tone, ratio, times, distortion), and `compare_audio` with the snapshot says what changed with loudness matched, so louder is not mistaken for better; `restore_snapshot` when it is worse. `analyze_audio` advising more than 4 dB means the balance or the arrangement is off, not the EQ: `describe_arrangement` shows which part.
    Adjust one FX parameter group at a time toward a single measurable goal (e.g., taming a low-mid buildup in `Apollo Curve` or `Iris Prism`, tightening `< 120 Hz` in `Castor Pair`). Render or export a check pass and run `olympus:analyze_audio` after changes. Iterate until all target metrics pass with `0` clipped samples and no resonance or harshness warnings.
 
 4. **Save, render & verify:**
