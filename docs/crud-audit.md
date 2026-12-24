@@ -10,12 +10,11 @@ Nemesis, Hestia, Atlas, Harmonia and Selene that write settings. It did not read
 
 ## 1. Loses the user's work
 
-1 to 10, 45 and 46 are fixed.
+1 to 10, 45, 46 and 66 are fixed.
 
 | # | Where | What happens | |
 |---|---|---|---|
 | 63 | `apps/orpheus/Source/UI/MainComponent.cpp` (`saveAs`, `chooseAndExport`) | A recording opened from outside while the Save As or Export file dialog is up is what gets written under the name chosen for the one before. The questions that come after the dialog are guarded (`forThisRecording`), the dialog itself is not. | V |
-| 66 | `apps/olympus/Source/UI/PianoRoll.cpp:302` (`snapshotPtr`, `refresh`) | The open piano roll knows its clip by its number only. Deleting an earlier clip of the track (or an UNDO that adds or takes one away) moves the numbers, and the roll then shows, and edits, the next clip, with the old note selection still on. Reproduced: the roll open on clip Two, clip One deleted, Backspace in the roll removes the notes of clip Three. UNDO brings them back, if the change is noticed. | P |
 
 ## 2. Wrong sound or wrong data
 
