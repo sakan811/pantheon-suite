@@ -147,7 +147,7 @@ PianoRollView::PianoRollView (Session& s, Editor& e) : session (s), editor (e)
         if (! targetRef.valid()) return;
         const auto sp = snapshotPtr();
         juce::String error;
-        if (! editor.quantizeMidiNotes (targetRef.track, targetRef.clip, selectedNotes, sp->grid, 1.0, error))
+        if (! editor.quantizeMidiNotes (editRef().track, editRef().clip, selectedNotes, sp->grid, 1.0, error))
             report (error);
         edited();
     };
@@ -200,7 +200,7 @@ PianoRollView::PianoRollView (Session& s, Editor& e) : session (s), editor (e)
         const auto endSample = (juce::int64) std::llround (sp->tempo.beatsToSamples (startBeat + newBeats));
         const auto newLen = juce::jmax ((juce::int64) 1, endSample - sp->clip.start);
         juce::String error;
-        if (! editor.resizeMidiClip (targetRef.track, targetRef.clip, newLen, error))
+        if (! editor.resizeMidiClip (editRef().track, editRef().clip, newLen, error))
             report (error);
         edited();
     };
@@ -240,6 +240,7 @@ void PianoRollView::setTarget (MidiClipRef ref)
     marqueeRect = {};
     marqueeInitialSelection.clear();
     targetRef = ref;
+    targetIdentity.reset();
     selectedNotes.clear();
     scrollBeats = 0.0;
     lastSnapshotRevision = 0;
@@ -264,6 +265,7 @@ void PianoRollView::clearTarget()
     marqueeRect = {};
     marqueeInitialSelection.clear();
     targetRef = {};
+    targetIdentity.reset();
     selectedNotes.clear();
     lastSnapshotRevision = 0;
     lastSnapshot.reset();
@@ -277,6 +279,45 @@ void PianoRollView::trackMoved (int from, int to)
     lastSnapshotRevision = 0;
     lastSnapshot.reset();
     repaint();
+}
+
+// The clip the roll is open on, wherever it is now: its place changes when an earlier clip goes or comes back, and when it moves to another
+// track. Null when it is gone, never the clip that took its place. Called with the session lock held.
+const MidiClip* PianoRollView::findTargetLocked() const
+{
+    if (juce::isPositiveAndBelow (targetRef.track, (int) session.tracks.size()))
+    {
+        const auto& clips = session.tracks[(size_t) targetRef.track]->midiClips;
+        if (juce::isPositiveAndBelow (targetRef.clip, (int) clips.size()))
+        {
+            const auto& clip = clips[(size_t) targetRef.clip];
+            if (! targetIdentity)
+                targetIdentity = clip.identity;
+            if (clip.identity == *targetIdentity)
+                return &clip;
+        }
+    }
+    if (! targetIdentity)
+        return nullptr;
+    for (size_t t = 0; t < session.tracks.size(); ++t)
+    {
+        const auto& clips = session.tracks[t]->midiClips;
+        for (size_t c = 0; c < clips.size(); ++c)
+            if (clips[c].identity == *targetIdentity)
+            {
+                targetRef = { (int) t, (int) c };
+                return &clips[c];
+            }
+    }
+    return nullptr;
+}
+
+// Where an edit goes: looked up as the edit is made, because the last picture may be older than the session. Invalid (so the edit is refused)
+// when the clip is gone. It waits for the lock, as the edit that follows does.
+MidiClipRef PianoRollView::editRef() const
+{
+    const juce::ScopedLock sl (session.lock);
+    return targetRef.valid() && findTargetLocked() != nullptr ? targetRef : MidiClipRef {};
 }
 
 std::shared_ptr<const PianoRollSnapshot> PianoRollView::snapshotPtr() const
@@ -299,8 +340,8 @@ std::shared_ptr<const PianoRollSnapshot> PianoRollView::snapshotPtr() const
         s->grid = session.grid;
         s->snapOn = session.snapOn;
 
-        if (! juce::isPositiveAndBelow (targetRef.track, (int) session.tracks.size())
-            || ! juce::isPositiveAndBelow (targetRef.clip, (int) session.tracks[(size_t) targetRef.track]->midiClips.size()))
+        const MidiClip* clip = findTargetLocked();
+        if (clip == nullptr)
         {
             s->missing = true;
             lastSnapshot = s;
@@ -314,7 +355,7 @@ std::shared_ptr<const PianoRollSnapshot> PianoRollView::snapshotPtr() const
         s->isMidiTrack = t.isMidi;
         s->trackArmed = t.armed;
         s->trackName = t.name;
-        s->clip = t.midiClips[(size_t) targetRef.clip];
+        s->clip = *clip;
 
         if (s->clip.length > 0 && s->tempo.sampleRate > 0.0)
         {
@@ -562,7 +603,7 @@ void PianoRollView::duplicateSelectedNotes()
     const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid, sp->tempo.samplesToBeats ((double) sp->clip.start)));
     const double span = (maxEnd > minStart + 1e-6) ? (maxEnd - minStart) : step;
     juce::String error;
-    const auto created = editor.duplicateMidiNotes (targetRef.track, targetRef.clip, selectedNotes, span, error);
+    const auto created = editor.duplicateMidiNotes (editRef().track, editRef().clip, selectedNotes, span, error);
     if (! created.empty())
         selectedNotes = created;
     else if (error.isNotEmpty())
@@ -616,7 +657,7 @@ void PianoRollView::pasteNotes()
     juce::String error;
     for (const auto& n : copiedNotes)
     {
-        const int idx = editor.addMidiNote (targetRef.track, targetRef.clip, pasteBeat + n.startBeat,
+        const int idx = editor.addMidiNote (editRef().track, editRef().clip, pasteBeat + n.startBeat,
                                             n.durationBeats, n.pitch, n.velocity, n.channel, error);
         if (idx >= 0)
             pasted.push_back (idx);
@@ -638,32 +679,32 @@ void PianoRollView::runToolsAction (int actionId)
     switch (actionId)
     {
         case 1:
-            if (! editor.quantizeMidiNotes (targetRef.track, targetRef.clip, selectedNotes, sp->grid, 1.0, error))
+            if (! editor.quantizeMidiNotes (editRef().track, editRef().clip, selectedNotes, sp->grid, 1.0, error))
                 report (error);
             edited();
             break;
         case 2:
-            if (! editor.quantizeMidiNotes (targetRef.track, targetRef.clip, selectedNotes, sp->grid, 0.5, error))
+            if (! editor.quantizeMidiNotes (editRef().track, editRef().clip, selectedNotes, sp->grid, 0.5, error))
                 report (error);
             edited();
             break;
         case 3:
-            if (! editor.legatoMidiNotes (targetRef.track, targetRef.clip, selectedNotes, error))
+            if (! editor.legatoMidiNotes (editRef().track, editRef().clip, selectedNotes, error))
                 report (error);
             edited();
             break;
         case 4:
-            if (! editor.humanizeMidiNotes (targetRef.track, targetRef.clip, selectedNotes, 0.05, 10, error))
+            if (! editor.humanizeMidiNotes (editRef().track, editRef().clip, selectedNotes, 0.05, 10, error))
                 report (error);
             edited();
             break;
         case 5:
-            if (! editor.transposeMidiNotes (targetRef.track, targetRef.clip, selectedNotes, 12, error))
+            if (! editor.transposeMidiNotes (editRef().track, editRef().clip, selectedNotes, 12, error))
                 report (error);
             edited();
             break;
         case 6:
-            if (! editor.transposeMidiNotes (targetRef.track, targetRef.clip, selectedNotes, -12, error))
+            if (! editor.transposeMidiNotes (editRef().track, editRef().clip, selectedNotes, -12, error))
                 report (error);
             edited();
             break;
@@ -674,22 +715,22 @@ void PianoRollView::runToolsAction (int actionId)
             selectAllNotes();
             break;
         case 9:
-            if (! editor.quantizeMidiNotes (targetRef.track, targetRef.clip, selectedNotes, sp->grid, 1.0, 0.5, error))
+            if (! editor.quantizeMidiNotes (editRef().track, editRef().clip, selectedNotes, sp->grid, 1.0, 0.5, error))
                 report (error);
             edited();
             break;
         case 10:
-            if (! editor.removeOverlapsMidiNotes (targetRef.track, targetRef.clip, selectedNotes, error))
+            if (! editor.removeOverlapsMidiNotes (editRef().track, editRef().clip, selectedNotes, error))
                 report (error);
             edited();
             break;
         case 11:
-            if (! editor.invertMidiNotes (targetRef.track, targetRef.clip, selectedNotes, error))
+            if (! editor.invertMidiNotes (editRef().track, editRef().clip, selectedNotes, error))
                 report (error);
             edited();
             break;
         case 12:
-            if (! editor.reverseMidiNotes (targetRef.track, targetRef.clip, selectedNotes, error))
+            if (! editor.reverseMidiNotes (editRef().track, editRef().clip, selectedNotes, error))
                 report (error);
             edited();
             break;
@@ -958,7 +999,7 @@ void PianoRollView::addNoteForTest (double startBeat, double durationBeats, int 
 {
     if (! targetRef.valid()) return;
     juce::String error;
-    const int idx = editor.addMidiNote (targetRef.track, targetRef.clip, startBeat, durationBeats, pitch, velocity, error);
+    const int idx = editor.addMidiNote (editRef().track, editRef().clip, startBeat, durationBeats, pitch, velocity, error);
     if (idx >= 0)
         selectedNotes = { idx };
     else
@@ -1434,7 +1475,7 @@ void PianoRollView::mouseDoubleClick (const juce::MouseEvent& e)
         beat = juce::jmax (0.0, std::floor (beat / step + TempoMap::kGridEps) * step);
     const int pitch = snapPitchToScale (yToPitch (p.y));
     juce::String error;
-    const int idx = editor.addMidiNote (targetRef.track, targetRef.clip, beat, step, pitch, 100, error);
+    const int idx = editor.addMidiNote (editRef().track, editRef().clip, beat, step, pitch, 100, error);
     if (idx >= 0)
         selectedNotes = { idx };
     else
@@ -1541,9 +1582,9 @@ void PianoRollView::mouseDown (const juce::MouseEvent& e)
                     const double secondDur = (n.startBeat + n.durationBeats) - splitBeat;
                     beginGesture ("Split MIDI note");
                     juce::String error;
-                    if (editor.resizeMidiNote (targetRef.track, targetRef.clip, hit, firstDur, error))
+                    if (editor.resizeMidiNote (editRef().track, editRef().clip, hit, firstDur, error))
                     {
-                        const int newIdx = editor.addMidiNote (targetRef.track, targetRef.clip, splitBeat, secondDur,
+                        const int newIdx = editor.addMidiNote (editRef().track, editRef().clip, splitBeat, secondDur,
                                                                n.pitch, n.velocity, n.channel, error);
                         if (newIdx >= 0)
                             selectedNotes = { newIdx };
@@ -1690,7 +1731,7 @@ void PianoRollView::mouseDrag (const juce::MouseEvent& e)
         const int incPitch = deltaPitch - appliedDeltaPitch;
         if (std::abs (incBeats) >= 1e-9 || incPitch != 0)
         {
-            if (editor.moveMidiNotes (targetRef.track, targetRef.clip, selectedNotes, incBeats, incPitch, error))
+            if (editor.moveMidiNotes (editRef().track, editRef().clip, selectedNotes, incBeats, incPitch, error))
             {
                 appliedDeltaBeats = deltaBeats;
                 appliedDeltaPitch = deltaPitch;
@@ -1740,7 +1781,7 @@ void PianoRollView::mouseDrag (const juce::MouseEvent& e)
         const double incDur = deltaDur - appliedDeltaDur;
         if (std::abs (incDur) >= 1e-9)
         {
-            if (editor.resizeMidiNotes (targetRef.track, targetRef.clip, selectedNotes, incDur, error))
+            if (editor.resizeMidiNotes (editRef().track, editRef().clip, selectedNotes, incDur, error))
                 appliedDeltaDur = deltaDur;
             else
                 report (error);
@@ -1758,7 +1799,7 @@ void PianoRollView::mouseDrag (const juce::MouseEvent& e)
         const double clipStartBeat = sp->tempo.samplesToBeats ((double) sp->clip.start);
         const auto endSample = (juce::int64) std::llround (sp->tempo.beatsToSamples (clipStartBeat + targetBeat));
         const auto newLen = juce::jmax ((juce::int64) 1, endSample - sp->clip.start);
-        if (! editor.resizeMidiClip (targetRef.track, targetRef.clip, newLen, error))
+        if (! editor.resizeMidiClip (editRef().track, editRef().clip, newLen, error))
             report (error);
         refresh();
         if (onStructure) onStructure();
@@ -1832,7 +1873,7 @@ void PianoRollView::applyVelocitySweep (const PianoRollSnapshot& s, int x0, int 
             const double t = juce::jlimit (0.0, 1.0, (double) (cx - x0) / (double) dx);
             vel = juce::jlimit (1, 127, juce::roundToInt ((double) v0 + ((double) v1 - (double) v0) * t));
         }
-        if (! editor.setMidiNoteVelocity (targetRef.track, targetRef.clip, i, vel, error))
+        if (! editor.setMidiNoteVelocity (editRef().track, editRef().clip, i, vel, error))
             report (error);
     }
 }
@@ -1878,7 +1919,7 @@ void PianoRollView::controllerPress (const PianoRollSnapshot& s, const juce::Mou
 void PianoRollView::setControllerList (const std::vector<MidiController>& list, const juce::String& label)
 {
     juce::String error;
-    if (! editor.setMidiControllers (targetRef.track, targetRef.clip, list, label, error))
+    if (! editor.setMidiControllers (editRef().track, editRef().clip, list, label, error))
         report (error);
     edited();
 }
@@ -1989,7 +2030,7 @@ void PianoRollView::applySteps (const StepDialog& d)
 
     int first = 0;
     juce::String error;
-    if (! editor.addMidiNotes (targetRef.track, targetRef.clip, notes, first, error))
+    if (! editor.addMidiNotes (editRef().track, editRef().clip, notes, first, error))
     {
         report (error);
         return;
@@ -2052,7 +2093,7 @@ bool PianoRollView::keyPressed (const juce::KeyPress& key)
         beginGesture ("Delete MIDI note");
         juce::String error;
         for (int idx : selectedNotes)
-            if (! editor.deleteMidiNote (targetRef.track, targetRef.clip, idx, error))
+            if (! editor.deleteMidiNote (editRef().track, editRef().clip, idx, error))
                 report (error);
         endGesture();
         selectedNotes.clear();
@@ -2078,7 +2119,7 @@ bool PianoRollView::keyPressed (const juce::KeyPress& key)
                     continue;
                 const auto& n = sp->clip.notes[(size_t) idx];
                 const int nextPitch = stepPitchInScale (n.pitch, dir);
-                if (nextPitch != n.pitch && ! editor.moveMidiNote (targetRef.track, targetRef.clip, idx, n.startBeat, nextPitch, error))
+                if (nextPitch != n.pitch && ! editor.moveMidiNote (editRef().track, editRef().clip, idx, n.startBeat, nextPitch, error))
                     report (error);
             }
             endGesture();
@@ -2086,7 +2127,7 @@ bool PianoRollView::keyPressed (const juce::KeyPress& key)
         else
         {
             const int semitones = dir * (mods.isShiftDown() ? 12 : 1);
-            if (! editor.transposeMidiNotes (targetRef.track, targetRef.clip, selectedNotes, semitones, error))
+            if (! editor.transposeMidiNotes (editRef().track, editRef().clip, selectedNotes, semitones, error))
                 report (error);
         }
         edited();
@@ -2104,7 +2145,7 @@ bool PianoRollView::keyPressed (const juce::KeyPress& key)
         const double step = juce::jmax (0.125, sp->tempo.gridBeats (sp->grid, sp->tempo.samplesToBeats ((double) sp->clip.start)));
         const double deltaBeats = (code == juce::KeyPress::rightKey) ? step : -step;
         juce::String error;
-        if (! editor.moveMidiNotes (targetRef.track, targetRef.clip, selectedNotes, deltaBeats, 0, error))
+        if (! editor.moveMidiNotes (editRef().track, editRef().clip, selectedNotes, deltaBeats, 0, error))
             report (error);
         edited();
         return true;

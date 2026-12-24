@@ -6604,6 +6604,124 @@ int main()
         w->settings.exportProfile = "plain";
     }
 
+    std::printf ("[69d] The piano roll stays on its clip: another clip deleted, undone, moved or the clip moved to another track; it closes when its clip is gone\n");
+    {
+        auto w = makeWindow();
+        juce::String error;
+        auto& ed = w->editor;
+        auto& pr = w->pianoRoll;
+        ed.addMidiTrack ("Keys");
+        ed.addMidiTrack ("Other");
+        const char* names[] { "One", "Two", "Three" };
+        for (int i = 0; i < 3; ++i)
+        {
+            ed.addMidiClip (0, i * 96000, 96000, names[i], error);
+            ed.addMidiNote (0, i, 0.0, 1.0, 60 + i, 100, 1, error);
+        }
+        const auto clipNamed = [&] (const char* name) -> const MidiClip*
+        {
+            for (auto& t : w->session.tracks)
+                for (auto& c : t->midiClips)
+                    if (c.name == name) return &c;
+            return nullptr;
+        };
+        const auto openOn = [&] () -> juce::String
+        {
+            const auto ref = pr.target();
+            if (! pr.isVisible() || ! ref.valid()) return "closed";
+            return w->session.tracks[(size_t) ref.track]->midiClips[(size_t) ref.clip].name;
+        };
+        w->refreshNow();
+        w->arrange.onOpenMidiClip ({ 0, 1 });
+        pr.keyPressed (juce::KeyPress ('a', juce::ModifierKeys::commandModifier, 0));
+        test::check (openOn() == "Two" && pr.selectedNotesCountForTest() == 1, "the roll is open on Two with its note selected");
+
+        ed.deleteMidiClip (0, 0, error);
+        w->arrange.onStructure();
+        test::check (openOn() == "Two" && pr.selectedNotesCountForTest() == 1, "One deleted: the roll and its selection stay on Two (it is on " + openOn() + ")");
+        pr.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
+        test::check (clipNamed ("Two")->notes.empty() && clipNamed ("Three")->notes.size() == 1, "Backspace then deletes the note of Two, not of Three");
+        w->undoEdit();
+        w->undoEdit();
+        test::check (clipNamed ("One") != nullptr && openOn() == "Two", "the UNDO that brings One back leaves it on Two (it is on " + openOn() + ")");
+        w->redoEdit();
+        test::check (clipNamed ("One") == nullptr && openOn() == "Two", "and so does its REDO");
+        w->undoEdit();
+
+        // a structural step reads the whole session back from XML: the clips it did not change are the same clips
+        ed.addEmptyTrack ("Audio");
+        w->refreshNow();
+        w->undoEdit();
+        test::check (w->session.tracks.size() == 2 && openOn() == "Two", "the UNDO of a new track leaves the roll open on Two (it is on " + openOn() + ")");
+
+        // a copy is another clip: with the original gone the roll closes instead of going on in the copy
+        const auto copy = ed.duplicateMidiClip (0, 1, error);
+        ed.copyClip ({ 0, 1, true }, error);
+        ed.pasteClip (0, 960000, error);
+        w->refreshNow();
+        ed.moveMidiClipToTrack (0, 1, 1, 0, error);
+        w->arrange.onStructure();
+        test::check (copy.valid() && openOn() == "Two" && pr.target().track == 1, "Two moved to the other track: the roll follows it there");
+        ed.deleteMidiClip (1, 0, error);
+        w->arrange.onStructure();
+        test::check (openOn() == "closed" && ! pr.target().valid(), "Two deleted, a duplicate and a pasted copy of it left: the roll closes (it is on " + openOn() + ")");
+        w->arrange.onOpenMidiClip ({ 0, 0 });
+        ed.deleteMidiClip (0, 0, error);
+        w->arrange.onStructure();
+        test::check (openOn() == "closed", "the open clip deleted with others after it: the roll closes (it is on " + openOn() + ")");
+
+        // an edit made before the roll was drawn again goes to its clip too
+        const auto pitchOf = [&] (int track, int clip) { return w->session.tracks[(size_t) track]->midiClips[(size_t) clip].notes[0].pitch; };
+        const auto withNote = [&] (int track, juce::int64 start, const char* name, double beat, int pitch)
+        {
+            const auto ref = ed.addMidiClip (track, start, 96000, name, error);
+            ed.addMidiNote (track, ref.clip, beat, 1.0, pitch, 100, 1, error);
+            return ref;
+        };
+        const int a = ed.addMidiTrack ("A"), b = ed.addMidiTrack ("B");
+        withNote (b, 0, "First", 0.0, 50);
+        withNote (b, 96000, "Second", 4.0 / 3.0, 60);
+        withNote (b, 192000, "Third", 0.0, 70);
+        w->refreshNow();
+        w->arrange.onOpenMidiClip ({ b, 1 });
+        pr.keyPressed (juce::KeyPress ('a', juce::ModifierKeys::commandModifier, 0));
+        ed.deleteMidiClip (b, 0, error);
+        pr.keyPressed (juce::KeyPress (juce::KeyPress::upKey));
+        test::check (pitchOf (b, 0) == 61 && pitchOf (b, 1) == 70, "Up right after the delete moves the note of Second, not of Third");
+        // a start of 4/3 beats does not come back from XML to the last bit, and the clip is still the same one
+        ed.addEmptyTrack ("Audio");
+        w->undoEdit();
+        test::check (openOn() == "Second", "the UNDO of a new track keeps a clip with a triplet note open (it is on " + openOn() + ")");
+
+        // two clips alike on two tracks: the roll stays on the one it was opened on when the other track comes back
+        ed.addMidiClip (a, 0, 96000, "Twin", error);
+        const auto twin = ed.addMidiClip (b, 0, 96000, "Twin", error);
+        w->removeTrack (a);
+        w->refreshNow();
+        w->arrange.onOpenMidiClip ({ b - 1, twin.clip });
+        w->undoEdit();
+        test::check (openOn() == "Twin" && pr.target().track == b, test::fmt ("the UNDO that brings the other track back leaves the roll on its own twin (track %d of %d)", pr.target().track, b));
+
+        // a playlist made as a copy: the roll goes on in the copy that plays, and the clips put away are others
+        test::check (ed.newPlaylist (b, "Copy", true, error), "(a playlist: " + error + ")");
+        w->arrange.onStructure();
+        test::check (openOn() == "Twin", "a new playlist that copies the clips leaves the roll open");
+        ed.moveMidiClipToTrack (b, twin.clip, a, 0, error);
+        ed.switchPlaylist (b, "Playlist 1", error);
+        w->arrange.onStructure();
+        test::check (openOn() == "Twin" && pr.target().track == a, "the copy moved to another track is the one it follows");
+        ed.deleteMidiClip (pr.target().track, pr.target().clip, error);
+        w->arrange.onStructure();
+        test::check (openOn() == "closed", "and with it deleted the roll closes, though the original plays (it is on " + openOn() + ")");
+
+        // a server batch that makes a clip again as it was changes nothing: the clip's identity is not part of the project
+        const int c = ed.addMidiTrack ("Batch");
+        ed.addMidiClip (c, 0, 96000, "Again", error);
+        bool changed = true;
+        const bool ran = ed.runBatch ("Again", [&] (juce::String& e) { return ed.deleteMidiClip (c, 0, e) && ed.addMidiClip (c, 0, 96000, "Again", e).valid(); }, false, changed, error);
+        test::check (ran && ! changed, "a batch that deletes a clip and makes the same one again reports no change");
+    }
+
     // [70] Piano roll: Steps... writes a step pattern as notes in one undo step (a refusal adds nothing and says why, the playhead sets the
     // start), and the CTRL lane draws, adds, moves and deletes the shown controller's points, one undo each; the toolbar fits at several sizes
     std::printf ("[70] Piano roll: Steps... (notes from a pattern, one undo step, a refusal changes nothing, the playhead's start) and the CTRL controller lane (add, move, Alt+click delete, one undo each), toolbar layout\n");

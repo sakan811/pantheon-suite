@@ -103,6 +103,7 @@ Tests/  Tests.cpp
 - A moved track keeps its place in the sums
 - Solo-isolate joins after the walk upstream; solo-safe guards the solo flag
 - A slot's insert point is a flag, not a place in the chain
+- The piano roll holds a clip by its identity, not by its number
 - A muted MIDI clip gives no event to any path
 - An edit ends the notes it takes away while they sound
 - A mute point is a second audibility flag

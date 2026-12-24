@@ -12,6 +12,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace olympus::gui
@@ -124,7 +125,8 @@ private:
 
     Session& session;
     Editor& editor;
-    MidiClipRef targetRef;
+    mutable MidiClipRef targetRef;                          // where the clip is; found again with each snapshot and each edit (findTargetLocked)
+    mutable std::optional<ClipIdentity> targetIdentity;     // which clip it is; taken at the first read of the session after setTarget
 
     mutable std::shared_ptr<const PianoRollSnapshot> lastSnapshot;
     mutable juce::uint64 lastSnapshotRevision = 0;
@@ -165,6 +167,8 @@ private:
     int dragController = -1;                      // the point dragged: its index in controllerOrig
 
     std::shared_ptr<const PianoRollSnapshot> snapshotPtr() const;
+    const MidiClip* findTargetLocked() const;
+    MidiClipRef editRef() const;
     double clipBeats (const PianoRollSnapshot& s) const;
     juce::Rectangle<int> toolbarBounds() const;
     juce::Rectangle<int> rulerBounds() const;

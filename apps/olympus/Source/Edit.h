@@ -635,6 +635,7 @@ public:
         if (session.tracks[(size_t) track]->frozen) { error = "Track " + juce::String (track) + " is frozen: it plays its frozen audio, so a copy on it would never be heard. Unfreeze it first."; return {}; }
         auto before = captureIfNeeded();
         MidiClip copy = *mc;
+        copy.identity = {};
         const double beats = session.tempo.samplesToBeats ((double) mc->end()) - session.tempo.samplesToBeats ((double) mc->start);
         session.placeStart (copy.start, copy.beatTicks, copy.beatLocked, mc->end());
         // as many beats as the original, also where the tempo is another one
@@ -2363,7 +2364,7 @@ public:
     }
 
     // The project as save_project would write it (a snapshot's content); see Snapshots.h.
-    std::shared_ptr<juce::XmlElement> captureSnapshot() const { return captureStructuralXml(); }
+    std::shared_ptr<juce::XmlElement> captureSnapshot() const { return captureStructuralXml (false); }
 
     // Puts the project back to `xml` (a snapshot) as ONE undo step named `label`; the state it replaces is what undo brings back.
     bool restoreSnapshot (const juce::XmlElement& xml, const juce::String& label, juce::String& error)
@@ -2403,7 +2404,7 @@ public:
         const int movesBefore = trackMoves;
         const bool ok = calls (error);
         const auto after = captureStructuralXml();
-        changed = ok && (before == nullptr || after == nullptr || ! after->isEquivalentTo (before.get(), true));
+        changed = ok && (before == nullptr || after == nullptr || ! sameProject (*after, *before));
         if (ok && ! dryRun)
         {
             undoSteps = undoCopy;
@@ -3060,6 +3061,7 @@ public:
             if (cc.isMidi)
             {
                 MidiClip copy = cc.midi;
+                copy.identity = {};
                 if (copy.length > 0) // as long as the clip it was copied from is now: a tempo change since the copy keeps a MIDI clip's beats, not its samples
                 {
                     const juce::int64 from = startNow (cc);
@@ -3904,7 +3906,10 @@ public:
             fresh.midiClips = t.midiClips;
         }
         t.playlists.push_back (std::move (fresh));
+        const auto original = (size_t) t.activePlaylist;
         swapPlaylistLocked (t, (int) t.playlists.size() - 1);
+        if (copyCurrent)   // the copy that plays now goes on as the clips that played; the ones put away are the others
+            for (auto& mc : t.playlists[original].midiClips) mc.identity = {};
         record (before, "New playlist");
         return true;
     }
@@ -4844,11 +4849,27 @@ private:
             push ({ std::move (*before), (int) session.tracks.size(), label, false, {}, {} });
     }
 
-    std::shared_ptr<juce::XmlElement> captureStructuralXml() const
+    // Whether two captures hold the same project: which clip a clip is (its identity) is not part of it, so a clip deleted and made again as it
+    // was changes nothing.
+    static bool sameProject (const juce::XmlElement& a, const juce::XmlElement& b)
+    {
+        if (a.isEquivalentTo (&b, true)) return true;
+        juce::XmlElement x (a), y (b);
+        for (auto* root : { &x, &y })
+            for (auto* track : root->getChildIterator())
+            {
+                for (auto* clip : track->getChildWithTagNameIterator ("MidiClip")) clip->removeAttribute ("identity");
+                for (auto* list : track->getChildWithTagNameIterator ("Playlist"))
+                    for (auto* clip : list->getChildWithTagNameIterator ("MidiClip")) clip->removeAttribute ("identity");
+            }
+        return x.isEquivalentTo (&y, true);
+    }
+
+    std::shared_ptr<juce::XmlElement> captureStructuralXml (bool forUndo = true) const
     {
         const Session::StatePrefetch states (session); // plugin states are read before the lock, not under it
         const juce::ScopedLock sl (session.lock);
-        auto xml = session.toXml (session.projectFile);
+        auto xml = session.toXml (session.projectFile, forUndo);
         // the folder the relative audio paths were written against: after a Save As elsewhere, an undo must still find these files there
         if (xml != nullptr && session.projectFile != juce::File())
             xml->setAttribute ("undoBase", session.projectFile.getParentDirectory().getFullPathName());
