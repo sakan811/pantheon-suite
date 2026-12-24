@@ -83,7 +83,7 @@ inline const char* guideText()
 {
     return "FOR\n"
            "Shaping the tone of a track or a master: eight bands, each a bell, a shelf, a notch, or a high or low-pass of 12 to 48 dB per octave. "
-           "Drag a node on the display: sideways is the frequency, up and down the gain, the wheel the width (Q); double-click empty glass to add a band there. LISTEN plays the selected band's region alone. Each band can work on the whole sound, "
+           "Drag a node on the display: sideways is the frequency, up and down the gain, the wheel the width (Q); double-click empty glass to add a band there, right-click a node to duplicate it. LISTEN plays the selected band's region alone. Each band can work on the whole sound, "
            "only the middle, or only the sides.\n\n"
            "PHASE\n"
            "MINIMUM is the usual equaliser: no delay, and the phase turns around each band. LINEAR has no phase shift at all, which keeps a master's "

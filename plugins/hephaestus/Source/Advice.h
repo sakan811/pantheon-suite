@@ -120,7 +120,7 @@ inline const char* guideText()
            "  - Judging by ear alone: more harmonics sound louder, and louder sounds better. Use DELTA to hear what it adds and GAIN MATCH to compare "
            "at the same loudness.\n"
            "\n"
-           "BEFORE YOU START: put it on the master or a bus before the limiter. Pick a preset, or double-click the display where you want a band. "
+           "BEFORE YOU START: put it on the master or a bus before the limiter. Pick a preset, or double-click the display where you want a band; right-click a band to duplicate it. "
            "The panel under it names the job of the band you have selected and warns when its settings do not suit it.";
 }
 }

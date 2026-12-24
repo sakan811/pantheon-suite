@@ -79,7 +79,7 @@ inline const char* guideText()
            "check with DELTA, not an answer. The resonance and masking marks are rules of thumb on an analyser: your ears decide.\n"
            "  - Judging by loudness: a boost is louder, and louder sounds better. Use GAIN MATCH, and DELTA to hear what you changed.\n"
            "\n"
-           "BEFORE YOU START: double-click the display where you want a band. Press BAND to hear the region a band covers, and CURVE to hear "
+           "BEFORE YOU START: double-click the display where you want a band; right-click a node to duplicate it. Press BAND to hear the region a band covers, and CURVE to hear "
            "only what it adds or takes away. UNDO / REDO (Cmd+Z) take back a change and A / B compares two settings. The strip under the panels warns when a setting does not suit its job.";
 }
 }

@@ -175,6 +175,35 @@ inline std::array<int, kBands> slotOrder (pdsp::LinkBand::Kind k)
     }
 }
 
+// Copies band `band` (type, frequency, gain, Q, slope and channels) into the first free band, the order a PASTE uses, as one undo step. Returns the new band, or -1 when the band is
+// off or none is free. The copy sits exactly on the original: the user then moves it.
+inline int duplicateBand (juce::AudioProcessorValueTreeState& s, int band)
+{
+    using K = pdsp::LinkBand::Kind;
+    const auto now = readParams (s);
+    const auto& from = now.bands[(size_t) band];
+    if (! from.on)
+        return -1;
+    std::array<bool, kBands> used {};
+    used[(size_t) band] = true; // a bell at 0 dB counts as free, the one being copied does not
+    const auto kind = from.type == Type::highPass ? K::lowCut : from.type == Type::lowPass ? K::highCut : from.type == Type::lowShelf ? K::lowShelf : from.type == Type::highShelf ? K::highShelf : K::bell;
+    for (const int slot : slotOrder (kind))
+    {
+        const auto& there = now.bands[(size_t) slot];
+        if (! isFree (now, slot, used) || (there.on && there.type == from.type && std::fabs (there.freqHz - from.freqHz) < 0.1)) // the second: an earlier copy, still at 0 dB
+            continue;
+        ui::beginUndoStep (s, "Duplicate band");
+        const auto &a = bandIds (band), &b = bandIds (slot);
+        setValue (s, b.on, 0.0f); // off until it is whole, so the audio thread never plays it half made
+        const std::pair<const juce::String*, const juce::String*> pairs[] = { { &a.type, &b.type }, { &a.freq, &b.freq }, { &a.gain, &b.gain }, { &a.q, &b.q }, { &a.slope, &b.slope }, { &a.target, &b.target } };
+        for (const auto& [src, dst] : pairs)
+            setValue (s, *dst, s.getRawParameterValue (*src)->load());
+        setValue (s, b.on, 1.0f);
+        return slot;
+    }
+    return -1;
+}
+
 inline PasteResult pasteBands (juce::AudioProcessorValueTreeState& s, const juce::String& text)
 {
     PasteResult result;

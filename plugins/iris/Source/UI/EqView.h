@@ -1013,6 +1013,7 @@ private:
         menu.addItem (400, "Solo band region", true, engine.monitor.soloBand.load() == band && engine.monitor.soloKind.load() == (int) SoloKind::band);
         menu.addItem (401, "Solo band curve", true, engine.monitor.soloBand.load() == band && engine.monitor.soloKind.load() == (int) SoloKind::curve);
         menu.addSeparator();
+        menu.addItem (501, "Duplicate band", freeBandSlots (apvts) > 0);
         menu.addItem (500, "Remove band");
 
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this, band, ids] (int result)
@@ -1031,6 +1032,9 @@ private:
                 toggleBandSolo (band, SoloKind::curve);
             else if (result == 500)
                 removeBand (apvts, band);
+            else if (result == 501)
+                if (const int copy = duplicateBand (apvts, band); copy >= 0)
+                    setSelectedBand (copy);
             repaint();
         });
     }

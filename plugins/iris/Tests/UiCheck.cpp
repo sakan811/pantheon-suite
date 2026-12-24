@@ -216,6 +216,38 @@ int main()
     wheel (view, { xOf (60.0), yOfGain (0.0) }, 0.0f);
     check ((int) value (proc, bandIds (cut).slope) == slope1, "a sideways scroll (no vertical delta) leaves the slope alone");
     removeBand (proc.apvts, cut);
+
+    // Duplicate band: every parameter of the slot, one undo step.
+    {
+        const auto was = [&] (int slot)
+        {
+            std::vector<float> v;
+            for (auto* p : proc.getParameters())
+                if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p); r != nullptr && r->paramID.startsWith ("b" + juce::String (slot + 1) + "_"))
+                    v.push_back (r->getValue());
+            return v;
+        };
+        for (auto* p : proc.getParameters())
+            if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p); r != nullptr && r->paramID.startsWith ("b1_") && r->paramID != "b1_on")
+                setParameter (*r, r->convertTo0to1 (r->convertFrom0to1 (r->getDefaultValue() < 0.5f ? 0.8f : 0.2f)));
+        proc.undo.beginNewTransaction();
+        const auto original = was (0), slotBefore = was (1);
+        const int copy = duplicateBand (proc.apvts, 0);
+        const auto made = was (1);
+        bool same = copy == 1 && original.size() == made.size() && original.size() == 16;
+        for (size_t i = 0; same && i < made.size(); ++i)
+            same = std::fabs (made[i] - original[i]) < 1.0e-4f;
+        check (same && was (0) == original, "Duplicate band copies all 16 settings of the band into the first free slot");
+        ui::flushUndo (proc.apvts);
+        proc.undo.undo();
+        check (was (1) == slotBefore, "... and one UNDO takes the copy away");
+        check (duplicateBand (proc.apvts, 1) == -1, "a band that is off is not duplicated");
+        for (int i = 1; i < maxBands; ++i)
+            addBand (proc.apvts, BandType::bell, 1000.0);
+        check (duplicateBand (proc.apvts, 0) == -1, "... nor is any with every slot in use");
+        for (int i = 1; i < maxBands; ++i)
+            removeBand (proc.apvts, i);
+    }
     removeBand (proc.apvts, 0);
 
     std::printf ("\nFrequency regions\n");

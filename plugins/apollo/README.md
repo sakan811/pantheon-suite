@@ -39,14 +39,14 @@ Eight-band parametric equaliser for mixing and mastering with Minimum or Linear 
 
 | Recipe / Gesture | What you see / hear / measure |
 |---|---|
-| Double-click empty glass / drag node / wheel over node / `Delete` | Enables first free band there / sweeps **Freq** & **Gain** / adjusts **Q** / disables selected band (`CLEAR ALL` bypasses all in one undo step). |
+| Double-click empty glass / drag node / wheel over node / right-click node (`Duplicate band`) / `Delete` | Enables first free band there / sweeps **Freq** & **Gain** / adjusts **Q** / copies the band into the first free one, on top of it and selected / disables selected band (`CLEAR ALL` bypasses all in one undo step). |
 | Copy EQ in [Themis](../themis/README.md), set **AMOUNT** (`50%` or `100%`), click **PASTE** | Places bands in free slots scaled by **Amount** (`-4 dB` bell -> `-2.00 dB` at `50%`), draws dashed mauve reference curve (right-click glass to clear). |
 | Toggle **GAIN MATCH** while boosting (`+9 dB` shelf on noise) | Settles in ~`0.6 s` (`±12 dB` cap), returning level to `+0.03 dB` (Min) / `+0.02 dB` (Linear) so loudness does not fool your ear. |
 | Switch **Phase** to `Linear`, engage **DELTA** | Header displays `Delay 48.0 ms` (`2304` samples at 48 kHz); dark trace and audio output only `output - input` aligned by latency. |
 | Click **LISTEN** (`+6 dB` `1 kHz` bell selected) | Solos selected band through a bandpass (`1 kHz` `+6.00 dB`, `100 Hz` / `10 kHz` ~`26 dB` down); follows selection and exits when window closes. |
 
 > [!TIP]
-> **Glass workflow:** Drag nodes for **Freq/Gain**, scroll wheel for **Q**, double-click empty glass to add a band, or double-click a node to toggle **On/Off**.
+> **Glass workflow:** Drag nodes for **Freq/Gain**, scroll wheel for **Q**, double-click empty glass to add a band, double-click a node to toggle **On/Off**, or right-click it to duplicate it.
 
 > [!NOTE]
 > **Minimum vs Linear phase:** **Minimum** has `0` latency down to `20 Hz`; **Linear** removes phase shift (`2304` samples / `48.0 ms` at 48 kHz) and resolves at ~`12 Hz`, softening curves below `60 Hz`.
