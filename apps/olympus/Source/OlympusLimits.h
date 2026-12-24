@@ -9,7 +9,7 @@ namespace olympus::limits
 {
 inline constexpr double kRenderHours = 3.0;       // renderStems: the longest mix or stem
 inline constexpr double kExportHours = 2.0;       // export_mix holds the mix as float in memory
-inline constexpr double kAudioFileHours = 2.0;    // the longest audio file an import or analyze_audio reads
+inline constexpr double kAudioFileHours = 2.0;    // the longest audio file an import or a listening tool reads
 inline constexpr double kTailSeconds = 60.0;      // the most tail a render or an export adds
 inline constexpr int kExportRanges = 64;          // ranges in one export_mix call
 inline constexpr int kNotesPerCall = 2000;        // describe_midi: most notes per clip per call
@@ -23,4 +23,8 @@ inline constexpr int kAutomationPointsSet = 5000; // set_automation: points in o
 inline constexpr int kAutomationPointsListed = 2000; // get_automation: most points per call (500 by default)
 inline constexpr int kAutomationLanesListed = 200; // get_automation: lanes per call
 inline constexpr int kBatchCalls = 50;            // batch: tool calls in one batch
+inline constexpr int kListenBars = 1000;          // describe_arrangement and describe_harmony: the bars described
+inline constexpr int kChordsListed = 200;         // describe_harmony: chords listed
+inline constexpr int kFindingsListed = 12;        // describe_harmony: notes outside the key, and clashes, listed (all are counted)
+inline constexpr double kSoundSeconds = 15.0;     // describe_sound: the longest stretch of a file
 } // namespace olympus::limits

@@ -1275,13 +1275,19 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
                 continue;
             const double moveDb = -b.deltaDb * 0.65;
             const double centerHz = std::sqrt (b.loHz * b.hiHz);
+            // Past a few dB an equaliser is the wrong tool: the band is empty because no part plays there, or full because a part is too loud.
+            constexpr double kMostEqDb = 4.0;
+            const juce::String found = b.name + " (" + juce::String (static_cast<int> (b.loHz)) + "-" + juce::String (static_cast<int> (b.hiHz))
+                                       + " Hz) is " + detail::formatDb (b.deltaDb) + " dB vs " + res.targetName + ". ";
             res.recommendations.push_back ({
                 "tonal_balance",
                 b.status,
                 "Iris Prism",
-                b.name + " (" + juce::String (static_cast<int> (b.loHz)) + "-" + juce::String (static_cast<int> (b.hiHz))
-                    + " Hz) is " + detail::formatDb (b.deltaDb) + " dB vs " + res.targetName + ". Apply "
-                    + detail::formatDb (moveDb) + " dB bell around " + juce::String (std::llround (centerHz)) + " Hz (Q 1.0)."
+                std::abs (moveDb) <= kMostEqDb
+                    ? found + "Apply " + detail::formatDb (moveDb) + " dB bell around " + juce::String (std::llround (centerHz)) + " Hz (Q 1.0)."
+                    : found + "That is more than EQ should mend: " + (moveDb > 0.0 ? "check first that a part or a sound fills this range, and its level"
+                                                                                  : "check first which track is too loud here, and turn it down")
+                          + "; then at most " + detail::formatDb (std::copysign (kMostEqDb, moveDb)) + " dB around " + juce::String (std::llround (centerHz)) + " Hz (Q 1.0)."
             });
         }
     }
@@ -1510,9 +1516,9 @@ inline juce::var AnalysisResult::toVar() const
             bo->setProperty ("name", b.name);
             bo->setProperty ("lo_hz", b.loHz);
             bo->setProperty ("hi_hz", b.hiHz);
-            bo->setProperty ("measured_db", b.status == "ok" ? juce::var (b.measuredDb) : juce::var());
+            bo->setProperty ("measured_db", b.status != "not_measured" ? juce::var (b.measuredDb) : juce::var());
             bo->setProperty ("target_db", b.targetDb);
-            bo->setProperty ("delta_db", b.status == "ok" ? juce::var (b.deltaDb) : juce::var());
+            bo->setProperty ("delta_db", b.status != "not_measured" ? juce::var (b.deltaDb) : juce::var());
             bo->setProperty ("status", b.status);
             bandArr.add (juce::var (bo));
         }

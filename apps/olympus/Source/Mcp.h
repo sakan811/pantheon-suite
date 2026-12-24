@@ -8,6 +8,7 @@
 #include "Dawproject.h"
 #include "Edit.h"
 #include "Export.h"
+#include "ListenTools.h"
 #include "OlympusLimits.h"
 #include "MidiTools.h"
 #include "Session.h"
@@ -124,9 +125,20 @@ public:
             const bool failed = error.isNotEmpty();
             if (! (callArgs.hasProperty ("dry_run") && callArgs["dry_run"].isBool() && (bool) callArgs["dry_run"]))
                 journalRecord (name, callArgs, failed, error);
-            const auto text = failed ? error : juce::JSON::toString (out, true);
+            // A picture travels as an image of its own, not as text: a client shows it to the model instead of making it read base64.
+            juce::String picture;
+            if (! failed && out.isObject() && out.hasProperty (listen::Tools::kImageProperty))
+            {
+                picture = out[listen::Tools::kImageProperty].toString();
+                out.getDynamicObject()->removeProperty (listen::Tools::kImageProperty);
+            }
+            // measured numbers are rounded already; written with fifteen decimals, 18.9 would read 18.899999999999999
+            const bool measured = name == "analyze_audio" || listen::Tools::handles (name);
+            const auto text = failed ? error : juce::JSON::toString (out, true, measured ? 3 : 15);
             juce::Array<juce::var> content;
             content.add (object ({ { "type", "text" }, { "text", text } }));
+            if (picture.isNotEmpty())
+                content.add (object ({ { "type", "image" }, { "data", picture }, { "mimeType", "image/png" } }));
             auto result = object ({ { "content", content }, { "isError", failed } });
             // A refusal that carries its reason and fix (tempo tools) also says them as fields an agent can read.
             if (failed && out.isObject() && out.hasProperty ("why"))
@@ -258,11 +270,18 @@ private:
         static const std::vector<Prompt> list {
             { "mix_stems", "Mix a folder of stems into a balanced stereo mix.", "folder", "The folder with the stems", "the folder you were given",
               "Mix the stems in {arg}. Call get_capabilities first. Then new_project, add_track for each stem, save_snapshot named 'stems in', set_chain or add_plugin on each track, and set levels with set_track. "
-              "After each group of changes call analyze_audio on the session mix and compare it with the target; use batch for several edits that belong together, restore_snapshot if a step makes it worse. "
+              "Call describe_arrangement to learn which part leads where. After each group of changes call analyze_audio on the session mix and compare it with the target, and compare_audio with the snapshot to see what the change did once loudness is matched; use batch for several edits that belong together, restore_snapshot if a step makes it worse. "
               "Finish with save_project and render_stems." },
             { "master_mix", "Master a stereo mix to a loudness target with the Pantheon chain.", "target_lufs", "Integrated loudness in LUFS", "-14",
-              "Master the mix in this session to {arg} LUFS integrated and -1 dBTP. save_snapshot first. Put the mastering chain on the master with set_chain on the master bus or add_plugin, check each stage with analyze_audio, "
+              "Master the mix in this session to {arg} LUFS integrated and -1 dBTP. save_snapshot first. Put the mastering chain on the master with set_chain on the master bus or add_plugin, check each stage with measure_plugin and analyze_audio and the whole with compare_audio against the snapshot, "
               "then export_mix with normalise_to set to the target (dry_run first) and read the 'analysis' of each file it answers." },
+            { "arrange_song", "Improve the arrangement of the song in this session.", "goal", "What the song should do or be like", "a clear build with one high point",
+              "Work on the arrangement of this session towards: {arg}. save_snapshot first. Call describe_arrangement and describe_harmony, and view_audio if you can see pictures; tell the user in plain words what the song does now, bar by bar. "
+              "Then change who plays when before adding anything: mute or delete parts to make room, add_midi_clip and add_notes for a part that is missing, automation or level for builds; put markers on the sections. Keep notes in the key and parts out of each other's range unless the user wants otherwise. "
+              "After each change call describe_arrangement again and check that its 'change' line says what you meant. Compare with the snapshot at the end and list for the user what to listen for, since you cannot hear it." },
+            { "design_sound", "Shape an instrument's sound towards a description.", "sound", "The sound wanted, in words", "the sound the user described",
+              "Shape a sound towards: {arg}. Put the words into numbers first: attack, whether it holds, brightness over time, harmonics, noise, movement, width. Put an instrument on a MIDI track (add_track, set_instrument), try list_presets for a near start, and call describe_sound at the notes and velocities the part will play. "
+              "Change one or two parameters, call describe_sound again and keep the change only if its numbers moved the right way. Then add effects and check each with measure_plugin. Tell the user what you changed and why, and ask them to listen: you cannot." },
             { "check_session", "Look over the session for problems before a render.", nullptr, nullptr, nullptr,
               "Read olympus://project and olympus://capabilities. Call plugin_notes and list the tracks that are muted, missing audio, or have a chain with a bypassed plugin. "
               "Call analyze_audio on the session mix for loudness, true peak, phase and tonal balance, and report what you find with the numbers, without changing anything." } };
@@ -300,7 +319,9 @@ private:
                "be named, a plugin may be given by the start of its name ('hermes'). Call list_plugins first: only plugins that are installed can be used. "
                "Parameter values are 0..1, or text as the plugin shows it ('-3.0 dB'). Nothing is played: this server only edits and renders. "
                "Use analyze_audio for DSP mixing and mastering analysis of the session mix/stems, a single track, or an audio file "
-               "(loudness, true peak, tonal balance, resonance, harshness, phase/mono compatibility, and inter-track masking).";
+               "(loudness, true peak, tonal balance, resonance, harshness, phase/mono compatibility, and inter-track masking). "
+               "You do not need to hear to work here: describe_arrangement says how the song moves, describe_harmony its key and chords, describe_sound what one note sounds like, measure_plugin what a plugin does to sound, "
+               "compare_audio what a change did with loudness matched, and view_audio draws a spectrogram. Listen this way before and after a change, and ask the user to judge by ear what numbers cannot settle.";
     }
 
     // ---- the tools ------------------------------------------------------------------------------------------------------
@@ -612,6 +633,7 @@ private:
     static bool readOnlyTool (const juce::String& n)
     {
         static const char* const reads[] = { "project_info", "plugin_notes", "diff_scenes", "convert_time", "describe_midi", "detect_transients", "analyze_audio" };
+        if (listen::Tools::handles (n)) return true;
         if (n.startsWith ("list_") || n.startsWith ("get_"))
             return true;
         for (const char* r : reads)
@@ -665,7 +687,7 @@ private:
         list.add (tool ("list_plugins", "The plugins that are installed (VST3, and Audio Units on macOS) and can be put on a track. With 'query' (a name, a maker, or \"sampler\" / \"amp\") it lists only the matches, each with its maker, kind and how Olympus hosts it (sample players such as Kontakt and SampleTank, amp modellers such as AmpliTube and Helix Native).",
                         { { "query", prop ("string", "Part of a name or maker, or a kind: sampler, amp") } }));
         list.add (tool ("get_capabilities", "What this build can do and where it stops, as numbers an agent can plan with: the tools, the project versions it reads and writes, every limit a tool enforces (chain and copy sizes, scenes, undo steps, render and export lengths, ranges, notes per call), the export profiles, the MIDI ops, the grids, the plugin formats this machine scans, and what is not available (so a limit is never discovered by failing). Changes nothing.", {}));
-        list.add (tool ("batch", "Applies a list of tool calls all or nothing, as ONE undo step. Each call is {tool, arguments}; they run in order and each sees what the one before it did (a track added by call 1 is there for call 2), and every call's own answer comes back in 'results'. If any call is refused the whole batch is rolled back: nothing is changed, no undo step is kept, and the refusal names the call ('failed_call', its index and tool) and says why and what would work. dry_run runs it and puts everything back, so 'results' shows what each call would answer. Only tools that edit the session belong in a batch; the ones that write files, open or save a project or move the history (new_project, open_project, new_from_template, save_project, render_stems, export_mix, export_midi, analyze_audio, get_engine_stats, set_clip_effects, save_snapshot, restore_snapshot, delete_snapshot, set_template_folder, set_journal_file, replay_journal, undo, redo, batch) are refused before anything runs, and so is set_track with 'frozen' (it writes a file).",
+        list.add (tool ("batch", "Applies a list of tool calls all or nothing, as ONE undo step. Each call is {tool, arguments}; they run in order and each sees what the one before it did (a track added by call 1 is there for call 2), and every call's own answer comes back in 'results'. If any call is refused the whole batch is rolled back: nothing is changed, no undo step is kept, and the refusal names the call ('failed_call', its index and tool) and says why and what would work. dry_run runs it and puts everything back, so 'results' shows what each call would answer. Only tools that edit the session belong in a batch; the ones that write files, open or save a project or move the history (new_project, open_project, new_from_template, save_project, render_stems, export_mix, export_midi, analyze_audio and the other listening tools, get_engine_stats, set_clip_effects, save_snapshot, restore_snapshot, delete_snapshot, set_template_folder, set_journal_file, replay_journal, undo, redo, batch) are refused before anything runs, and so is set_track with 'frozen' (it writes a file).",
                         { { "calls", object ({ { "type", "array" }, { "description", "[{tool, arguments?}], 1 to 50 calls, run in order" },
                                                { "items", object ({ { "type", "object" } }) } }) },
                           { "label", prop ("string", "The name of the undo step (default 'Batch of N calls'); at most 60 characters") },
@@ -784,6 +806,47 @@ private:
                           { "file", prop ("string", "Optional absolute path of an audio file to analyze directly") },
                           { "target", prop ("string", "Tonal target curve: modern_pop (default), electronic, rock, acoustic, flat") },
                           { "target_lufs", prop ("number", "Target integrated loudness in LUFS (default -14.0)") } }));
+
+        // listening, for an agent that cannot hear (ListenTools.h): words first, numbers behind them; nothing is changed
+        list.add (tool ("describe_arrangement",
+                        "Hears how the song moves over time: its sections (from the markers when there are two or more, else found where the sound changes), and for each the loudness, attacks per bar, frequency balance, width, which tracks play, and in words what changed from the section before ('3.1 dB louder, Drums enters, brighter'); a map of each track's bars; and notes on what a listener would miss (no contrast, a long stretch without change, parts that never rest, an empty band). Use it before and after changing an arrangement, or with 'file' to learn how a reference is built.",
+                        { { "file", prop ("string", "Optional audio file to describe instead of the session") },
+                          { "bpm", prop ("number", "With 'file': its tempo. Left out, it is estimated") },
+                          { "beats_per_bar", prop ("integer", "With 'file': beats in a bar (default 4)") } }));
+        list.add (tool ("describe_harmony",
+                        "The key, the chords with their degrees (i, VI, V) and how long each lasts, whether they go round in a loop, each part's range, notes outside the key with where they are, parts that hold notes a semitone apart, and close notes that blur in the bass. Read from the notes of the MIDI tracks when there are any (tracks named like drums are left out), else from the sound of the mix; with 'file' or 'track' from that audio.",
+                        { { "tracks", object ({ { "type", "array" }, { "items", object ({}) }, { "description", "Optional MIDI tracks to read (numbers or names)" } }) },
+                          { "track", prop ("string", "Optional track to read by its sound instead of the MIDI notes") },
+                          { "file", prop ("string", "Optional audio file to read the chords from") },
+                          { "per", prop ("string", "How often a chord may change: bar (default), half_bar or beat") },
+                          { "bpm", prop ("number", "With 'file': its tempo. Left out, it is estimated") },
+                          { "beats_per_bar", prop ("integer", "With 'file': beats in a bar (default 4)") } }));
+        list.add (tool ("describe_sound",
+                        "What one sound is like, for sound design without ears: plays one note of a MIDI track's instrument and chain on a fresh copy (the session is not touched), or reads one sound from a 'file', and answers in words and numbers: attack, whether it holds or dies away, release, tuning against the played note, first ten harmonics, brightness at the start, middle and end, noise, vibrato, tremolo and width. Change a parameter, call it again, and compare; or describe a sample and match a patch to it.",
+                        { { "track", prop ("string", "MIDI track (number from 0, or name)") },
+                          { "note", prop ("string", "Note to play, 0-127 or a name (default C4, 60)") },
+                          { "velocity", prop ("integer", "1-127 (default 100)") },
+                          { "hold_seconds", prop ("number", "How long the note is held, 0.02-8 (default 1)") },
+                          { "with_chain", prop ("boolean", "Through the track's plugins (default true) or the instrument alone (false)") },
+                          { "file", prop ("string", "An audio file instead of a track") },
+                          { "start_seconds", prop ("number", "With 'file': where the sound starts") },
+                          { "length_seconds", prop ("number", "With 'file': how much of it to read (at most 15)") } }));
+        list.add (tool ("measure_plugin",
+                        "What a plugin or a whole chain does to sound with the settings it has now, measured on a fresh copy with test signals: tone (gain in 15 bands), level curve and ratio, attack and release, harmonics added, stereo width, echo times, reverb decay, latency and own noise, summed up in words. Give 'track' and 'slot' for one plugin, 'track' alone for the chain, 'master' for the bus, or 'plugin' (and 'preset') to try one that is not in the session. A plugin's side input is not fed.",
+                        { { "track", chainTargetRef }, { "slot", prop ("string", "Position in the chain (from 0) or the plugin's name; left out, the whole chain") },
+                          { "plugin", prop ("string", "An installed plugin to measure without adding it") }, { "preset", prop ("string", "With 'plugin': the preset to load first (name or number)") },
+                          { "level_dbfs", prop ("number", "Level of the noise used for tone and width (default -18)") } }));
+        list.add (tool ("compare_audio",
+                        "What changed from A to B with their loudness matched, because the louder of two always seems better: balance per band, punch, contrast, width and how large the difference is, in words and numbers. Give 'snapshot' to compare a saved snapshot (A) with the session now (B), the mix or one 'track'; or 'file_a' and 'file_b'; or 'file_a' alone (a reference) against the session mix.",
+                        { { "snapshot", prop ("string", "A snapshot from list_snapshots: A is the snapshot, B is the session now") },
+                          { "track", prop ("string", "With 'snapshot': compare this track instead of the mix") },
+                          { "file_a", prop ("string", "Audio file A, for example a reference") },
+                          { "file_b", prop ("string", "Audio file B; left out, the session mix") } }));
+        list.add (tool ("view_audio",
+                        "A picture of the sound: the waveform and a spectrogram (time to the right, pitch up, brighter is louder) with bar numbers or markers, as a PNG image. For a model that can see: held notes, drum patterns, build-ups, gaps, hum, resonances, echoes and reverb show. Look at a few bars at a time for detail.",
+                        { { "track", trackRef }, { "file", prop ("string", "An audio file instead of the session") },
+                          { "start_seconds", prop ("number", "Where the picture starts (default 0)") },
+                          { "length_seconds", prop ("number", "How much it shows (default to the end)") } }));
 
         // the timeline: a position is given as seconds or as beats (quarter notes from the start), exactly one of the two
         const auto pos = [] (const char* what) { return prop ("number", what); };
@@ -2043,6 +2106,8 @@ private:
                              { "slowest", nodes.empty() ? juce::var() : engineNodeJson (nodes.front()) },
                              { "advice", adviceList }, { "window", windowJson } });
         }
+        if (listen::Tools::handles (name))
+            return listen::Tools (session, editor, snapshotStore).call (name, a, error);
         if (name == "analyze_audio")
         {
             const bool hasFile = a.hasProperty ("file") && ! a["file"].isVoid();
@@ -2097,89 +2162,13 @@ private:
                 targetLufs = v;
             }
 
-            auto readWavFile = [] (const juce::File& f, juce::AudioBuffer<float>& buf, double& rate, juce::String& err) -> bool
-            {
-                if (! f.existsAsFile())
-                {
-                    err = "Audio file not found: " + f.getFullPathName();
-                    return false;
-                }
-                // The same guards Session::readAudio applies before it allocates (it is private, so they are repeated here rather
-                // than shared): a header claiming more frames or more channels than the file can hold would reach setSize below
-                // with an impossible size and die inside JUCE instead of answering with an isError.
-                const juce::int64 fileSize = f.getSize();
-                if (fileSize <= 0) { err = f.getFileName() + " contains no audio."; return false; }
-                juce::AudioFormatManager fm;
-                fm.registerBasicFormats();
-                std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (f));
-                if (reader == nullptr)
-                {
-                    err = "Cannot read audio file: " + f.getFullPathName();
-                    return false;
-                }
-                if (! std::isfinite (reader->sampleRate) || reader->sampleRate <= 0.0)
-                {
-                    err = f.getFileName() + " has an invalid sample rate.";
-                    return false;
-                }
-                if (reader->numChannels == 0 || reader->lengthInSamples <= 0)
-                {
-                    err = f.getFileName() + " contains no audio.";
-                    return false;
-                }
-                if (reader->lengthInSamples > (juce::int64) std::numeric_limits<int>::max())
-                {
-                    err = f.getFileName() + " is too long to load.";
-                    return false;
-                }
-                if ((double) reader->lengthInSamples > reader->sampleRate * 3600.0 * limits::kAudioFileHours)
-                {
-                    err = f.getFileName() + " is longer than two hours.";
-                    return false;
-                }
-                const bool isWav = reader->getFormatName() == "WAV file";
-                const bool isAiff = reader->getFormatName() == "AIFF file";
-                if (isWav || isAiff)
-                {
-                    const juce::int64 minHeader = isWav ? 44 : 54;
-                    const juce::int64 bytesPerSample = (juce::int64) (reader->bitsPerSample / 8);
-                    if (reader->bitsPerSample < 8 || (reader->bitsPerSample % 8) != 0 || bytesPerSample <= 0
-                        || fileSize <= minHeader
-                        || (juce::int64) reader->numChannels > (fileSize - minHeader) / bytesPerSample)
-                    {
-                        err = f.getFileName() + " is truncated or corrupt.";
-                        return false;
-                    }
-                    const juce::int64 frameBytes = (juce::int64) reader->numChannels * bytesPerSample;
-                    if (reader->lengthInSamples > (fileSize - minHeader) / frameBytes)
-                    {
-                        err = f.getFileName() + " is truncated or corrupt.";
-                        return false;
-                    }
-                }
-                else if (reader->lengthInSamples / 8192 > fileSize)
-                {
-                    err = f.getFileName() + " is truncated or corrupt.";
-                    return false;
-                }
-                const int n = (int) reader->lengthInSamples;
-                buf.setSize ((int) reader->numChannels, n);
-                if (n > 0 && ! reader->read (&buf, 0, n, 0, true, true))
-                {
-                    err = "Failed to read audio samples from: " + f.getFullPathName();
-                    return false;
-                }
-                rate = reader->sampleRate;
-                return true;
-            };
-
             if (hasFile)
             {
                 juce::AudioBuffer<float> buf;
                 double rate = 0.0;
-                if (! readWavFile (resolvePath (a["file"].toString()), buf, rate, error))
+                if (! listen::readSoundFile (resolvePath (a["file"].toString()), buf, rate, error))
                     return {};
-                return analyze::analyzeBuffer (buf, rate, target, targetLufs).toVar();
+                return listen::shortNumbers (analyze::analyzeBuffer (buf, rate, target, targetLufs).toVar());
             }
 
             struct TempDirGuard
@@ -2232,9 +2221,9 @@ private:
 
                 juce::AudioBuffer<float> buf;
                 double rate = 0.0;
-                if (! readWavFile (stemFile, buf, rate, error))
+                if (! listen::readSoundFile (stemFile, buf, rate, error))
                     return {};
-                return analyze::analyzeBuffer (buf, rate > 0.0 ? rate : session.sampleRate, target, targetLufs).toVar();
+                return listen::shortNumbers (analyze::analyzeBuffer (buf, rate > 0.0 ? rate : session.sampleRate, target, targetLufs).toVar());
             }
 
             RenderOptions opts;
@@ -2251,7 +2240,7 @@ private:
             {
                 juce::AudioBuffer<float> mixBuf;
                 double mixRate = 0.0;
-                if (! readWavFile (juce::File (res.mixFile), mixBuf, mixRate, error))
+                if (! listen::readSoundFile (juce::File (res.mixFile), mixBuf, mixRate, error))
                     return {};
                 effectiveRate = mixRate > 0.0 ? mixRate : session.sampleRate;
                 mixAnalysis = analyze::analyzeBuffer (mixBuf, effectiveRate, target, targetLufs);
@@ -2267,7 +2256,7 @@ private:
                 for (const auto& s : res.stems)
                 {
                     double sRate = 0.0;
-                    if (! readWavFile (juce::File (s.file), sb, sRate, error))
+                    if (! listen::readSoundFile (juce::File (s.file), sb, sRate, error))
                         return {};
                     analyze::TrackSummary summary;
                     std::array<double, pdsp::bands::kCount> bands {};
@@ -2278,10 +2267,11 @@ private:
             }
             const auto masking = analyze::buildMaskingResult (std::move (trackSummaries), trackBands, loudestBandDb);
             const auto maskingVar = masking.toVar();
-
-            return object ({ { "mix", mixAnalysis.toVar() },
-                             { "tracks", maskingVar["tracks"] },
-                             { "masking", maskingVar } });
+            const auto trackList = maskingVar["tracks"];
+            maskingVar.getDynamicObject()->removeProperty ("tracks");   // said once, beside it
+            return listen::shortNumbers (object ({ { "mix", mixAnalysis.toVar() },
+                                                   { "tracks", trackList },
+                                                   { "masking", maskingVar } }));
         }
 
         if (name == "render_stems")
@@ -2675,7 +2665,9 @@ private:
                                        { "automation_points_set_per_call", limits::kAutomationPointsSet }, { "automation_points_listed_per_call", limits::kAutomationPointsListed },
                                        { "automation_lanes_listed_per_call", limits::kAutomationLanesListed },
                                        { "batch_calls", limits::kBatchCalls }, { "snapshots", snapshots::kMaxSnapshots },
-                                       { "snapshot_name_chars", snapshots::kMaxNameChars } }) },
+                                       { "snapshot_name_chars", snapshots::kMaxNameChars },
+                                       { "listen_bars", limits::kListenBars }, { "describe_harmony_chords_listed", limits::kChordsListed },
+                                       { "describe_sound_seconds", limits::kSoundSeconds } }) },
                 { "export", object ({ { "profiles", profileList }, { "bits", juce::Array<juce::var> { 16, 24, 32 } }, { "file_formats", juce::Array<juce::var> { "wav", "flac", "aiff" } }, { "channel_layouts", juce::Array<juce::var> { "stereo", "mono" } } }) },
                 { "midi", object ({ { "ops", ops }, { "grids", grids } }) },
                 { "plugin_formats", formats },
@@ -4104,6 +4096,7 @@ private:
                                                "analyze_audio", "get_engine_stats", "set_clip_effects", "save_snapshot", "restore_snapshot", "delete_snapshot", "set_template_folder", "set_journal_file", "replay_journal", "undo", "redo", "batch" };
         for (const char* r : refused)
             if (toolName == r) return false;
+        if (listen::Tools::handles (toolName)) return false;   // each renders the song or a plugin: a batch is for edits
         if (toolName == "set_track" && args.isObject() && args.hasProperty ("frozen")) return false; // freezing writes a file
         return true;
     }

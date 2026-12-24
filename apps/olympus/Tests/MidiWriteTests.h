@@ -14,7 +14,7 @@ inline void midiWriteChecks()
 {
     using olympus::Editor;
     using olympus::Session;
-    std::printf ("[114] add_notes, step_sequence and the strum op: pitch names, one undo step, a dry run, limits, refusals that change nothing; 99 tools\n");
+    std::printf ("[114] add_notes, step_sequence and the strum op: pitch names, one undo step, a dry run, limits, refusals that change nothing; 105 tools\n");
     juce::String err;
     const auto near = [] (double a, double b) { return std::abs (a - b) < 1.0e-6; };
     const auto setup = [&] (Session& s, Editor& ed)

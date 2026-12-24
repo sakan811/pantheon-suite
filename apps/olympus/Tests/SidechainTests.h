@@ -32,7 +32,7 @@ inline void sidechainChecks()
     using olympus::Session;
     std::printf ("[104] Sidechain routing: a plugin without a sidechain input (or not installed) is refused by name with nothing changed, "
                  "direct, add_plugin, set_plugin_wet and route_sidechain; a route ducks by 0.25 / (1 + 10 x 0.125); none clears; one undo; "
-                 "the cycle, self, master and slot refusals; describe's sidechain_input; 99 tools\n");
+                 "the cycle, self, master and slot refusals; describe's sidechain_input; 105 tools\n");
     tempFolder().getChildFile ("sidechain").createDirectory();
     juce::String err;
 
@@ -131,7 +131,7 @@ inline void sidechainChecks()
         test::check ((bool) bad["isError"] && s.tracks[0]->chain[0]->sidechainTrack == 1, "a slot that does not exist is refused and A keeps its route");
     }
 
-    // 5. the server lists 99 tools, route_sidechain among them
+    // 5. the server lists 105 tools, route_sidechain among them
     {
         Session s;
         insertcheck::prepare (s);
@@ -143,6 +143,6 @@ inline void sidechainChecks()
         if (tools.getArray() != nullptr)
             for (const auto& t : *tools.getArray())
                 named = named || t["name"].toString() == "route_sidechain";
-        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 99 && named, "the server lists 99 tools, route_sidechain among them");
+        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 105 && named, "the server lists 105 tools, route_sidechain among them");
     }
 }
