@@ -21,8 +21,8 @@ namespace olympus
 // plugin that is not added here fails it. It is also what "suite only" (Settings::scanSuiteOnly) keeps.
 inline const juce::StringArray& suiteNames()
 {
-    static const juce::StringArray names { "Aegis Ceiling", "Apollo Curve", "Atlas Span", "Castor Pair", "Dionysus Warmth", "Harmonia Pitch", "Hephaestus Forge",
-                                           "Hera Bond", "Hermes Level", "Hestia Space", "Iris Prism", "Nemesis Hush", "Selene Poly", "Themis Verdict" };
+    static const juce::StringArray names { "Aegis Ceiling", "Aether Hall", "Apollo Curve", "Atlas Span", "Castor Pair", "Dionysus Warmth", "Echo Repeat", "Harmonia Pitch",
+                                           "Hephaestus Forge", "Hera Bond", "Hermes Level", "Hestia Space", "Iris Prism", "Nemesis Hush", "Selene Poly", "Themis Verdict" };
     return names;
 }
 

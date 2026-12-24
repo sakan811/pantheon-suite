@@ -1,6 +1,6 @@
 # Pantheon Suite
 
-A monorepo of 14 mastering and music plugins plus 2 standalone apps named after Greek gods, built with [JUCE](https://juce.com) under AGPL-3.0-or-later.
+A monorepo of 16 mastering and music plugins plus 2 standalone apps named after Greek gods, built with [JUCE](https://juce.com) under AGPL-3.0-or-later.
 
 **Format:** Source-only C++ monorepo (VST3 · AU · Standalone; macOS & Linux; CI runs the tests on Linux — no binaries ship)
 
@@ -22,7 +22,7 @@ flowchart LR
     J --> K["11. Themis Verdict<br/>Final Mastering Check"]
 ```
 
-Alongside the 11-stage mastering chain sit **Hestia Space** (inter-stem spacer), **Harmonia Pitch** (live vocal pitch correction), **Selene Poly** (16-voice synth), **Orpheus Pitch Editor**, and **Olympus Studio**.
+Alongside the 11-stage mastering chain sit **Hestia Space** (inter-stem spacer), **Harmonia Pitch** (live vocal pitch correction), **Selene Poly** (16-voice synth), **Echo Repeat** (delay), **Aether Hall** (reverb), **Orpheus Pitch Editor**, and **Olympus Studio**.
 
 ### Core philosophy
 
@@ -38,10 +38,12 @@ Alongside the 11-stage mastering chain sit **Hestia Space** (inter-stem spacer),
 | Plugin | What it is | Showcase |
 |---|---|---|
 | [Aegis Ceiling](plugins/aegis/README.md) | True-peak limiter: input gain, dBTP ceiling, release, look-ahead, and `8×` inter-sample peak reading. | [docs/showcase.gif](plugins/aegis/docs/showcase.gif) |
+| [Aether Hall](plugins/aether/README.md) | Reverb: room, chamber, hall, and plate with a calibrated decay per band, early reflections, pre-delay, and ducking. | [docs/showcase.gif](plugins/aether/docs/showcase.gif) |
 | [Apollo Curve](plugins/apollo/README.md) | 8-band parametric EQ (bell, shelves, notch, `12–48 dB/oct`), stereo/mid/side, minimum or linear phase. | [docs/showcase.gif](plugins/apollo/docs/showcase.gif) |
 | [Atlas Span](plugins/atlas/README.md) | 6-band music compressor: stereo, L/R, or M/S per band, solo/delta/gain-match, zero-latency or linear-phase, oversampling. | [docs/showcase.gif](plugins/atlas/docs/showcase.gif) |
 | [Castor Pair](plugins/castor/README.md) | Stereo imager: 6-band side width, mid/side level, mono bass, goniometer, and correlation meter. | [docs/showcase.gif](plugins/castor/docs/showcase.gif) |
 | [Dionysus Warmth](plugins/dionysus/README.md) | Saturator: tape, tube, transformer, diode, fold, and clip curves, bias, tone, parallel mix, auto gain, up to `8×` OS. | [docs/showcase.gif](plugins/dionysus/docs/showcase.gif) |
+| [Echo Repeat](plugins/echo/README.md) | Delay: tempo sync, ping-pong, filters and drive inside the loop, modulation, ducking, and a display of where each echo falls. | [docs/showcase.gif](plugins/echo/docs/showcase.gif) |
 | [Harmonia Pitch](plugins/harmonia/README.md) | Natural-sounding live pitch correction for solo vocals. | [docs/showcase.gif](plugins/harmonia/docs/showcase.gif) |
 | [Hephaestus Forge](plugins/hephaestus/README.md) | Mastering harmonic forge: fills in upper harmonics and missing bass fundamentals for tonal balance. | [docs/showcase.gif](plugins/hephaestus/docs/showcase.gif) |
 | [Hera Bond](plugins/hera/README.md) | Glue compressor: peak/RMS detector, soft knee, auto release/makeup, parallel mix, stereo link, sidechain HPF. | [docs/showcase.gif](plugins/hera/docs/showcase.gif) |
@@ -57,7 +59,7 @@ Alongside the 11-stage mastering chain sit **Hestia Space** (inter-stem spacer),
 | App | What it is | Showcase |
 |---|---|---|
 | [Orpheus Pitch Editor](apps/orpheus/README.md) | Offline pitch editor for solo vocals: Viterbi pitch roll, per-note PSOLA resynthesis, 24-bit WAV export. | [docs/showcase.gif](apps/orpheus/docs/showcase.gif) |
-| [Olympus Studio](apps/olympus/README.md) | Multitrack studio: VST3/AU chains, MIDI keyboards and files, groups and VCAs, layered takes with comping, live automation, punch and loop recording, stem render, and a 99-tool MCP server. | [docs/showcase.gif](apps/olympus/docs/showcase.gif) |
+| [Olympus Studio](apps/olympus/README.md) | Multitrack studio: VST3/AU chains, MIDI keyboards and files, groups and VCAs, layered takes with comping, live automation, punch and loop recording, stem render, and a 105-tool MCP server with which an agent that cannot hear can read, measure, and compare the sound. | [docs/showcase.gif](apps/olympus/docs/showcase.gif) |
 
 ### UI colour legend (`Hardware.h`)
 
