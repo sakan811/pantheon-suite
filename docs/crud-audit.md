@@ -18,11 +18,10 @@ Nemesis, Hestia, Atlas, Harmonia and Selene that write settings. It did not read
 
 ## 2. Wrong sound or wrong data
 
-12 to 31, 47, 48, 50 to 52 and 68 are fixed; 11 was wrong (see the last section), and Atlas has no switch of the kind 50 names.
+12 to 31, 47 to 52 and 68 are fixed; 11 was wrong (see the last section), and Atlas has no switch of the kind 50 names.
 
 | # | Where | What happens | |
 |---|---|---|---|
-| 49 | `plugins/themis/plugin/Source/PluginProcessor.cpp` (`setStateInformation`) | A session loaded into an open instance keeps the reference of the one before it, and a LEARN still running puts its curve into the new session. The reference itself is not saved, and no document says so. | V |
 | 61 | `apps/olympus/Source/Session.h` (`runChain`, `releasedNotes`) | An edit that ends a clip's note also ends a key held live at the same pitch on that track, and puts a live pedal or bend back to what the clips say. | V |
 | 62 | `apps/olympus/Source/Session.h` (`releaseStoppedLocked`) | A clip dragged off a sounding note and back within one audio block, or an edit undone within it, strikes the note again. | V |
 | 64 | `apps/olympus/Source/Edit.h` (`captureIfNeeded`, `record`) | Every edit, a fader step too, scans the MIDI clips twice under the session lock: 0.8 ms a scan with 30 tracks and 120,000 bend events (measured), next to 0.5 ms for the snapshot copy. With such a project and a very small block, a drag could make the callback miss blocks. | R |
@@ -49,10 +48,6 @@ Nemesis, Hestia, Atlas, Harmonia and Selene that write settings. It did not read
 - **71. Olympus, piano roll:** notes can be copied, pasted, duplicated and deleted, but not cut (Cmd+X does nothing there), and the points of the controller lane can be neither selected nor copied: one at a time only. (V)
 
 What the Olympus window lacks of its server's tools is in [its roadmap](../apps/olympus/docs/ROADMAP.md) (`### Window controls missing for shipped tools`).
-
-## 5. Missing tests
-
-`tonal_analyzer_cost_per_frame` in Themis' `make test` compares wall-clock time with a limit, so a busy machine can fail it (one run of nine had one failure, whose message was not kept: this check is the likely one, not a proven one).
 
 ## Checked and found in order
 

@@ -331,6 +331,19 @@ void ThemisProcessor::setStateInformation (const void* data, int sizeInBytes)
         stored.setProperty ("value", 0.0, nullptr);
         tree.appendChild (stored, nullptr);
     }
+    // The reference is for listening and is not saved, so the one of the session before must not stay in this one. The message thread owns it; the host may load on another.
+    int session = 0;
+    {
+        const juce::ScopedLock sl (curveLock);
+        session = ++sessionLoads;
+    }
+    if (juce::MessageManager::existsAndIsCurrentThread())
+        clearReference();
+    else
+        juce::MessageManager::callAsync ([this, session, aliveFlag = alive] {
+            if (aliveFlag->load() && session == sessionLoads.load())
+                clearReference();
+        });
     apvts.replaceState (tree);
     ab.loadFrom (tree); // a session from before A / B has no abSlot: it opens on slot 0
 
@@ -527,36 +540,44 @@ void ThemisProcessor::setParameterValue (const juce::String& id, float plainValu
     }
 }
 
-void ThemisProcessor::putCustomCurve (const themis::TargetCurve& c, bool valid)
+bool ThemisProcessor::putCustomCurve (const themis::TargetCurve& c, bool valid, int session)
 {
     const juce::ScopedLock sl (curveLock);
+    if (session != sessionLoads.load())
+        return false;
     customCurve = c;
     customCurveValid = valid;
     ++curveCount;
+    return true;
 }
 
 // There is one custom curve and it is not a parameter: without this UNDO would bring the target choice back but not the curve that was replaced.
 struct ThemisProcessor::CurveChange : juce::UndoableAction
 {
-    CurveChange (ThemisProcessor& p, const themis::TargetCurve& c, const juce::ScopedLock&) : owner (p), before (p.customCurve), after (c), hadOne (p.customCurveValid) {}
-    bool perform() override { owner.putCustomCurve (after, true); return true; }
-    bool undo() override { owner.putCustomCurve (before, hadOne); return true; }
+    CurveChange (ThemisProcessor& p, const themis::TargetCurve& c, int forSession, const juce::ScopedLock&) : owner (p), before (p.customCurve), after (c), hadOne (p.customCurveValid), session (forSession) {}
+    bool perform() override { return owner.putCustomCurve (after, true, session); }
+    bool undo() override { return owner.putCustomCurve (before, hadOne, session); }
     ThemisProcessor& owner;
     const themis::TargetCurve before, after;
     const bool hadOne;
+    const int session; // a step that a load overtakes on its way into the history (the load clears it) must not touch the next session's curve
 };
 
-void ThemisProcessor::setCustomCurve (const themis::TargetCurve& c, bool selectIt)
+bool ThemisProcessor::setCustomCurve (const themis::TargetCurve& c, bool selectIt, std::optional<int> session)
 {
     ui::beginUndoStep (apvts, "Custom curve");
     std::unique_ptr<CurveChange> change;
     {
         const juce::ScopedLock sl (curveLock); // a host may load a session off this thread
-        change = std::make_unique<CurveChange> (*this, c, sl);
+        change = std::make_unique<CurveChange> (*this, c, session.value_or (sessionLoads.load()), sl);
     }
-    undo.perform (change.release());
+    if (!undo.perform (change.release()))
+        return false; // another session was loaded first
+    if (session.has_value() && *session != sessionLoads.load())
+        return false;
     if (selectIt)
         setParameterValue (params::target, static_cast<float> (params::customTargetIndex()));
+    return true;
 }
 
 void ThemisProcessor::learnFromFiles (const juce::Array<juce::File>& files, std::function<void (const juce::String&)> onDone)
@@ -569,7 +590,7 @@ void ThemisProcessor::learnFromFiles (const juce::Array<juce::File>& files, std:
 
     if (pool == nullptr)
         pool = std::make_unique<juce::ThreadPool> (1);
-    pool->addJob ([this, files, onDone, aliveFlag = alive] {
+    pool->addJob ([this, files, onDone, aliveFlag = alive, session = sessionLoads.load()] {
         juce::AudioFormatManager formats;
         formats.registerBasicFormats();
 
@@ -622,12 +643,15 @@ void ThemisProcessor::learnFromFiles (const juce::Array<juce::File>& files, std:
                 error = "Skipped: " + failed.joinIntoString (", ");
         }
 
-        juce::MessageManager::callAsync ([this, aliveFlag, curve, error, onDone, ok = !tracks.empty()] {
+        juce::MessageManager::callAsync ([this, aliveFlag, curve, error, onDone, session, ok = !tracks.empty()] {
             if (!aliveFlag->load())
                 return;
-            if (ok)
-                setCustomCurve (curve, true);
             learning.store (false);
+            if (ok ? !setCustomCurve (curve, true, session) : session != sessionLoads.load())
+            {
+                onDone ("Another session was loaded while the tracks were analysed, so its target was left as it is. Learn again to use them here.");
+                return;
+            }
             onDone (error);
         });
     });

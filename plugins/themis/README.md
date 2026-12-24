@@ -71,7 +71,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Group | Control / Readout | Range / Options | Default | Purpose |
 |---|---|---|---|---|
-| **TARGET** | **Target curve** + **Learn…** / **Closest** | 7 built-ins + `Custom` (`.themiscurve`) | `Modern Pop / Streaming` | Reference tonal band; `Closest` picks nearest built-in after `20 s`; **Learn** and **Load curve** ask before they replace the one custom curve |
+| **TARGET** | **Target curve** + **Learn…** / **Closest** | 7 built-ins + `Custom` (`.themiscurve`) | `Modern Pop / Streaming` | Reference tonal band; `Closest` picks nearest built-in after `20 s`; **Learn** and **Load curve** ask before they replace the one custom curve; a session loaded while **Learn** runs keeps its own |
 | **TARGET** | **Copy EQ** / **HOLD CURVE** | Actions | — | Copy fitted EQ + target curve (`pdsp::link`) + fill band; freeze ghost curve |
 | **JUDGE** | **Averaging** / **Tolerance** | `10 s`, `30 s`, `2 min`, `Infinite` · scale | `Infinite` · `1.00×` | Analysis window; target band width scale |
 | **JUDGE** | **True-Peak Ceiling** | `-6.0 – 0.0 dBTP` | `-1.0 dBTP` | Ceiling for clipping/peak verdicts & Aegis `COPY` |
@@ -80,7 +80,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 | **JUDGE** | **UNDO / REDO** / **A B** | `Cmd+Z` / `Shift+Cmd+Z` · two settings | `A` | Every setting, one step per gesture; a custom curve replaced by **Learn** or **Load curve** comes back too. `A` / `B` hold two settings (the active one is saved), not two custom curves |
 | **SESSION** | **RESET** / **AUTO RESET** | Action / Toggle | `On` | Clears meters/event log (64-entry cap); auto-resets at timeline start (`≤ 0.05 s`) |
 | **AUDITION** | **S / M** (`MID`, `SIDE`, `L`, `R`, 6 bands) | `SUB 20–60`, `BASS 60–250`, `LOW-MID 250–500`, `MIDRANGE 500–2k`, `UPPER-MID 2k–6k`, `HIGH 6k–20k` | Off | LR4-crossed monitoring (`10 ms` fade; never saved; ignored offline) |
-| **COMPARE** | **STREAM ON** / **LOAD** / **REF** | Level-down preview / 6-min reference file | Off | Hear streaming loudness normalisation or loudness-matched reference; with one loaded, **LOAD** is a menu that also removes it |
+| **COMPARE** | **STREAM ON** / **LOAD** / **REF** | Level-down preview / 6-min reference file | Off | Hear streaming loudness normalisation or loudness-matched reference; with one loaded, **LOAD** is a menu that also removes it. The reference is not saved: a session opens without one |
 
 - **Readouts:** `TONE AND DYNAMICS` (`LOW`, `LOW-MID`, `HIGH-MID`, `HIGH`, `LOW CREST` `20–250 Hz` `6–10 dB` typical, `FUNDAMENTAL` `30–250 Hz`), `TRANSLATION, STEREO AND PEAKS` (`DEVICE LOSS`, `MONO FOLD`, `LOW-END MONO` `< 150 Hz`, `WORST BAND`, `PHASE CHECK`, `CLIPPING` + DC offset hover `≥ −60 dBFS` warn / `≥ −40 dBFS` bad), `CREST PER BAND (READOUT ONLY)` (6 `MusicBands.h` bands), `MASTER PLAN & LOUDNESS` (Integrated, Momentary `400 ms`, Short-term `3 s`, `PLR` `< 6 dB` warn / `< 4 dB` bad, `LRA` EBU Tech 3342, Mono-sum loudness, Block dynamics `3 s` loudest `20%`: `≤ 8 dB` limited / `≥ 12 dB` dynamic, Silence edges, `SNAP`, `COPY ALL`, `TEXT` / `Shift-TEXT`).
 - **History Graphs (`60 s`):** `LEVEL` (`BANDS`, `MID / SIDE`, `LEFT / RIGHT`, `PEAKS`, `LOUDNESS` `±1 LU` band / `> 50%` or `> 6 LU` warn, `CREST` `~85 ms` `< 8 / > 12 dB`, `SPECTROGRAM` 16384-pt FFT `85 ms` hop `1/6`-oct `4.5 dB/oct` tilt `60 dB` range); `FUNDAMENTAL` (`BALANCE` `> +15 dB` sub-heavy / `< −6 dB` harmonic-rich, `LEVELS`, `PITCH` `< 40 Hz` floor).
