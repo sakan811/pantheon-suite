@@ -50,7 +50,7 @@ inline void resourceChecks()
     const auto prompts = rpc ("prompts/list", "{}")["result"]["prompts"];
     juce::StringArray names;
     for (const auto& p : *prompts.getArray()) names.add (p["name"].toString());
-    test::check (names.joinIntoString (",") == "mix_stems,master_mix,check_session", "three prompts: " + names.joinIntoString (",").toStdString());
+    test::check (names.joinIntoString (",") == "mix_stems,master_mix,arrange_song,design_sound,check_session", "five prompts: " + names.joinIntoString (",").toStdString());
     const auto toolList = rpc ("tools/list", "{}")["result"]["tools"];
     juce::StringArray tools;
     for (const auto& t : *toolList.getArray()) tools.add (t["name"].toString());

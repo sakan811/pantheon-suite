@@ -34,6 +34,7 @@ Source/ReaperProject.h the reader of an .rpp text session: tempo, tracks with vo
 Source/SessionImport.h `sessionimport::run`: the import of either format as one batch, used by `import_session` and by
 Source/LiveLoudness.h the master's momentary, short-term and integrated loudness (BS.1770, gated, a fixed histogram),
 Source/Export.h  export_mix's core
+Source/Listen.h  what a sound is like, for an agent that cannot hear; Source/ListenTools.h the six MCP tools over it
 Source/Analyze.h  DSP mixing & mastering analysis
 Source/Settings.h  plugin folders, scanSuiteOnly, unlicensedPlugins
 Source/Main.cpp  the app and its 16:10 window; Source/McpMain.cpp the server main
@@ -128,6 +129,7 @@ Tests/  Tests.cpp
 - An import names what it leaves out, and writes audio before the session
 - Controllers play with the notes and are a plain list
 - The server's MIDI tools call the Editor's operators and add nothing of their own to the notes
+- The listening tools change nothing and play fresh copies
 - An export renders the mix once as float and works on the result
 - The writer does nothing while a render runs
 
