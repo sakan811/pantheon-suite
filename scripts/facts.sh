@@ -8,6 +8,7 @@
 #   scripts/facts.sh repo             counts, layout, licence headers, CI rules, links, agent files: lines `ok|FAIL <check> - <detail>`
 #   scripts/facts.sh suite            dependency direction, who uses each shared/ header, what every module has: lines as above
 #   scripts/facts.sh module <name>    one plugin or app: targets, test groups, files, outline of its CLAUDE.md and README (line numbers)
+#   scripts/facts.sh checks [commit]  the check every pull request gets from each CI job, by name: what GitHub must require on main
 #   scripts/facts.sh route [base]     the agents that own the changed files (default base: main), one `agent: files` line each
 #
 # A FAIL line is a mechanical fact (a file is missing, a header absent): it needs no judgement and no second look. What it cannot decide
@@ -20,6 +21,21 @@ cd "$root"
 modules() { for d in plugins/* apps/*; do [ -f "$d/CMakeLists.txt" ] && echo "$d"; done; }
 say() { printf '%s %s - %s\n' "$1" "$2" "$3"; }          # status check detail
 src_files() { git ls-files -- '*.h' '*.cpp' '*.mm' '*.sh' '*.py' '*.cmake' '*.yml' 2>/dev/null | grep -vE '^(third_party/|\.github/dependabot\.yml)'; }
+
+# One line per job of each workflow that runs on pull requests (its `name:`, else its id). `changes` only decides whether the others run.
+cmd_checks()
+{
+    local commit="${1:-}" f
+    { if [ -n "$commit" ]; then git ls-tree --name-only "$commit" .github/workflows/; else ls .github/workflows/*; fi; } | grep -E '\.ya?ml$' | while read -r f; do
+        { if [ -n "$commit" ]; then git show "$commit:$f"; else cat "$f"; fi; } | awk '
+            function out() { if (pr && id != "" && id != "changes") print (name != "" ? name : id); id = name = "" }
+            /^  pull_request:|^on:.*pull_request/ { pr = 1 }
+            /^jobs:/ { jobs = 1; next }
+            jobs && /^  [A-Za-z0-9_-]+:/ { out(); id = $1; sub(/:.*/, "", id) }
+            jobs && /^    name: / { name = $0; sub(/^    name: */, "", name); sub(/ +#.*/, "", name); gsub(/^["\x27]|["\x27]$/, "", name) }
+            END { out() }'
+    done
+}
 
 cmd_repo()
 {
@@ -54,6 +70,8 @@ cmd_repo()
     if [ -z "$bad" ]; then say ok ci-paths "no workflow filters its triggers by paths:"; else say FAIL ci-paths "paths: filter at $(echo "$bad" | tr '\n' ' ')"; fi
     bad=$(grep -nE '^\s*-?\s*uses:\s' .github/workflows/*.yml | grep -vE 'uses:\s+[^ @]+@[0-9a-f]{40}\b|uses:\s+\./' | head -5)
     if [ -z "$bad" ]; then say ok ci-pins "every action is pinned to a commit SHA"; else say FAIL ci-pins "not SHA-pinned: $(echo "$bad" | tr '\n' ' ')"; fi
+    bad=$(cmd_checks | sort | uniq -d | tr '\n' ';')
+    if [ -z "$bad" ]; then say ok ci-check-names "every CI check has a name of its own"; else say FAIL ci-check-names "used by more than one job, so GitHub cannot require each: $bad"; fi
     bad=$(grep -LE '^permissions:' .github/workflows/*.yml | tr '\n' ' ')
     if [ -z "$bad" ]; then say ok ci-permissions "every workflow sets permissions:"; else say FAIL ci-permissions "no top-level permissions: in $bad"; fi
     bad=$(grep -nE 'actions/(upload|download)-artifact|softprops/action-gh-release|gh release' .github/workflows/*.yml | head -3)
@@ -209,6 +227,7 @@ case "${1:-}" in
     repo)   cmd_repo ;;
     suite)  cmd_suite ;;
     module) shift; cmd_module "${1:-}" ;;
+    checks) shift; cmd_checks "${1:-}" ;;
     route)  shift; cmd_route "${1:-}" ;;
-    *) sed -n '5,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '5,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

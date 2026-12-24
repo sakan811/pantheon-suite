@@ -53,8 +53,11 @@ jobs:
           echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
 
   linux:
+    # A name of its own: with one name for every plugin, GitHub takes the first to report for all of them.
+    name: linux (iris)
     needs: changes
-    if: needs.changes.outputs.relevant == 'true'
+    # A `changes` job that failed counts as relevant: a job skipped because of it would report success.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.relevant == 'true') }}
     # The DSP tests (IrisTests), the display driven with synthetic mouse events and audio (IrisUiCheck). The plugin itself
     # is not built here (VST3, AU, universal binaries), so IrisHostCheck, which loads the built VST3, and auval are run by hand.
     runs-on: ubuntu-latest

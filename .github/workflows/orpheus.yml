@@ -53,8 +53,11 @@ jobs:
           echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
 
   linux:
+    # A name of its own: with one name for every plugin, GitHub takes the first to report for all of them.
+    name: linux (orpheus)
     needs: changes
-    if: needs.changes.outputs.relevant == 'true'
+    # A `changes` job that failed counts as relevant: a job skipped because of it would report success.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.relevant == 'true') }}
     # The signal processing (OrpheusTests) and the session, player and window driven with synthetic events (OrpheusUiCheck). The app itself is not built here.
     # No audio device and no display are needed.
     runs-on: ubuntu-latest

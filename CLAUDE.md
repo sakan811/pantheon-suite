@@ -110,4 +110,4 @@ Every README embeds its pictures, made by the module's `Snapshot` target and nev
 - Third-party code needs a compatible licence and an entry in [NOTICE.md](NOTICE.md). Do not name other companies' products in
   a UI or in source comments; a README may mention one where it is factual and neutral, and NOTICE.md carries the trademark note.
 - CI runs per plugin; workflows are SHA-pinned with read-only tokens. Do not add a release or artifact upload.
-- **A workflow never filters by `paths:` on its `on:` triggers** (a required check would then wait for ever; `facts.sh` checks it). The per-plugin workflows start with a `changes` job instead; its comment says why. A new plugin's workflow copies that job, with its own paths.
+- **A workflow never filters by `paths:` on its `on:` triggers** (a required check would then wait for ever; `facts.sh` checks it). The per-plugin workflows start with a `changes` job instead; its comment says why. A new plugin's workflow copies that job, with its own paths and check name.
