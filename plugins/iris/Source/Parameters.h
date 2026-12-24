@@ -376,6 +376,22 @@ inline int addBand (juce::AudioProcessorValueTreeState& s, BandType type, double
     return slot;
 }
 
+// Copies band `band` with every setting into the first free slot as one undo step and switches it on last, so the audio thread never runs it half made. Returns
+// the slot, or -1 when the band is off or none is free. The copy sits exactly on the original: the user then moves it.
+inline int duplicateBand (juce::AudioProcessorValueTreeState& s, int band)
+{
+    const int slot = freeBandSlot (s);
+    if (! isBandOn (s, band) || slot < 0)
+        return -1;
+    ui::beginUndoStep (s, "Duplicate band");
+    for (auto field : { &BandIds::type, &BandIds::place, &BandIds::freq, &BandIds::gain, &BandIds::q, &BandIds::slope, &BandIds::dyn, &BandIds::dynMode, &BandIds::threshold,
+                        &BandIds::ratio, &BandIds::range, &BandIds::attack, &BandIds::release, &BandIds::autoTimes, &BandIds::listen })
+        if (auto *from = s.getParameter (bandIds (band).*field), *to = s.getParameter (bandIds (slot).*field); from != nullptr && to != nullptr)
+            setParameter (*to, from->getValue());
+    setParameterValue (s, bandIds (slot).on, 1.0f); // last
+    return slot;
+}
+
 // Switches a band off. A band that is already off is left alone, with no undo step.
 inline void removeBand (juce::AudioProcessorValueTreeState& s, int band)
 {

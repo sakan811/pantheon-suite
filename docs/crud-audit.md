@@ -22,14 +22,13 @@ Nemesis, Hestia, Atlas, Harmonia and Selene that write settings. It did not read
 
 ## 4. Missing operations
 
-55 is done.
+55 and 60 are done.
 
 - **56. Olympus, window:** a MIDI clip cannot be split, copied, cut or duplicated from its menu. "Split at playhead" says that no clip is there, and Duplicate leaves the MIDI clips of a mixed
   selection out without a word. `duplicate_clip` on the server takes both kinds. (V)
 - **57. Olympus:** a track cannot be duplicated, in the window or on the server. (V)
 - **58. Olympus, server:** `list_presets` and `load_preset` know the factory presets only, not those the user saved in a plugin of the suite; snap, metronome, track arm and input, and the monitor chain have no tool. (V)
 - **59. User presets:** Harmonia and Themis have none, because they have no factory presets and no preset box. (V)
-- **60. Duplicate band** is in Hephaestus, but not in Apollo or Iris. (V)
 - **71. Olympus, piano roll:** notes can be copied, pasted, duplicated and deleted, but not cut (Cmd+X does nothing there), and the points of the controller lane can be neither selected nor copied: one at a time only. (V)
 
 What the Olympus window lacks of its server's tools is in [its roadmap](../apps/olympus/docs/ROADMAP.md) (`### Window controls missing for shipped tools`).

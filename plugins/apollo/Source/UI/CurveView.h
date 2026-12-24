@@ -11,7 +11,7 @@
 namespace apollo::gui
 {
 // The curve of the bands on glass, and a node for each: drag it sideways for the frequency and up and down for the gain, turn the wheel over it for the width,
-// double-click it to switch the band on or off, double-click empty glass to add a band there. LISTEN in the corner plays the selected band's region alone (a band-pass at its frequency and width). The curve is `responseDb` of the settings, so it is the filter that runs (minimum phase and linear phase have
+// double-click it to switch the band on or off, double-click empty glass to add a band there, right-click a node to duplicate it. LISTEN in the corner plays the selected band's region alone (a band-pass at its frequency and width). The curve is `responseDb` of the settings, so it is the filter that runs (minimum phase and linear phase have
 // the same magnitude). Behind the curve, an analyser draws the sound before the bands (pale) and after them (dark), on its own scale (kAnalyzerTopDb down
 // kAnalyzerRangeDb) with the tilt every analyser of the repository has; the ANALYZER switch in the corner turns it off, and it is kept with the session.
 class CurveView : public juce::Component, public juce::SettableTooltipClient
@@ -134,14 +134,14 @@ public:
         return { xOf (b.freqHz), yOf (hasGain (b.type) ? b.gainDb : 0.0) };
     }
 
-    // The band whose node is nearest to a point, within the reach of a mouse; -1 if none.
+    // The band whose node is nearest to a point, within the reach of a mouse; -1 if none. Of nodes on the same spot (a fresh duplicate and its original) the selected one.
     int nodeNear (juce::Point<float> p) const
     {
         int best = -1;
         float bestDistance = 16.0f;
         for (int i = 0; i < kBands; ++i)
         {
-            const float d = nodeOf (i).getDistanceFrom (p);
+            const float d = nodeOf (i).getDistanceFrom (p) - (i == selected ? 0.5f : 0.0f);
             if (d < bestDistance)
             {
                 best = i;
@@ -186,6 +186,15 @@ public:
         return -1;
     }
 
+    // Duplicate band (the node's right-click menu): the copy is selected, on top of the original, so a drag moves it away. Returns it, or -1 when no band is free.
+    int duplicate (int band)
+    {
+        const int copy = duplicateBand (apvts, band);
+        if (copy >= 0)
+            select (copy);
+        return copy;
+    }
+
     // Delete / Backspace switches the selected band off: its settings stay, as its ON switch keeps them. The selection moves to the next band that is on
     // (wrapping round); with none on it stays here, and LISTEN, which follows it, ends. A text field that has the focus keeps the keys.
     bool keyPressed (const juce::KeyPress& key) override
@@ -220,11 +229,25 @@ public:
         if (e.mods.isPopupMenu())
         {
             juce::PopupMenu menu;
+            const int band = nodeNear (e.position);
+            if (band >= 0)
+            {
+                const auto now = readParams (apvts);
+                std::array<bool, kBands> used {};
+                used[(size_t) band] = true;
+                bool room = false;
+                for (int i = 0; i < kBands; ++i)
+                    room = room || isFree (now, i, used);
+                menu.addItem (2, "Duplicate band", now.bands[(size_t) band].on && room);
+                menu.addSeparator();
+            }
             menu.addItem (1, hasReference() ? "Clear the reference (" + referenceName + ")" : juce::String ("No reference: PASTE Copy EQ from Themis"), hasReference());
-            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this] (int chosen)
+            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this, band] (int chosen)
                                 {
                                     if (chosen == 1)
                                         clearReference();
+                                    else if (chosen == 2)
+                                        duplicate (band);
                                 });
             return;
         }

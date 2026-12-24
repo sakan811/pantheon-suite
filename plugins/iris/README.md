@@ -51,7 +51,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 | Recipe / Gesture | What you see, hear & measure |
 |---|---|
-| Double-click display / drag (`Shift` fine) / wheel (`Q`/slope) / double-click node / `Del` | Inserts bell at clicked gain, adjusts freq/gain/Q, resets node to `0 dB` & `Q 1.0`, or removes band (`CLEAR ALL` clears all in 1 undo step). |
+| Double-click display / drag (`Shift` fine) / wheel (`Q`/slope) / double-click node / right-click node / `Del` | Inserts bell at clicked gain, adjusts freq/gain/Q, resets node to `0 dB` & `Q 1.0`, opens its menu (type, placement, solo, `Duplicate band`), or removes band (`CLEAR ALL` clears all in 1 undo step). |
 | **DYNAMIC** on + `Above` + **Sidechain** (`Range -4 dB` at kick fundamental) | External key ducks bass only while kick hits (`-12.00 dB` when SC loud, `+0.000 dB` when silent); click `N OTHER IRIS FOUND` pill for zero-routing peer masking. |
 | Double-click orange resonance marker or mauve `MASK` label | Inserts narrow dynamic bell on standing peak (`≥ 6 dB` above `1/12–1/3` oct mean) or static bell for `6 dB` clash clearance (`≤ 12 dB`). |
 | **LEARN REF** (`≥ 3 s` playback) → **LEARN REF** → **MATCH EQ** (or **PASTE** from Themis) | Fits up to `6` stereo bands (`≤ 12 dB`, `Q 0.4–2.0`) over `~2/3` octave; **PASTE AMOUNT** (`0–100%`) scales pasted gains. |

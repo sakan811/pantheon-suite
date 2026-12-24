@@ -100,10 +100,44 @@ int main()
         const auto added = readParams (proc.apvts).bands[2];
         check (added.on && added.type == Type::bell && std::fabs (added.freqHz - 5000.0) < 50.0 && std::fabs (added.gainDb + 6.0) < 0.2 && view.selected == 2,
                fmt ("a double-click on empty glass adds a bell in the first free band (%.0f Hz, %+.1f dB) and selects it", added.freqHz, added.gainDb));
+        // Duplicate band: every setting goes to the first free band, as one undo step.
+        {
+            setValue (proc.apvts, bandIds (2).q, 3.0f);
+            setValue (proc.apvts, bandIds (2).slope, 2.0f);
+            setValue (proc.apvts, bandIds (2).target, (float) (int) Target::side);
+            const auto before = readParams (proc.apvts);
+            const int copy = view.duplicate (2);
+            const auto after = readParams (proc.apvts);
+            bool same = copy >= 0 && copy != 2 && isIdentity (before.bands[(size_t) copy]) && view.selected == copy;
+            for (auto field : { &BandIds::on, &BandIds::type, &BandIds::freq, &BandIds::gain, &BandIds::q, &BandIds::slope, &BandIds::target })
+                same = same && std::fabs (proc.apvts.getRawParameterValue (bandIds (2).*field)->load() - proc.apvts.getRawParameterValue (bandIds (std::max (0, copy)).*field)->load()) < 1e-3f;
+            int others = 0;
+            for (int i = 0; i < kBands; ++i)
+            {
+                const auto &a = before.bands[(size_t) i], &b = after.bands[(size_t) i];
+                others += i != copy && (a.on != b.on || a.type != b.type || a.slope != b.slope || a.target != b.target || std::fabs (a.freqHz - b.freqHz) + std::fabs (a.gainDb - b.gainDb) + std::fabs (a.q - b.q) > 1e-6) ? 1 : 0;
+            }
+            check (same && others == 0, fmt ("Duplicate band copies every setting into a free band and selects it (band %d)", copy + 1));
+            ui::flushUndo (proc.apvts);
+            check (view.nodeNear (view.nodeOf (copy)) == copy, "... and a press on the two takes the copy");
+            proc.undo.undo();
+            const auto back = readParams (proc.apvts).bands[(size_t) std::max (0, copy)];
+            check (back.on == before.bands[(size_t) std::max (0, copy)].on && isIdentity (back), "... and one UNDO takes the copy away");
+            setValue (proc.apvts, bandIds (1).on, 1.0f);
+            setValue (proc.apvts, bandIds (1).gain, 0.0f);
+            const int first = view.duplicate (1), second = view.duplicate (1);
+            check (first >= 0 && second >= 0 && first != second, "a band at 0 dB duplicated twice gives two copies");
+            for (const int i : { first, second })
+                setValue (proc.apvts, bandIds (std::max (0, i)).on, 0.0f);
+            setValue (proc.apvts, bandIds (6).on, 0.0f);
+            check (view.duplicate (6) == -1, "a band that is off is not duplicated");
+            view.select (2);
+        }
         for (int i = 0; i < kBands; ++i)
             if (isIdentity (readParams (proc.apvts).bands[(size_t) i]))
                 setValue (proc.apvts, bandIds (i).on, 1.0f), setValue (proc.apvts, bandIds (i).gain, 4.0f);
         check (view.addBandAt (empty) == -1, "with every band in use a double-click adds nothing");
+        check (view.duplicate (2) == -1, "... and Duplicate band neither");
 
         // LISTEN: monitoring, not a parameter; it follows the selected band and ends with the window.
         view.mouseDown (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), view.listenButton().getCentre(), juce::ModifierKeys(), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &view, &view,
