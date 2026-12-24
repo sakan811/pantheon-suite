@@ -14,7 +14,7 @@ scripts/agents.sh check                           # verify .claude/agents and .a
 
 ## Start here (the map, top-down)
 
-Bigger picture: [docs/MODULES.md](docs/MODULES.md) (every plugin and app: role, chain stage, how they connect, where its detail is). Other reference: [docs/STATUS.md](docs/STATUS.md) (what is not yet in line, CI coverage), [docs/agents.md](docs/agents.md) (agent roster and chains), [docs/crud-audit.md](docs/crud-audit.md) (open findings of the CRUD audit).
+Bigger picture: [docs/MODULES.md](docs/MODULES.md) (every plugin and app: role, chain stage, how they connect, where its detail is). Other reference: [docs/STATUS.md](docs/STATUS.md) (what is not yet in line, CI coverage), [docs/agents.md](docs/agents.md) (agent roster and chains).
 
 Read in this order and stop when you have what the task needs; each level owns only its own facts and links up, never copies.
 
