@@ -1,6 +1,6 @@
 # Roadmap: what to run on a Mac
 
-The fixes of the CRUD audit ([crud-audit.md](crud-audit.md)) were built and tested on Linux only. This file owns the checks that need a Mac or a person at the window. Delete an item when it is done, and the file when none is left.
+The fixes of the CRUD audit (every finding is closed) were built and tested on Linux only. This file owns the checks that need a Mac or a person at the window. Delete an item when it is done, and the file when none is left.
 
 Done on a Mac at `03ae0c2`: every module's tests, `ThemisSmoke`, and the builds of both apps; the `macos` job passed on #106.
 
@@ -15,6 +15,8 @@ Olympus:
 - [ ] Save over another project's file, and over a file the server changed: each asks first.
 - [ ] Render stems into a folder that holds audio the project uses: refused, and nothing is written.
 - [ ] A plugin's Wet / Dry menu, and "New group..." in a track's menu: one UNDO takes each back.
+- [ ] Duplicate track while playing, on a track with a third-party plugin: no dropout, and the copy's plugin has the same settings.
+- [ ] A preset saved in an AU of the suite is loaded by the server's `load_preset` (the VST3 was run on Linux).
 - [ ] Restore a snapshot made at another sample rate while playing: playback stops, and the audio has the right pitch and length.
 
 Orpheus:
@@ -22,6 +24,7 @@ Orpheus:
 - [ ] UNDO with the keyboard in the middle of a drag of a note.
 
 Plugins, in a DAW (AU and VST3):
+- [ ] Harmonia and Themis: save, rename and delete a preset of your own in the new PRESET box.
 - [ ] Save, close and open a session with a reference in Apollo, Iris and Hermes, with the editor open and closed.
 - [ ] Hermes and Themis: change the session's sample rate with a reference loaded, and again with its file moved away.
 - [ ] Hephaestus: delete a saved preset's file, open the session: the box says "(file gone)", and a 40-character name still shows it.
