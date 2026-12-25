@@ -3,6 +3,7 @@
 
 #pragma once
 
+// The imager as a plugin: parameters, undo, A/B, presets and the display taps around the engine.
 #include "Parameters.h"
 #include "Presets.h"
 #include <pantheon/dsp/AnalyzerTap.h>

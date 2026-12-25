@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The Pantheon authors
 
+// The processor's wiring: MIDI and state in, the synth engine out.
+
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include <array>
