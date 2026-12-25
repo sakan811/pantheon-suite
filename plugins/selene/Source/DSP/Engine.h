@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "Strings.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -46,6 +47,8 @@ struct MidiEvent
 
 struct EngineParams
 {
+    StringParams string;            // off: OSC 1 is the oscillator; else a string sounds in its place
+
     VoiceMode voiceMode = VoiceMode::poly;
     float glideMs = 0.0f;           // 0..500 ms
     float drift = 0.20f;            // 0..1
@@ -331,6 +334,8 @@ public:
         const int echoSamples = (int) std::ceil (1.25 * sampleRate) + 8;
         echoBufL.assign ((size_t) echoSamples, 0.0f);
         echoBufR.assign ((size_t) echoSamples, 0.0f);
+        for (auto& v : voices)
+            v.string.prepare (sampleRate);
         reset();
     }
 
@@ -339,6 +344,7 @@ public:
         for (size_t i = 0; i < voices.size(); ++i)
         {
             voices[i].reset();
+            voices[i].string.seed (0x2545f491u + 0x9e3779b9u * (uint32_t) i);
             // Deterministic per-voice slow drift starting phases
             voices[i].driftPhaseA = detail::wrapPhase ((double) i * 0.1731 + 0.11);
             voices[i].driftPhaseB = detail::wrapPhase ((double) i * 0.3179 + 0.43);
@@ -463,6 +469,7 @@ public:
             v.triggerOrder = nextTriggerOrder++;
             v.noteGroup = nextGroupId++;
             v.ampEnv.gateOn (retrigger);
+            v.string.trigger (vel, ! retrigger);
             v.fltEnv.gateOn (retrigger);
             lastMonoNote = clampedNote;
             return;
@@ -503,6 +510,7 @@ public:
                 v.triggerOrder = nextTriggerOrder++;
                 v.noteGroup = group;
                 v.ampEnv.gateOn (true);
+                v.string.trigger (vel, false);
                 v.fltEnv.gateOn (true);
             }
             lastPolyNote = (double) clampedNote;
@@ -530,6 +538,7 @@ public:
         v.triggerOrder = nextTriggerOrder++;
         v.noteGroup = nextGroupId++;
         v.ampEnv.gateOn (true);
+        v.string.trigger (vel, false);
         v.fltEnv.gateOn (true);
         lastPolyNote = (double) clampedNote;
         hasPlayedPoly = true;
@@ -562,6 +571,8 @@ public:
                 {
                     // Legato return to previous held note
                     const auto& prev = monoHeldNotes[(size_t) (monoHeldCount - 1)];
+                    if (prev.note != v.note)
+                        v.string.trigger (prev.velocity, true); // a pull-off; none when a key under the sounding one is let go
                     v.channel = prev.channel;
                     v.note = prev.note;
                     v.targetMidiNote = (double) prev.note;
@@ -725,7 +736,9 @@ public:
                 v.subPhase = detail::wrapPhase (v.subPhase + dtSub);
 
                 const double o2 = detail::evalOsc (params.osc2Wave, v.phase2, dt2, 0.5);
-                const double o1 = detail::evalOsc (params.osc1Wave, v.phase1 + fmDepth * o2, dt1, osc1Pwm);
+                const double o1 = params.string.type == StringType::off
+                                      ? detail::evalOsc (params.osc1Wave, v.phase1 + fmDepth * o2, dt1, osc1Pwm)
+                                      : v.string.next (freq1, params.string, v.keyHeld || v.sustained);
 
                 // Warm rounded square/sine sub blend at -1 octave
                 const double subSquare = detail::evalOsc (OscWave::pulse, v.subPhase, dtSub, 0.5);
@@ -854,6 +867,7 @@ private:
         detail::Adsr fltEnv;
         detail::SvfStage svf1;
         detail::SvfStage svf2;
+        StringVoice string;
 
         void reset() noexcept
         {
@@ -878,6 +892,7 @@ private:
             fltEnv.reset();
             svf1.reset();
             svf2.reset();
+            string.clear();
         }
     };
 

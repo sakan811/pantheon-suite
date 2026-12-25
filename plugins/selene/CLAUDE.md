@@ -1,19 +1,20 @@
 # CLAUDE.md
 
-Selene Poly: a 16-voice polyphonic analog-style synthesizer (VST3 / AU / Standalone) voiced for City Pop: dual oscillators with PWM, -1 octave sub, 2-operator FM, ZDF SVF filter, dual ADSRs, global LFO, BBD stereo chorus, and stereo tape echo. See `README.md` for what it does and what has been measured; this file owns what keeps it safe to change.
+Selene Poly: a 16-voice polyphonic analog-style synthesizer (VST3 / AU / Standalone) voiced for City Pop: dual oscillators with PWM, -1 octave sub, 2-operator FM, plucked and bowed string models in place of oscillator 1, ZDF SVF filter, dual ADSRs, global LFO, BBD stereo chorus, and stereo tape echo. See `README.md` for what it does and what has been measured; this file owns what keeps it safe to change.
 
 ## Build and verify
 
 Build, test and snapshot commands live in [README.md](README.md) (`## Build & develop`); shared defaults and `scripts/build.sh` live in [../../CLAUDE.md](../../CLAUDE.md) (`## Building and checking`, `## Module conventions & defaults`).
 
-- `Source/DSP/Engine.h` has no JUCE in it; `SeleneTests` tests it directly.
+- `Source/DSP/` has no JUCE in it; `SeleneTests` tests it directly.
 
 ## Layout
 
 ```
 Source/DSP/Engine.h     Plain C++20 16-voice poly/mono/unison synth engine, filterMagnitudeAt(), no JUCE, no allocations in process()
-Source/Parameters.h     38 parameter IDs, readParams()
-Source/Presets.h        24 City Pop presets
+Source/DSP/Strings.h    StringVoice: the plucked and bowed strings, one table row (StringSpec) per instrument; Tests/StringTests.h
+Source/Parameters.h     43 parameter IDs, readParams()
+Source/Presets.h        38 presets: 24 City Pop synths, 14 strings
 Source/Plugin*.{h,cpp}  JUCE synth AudioProcessor wrapper (0 inputs, stereo output, MIDI in) and 1280x800 editor
 ```
 
@@ -21,5 +22,8 @@ Source/Plugin*.{h,cpp}  JUCE synth AudioProcessor wrapper (0 inputs, stereo outp
 
 - **MIDI handling.** `SeleneProcessor::processBlock` converts JUCE MIDI messages into a fixed stack array (`std::array<selene::MidiEvent, 512>`) without allocating, and passes `keyboardState.processNextMidiBuffer` first so the editor's audition keyboard plays alongside host MIDI.
 - **Synth buses.** No input bus, stereo output only (`isBusesLayoutSupported` rejects active input buses and non-stereo outputs). `processBlockBypassed` clears the output buffer.
-- **Parameters.** The order of `voiceModeNames`, `oscWaveNames`, `filterModeNames`, `lfoWaveNames`, and `chorusModeNames` must match the engine enums in `Engine.h`.
+- **Parameters.** The order of `voiceModeNames`, `oscWaveNames`, `filterModeNames`, `lfoWaveNames`, `chorusModeNames`, and `stringTypeNames` must match the engine enums in `Engine.h` and `Strings.h`. Hint 2 (added after the first version): `stringType`, `stringPos`, `stringTouch`, `stringRing`, `stringBody`; the others are 1.
+- **Strings.** `stringType` off must stay bit for bit what the synth was: the string has its own noise generator and is not run (Tests [19]). Delay lines are allocated in `prepare()` only, for 8 Hz, the engine's lowest pitch.
+- **A string's delay is the period less the time its filters take** (`filterDelay`, `stiffDelay` in `update`). A filter added to a loop must be taken off there too, or every note goes flat; Tests [16].
+- **A bow starts in the motion it should settle into** (`startBow`), and its grip follows its place. From rest, or with a grip outside that range, many notes squeal an octave up or crack, as they do on a string damped short, so `RING` under 50% acts only once the bow is off; Tests [18] sweeps the knobs, so rerun it after any change to the friction.
 - **Editor size.** `SeleneEditor` has fixed design size `1280 x 800` (`ui::editorHeightFor(1280)`).

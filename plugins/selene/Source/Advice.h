@@ -39,6 +39,16 @@ inline std::vector<ui::Note> adviceFor (const AdviceInput& in)
     if (p.chorusMode == ChorusMode::both)
         info ("CHORUS I+II active: dual-rate BBD stereo shimmer.");
 
+    if (p.string.type != StringType::off)
+    {
+        if (p.oscMix > 0.0f || p.subLevel > 0.0f || p.noiseLevel > 0.0f)
+            info ("The STRING sounds in place of OSC 1: OSC 2 MIX, SUB and NOISE at 0% leave it alone.");
+        if (! specOf (p.string.type).bowed && p.voiceMode == VoiceMode::unison)
+            info ("Four plucks at once on every note: POLY is one guitar, UNISON a group of them.");
+        if (specOf (p.string.type).bowed && p.voiceMode == VoiceMode::poly)
+            info ("One bow plays one line: MONO slurs from note to note, UNISON is a section.");
+    }
+
     return ui::ordered (std::move (notes));
 }
 
@@ -48,12 +58,16 @@ inline const char* guideText()
 {
     return "FOR\n"
            "Polyphonic analog-style synthesis for City Pop: warm pads, brass stabs, glassy FM keys, "
-           "slap synth bass, and shimmering chorus leads.\n\n"
+           "slap synth bass, and shimmering chorus leads; and played strings, from nylon guitar to double bass.\n\n"
            "CONTROLS\n"
            "OSC 1 & SUB give the main body (with PWM and -1 octave sub). OSC 2 adds detune, intervals, "
            "or FM modulation onto OSC 1 for electric pianos and bells. The ZDF resonant filter shapes the tone "
            "with bipolar envelope, keytrack, and analog drive. BBD CHORUS (I, II, I+II) and TAPE ECHO finish the stereo image.\n\n"
+           "STRING\n"
+           "TYPE puts a physical string in place of OSC 1: plucked guitars and basses, or bowed violin to double bass. "
+           "PLACE is where it is touched, TOUCH the finger, plectrum or bow pressure, RING how long it lasts, BODY the wood or the cabinet. "
+           "OSC 2 MIX and SUB at 0% leave the string alone; keep AMP ATTACK short so a pluck is not cut off.\n\n"
            "NOT FOR\n"
-           "Sample-accurate orchestral realism or wavetable/granular resynthesis; it is a classic subtractive + FM poly synth.";
+           "Replacing a recorded orchestra, or wavetable and granular resynthesis: the strings are a model of a string and a body, not samples.";
 }
 } // namespace selene

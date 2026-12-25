@@ -227,6 +227,12 @@ SeleneEditor::SeleneEditor (SeleneProcessor& p)
       drift (p.apvts, id::drift, "DRIFT", "Per-voice slow analog pitch and filter drift.", ui::Knob::Layout::below),
       masterGain (p.apvts, id::masterGain, "MASTER", "Master output gain (-24 dB to +12 dB).", ui::Knob::Layout::below),
 
+      stringType (p.apvts, id::stringType, "A string in place of Oscillator 1: plucked (guitars, basses, pizzicato) or bowed (violin to double bass).\nMIX at 0% is the string alone."),
+      stringPos (p.apvts, id::stringPos, "PLACE", "Where the string is plucked or bowed, from the bridge (thin, nasal) to its middle (round, hollow).", ui::Knob::Layout::below),
+      stringTouch (p.apvts, id::stringTouch, "TOUCH", "Plucked: from the soft of a finger to a hard plectrum.\nBowed: how firmly the bow presses.", ui::Knob::Layout::below),
+      stringRing (p.apvts, id::stringRing, "RING", "How long the string rings, from muted (a quarter of its own time) to four times as long. Bowed, the short half counts once the bow is lifted.", ui::Knob::Layout::below),
+      stringBody (p.apvts, id::stringBody, "BODY", "The instrument's body, or the amplifier's cabinet for the electric ones. 0% is the bare string.", ui::Knob::Layout::below),
+
       chorusMode (p.apvts, id::chorusMode, "Classic 80s BBD stereo chorus: Mode I (gentle), Mode II (deep), or I+II (wide dual-rate shimmer)."),
       echoTime (p.apvts, id::echoTime, "TIME", "Stereo tape echo delay time (40 ms to 1 s).", ui::Knob::Layout::below),
       echoFeedback (p.apvts, id::echoFeedback, "FEEDBK", "Cross-fed stereo tape echo feedback.", ui::Knob::Layout::below),
@@ -251,6 +257,7 @@ SeleneEditor::SeleneEditor (SeleneProcessor& p)
              &fltA, &fltD, &fltS, &fltR, &velFlt,
              &lfoWave, &lfoRate, &lfoPitch, &lfoFilter, &lfoPwm,
              &glide, &drift, &masterGain,
+             &stringType, &stringPos, &stringTouch, &stringRing, &stringBody,
              &chorusMode, &echoTime, &echoFeedback, &echoMix,
              &auditionKeyboard })
         addAndMakeVisible (*c);
@@ -337,17 +344,20 @@ void SeleneEditor::resized()
     layoutChoiceAndKnobs (fltEnvMod, dummy, nullptr, 0, { &fltA, &fltD, &fltS, &fltR, &velFlt }, 79);
     layoutChoiceAndKnobs (lfoMod, lfoWaveLabel, &lfoWave, 84, { &lfoRate, &lfoPitch, &lfoFilter, &lfoPwm }, 78);
 
-    // Row 3: ANALOG (256), CHORUS & ECHO (350), AUDITION (634) -> 256 + 8 + 350 + 8 + 634 = 1256
+    // Row 3: ANALOG (216), STRING (384), CHORUS & ECHO (310), AUDITION (322) -> with three gaps of 8 = 1256
     bounds.removeFromTop (8);
     auto row3 = bounds.removeFromTop (rowHeight);
-    analogMod = row3.removeFromLeft (256);
+    analogMod = row3.removeFromLeft (216);
     row3.removeFromLeft (8);
-    fxMod = row3.removeFromLeft (350);
+    stringMod = row3.removeFromLeft (384);
+    row3.removeFromLeft (8);
+    fxMod = row3.removeFromLeft (310);
     row3.removeFromLeft (8);
     auditionMod = row3;
 
-    layoutChoiceAndKnobs (analogMod, dummy, nullptr, 0, { &glide, &drift, &masterGain }, 80);
-    layoutChoiceAndKnobs (fxMod, chorusModeLabel, &chorusMode, 88, { &echoTime, &echoFeedback, &echoMix }, 80);
+    layoutChoiceAndKnobs (analogMod, dummy, nullptr, 0, { &glide, &drift, &masterGain }, 66);
+    layoutChoiceAndKnobs (stringMod, stringTypeLabel, &stringType, 96, { &stringPos, &stringTouch, &stringRing, &stringBody }, 66);
+    layoutChoiceAndKnobs (fxMod, chorusModeLabel, &chorusMode, 88, { &echoTime, &echoFeedback, &echoMix }, 66);
     auditionKeyboard.setBounds (auditionMod.withTrimmedTop (22).withTrimmedBottom (8).reduced (12, 0));
 
     // Bottom Note Strip
@@ -535,6 +545,7 @@ void SeleneEditor::paint (juce::Graphics& g)
     drawSection (fltEnvMod, "FILTER ENV");
     drawSection (lfoMod, "LFO");
     drawSection (analogMod, "ANALOG");
+    drawSection (stringMod, "STRING");
     drawSection (fxMod, "CHORUS & ECHO");
     drawSection (auditionMod, "AUDITION (C3 - B4)");
 
@@ -543,6 +554,7 @@ void SeleneEditor::paint (juce::Graphics& g)
     hw::drawLabel (g, "WAVE", osc2WaveLabel, juce::Justification::centred, colours::dim, 9.0f);
     hw::drawLabel (g, "MODE", filterModeLabel, juce::Justification::centred, colours::dim, 9.0f);
     hw::drawLabel (g, "WAVE", lfoWaveLabel, juce::Justification::centred, colours::dim, 9.0f);
+    hw::drawLabel (g, "TYPE", stringTypeLabel, juce::Justification::centred, colours::dim, 9.0f);
     hw::drawLabel (g, "CHORUS", chorusModeLabel, juce::Justification::centred, colours::dim, 9.0f);
 
     // Bottom Note Strip

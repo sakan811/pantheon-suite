@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 The Pantheon authors
+
+#pragma once
+
+#include "Check.h"
+#include "DSP/Engine.h"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+// Checks of the plucked and bowed strings: tuning, decay, where the string is touched, the bow's motion, and that they are gone when off.
+namespace stringtests
+{
+using namespace selene;
+using test::check;
+using test::fmt;
+
+struct Instrument { StringType type; const char* name; int low, high; bool bowed; };
+inline constexpr Instrument kInstruments[] {
+    { StringType::nylon, "nylon", 40, 83, false }, { StringType::steel, "steel", 40, 88, false }, { StringType::electric, "electric", 40, 88, false },
+    { StringType::electricBass, "electric bass", 28, 67, false }, { StringType::uprightBass, "upright bass", 28, 60, false },
+    { StringType::violin, "violin", 55, 96, true }, { StringType::viola, "viola", 48, 86, true }, { StringType::cello, "cello", 36, 79, true },
+    { StringType::doubleBass, "double bass", 28, 62, true }, { StringType::pizzicato, "pizzicato", 55, 88, false }
+};
+
+inline bool near (double a, double b, double within) { return std::fabs (a - b) <= within; }
+inline double hzOf (double note) { return 440.0 * std::exp2 ((note - 69.0) / 12.0); }
+
+inline std::vector<double> play (double fs, StringParams p, double note, double seconds, double heldSeconds = 1.0e9, double velocity = 0.8)
+{
+    StringVoice v;
+    v.prepare (fs);
+    v.trigger (velocity, false);
+    std::vector<double> x ((size_t) (seconds * fs));
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = v.next (hzOf (note), p, (double) i < heldSeconds * fs);
+    return x;
+}
+
+inline double levelDb (const std::vector<double>& x, double fs, double from, double to)
+{
+    double sum = 0.0;
+    const auto a = (size_t) (from * fs), b = std::min (x.size(), (size_t) (to * fs));
+    for (size_t i = a; i < b; ++i)
+        sum += x[i] * x[i];
+    return 10.0 * std::log10 (sum / (double) (b - a) + 1.0e-30);
+}
+
+// The level of one frequency over 0.2 s, dB.
+inline double partialDb (const std::vector<double>& x, double fs, double hz, double from, double seconds = 0.2)
+{
+    double re = 0.0, im = 0.0;
+    const auto a = (size_t) (from * fs), n = (size_t) (seconds * fs);
+    for (size_t i = 0; i < n; ++i)
+    {
+        const double w = 0.5 - 0.5 * std::cos (kTwoPi * (double) i / (double) n), at = kTwoPi * hz * (double) i / fs;
+        re += w * x[a + i] * std::cos (at);
+        im += w * x[a + i] * std::sin (at);
+    }
+    return 20.0 * std::log10 (4.0 * std::hypot (re, im) / (double) n + 1.0e-12);
+}
+
+// How far the note is from `hz`, in cents: the delay, some periods long, at which the sound is most like itself.
+inline double centsOff (const std::vector<double>& x, double fs, double hz, double from)
+{
+    const auto a = (size_t) (from * fs), n = (size_t) (0.08 * fs);
+    const auto likeness = [&] (double lag)
+    {
+        const auto whole = (size_t) lag;
+        const double f = lag - (double) whole;
+        double xy = 0.0, xx = 0.0, yy = 0.0;
+        for (size_t i = a; i < a + n; ++i)
+        {
+            const double y = x[i + whole] * (1.0 - f) + x[i + whole + 1] * f;
+            xy += x[i] * y; xx += x[i] * x[i]; yy += y * y;
+        }
+        return xy / std::sqrt (xx * yy + 1.0e-30);
+    };
+    const auto best = [&] (double centre, double reach, double step)
+    {
+        double at = centre, most = -2.0;
+        for (double lag = centre - reach; lag <= centre + reach; lag += step)
+            if (const double l = likeness (lag); l > most) { most = l; at = lag; }
+        return at;
+    };
+    const double period = fs / hz, one = best (period, 0.05 * period, std::max (0.02, 0.002 * period));
+    const double many = std::max (1.0, std::floor (0.04 * hz)), all = best (many * one, 0.15 * period, 0.05);
+    return 1200.0 * std::log2 (many * period / all);
+}
+
+// The same of the first partial alone, from how far its phase runs in 0.1 s. A stiff string's others are sharp of it, as they should be.
+inline double firstPartialCentsOff (const std::vector<double>& x, double fs, double hz, double from)
+{
+    const auto phase = [&] (double at)
+    {
+        double re = 0.0, im = 0.0;
+        const auto a = (size_t) (at * fs), n = (size_t) (0.2 * fs);
+        for (size_t i = 0; i < n; ++i)
+        {
+            const double w = 0.5 - 0.5 * std::cos (kTwoPi * (double) i / (double) n), angle = kTwoPi * hz * (double) (a + i) / fs;
+            re += w * x[a + i] * std::cos (angle);
+            im -= w * x[a + i] * std::sin (angle);
+        }
+        return std::atan2 (im, re);
+    };
+    const double apart = (double) (size_t) ((from + 0.1) * fs) / fs - (double) (size_t) (from * fs) / fs;
+    const double off = std::remainder (phase (from + 0.1) - phase (from), kTwoPi) / (kTwoPi * apart);
+    return 1200.0 * std::log2 (1.0 + off / hz);
+}
+
+inline void stringChecks()
+{
+    std::printf ("\n[16] Strings: in tune over each instrument's range, at any sample rate\n");
+    for (const auto& in : kInstruments)
+    {
+        double worst = 0.0;
+        for (const double fs : { 44100.0, 48000.0, 96000.0 })
+            for (int k = 0; k < 4; ++k)
+            {
+                StringParams p;
+                p.type = in.type;
+                const int note = in.low + (in.high - in.low) * k / 3;
+                const auto x = play (fs, p, note, 0.5);
+                worst = std::max (worst, std::fabs (in.bowed ? centsOff (x, fs, hzOf (note), 0.2) : firstPartialCentsOff (x, fs, hzOf (note), 0.1)));
+            }
+        check (worst < (in.bowed ? 5.0 : 1.0), fmt ("%s, notes %d to %d: at most %.2f cents off", in.name, in.low, in.high, worst));
+    }
+
+    std::printf ("\n[17] Plucked: it rings and dies away, the highs first, and where it is plucked decides which partials are there\n");
+    {
+        constexpr double fs = 48000.0;
+        StringParams p;
+        p.type = StringType::steel;
+        p.body = 0.0f;
+        const auto x = play (fs, p, 52, 1.6);
+        const double f = hzOf (52), low = partialDb (x, fs, f, 0.1) - partialDb (x, fs, f, 1.2), high = partialDb (x, fs, 12.0 * f, 0.1) - partialDb (x, fs, 12.0 * f, 1.2);
+        check (low > 3.0 && high > low + 6.0, fmt ("in 1.1 s the fundamental falls %.1f dB and the 12th partial %.1f dB", low, high));
+
+        std::vector<double> falls;
+        for (const float ring : { 0.0f, 0.5f, 1.0f })
+        {
+            p.ring = ring;
+            const auto r = play (fs, p, 52, 1.0);
+            falls.push_back (levelDb (r, fs, 0.05, 0.15) - levelDb (r, fs, 0.6, 0.7));
+        }
+        check (falls[0] > 3.0 * falls[1] && falls[1] > 3.0 * falls[2], fmt ("RING at 0, 50 and 100%% loses %.1f, %.1f and %.1f dB in half a second", falls[0], falls[1], falls[2]));
+
+        p = {};
+        p.type = StringType::nylon;
+        p.body = 0.0f;
+        const auto second = [&] (float place, int partial) { p.position = place; const auto y = play (fs, p, 45, 0.4); return partialDb (y, fs, partial * hzOf (45), 0.05) - partialDb (y, fs, hzOf (45), 0.05); };
+        check (second (0.5f, 2) < second (0.14f, 2) - 25.0, fmt ("plucked in the middle the 2nd partial is missing: %.1f dB against %.1f near the bridge", second (0.5f, 2), second (0.14f, 2)));
+        check (second (0.25f, 4) < second (0.14f, 4) - 20.0, fmt ("plucked at a quarter the 4th is: %.1f dB against %.1f", second (0.25f, 4), second (0.14f, 4)));
+
+        // A stiff string's upper partials are sharp of whole multiples.
+        const auto sharp = [&] (StringType type)
+        {
+            p = {};
+            p.type = type;
+            p.body = 0.0f;
+            const auto y = play (fs, p, 45, 0.9);
+            double at = 0.0, most = -200.0;
+            for (double c = -10.0; c <= 60.0; c += 1.0)
+                if (const double l = partialDb (y, fs, 14.0 * hzOf (45) * std::exp2 (c / 1200.0), 0.05, 0.8); l > most) { most = l; at = c; }
+            return at;
+        };
+        const double steel = sharp (StringType::steel), nylon = sharp (StringType::nylon);
+        check (steel > nylon + 5.0 && near (steel, 15.0, 3.0), fmt ("the 14th partial is %.0f cents sharp on steel and %.0f on nylon", steel, nylon));
+
+        p = {};
+        p.type = StringType::electricBass;
+        const auto bright = [&] (float touch, double velocity) { p.touch = touch; const auto y = play (fs, p, 33, 0.4, 1.0e9, velocity); double h = 0.0; for (int k = 20; k <= 40; ++k) h += std::pow (10.0, partialDb (y, fs, k * hzOf (33), 0.02) / 10.0); return 10.0 * std::log10 (h) - levelDb (y, fs, 0.02, 0.22); };
+        check (bright (1.0f, 0.8) > bright (0.0f, 0.8) + 6.0, fmt ("a plectrum is brighter than a finger (%.1f against %.1f dB of highs)", bright (1.0f, 0.8), bright (0.0f, 0.8)));
+        check (bright (0.5f, 1.0) > bright (0.5f, 0.2) + 1.5, fmt ("so is a hard note than a soft one (%.1f against %.1f dB)", bright (0.5f, 1.0), bright (0.5f, 0.2)));
+    }
+
+    std::printf ("\n[18] Bowed: the tone lasts as long as the bow, and is the string's own motion wherever the knobs are\n");
+    for (const auto& in : kInstruments)
+    {
+        if (! in.bowed) continue;
+        constexpr double fs = 48000.0;
+        int wrong = 0, all = 0;
+        double steadiest = 0.0;
+        for (int k = 0; k < 4; ++k)
+            for (const float place : { 0.02f, 0.14f, 0.30f, 0.50f })
+                for (const float press : { 0.0f, 0.5f, 1.0f })
+                for (const float ring : { 0.0f, 0.5f, 1.0f })
+                {
+                    StringParams p;
+                    p.type = in.type;
+                    p.position = place;
+                    p.touch = press;
+                    p.ring = ring;
+                    p.body = 0.0f; // the bare string: a body would weigh the partials
+                    const int note = in.low + (in.high - in.low) * k / 3;
+                    const auto x = play (fs, p, note, 0.75);
+                    const double f = hzOf (note), first = partialDb (x, fs, f, 0.5);
+                    // The motion of a good stroke is one jump a period, a sawtooth: every partial is weaker than the first. A squeal is an octave up, a
+                    // crack or a scrape has no fundamental to speak of.
+                    bool good = first > -30.0;
+                    for (int h = 2; h <= 4; ++h)
+                        good = good && partialDb (x, fs, h * f, 0.5) < first - 3.0;
+                    wrong += good ? 0 : 1;
+                    ++all;
+                    if (k == 1 && place == 0.14f && press == 0.5f && ring == 0.5f)
+                        steadiest = std::fabs (levelDb (x, fs, 0.35, 0.5) - levelDb (x, fs, 0.6, 0.75));
+                }
+        check (wrong == 0 && steadiest < 1.0, fmt ("%s: %d of %d settings speak; held, the level moves by %.2f dB", in.name, all - wrong, all, steadiest));
+
+        StringParams p;
+        p.type = in.type;
+        p.ring = 0.0f;
+        const auto damped = play (fs, p, (in.low + in.high) / 2, 0.8, 0.6);
+        p.ring = 0.5f;
+        const auto y = play (fs, p, (in.low + in.high) / 2, 1.2, 0.6);
+        check (levelDb (damped, fs, 0.70, 0.75) < levelDb (y, fs, 0.70, 0.75) - 6.0, fmt ("%s: RING at 0%% stops it sooner once the bow is off (%.1f against %.1f dB)", in.name, levelDb (damped, fs, 0.70, 0.75), levelDb (y, fs, 0.70, 0.75)));
+        check (levelDb (y, fs, 0.4, 0.6) > levelDb (y, fs, 1.0, 1.2) + 20.0, fmt ("%s: with the bow off it dies away (%.1f to %.1f dB in half a second)", in.name, levelDb (y, fs, 0.4, 0.6), levelDb (y, fs, 1.0, 1.2)));
+    }
+
+    std::printf ("\n[19] The body colours the string, and the strings are gone when they are off\n");
+    {
+        constexpr double fs = 48000.0;
+        StringParams p;
+        p.type = StringType::doubleBass;
+        p.body = 0.0f;
+        const auto bare = play (fs, p, 31, 0.7);
+        p.body = 1.0f;
+        const auto full = play (fs, p, 31, 0.7);
+        const double f = hzOf (31), at = partialDb (full, fs, 2.0 * f, 0.4) - partialDb (bare, fs, 2.0 * f, 0.4), away = partialDb (full, fs, 7.0 * f, 0.4) - partialDb (bare, fs, 7.0 * f, 0.4);
+        check (at > away + 4.0, fmt ("a double bass lifts 98 Hz, where its body rings, %.1f dB more than 343 Hz", at - away));
+    }
+
+    const auto engineRender = [] (Engine& e, const EngineParams& p, int blocks, const std::vector<MidiEvent>& first)
+    {
+        std::vector<float> l (256), r (256), out;
+        for (int b = 0; b < blocks; ++b)
+        {
+            e.process (l.data(), r.data(), 256, first.data(), b == 0 ? (int) first.size() : 0, p);
+            out.insert (out.end(), l.begin(), l.end());
+            out.insert (out.end(), r.begin(), r.end());
+        }
+        return out;
+    };
+    const auto same = [] (const std::vector<float>& a, const std::vector<float>& b) { return a.size() == b.size() && std::memcmp (a.data(), b.data(), a.size() * sizeof (float)) == 0; };
+    const auto loudest = [] (const std::vector<float>& x, size_t from) { float m = 0.0f; for (size_t i = from; i < x.size(); ++i) m = std::max (m, std::isfinite (x[i]) ? std::fabs (x[i]) : 1.0e9f); return m; };
+    const std::vector<MidiEvent> chord { { MidiEvent::Type::noteOn, 0, 0, 52, 0.8f }, { MidiEvent::Type::noteOn, 9, 0, 59, 0.8f } };
+    {
+        EngineParams plain, turned;
+        turned.string = { StringType::off, 0.4f, 1.0f, 1.0f, 1.0f };
+        Engine a, b;
+        a.prepare (48000.0);
+        b.prepare (48000.0);
+        const auto before = engineRender (a, plain, 60, chord);
+        check (same (before, engineRender (b, turned, 60, chord)), "with TYPE off the other four knobs change nothing, bit for bit");
+        turned.string.type = StringType::cello;
+        engineRender (b, turned, 60, chord);
+        b.reset();
+        check (same (before, engineRender (b, plain, 60, chord)), "after a cello and a reset() the oscillators are what they were, bit for bit");
+    }
+
+    std::printf ("\n[20] Strings in the synth: poly, slurs, a release, a change of instrument under a held note, extremes\n");
+    {
+        EngineParams p;
+        p.string.type = StringType::steel;
+        p.oscMix = 0.0f;
+        p.subLevel = 0.0f;
+        p.chorusMode = ChorusMode::off;
+        p.echoMix = 0.0f;
+        p.ampReleaseMs = 40.0f;
+        Engine e;
+        e.prepare (48000.0);
+        const auto first = engineRender (e, p, 40, chord);
+        const auto off = engineRender (e, p, 120, { { MidiEvent::Type::noteOff, 0, 0, 52, 0.0f }, { MidiEvent::Type::noteOff, 0, 0, 59, 0.0f } });
+        check (loudest (first, 0) > 0.03f && loudest (off, off.size() / 2) < 1.0e-5f && e.activeVoices.load() == 0, fmt ("a chord sounds (peak %.2f) and is silent after the release", loudest (first, 0)));
+        e.reset();
+        check (same (first, engineRender (e, p, 40, chord)), "the same chord after a reset() is the same, bit for bit");
+
+        p.voiceMode = VoiceMode::mono;
+        p.string.type = StringType::violin;
+        p.ampSustain = 1.0f;
+        e.reset();
+        engineRender (e, p, 120, { { MidiEvent::Type::noteOn, 0, 0, 67, 0.8f } });
+        const auto slur = engineRender (e, p, 12, { { MidiEvent::Type::noteOn, 0, 0, 69, 0.8f } });
+        double quiet = 1.0e9;
+        for (size_t block = 0; block + 512 <= slur.size(); block += 512) // 5 ms each: the bow never leaves the string
+            quiet = std::min (quiet, (double) std::fabs (*std::max_element (slur.begin() + (long) block, slur.begin() + (long) block + 256)));
+        check (quiet > 0.05, fmt ("a slur goes on sounding from note to note (never under %.2f)", quiet));
+
+        p.string.type = StringType::nylon;
+        e.reset();
+        const auto rung = engineRender (e, p, 200, { { MidiEvent::Type::noteOn, 0, 0, 69, 0.8f } });
+        const auto hammered = engineRender (e, p, 12, { { MidiEvent::Type::noteOn, 0, 0, 71, 0.8f } });
+        check (loudest (hammered, 0) > 3.0f * loudest (rung, rung.size() - 6144) && loudest (hammered, 0) < 0.9f * loudest (rung, 0),
+               fmt ("a hammer-on sounds the string again, softer than a pluck (%.3f, after it had rung down to %.3f from %.3f)", loudest (hammered, 0), loudest (rung, rung.size() - 6144), loudest (rung, 0)));
+
+        const auto faded = engineRender (e, p, 200, {});
+        const auto pulled = engineRender (e, p, 12, { { MidiEvent::Type::noteOff, 0, 0, 71, 0.0f } });
+        check (loudest (pulled, 0) > 3.0f * loudest (faded, faded.size() - 6144), fmt ("letting the second note go is a pull-off: the first sounds again (%.3f, after %.3f)", loudest (pulled, 0), loudest (faded, faded.size() - 6144)));
+        {
+            auto released = p;
+            released.ampReleaseMs = 3000.0f;
+            engineRender (e, released, 80, { { MidiEvent::Type::noteOff, 0, 0, 69, 0.0f } });
+            const float tail = loudest (engineRender (e, released, 8, {}), 0);
+            released.string.type = StringType::steel;
+            check (loudest (engineRender (e, released, 20, {}), 0) <= tail, "another instrument chosen after the key is up does not pluck the note again");
+            e.reset();
+            engineRender (e, p, 4, { { MidiEvent::Type::noteOn, 0, 0, 69, 0.8f } });
+        }
+
+        engineRender (e, p, 200, {});
+        p.string.type = StringType::electric;
+        const auto changed = engineRender (e, p, 30, {});
+        check (loudest (changed, 0) > 0.03f && loudest (changed, 0) < 2.0f, fmt ("another instrument chosen under a held note sounds at once (peak %.2f)", loudest (changed, 0)));
+
+        float most = 0.0f;
+        for (int t = 1; t < kNumStringTypes; ++t)
+            for (const float at : { 0.0f, 1.0f })
+                for (const double fs : { 8000.0, 192000.0 })
+                {
+                    EngineParams x;
+                    x.voiceMode = VoiceMode::unison;
+                    x.string = { (StringType) t, at, at, 1.0f, 1.0f }; // PLACE outside its range is held inside it
+                    x.lfoPitchCents = 100.0f;
+                    x.masterGainDb = 0.0f;
+                    x.echoMix = 0.0f;
+                    Engine y;
+                    y.prepare (fs);
+                    most = std::max (most, loudest (engineRender (y, x, fs < 10000.0 ? 80 : 160, { { MidiEvent::Type::noteOn, 0, 0, 0, 1.0f }, { MidiEvent::Type::noteOn, 0, 0, 64, 1.0f }, { MidiEvent::Type::noteOn, 0, 0, 127, 1.0f } }), 0));
+                }
+        check (most < 8.0f, fmt ("notes 0 to 127 at 8 and 192 kHz, every knob at both ends: finite, peak %.2f", most));
+    }
+}
+} // namespace stringtests

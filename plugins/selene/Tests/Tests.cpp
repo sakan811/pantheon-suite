@@ -5,6 +5,7 @@
 
 #include "Check.h"
 #include "DSP/Engine.h"
+#include "StringTests.h"
 #include <cmath>
 #include <vector>
 
@@ -553,6 +554,8 @@ int main()
                fmt ("Unison stealing: 4->%d, 5->%d voices, clean release=%d (tail=%.2e), release-priority left %d voices for held note -> %d",
                     fourNotesVoices, fiveNotesVoices, afterStealRelease, afterStealPeak, remainingHeld48, e.activeVoices.load()));
     }
+
+    stringtests::stringChecks();
 
     return test::finish ("SeleneTests");
 }

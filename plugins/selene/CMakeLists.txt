@@ -36,7 +36,7 @@ juce_add_plugin(Selene
     FORMATS VST3 AU Standalone
     PRODUCT_NAME "${SELENE_PLUGIN_NAME}"
     PLUGIN_NAME "${SELENE_PLUGIN_NAME}"
-    DESCRIPTION "Polyphonic analog-style synthesizer for City Pop: dual oscillators with sub and FM, ZDF resonant filter, dual ADSR, LFO, BBD stereo chorus, and tape echo"
+    DESCRIPTION "Polyphonic analog-style synthesizer for City Pop: dual oscillators with sub and FM, plucked and bowed strings, ZDF resonant filter, dual ADSR, LFO, BBD stereo chorus, and tape echo"
     VST3_CATEGORIES Instrument Synth
     AU_MAIN_TYPE kAudioUnitType_MusicDevice
     IS_SYNTH TRUE

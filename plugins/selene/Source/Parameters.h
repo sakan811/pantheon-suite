@@ -25,7 +25,9 @@ inline const juce::String
     lfoWave { "lfoWave" }, lfoRate { "lfoRate" }, lfoPitch { "lfoPitch" },
     lfoFilter { "lfoFilter" }, lfoPwm { "lfoPwm" },
     chorusMode { "chorusMode" }, echoTime { "echoTime" }, echoFeedback { "echoFeedback" },
-    echoMix { "echoMix" }, masterGain { "masterGain" };
+    echoMix { "echoMix" }, masterGain { "masterGain" },
+    stringType { "stringType" }, stringPos { "stringPos" }, stringTouch { "stringTouch" },
+    stringRing { "stringRing" }, stringBody { "stringBody" };
 }
 
 inline const juce::StringArray voiceModeNames { "Poly", "Mono", "Unison" };
@@ -33,6 +35,8 @@ inline const juce::StringArray oscWaveNames { "Saw", "Pulse", "Triangle", "Sine"
 inline const juce::StringArray filterModeNames { "LP 24", "LP 12", "BP 12", "HP 12" };
 inline const juce::StringArray lfoWaveNames { "Sine", "Triangle", "Square", "S&H" };
 inline const juce::StringArray chorusModeNames { "Off", "Mode I", "Mode II", "I + II" };
+
+inline const juce::StringArray stringTypeNames { "Off", "Nylon Gtr", "Steel Gtr", "Elec Gtr", "Elec Bass", "Upright", "Violin", "Viola", "Cello", "Dbl Bass", "Pizzicato" };
 
 inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 {
@@ -134,6 +138,17 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { id::echoMix, 1 }, "Echo Mix", NormalisableRange<float> (0.0f, 1.0f, 0.01f), d.echoMix, Attr().withStringFromValueFunction (pct).withValueFromStringFunction (pctValue)));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { id::masterGain, 1 }, "Master Gain", NormalisableRange<float> (-24.0f, 12.0f, 0.1f), d.masterGainDb, Attr().withStringFromValueFunction (db)));
 
+    // Strings (after the first version, so their hint is 2)
+    const auto share = [&] (const String& pid, const String& name, float low, float high, float def)
+    {
+        p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { pid, 2 }, name, NormalisableRange<float> (low, high, 0.01f), def, Attr().withStringFromValueFunction (pct).withValueFromStringFunction (pctValue)));
+    };
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id::stringType, 2 }, "String", stringTypeNames, (int) d.string.type));
+    share (id::stringPos, "String Place", 0.02f, 0.50f, d.string.position);
+    share (id::stringTouch, "String Touch", 0.0f, 1.0f, d.string.touch);
+    share (id::stringRing, "String Ring", 0.0f, 1.0f, d.string.ring);
+    share (id::stringBody, "String Body", 0.0f, 1.0f, d.string.body);
+
     return { p.begin(), p.end() };
 }
 
@@ -187,6 +202,12 @@ inline EngineParams readParams (juce::AudioProcessorValueTreeState& s)
     e.echoFeedback = v (id::echoFeedback);
     e.echoMix = v (id::echoMix);
     e.masterGainDb = v (id::masterGain);
+
+    e.string.type = (StringType) std::clamp ((int) v (id::stringType), 0, kNumStringTypes - 1);
+    e.string.position = v (id::stringPos);
+    e.string.touch = v (id::stringTouch);
+    e.string.ring = v (id::stringRing);
+    e.string.body = v (id::stringBody);
     return e;
 }
 

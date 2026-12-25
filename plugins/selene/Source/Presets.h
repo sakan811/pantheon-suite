@@ -6,7 +6,7 @@
 #include "Parameters.h"
 #include <pantheon/ui/Presets.h>
 
-// Curated City Pop starting points for Selene Poly. A preset resets every parameter to its default first, then sets the values listed here.
+// Curated starting points for Selene Poly: City Pop synths, then plucked and bowed strings. A preset resets every parameter to its default first, then sets the values listed here.
 namespace selene
 {
 inline const std::vector<ui::Preset>& presets()
@@ -224,6 +224,124 @@ inline const std::vector<ui::Preset>& presets()
             { id::fltAttack, 1.0f }, { id::fltDecay, 140.0f }, { id::fltSustain, 0.10f }, { id::fltRelease, 80.0f },
             { id::chorusMode, 0.0f }, { id::echoMix, 0.0f } },
           "Driving 80s boogie mono bass pairing tight pulse + sub with an octave-up saw bite." },
+
+        // ---- Strings (the physical model in place of oscillator 1; MIX at 0 leaves the string alone) ----
+        { "Nylon Guitar",
+          { { id::stringType, 1.0f }, { id::stringPos, 0.22f }, { id::stringTouch, 0.35f }, { id::stringRing, 0.5f },
+            { id::stringBody, 0.65f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 14000.0f },
+            { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.05f },
+            { id::ampAttack, 1.0f }, { id::ampSustain, 1.0f }, { id::ampRelease, 120.0f }, { id::velAmp, 0.5f }, { id::chorusMode, 0.0f },
+            { id::echoMix, 0.0f } },
+          "Classical guitar plucked with the finger over the sound hole: round, warm and dry." },
+
+        { "Steel Guitar",
+          { { id::stringType, 2.0f }, { id::stringPos, 0.15f }, { id::stringTouch, 0.65f }, { id::stringRing, 0.5f },
+            { id::stringBody, 0.6f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 14000.0f },
+            { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.05f },
+            { id::ampAttack, 1.0f }, { id::ampSustain, 1.0f }, { id::ampRelease, 140.0f }, { id::velAmp, 0.5f }, { id::chorusMode, 0.0f },
+            { id::echoMix, 0.0f } },
+          "Acoustic steel-string guitar with a plectrum: bright, long and full, for strummed and picked chords." },
+
+        { "Clean Electric",
+          { { id::stringType, 3.0f }, { id::stringPos, 0.16f }, { id::stringTouch, 0.55f }, { id::stringRing, 0.5f },
+            { id::stringBody, 0.7f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 7000.0f },
+            { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.05f },
+            { id::ampAttack, 1.0f }, { id::ampSustain, 1.0f }, { id::ampRelease, 110.0f }, { id::velAmp, 0.5f }, { id::chorusMode, 1.0f },
+            { id::echoTime, 330.0f }, { id::echoFeedback, 0.25f }, { id::echoMix, 0.12f } },
+          "Electric guitar on the neck pickup into a clean amplifier, Mode I chorus and a little tape echo." },
+
+        { "Muted Electric",
+          { { id::stringType, 3.0f }, { id::stringPos, 0.08f }, { id::stringTouch, 0.6f }, { id::stringRing, 0.0f },
+            { id::stringBody, 0.7f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 5000.0f },
+            { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.05f },
+            { id::ampAttack, 1.0f }, { id::ampSustain, 0.0f }, { id::ampDecay, 320.0f }, { id::ampRelease, 60.0f }, { id::velAmp, 0.6f },
+            { id::chorusMode, 0.0f }, { id::echoMix, 0.0f } },
+          "Palm-muted electric guitar for sixteenth-note rhythm parts: short, dry, tight." },
+
+        { "Driven Lead Guitar",
+          { { id::stringType, 3.0f }, { id::stringPos, 0.12f }, { id::stringTouch, 0.7f }, { id::stringRing, 0.8f },
+            { id::stringBody, 0.9f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 4800.0f },
+            { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.95f }, { id::drift, 0.05f },
+            { id::ampAttack, 1.0f }, { id::ampSustain, 1.0f }, { id::voiceMode, 1.0f }, { id::glide, 12.0f }, { id::ampRelease, 130.0f },
+            { id::velAmp, 0.3f }, { id::lfoRate, 5.4f }, { id::lfoPitch, 7.0f }, { id::chorusMode, 0.0f }, { id::echoTime, 360.0f },
+            { id::echoFeedback, 0.3f }, { id::echoMix, 0.18f } },
+          "Mono electric guitar into an overdriven amplifier, with hammer-ons, vibrato and echo." },
+
+        { "Finger Bass",
+          { { id::stringType, 4.0f }, { id::stringPos, 0.18f }, { id::stringTouch, 0.35f }, { id::stringRing, 0.5f },
+            { id::stringBody, 0.6f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 4500.0f },
+            { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.15f }, { id::drift, 0.05f },
+            { id::ampAttack, 1.0f }, { id::ampSustain, 1.0f }, { id::voiceMode, 1.0f }, { id::glide, 6.0f }, { id::ampRelease, 70.0f },
+            { id::velAmp, 0.5f }, { id::chorusMode, 0.0f }, { id::echoMix, 0.0f } },
+          "Electric bass played with two fingers: round, even and dry. Mono, with hammer-ons." },
+
+        { "Pick Bass",
+          { { id::stringType, 4.0f }, { id::stringPos, 0.08f }, { id::stringTouch, 0.95f }, { id::stringRing, 0.45f },
+            { id::stringBody, 0.6f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 9000.0f },
+            { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.25f }, { id::drift, 0.05f },
+            { id::ampAttack, 1.0f }, { id::ampSustain, 1.0f }, { id::voiceMode, 1.0f }, { id::glide, 4.0f }, { id::ampRelease, 60.0f },
+            { id::velAmp, 0.4f }, { id::chorusMode, 0.0f }, { id::echoMix, 0.0f } },
+          "Electric bass with a plectrum near the bridge: a hard, bright attack that cuts through a mix." },
+
+        { "Upright Bass",
+          { { id::stringType, 5.0f }, { id::stringPos, 0.24f }, { id::stringTouch, 0.35f }, { id::stringRing, 0.5f },
+            { id::stringBody, 0.8f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 9000.0f },
+            { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.05f },
+            { id::ampAttack, 1.0f }, { id::ampSustain, 1.0f }, { id::voiceMode, 1.0f }, { id::glide, 10.0f }, { id::ampRelease, 90.0f },
+            { id::velAmp, 0.5f }, { id::chorusMode, 0.0f }, { id::echoMix, 0.0f } },
+          "Plucked double bass: a dark thump with a big wooden body, for walking lines." },
+
+        { "Solo Violin",
+          { { id::stringType, 6.0f }, { id::stringPos, 0.14f }, { id::stringTouch, 0.55f }, { id::stringRing, 0.5f },
+            { id::stringBody, 0.7f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 14000.0f },
+            { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.2f },
+            { id::ampAttack, 30.0f }, { id::ampSustain, 1.0f }, { id::voiceMode, 1.0f }, { id::glide, 22.0f }, { id::ampRelease, 140.0f },
+            { id::velAmp, 0.5f }, { id::lfoRate, 5.6f }, { id::lfoPitch, 11.0f }, { id::chorusMode, 0.0f }, { id::echoTime, 230.0f },
+            { id::echoFeedback, 0.2f }, { id::echoMix, 0.1f } },
+          "Bowed violin, mono, with slurs and vibrato: hold a note and it goes on as long as the bow does." },
+
+        { "Solo Viola",
+          { { id::stringType, 7.0f }, { id::stringPos, 0.16f }, { id::stringTouch, 0.5f }, { id::stringRing, 0.5f },
+            { id::stringBody, 0.7f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 14000.0f },
+            { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.2f },
+            { id::ampAttack, 40.0f }, { id::ampSustain, 1.0f }, { id::voiceMode, 1.0f }, { id::glide, 26.0f }, { id::ampRelease, 160.0f },
+            { id::velAmp, 0.5f }, { id::lfoRate, 5.3f }, { id::lfoPitch, 10.0f }, { id::chorusMode, 0.0f }, { id::echoTime, 230.0f },
+            { id::echoFeedback, 0.2f }, { id::echoMix, 0.1f } },
+          "Bowed viola, mono, darker and slower than the violin, with slurs and vibrato." },
+
+        { "Solo Cello",
+          { { id::stringType, 8.0f }, { id::stringPos, 0.14f }, { id::stringTouch, 0.55f }, { id::stringRing, 0.5f },
+            { id::stringBody, 0.75f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 14000.0f },
+            { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.2f },
+            { id::ampAttack, 45.0f }, { id::ampSustain, 1.0f }, { id::voiceMode, 1.0f }, { id::glide, 30.0f }, { id::ampRelease, 180.0f },
+            { id::velAmp, 0.5f }, { id::lfoRate, 5.0f }, { id::lfoPitch, 9.0f }, { id::chorusMode, 0.0f }, { id::echoTime, 250.0f },
+            { id::echoFeedback, 0.2f }, { id::echoMix, 0.1f } },
+          "Bowed cello, mono, with slurs and a slow, wide vibrato for melodies and long bass notes." },
+
+        { "Bowed Double Bass",
+          { { id::stringType, 9.0f }, { id::stringPos, 0.2f }, { id::stringTouch, 0.55f }, { id::stringRing, 0.5f },
+            { id::stringBody, 0.8f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 14000.0f },
+            { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.2f },
+            { id::ampAttack, 60.0f }, { id::ampSustain, 1.0f }, { id::voiceMode, 1.0f }, { id::glide, 30.0f }, { id::ampRelease, 200.0f },
+            { id::velAmp, 0.5f }, { id::lfoRate, 4.6f }, { id::lfoPitch, 5.0f }, { id::chorusMode, 0.0f }, { id::echoMix, 0.0f } },
+          "Bowed double bass, mono: a grainy, heavy low line under a string part." },
+
+        { "String Section",
+          { { id::stringType, 7.0f }, { id::stringPos, 0.22f }, { id::stringTouch, 0.45f }, { id::stringRing, 0.5f },
+            { id::stringBody, 0.75f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 14000.0f },
+            { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.6f },
+            { id::ampAttack, 130.0f }, { id::ampSustain, 1.0f }, { id::voiceMode, 2.0f }, { id::ampRelease, 420.0f },
+            { id::velAmp, 0.5f }, { id::lfoRate, 5.2f }, { id::lfoPitch, 7.0f }, { id::chorusMode, 1.0f }, { id::echoTime, 260.0f },
+            { id::echoFeedback, 0.25f }, { id::echoMix, 0.14f } },
+          "Violins, violas and cellos in one: four bows on each note, spread over the stereo field." },
+
+        { "Pizzicato Strings",
+          { { id::stringType, 10.0f }, { id::stringPos, 0.25f }, { id::stringTouch, 0.4f }, { id::stringRing, 0.5f },
+            { id::stringBody, 0.75f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 14000.0f },
+            { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.05f },
+            { id::ampAttack, 1.0f }, { id::ampSustain, 1.0f }, { id::ampRelease, 200.0f }, { id::velAmp, 0.5f }, { id::chorusMode, 0.0f },
+            { id::echoTime, 230.0f }, { id::echoFeedback, 0.2f }, { id::echoMix, 0.1f } },
+          "Plucked violin strings: a short, woody pop for off-beats and arpeggios." },
     };
     return list;
 }
