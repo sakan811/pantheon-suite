@@ -153,7 +153,7 @@ scripts/           build.sh, build_tests.sh, toolchain.sh
 docs/              screenshot.png, showcase.gif
 ```
 
-CI in [.github/workflows](../../.github/workflows) does not build or test Harmonia yet; run the checks above locally.
+CI ([harmonia.yml](../../.github/workflows/harmonia.yml)) runs these checks and builds the VST3 on Linux.
 
 </details>
 

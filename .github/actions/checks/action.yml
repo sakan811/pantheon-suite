@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The Pantheon authors
+
+name: checks
+description: Builds one plugin or app with scripts/build.sh on Linux and runs its checks. Needs a checkout.
+
+# No display and no audio device. JUCE comes from the cache or is cloned; ccache keeps the object files, because each target compiles its
+# own JUCE. What is built stays on the runner: nothing is packaged, uploaded or published (see NOTICE.md).
+inputs:
+  module:
+    description: The folder's name in plugins/ or apps/.
+    required: true
+  what:
+    description: What scripts/build.sh is asked for.
+    default: check vst3
+
+runs:
+  using: composite
+  steps:
+    - name: Dependencies
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ccache ninja-build libasound2-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev \
+          libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
+        echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
+        echo "CCACHE_MAXSIZE=500M" >> "$GITHUB_ENV"
+    - name: Restore the compiler cache
+      id: ccache-restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .ccache
+        key: ccache-${{ inputs.module }}-${{ runner.os }}-${{ github.sha }}
+        restore-keys: |
+          ccache-${{ inputs.module }}-${{ runner.os }}-
+    - name: Restore the JUCE sources
+      id: juce-restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: third_party/JUCE
+        key: juce-${{ hashFiles('cmake/Juce.cmake') }}
+    - name: Fetch the JUCE sources
+      # cmake/Juce.cmake uses third_party/JUCE when it has a CMakeLists.txt, so CMake clones nothing; the version is written only there.
+      if: steps.juce-restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        TAG=$(sed -n 's/^set(PANTHEON_JUCE_TAG "\([^"]*\)").*/\1/p' cmake/Juce.cmake)
+        test -n "$TAG"
+        git clone --depth 1 --branch "$TAG" https://github.com/juce-framework/JUCE third_party/JUCE
+    - name: Save the JUCE sources
+      # Right after the clone, so a run that fails later still leaves them in the cache. third_party/ is git-ignored.
+      if: steps.juce-restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: third_party/JUCE
+        key: juce-${{ hashFiles('cmake/Juce.cmake') }}
+    - name: Build and check
+      shell: bash
+      env:
+        MODULE: ${{ inputs.module }}
+        WHAT: ${{ inputs.what }}
+      run: scripts/build.sh "$MODULE" $WHAT
+    - name: ccache statistics
+      if: always()
+      shell: bash
+      run: ccache -s
+    - name: Save the compiler cache
+      if: always() && steps.ccache-restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .ccache
+        key: ccache-${{ inputs.module }}-${{ runner.os }}-${{ github.sha }}

@@ -6,7 +6,7 @@ Only the repository's owner changes this list. A new plugin's workflow adds a ch
 
 On GitHub: Settings → Branches → the rule for `main` → *Require status checks to pass before merging*. Require these:
 
-- `linux (…)` for `aegis`, `aether`, `apollo`, `atlas`, `castor`, `dionysus`, `echo`, `hera`, `hermes`, `hestia`, `iris`, `nemesis`, `olympus`, `orpheus` and `selene`
+- `linux (…)` for `aegis`, `aether`, `apollo`, `atlas`, `castor`, `dionysus`, `echo`, `harmonia`, `hephaestus`, `hera`, `hermes`, `hestia`, `iris`, `nemesis`, `olympus`, `orpheus` and `selene`
 - `dsp-tests`, `linux-plugin-compile`, `analyze`, `facts` and `review`
 
 The page's search finds a check only after it has run once, so open the pull request that adds it first. `scripts/facts.sh checks` prints the same list from the workflows; if the two ever differ, believe the script.

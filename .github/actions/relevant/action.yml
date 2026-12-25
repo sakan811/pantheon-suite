@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The Pantheon authors
+
+name: relevant
+description: Did this push or pull request change anything a module is built from? Needs a checkout with the full history.
+
+# Every workflow's `changes` job uses this in place of a `paths:` filter. A workflow skipped by `paths:` never reports its checks, so a
+# required check waits for ever on a pull request that touches none of them; a job skipped by `if:` reports success. Whatever this cannot
+# work out (no base commit, a failed diff) counts as relevant, and the jobs after it treat a failed `changes` job the same way.
+inputs:
+  changed:
+    description: An extended regular expression of the paths that matter; the shared build files are always added.
+    required: true
+outputs:
+  relevant:
+    description: "true or false"
+    value: ${{ steps.diff.outputs.relevant }}
+
+runs:
+  using: composite
+  steps:
+    - id: diff
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        PATHS: ${{ inputs.changed }}
+      run: |
+        relevant=true
+        if [ "$EVENT" = pull_request ] || [ "$EVENT" = push ]; then
+          if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null \
+             && files=$(git diff --name-only "$BASE" "$GITHUB_SHA"); then
+            grep -Eq "$PATHS|^cmake/|^scripts/build\.sh$|^\.github/actions/" <<< "$files" || relevant=false
+          fi
+        fi
+        echo "relevant=$relevant" >> "$GITHUB_OUTPUT"

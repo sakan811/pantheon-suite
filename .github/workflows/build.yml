@@ -26,10 +26,7 @@ concurrency:
 # Once `changes` says yes, the two jobs are independent and run in parallel: neither waits for the other.
 jobs:
   changes:
-    # The path filter that used to sit on the whole workflow, as a job. A workflow skipped by `paths:` never reports its
-    # checks, so a required check named `linux` waited for ever on a pull request that touched none of these paths; a job
-    # skipped by `if:` reports success. Anything this cannot work out (no base commit, a failed diff, or this
-    # job itself failing: see the `if:` of the others) counts as relevant.
+    # In place of a `paths:` filter: .github/actions/relevant says why.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -39,20 +36,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Did anything this plugin builds from change?
-        id: diff
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          relevant=true
-          if [ "$EVENT" = pull_request ] || [ "$EVENT" = push ]; then
-            if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null \
-               && files=$(git diff --name-only "$BASE" "$GITHUB_SHA"); then
-              grep -Eq '^plugins/themis/|^shared/|^cmake/|^\.github/workflows/build\.yml$' <<< "$files" || relevant=false
-            fi
-          fi
-          echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
+      - id: diff
+        uses: ./.github/actions/relevant
+        with:
+          changed: '^plugins/themis/|^shared/|^\.github/workflows/build\.yml$'
 
   dsp-tests:
     needs: changes
@@ -69,10 +56,9 @@ jobs:
   linux-plugin-compile:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.relevant == 'true') }}
-    # Compiles the plugin layer into the headless smoke test and runs it; the plugin itself is not built. The job keeps its name because
-    # `main` requires a check called that.
+    # Builds the VST3, and the plugin layer as the headless smoke test, which it runs. `main` requires a check by this name.
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,8 +72,8 @@ jobs:
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           -DTHEMIS_BUILD_TESTS=OFF -DTHEMIS_BUILD_SMOKE=ON -DTHEMIS_INSTALL_AFTER_BUILD=OFF
-      - name: Build the smoke test
-        run: cmake --build build --target ThemisSmoke -j "$(nproc)"
+      - name: Build the smoke test and the VST3
+        run: cmake --build build --target ThemisSmoke Themis_VST3 -j "$(nproc)"
       # ThemisSmoke returns non-zero when any of its checks fails, which fails the job. Its PNGs go to a temporary folder
       # and are not uploaded: CI does not publish anything. Xvfb gives the editor a display on a runner without one.
       - name: Smoke test (headless processor and editor)

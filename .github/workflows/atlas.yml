@@ -3,8 +3,7 @@
 
 name: atlas
 
-# This repository is source only: CI builds and runs the tests, and builds no plugin or app. It never packages, uploads or
-# publishes a compiled plugin (see NOTICE.md). Atlas' checks need JUCE, which CMake fetches (git + network); they run headless.
+# Builds and checks on Linux; the steps are .github/actions/checks, the path filter .github/actions/relevant.
 on:
   push:
     branches: [main]
@@ -14,20 +13,12 @@ on:
 permissions:
   contents: read
 
-defaults:
-  run:
-    working-directory: plugins/atlas
-
-# A newer push to the same branch or pull request makes the older run pointless.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   changes:
-    # The path filter that used to sit on the whole workflow, as a job. A workflow skipped by `paths:` never reports its
-    # checks, so a required check named `linux` waited for ever on a pull request that touched none of these paths; a job
-    # skipped by `if:` reports success. Anything this cannot work out (no base commit, a failed diff) counts as relevant.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -37,89 +28,23 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Did anything this plugin builds from change?
-        id: diff
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          relevant=true
-          if [ "$EVENT" = pull_request ] || [ "$EVENT" = push ]; then
-            if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null \
-               && files=$(git diff --name-only "$BASE" "$GITHUB_SHA"); then
-              grep -Eq '^plugins/atlas/|^shared/|^cmake/|^\.github/workflows/atlas\.yml$' <<< "$files" || relevant=false
-            fi
-          fi
-          echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
+      - id: diff
+        uses: ./.github/actions/relevant
+        with:
+          changed: '^plugins/atlas/|^shared/|^\.github/workflows/atlas\.yml$'
 
   linux:
-    # A name of its own: with one name for every plugin, GitHub takes the first to report for all of them.
+    # A name of its own: with one name for every module, GitHub takes the first to report for all of them.
     name: linux (atlas)
     needs: changes
     # A `changes` job that failed counts as relevant: a job skipped because of it would report success.
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.relevant == 'true') }}
-    # The DSP tests (AtlasTests) and the editor built on the real processor (AtlasUiCheck). The plugin itself is not built here
-    # (VST3, AU, universal binaries), so no host check and no auval either.
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      # ccache keeps the object files of every target (each one compiles its own JUCE); CI restores and saves this folder.
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 500M
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ccache ninja-build libasound2-dev libx11-dev libxext-dev libxinerama-dev libxrandr-dev libxcursor-dev \
-            libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
-      - name: Restore the compiler cache
-        id: ccache-restore
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/checks
         with:
-          path: ${{ env.CCACHE_DIR }}
-          key: ccache-atlas-${{ runner.os }}-${{ github.sha }}
-          restore-keys: |
-            ccache-atlas-${{ runner.os }}-
-      - name: Restore the JUCE sources
-        id: juce-restore
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: third_party/JUCE
-          key: juce-${{ hashFiles('cmake/Juce.cmake') }}
-      - name: Fetch the JUCE sources
-        # Only when the cache missed. cmake/Juce.cmake uses third_party/JUCE when it has a CMakeLists.txt, so CMake clones nothing.
-        # The tag is read from cmake/Juce.cmake, so the version is written there only.
-        if: steps.juce-restore.outputs.cache-hit != 'true'
-        working-directory: ${{ github.workspace }}
-        run: |
-          set -euo pipefail
-          TAG=$(sed -n 's/^set(PANTHEON_JUCE_TAG "\([^"]*\)").*/\1/p' cmake/Juce.cmake)
-          test -n "$TAG"
-          git clone --depth 1 --branch "$TAG" https://github.com/juce-framework/JUCE third_party/JUCE
-      - name: Save the JUCE sources
-        # Saved right after the clone, so a run that fails later still leaves them in the cache. third_party/ is git-ignored.
-        if: steps.juce-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: third_party/JUCE
-          key: juce-${{ hashFiles('cmake/Juce.cmake') }}
-      - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-      - name: Build the checks
-        run: cmake --build build --target AtlasTests AtlasUiCheck -j $(nproc)
-      - name: DSP tests
-        run: ./build/AtlasTests_artefacts/Release/AtlasTests
-      - name: Editor check
-        run: ./build/AtlasUiCheck_artefacts/Release/AtlasUiCheck
-      - name: ccache statistics
-        if: always()
-        run: ccache -s
-      - name: Save the compiler cache
-        if: always() && steps.ccache-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: ccache-atlas-${{ runner.os }}-${{ github.sha }}
+          module: atlas
