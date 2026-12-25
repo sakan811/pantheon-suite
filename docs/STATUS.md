@@ -2,7 +2,7 @@
 
 The only place that says what is left for the suite (Olympus' own gaps: [NOT_DONE.md](../apps/olympus/docs/NOT_DONE.md)). Delete an item when it is done.
 
-- **CI is Linux only, by choice.** It runs every module's checks and builds each plugin's VST3, both apps and the MCP server program ([checks](../.github/actions/checks/action.yml); Themis has [build.yml](../.github/workflows/build.yml)). A fault that only macOS or the AU shows is found by hand: `scripts/build.sh <name> au app`, then `auval`. Last done for Atlas, Hestia, Aegis, Apollo, Hera, Castor, Nemesis, Dionysus and Hermes on 2026-11-13 (`auval -v` passes). Echo and Aether have never been built as an AU or listened to.
+- **CI is Linux only, by choice.** It runs every module's checks and builds each plugin's VST3, both apps and their MCP server programs ([checks](../.github/actions/checks/action.yml); Themis has [build.yml](../.github/workflows/build.yml)). A fault that only macOS or the AU shows is found by hand: `scripts/build.sh <name> au app`, then `auval`. Last done for Atlas, Hestia, Aegis, Apollo, Hera, Castor, Nemesis, Dionysus and Hermes on 2026-11-13 (`auval -v` passes). Echo and Aether have never been built as an AU or listened to.
 - **Iris and Themis have their own spectrum history.** Atlas alone uses `ui::Spectrogram` and `pdsp::IssueFinder`; Iris keeps its `ResonanceFinder`, Themis its spectrogram on its `BandGrid`. Move them when either needs a change there.
 - **Shared DSP is extracted when a second plugin needs the same code**, not before: Themis' band grid, target curves and `TonalAnalyzer`, Harmonia's real-time pitch tracking and Orpheus' offline one have one user each.
 

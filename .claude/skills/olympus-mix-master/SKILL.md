@@ -48,8 +48,10 @@ Space is not a stage of this chain: `Echo Repeat` (delay) and `Aether Hall` (rev
      - `Aegis Ceiling`: set ceiling `<= -1.1 dBTP` with `True Peak: On`.
    - Verify `Hephaestus Forge` keeps oversampling `>= 2x` (defaults to `4x`) to avoid aliasing.
 
+   - **Balance before processing.** `describe_mix`: set faders from `against_the_rest_db` and `clear_percent`, the lead first. If a part is covered, move the pan or cut the part named in `covered.by` around `mostly_at`, and only then boost. Call it again after each move. When mastering, `measure_over_time` shows which bars drive the limiter.
+
 3. **Tune stage-by-stage & iterate:**
-   `save_snapshot` before each stage. `measure_plugin` says what the stage really does (tone, ratio, times, distortion), and `compare_audio` with the snapshot says what changed with loudness matched, so louder is not mistaken for better; `restore_snapshot` when it is worse. `analyze_audio` advising more than 4 dB means the balance or the arrangement is off, not the EQ: `describe_arrangement` shows which part.
+   `save_snapshot` before each stage. `measure_plugin` says what the stage does to test signals (tone, ratio, times, distortion), `describe_chain` what every stage does to this song (dB turned down, in which bars and band), and `compare_audio` with the snapshot says what changed with loudness matched, so louder is not mistaken for better; `restore_snapshot` when it is worse. `analyze_audio` advising more than 4 dB means the balance or the arrangement is off, not the EQ: `describe_arrangement` shows which part.
    Adjust one FX parameter group at a time toward a single measurable goal (e.g., taming a low-mid buildup in `Apollo Curve` or `Iris Prism`, tightening `< 120 Hz` in `Castor Pair`). Render or export a check pass and run `olympus:analyze_audio` after changes. Iterate until all target metrics pass with `0` clipped samples and no resonance or harshness warnings.
 
 4. **Save, render & verify:**
