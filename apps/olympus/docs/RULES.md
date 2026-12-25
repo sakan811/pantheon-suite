@@ -40,7 +40,7 @@ An embedded scripting language (the MCP server is the surface), hardware control
 
 1. The tools meet the contract above; each has a refusal test.
 2. `scripts/build.sh olympus tests check` passes, run by the orchestrator; `OLYMPUS_PLUGIN_DIR=... scripts/build.sh olympus tests` run by hand if `Catalog.h` was touched.
-3. README `### Controls & capabilities` and `### Measured` are updated from test output; `### Limits` loses what is done and keeps what a person has still not listened to.
+3. [REFERENCE.md](REFERENCE.md) or [MCP.md](MCP.md), and [MEASURED.md](MEASURED.md), are updated from test output (a new capability also gets its line in the README table `### Controls & capabilities`); the README's `### Limits` loses what is done and keeps what a person has still not listened to.
 4. Screenshots regenerated and looked at if the window changed.
 5. NOTICE.md and file headers are in order for every copied file; `repo-license` reports clean.
 6. `module-owner` `check diff` has no finding left open; the commit says what was **not** tried on real hardware.

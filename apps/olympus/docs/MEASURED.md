@@ -1,0 +1,106 @@
+# Olympus: what the tests measure
+
+One claim per line; `[n]` is the group (`OlympusTests`) or section (`OlympusUiCheck`) that proves it. `OlympusTests <part of a group's name>` and `OlympusUiCheck <section number>` run one.
+
+## OlympusTests (133 test groups + `TempoTests.h`)
+
+### Tracks, clips and mixing
+
+- [71] Layered clips, crossfades and the clip gain line.
+- [96] Playlists.
+- [97] Ripple edits.
+- [98] Region effects.
+- [99] Mixer scenes.
+- [100] Solo-isolate and solo-safe.
+- [101] Insert points.
+- [102] Mute points.
+- [104] Sidechain routing: the refusals by name (direct, `add_plugin`, `set_plugin_wet`, `route_sidechain`) with nothing changed.
+- [104] Sidechain routing: the ducking by 0.25 / (1 + 10 x 0.125), `none`, one undo, the self, cycle, master and slot refusals.
+- [126] Moving a track: all 42 moves of seven tracks keep the routing by name, the bytes of `mix.wav` and the stems, and the playback.
+- [126] Moving a track: one undo step, frozen tracks, scenes older than a track, save and open, `move_track`.
+- [130] A duplicated track holds all that the project saves of it and its stem is the same bytes, with the other tracks' routing, scenes and sums as before.
+- Track colour, polarity, groups and VCA, layered clips and the clip gain line.
+- Automation modes (Write, Touch, Latch).
+
+### Stretch and pitch
+
+- [92] Time stretch and pitch: a `1 kHz` sine stays within `5 cents` at ratios `0.5` to `2.0` and clicks within `1 ms` of their new place.
+- [93] Stretched clips.
+- [94] The four stretch tools.
+
+### Recording and playback
+
+- Punch, input monitoring, MIDI input recording, loop takes and comping.
+- `Recorder` start latch, `64`-input cap and chunk atomicity.
+- `0 dBFS` rail and NaN recovery.
+- Latency compensation across tracks (Hestia block-by-block).
+- [85]-[90] Engine stats.
+
+### MIDI
+
+- [106] MIDI tools: the table, names and paging of `describe_midi`, quantize by strength, a selection, velocity, legato, humanize repeatability.
+- [106] MIDI tools: one undo step, a dry run that changes nothing, refusals that change nothing.
+- [129] A MIDI clip split at any sample keeps where its notes, bends and pedal start and end; a note over the cut is struck again there.
+- [133] Channel pressure, key pressure and program changes in a clip.
+- [127] A muted MIDI clip is silent live, in a missed block, a render, a freeze and an export.
+- [127] A note that an edit, UNDO or REDO takes away while it sounds ends, while a key, pedal or wheel held live goes on.
+- MIDI files: round trip, type 1, file tempo.
+
+### Render and export
+
+- `renderStems` alignment and mix-only byte parity.
+- [105] `export_mix` with no level change is the render's own bytes at 16 and 24 bits.
+- [105] `-14 LUFS` measures within `0.1` on the written file, and a hot target stops at its ceiling.
+- [105] Ranges are sample-exact, dither is off by default and repeatable, refusals change nothing, a cancel leaves no file.
+- [132] An export at another rate, with the stems and by a saved profile.
+
+### Session, undo and settings
+
+- Session, XML v1–v15 and relative paths.
+- `Editor` undo/redo (timeline, MIDI `BasicSynth`, automation curves, structural track/plugin chains), and the clipboard.
+- `Catalog` deduplication.
+- [123] Edits that keep sound and data: automation by slot and by instrument, a snapshot at another rate, controllers at a trimmed edge, copied sidechains, shared settings.
+- [124] Edits that would be lost are refused, a paste after a tempo change, a renamed group in the scenes.
+- [125] Two programs changing the settings file at once, a snapshot too long to convert.
+
+### The MCP server
+
+- `109` MCP tools (`get_engine_stats` and `analyze_audio` among them).
+- [107] Capabilities: the tools, profiles and MIDI ops are the server's own and each reported limit is the number its tool refuses past.
+- [127] What the server makes it can change and delete: MIDI clips, notes, controllers, automation lanes, markers, scenes, instruments, copies and missing files.
+- [128] The listening tools against sounds whose answer the test made: where parts enter, chords from notes and from sound, a vibrato, a 4:1 compressor, echoes and a 1.5 s decay.
+- [128] The listening tools: a louder copy that is found equal, and no change to the session.
+- [131] The server's grid, arm and input, monitor chain and user presets.
+
+## OlympusUiCheck (75 UI/lifecycle groups)
+
+### Menus and editing
+
+- [73] The clip menus' mute, rename and beat lock.
+- [76] The refusals of the tempo, time signature and marker menu during a render.
+- [77] The refusals of the arrangement's keys, menus, drags and track controls during a render.
+- [79] Splitting, duplicating, copying and cutting MIDI clips from the menu and the keys, alone and with audio clips.
+- [80] The piano roll's `Cmd+X` and the selection of controller points.
+- [81] `Duplicate track`, with what follows it and when it is refused.
+- [82] One undo step each and refused during a render, the menus for:
+  - solo isolate and safe, the mute point, width, the insert point, copied plugins, scenes and parallel tracks
+  - playlists, conform, stretch, silence, ripple, clip effects, beat-locked markers, automation lanes and strumming
+- Moving a track by its header or its menu; tempos and time signatures from the ruler's menu.
+- Piano Roll (`Steps...`, `CTRL` and Velocity Lane), automation lane UI and the automation mode button.
+- Track colours, groups and the VCA strip, and layered clips.
+
+### Recording and monitoring
+
+- Recording inputs and latencies, the punch lane and count-in, `MON`, take lanes.
+- `MONITOR` strip, bypass and `monitor.xml`.
+
+### Projects, export and lifecycle
+
+- [74] OPEN's autosave offer.
+- [75] Clearing the recent projects.
+- [78] A snapshot whose file cannot be deleted and more of them than the `LIB` menu lists.
+- Safe-start `.pedal` guards, save, autosave and recovery, external reload.
+- Render cancel cleanup without UI lock wait.
+- `Export` mix-only, ranges and cancel; `LUFS` loudness check and live `M/S/I` read-out.
+- `LIB` menu and DAWproject import, `engine.json` reporting.
+- `16:10` window layout.
