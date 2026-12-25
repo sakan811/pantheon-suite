@@ -81,8 +81,11 @@ public:
     ui::Choice lfoWave;
     ui::Knob lfoRate, lfoPitch, lfoFilter, lfoPwm;
 
-    // Row 3: ANALOG, CHORUS & ECHO, AUDITION
+    // Row 3: ANALOG, STRING, CHORUS & ECHO, AUDITION
     ui::Knob glide, drift, masterGain;
+
+    ui::Choice stringType;
+    ui::Knob stringPos, stringTouch, stringRing, stringBody;
 
     ui::Choice chorusMode;
     ui::Knob echoTime, echoFeedback, echoMix;
@@ -101,8 +104,8 @@ private:
     juce::Rectangle<int> filterArea, scopeArea;
     juce::Rectangle<int> osc1Mod, osc2Mod, filterMod;
     juce::Rectangle<int> ampEnvMod, fltEnvMod, lfoMod;
-    juce::Rectangle<int> analogMod, fxMod, auditionMod;
-    juce::Rectangle<int> osc1WaveLabel, osc2WaveLabel, filterModeLabel, lfoWaveLabel, chorusModeLabel;
+    juce::Rectangle<int> analogMod, stringMod, fxMod, auditionMod;
+    juce::Rectangle<int> osc1WaveLabel, osc2WaveLabel, filterModeLabel, lfoWaveLabel, stringTypeLabel, chorusModeLabel;
     juce::Rectangle<int> noteStrip;
 
     std::array<float, selene::kScopeSamples> scopeData {};

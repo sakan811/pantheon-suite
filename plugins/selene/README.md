@@ -1,6 +1,6 @@
 # Selene Poly
 
-A 16-voice polyphonic analog-style synthesizer voiced for 80s City Pop: BBD chorus pads, FM electric pianos, slap bass, and tape-echo leads.
+A 16-voice polyphonic analog-style synthesizer voiced for 80s City Pop: BBD chorus pads, FM electric pianos, slap bass, and tape-echo leads, with plucked and bowed strings by physical model: guitars, basses, and violin to double bass.
 
 **Format:** VST3 · AU · Standalone (`0 in / 2 out`)
 
@@ -14,9 +14,10 @@ A 16-voice polyphonic analog-style synthesizer voiced for 80s City Pop: BBD chor
 
 ### Core philosophy
 
-- **Voiced for 80s City Pop, real-time safe.** Pure subtractive + 2-operator linear FM engine (`Engine.h`, plain C++20, zero JUCE, zero audio-thread allocations or locks).
+- **Voiced for 80s City Pop, real-time safe.** Subtractive + 2-operator linear FM engine with string models (`Engine.h`, `Strings.h`, plain C++20, zero JUCE, zero audio-thread allocations or locks).
 - **Classic dual-oscillator warmth.** PolyBLEP/PolyBLAMP oscillators, `-1 oct` sub, ZDF resonant filter, dual ADSRs, global LFO, BBD stereo chorus, and stereo tape echo.
-- **Built-in instrument only, never an audio effect.** Stereo synth (`0 in / 2 out`) with no external audio input or sidechain; not wavetable, granular, or sample-based.
+- **Strings that are strings.** In place of Osc 1 a model of a plucked or bowed string and its body (`Strings.h`): where it is touched decides which partials sound, the highs die first, a bow holds the note as long as the key.
+- **Built-in instrument only, never an audio effect.** Stereo synth (`0 in / 2 out`) with no external audio input or sidechain; not wavetable, granular, or sample-based, and the strings do not replace a recorded player.
 - **Honest about digital headroom and limits.** Unoversampled FM/filter drive can mildly alias near `98%` resonance, and stacked chords need `Master Gain` headroom.
 
 ## See it
@@ -43,10 +44,13 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 | **Twilight Pads** | Load *Tokyo Night Pad* or `Osc 1` Pulse (`35%` PWM), `Osc 2` Saw (`+14 ct`), `Chorus I+II`, `LFO → PWM` | Wide stereo BBD chorus shimmer with animated PWM and gentle `Analog Drift`. |
 | **Glassy FM EPs & Bells** | `Osc 1 & 2` `Sine`, `Osc 2 Semi +12` or `+19`, `Osc 2 FM 40–72%`, `Chorus Mode I` | Bell-like partials (`> 30 dB` 3rd harmonic lift at full linear FM) with stereo motion. |
 | **Slap / Boogie Bass** | `Voice Mode = Mono`, `Sub 65–85%`, `Chorus Off`, `Echo Mix 0%`, `Filter Env +65–78%`, `Decay 140–170 ms` | Tight `-1 oct` sub punch, legato `Glide` (`0–500 ms`), and fast percussive filter sweep. |
+| **Guitar** | Load *Nylon Guitar*, *Steel Guitar* or *Clean Electric*; `PLACE` toward `2%` for the bridge, `RING 0%` for a palm mute | A stiff string's slightly sharp partials; plucked at `50%` the even partials are gone. |
+| **Bass** | *Finger Bass*, *Pick Bass*, *Upright Bass* (`Mono`); overlap two notes | The second note is a hammer-on: softer, without a gap; letting it go is a pull-off to the first. |
+| **Violin to double bass** | *Solo Violin / Viola / Cello*, *Bowed Double Bass* (`Mono`), *String Section* (`Unison`); mod wheel for vibrato | Overlapped notes slur under one bow; `TOUCH` is how firmly it presses. |
 | **Headroom for stacked chords** | Lower `Master Gain` (e.g. *Velvet Strings* / *Breezy Ensemble* default to `−5.0` / `−5.5 dB`) | Prevents bottom-strip `peak ≥ 0.99` warnings in 16-voice `Poly` or 4-note `Unison`. |
 
 > [!TIP]
-> **Workflow & MIDI:** Step 24 presets, then your own, with `<` / `>`, use **A/B**, **Undo/Redo** (`Cmd+Z`), and click the `C3–B4` keyboard alongside Pitch Bend, `CC64` sustain, and `CC1` mod wheel.
+> **Workflow & MIDI:** Step 38 presets, then your own, with `<` / `>`, use **A/B**, **Undo/Redo** (`Cmd+Z`), and click the `C3–B4` keyboard alongside Pitch Bend, `CC64` sustain, and `CC1` mod wheel.
 
 > [!NOTE]
 > **Voices & display:** `Poly` runs 16 voices, `Mono` uses last-note legato glide, `Unison` stacks 4 stereo voices (`4` notes max); the oscilloscope triggers on the first rising zero-crossing.
@@ -59,11 +63,11 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 ## Reference
 
-### Controls (38 parameters)
+### Controls (43 parameters)
 
 | Group / Module | Control | Range / Options | Default | Purpose |
 |---|---|---|---|---|
-| **Header / Analog** | **Preset** | 24 City Pop presets (`<` / `>` step through them and your own, and wrap) · [your own](../../README.md#your-own-presets-undo-and-ab) | `Init` | Loads all 38 parameters (unspecified return to defaults) |
+| **Header / Analog** | **Preset** | 38 presets: 24 City Pop synths, 14 strings (`<` / `>` step through them and your own, and wrap) · [your own](../../README.md#your-own-presets-undo-and-ab) | `Init` | Loads all 43 parameters (unspecified return to defaults) |
 | **Header / Analog** | **Voice Mode** / **Glide** | `Poly, Mono, Unison` · `0 – 500 ms` | `Poly` · `0 ms` | 16-voice poly, mono legato, or 4-voice stereo unison (`4` notes max); glide time |
 | **Header / Analog** | **Analog Drift** / **Master Gain** | `0 – 100%` · `-24.0 – +12.0 dB` | `20%` · `-3.0 dB` | Per-voice slow pitch/filter drift; master stereo output level |
 | **OSC 1** | **Wave** / **PWM** / **Sub** | `Saw, Pulse, Triangle, Sine` · `5 – 95%` · `0 – 100%` | `Saw` · `50%` · `35%` | PolyBLEP/PolyBLAMP Osc 1 + pulse width + `-1 oct` sub |
@@ -75,6 +79,9 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 | **FILTER ENV** | **A / D / S / R** / **Vel→Flt** | `1 – 5000 ms` (A/D/R) · `0 – 100%` (S/Vel) | `12 ms / 380 ms / 35% / 250 ms` · `55%` | Filter cutoff ADSR and velocity sensitivity |
 | **LFO** | **Wave** / **Rate** | `Sine, Triangle, Square, S&H` · `0.05 – 20.00 Hz` | `Sine` · `4.20 Hz` | Global modulation source |
 | **LFO** | **→Pitch / →Flt / →PWM** | `0 – 100 ct` · `0 – 100%` · `0 – 100%` | `0.0 ct` · `0%` · `0%` | Pitch vibrato, filter sweep, and Osc 1 PWM depth |
+| **STRING** | **Type** | `Off, Nylon Gtr, Steel Gtr, Elec Gtr, Elec Bass, Upright, Violin, Viola, Cello, Dbl Bass, Pizzicato` | `Off` | A string in place of Osc 1 (`MIX 0%`, `SUB 0%`: the string alone); `Osc 2 FM` does not act on it |
+| **STRING** | **Place / Touch** | `2 – 50%` · `0 – 100%` | `14%` · `50%` | Where it is plucked, from the bridge (a bow moves over `12 – 25%` with it); finger to plectrum, or bow pressure |
+| **STRING** | **Ring / Body** | `0 – 100%` · `0 – 100%` | `50%` · `60%` | A quarter to four times the string's own ring (below 50% a bowed string is shortened only once the bow is lifted); body, or the cabinet of the electric ones |
 | **CHORUS & ECHO** | **Chorus** | `Off`, `Mode I`, `Mode II`, `I + II` | `Mode I` | Classic 80s BBD stereo chorus |
 | **CHORUS & ECHO** | **Time / Feedbk / Mix** | `40 – 1000 ms` · `0 – 85%` · `0 – 100%` | `320 ms` · `28%` · `12%` | Cross-fed stereo tape echo with feedback filtering & saturation |
 
@@ -83,24 +90,30 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 ```
 MIDI (Note, Vel, PB, CC1/CC64, C3–B4 Audition)
   └─► [Voice Allocator: 16 Poly / Mono Glide / 4-Voice Unison]
-        └─► [Osc 1 (PWM) + Sub (-1 oct) + Osc 2 (Semi/Detune/FM) + Noise]
+        └─► [Osc 1 (PWM) or String + Sub (-1 oct) + Osc 2 (Semi/Detune/FM) + Noise]
               └─► [ZDF SVF (Drive, Keytrack, Bipolar Filter Env, LFO)]
                     └─► [Amp Env] ─► [BBD Stereo Chorus] ─► [Stereo Tape Echo] ─► [Master Gain] ─► out
 ```
 
 ### Measured
 
-- **`SeleneTests` (`15` checks at `48 kHz` + `44.1 / 96 kHz`):**
+- **`SeleneTests` (`20` groups at `48 kHz` + `44.1 / 96 kHz`):**
   - `[1–3]` NoteOn/Off decays to `< 1e-6` with `0` active voices; `16`-voice polyphony & stealing; Mono glide (`523.25 Hz` within `3 Hz`); `4`-voice stereo Unison spread.
   - `[4–6]` LP24 rolls off `> 12 dB` steeper than LP12; HP12 vs LP12 separation; bipolar filter env (`±`); Osc 2 linear FM (`> 30 dB` 3rd harmonic lift), `-1 oct` Sub (`> 30 dB` lift), white Noise (`> 25 dB` floor).
   - `[7–10]` Chorus `Off` transparent (`< 1e-6` stereo diff) vs `Mode I` / `I+II` stereo motion (`diff > 20`); Stereo Tape Echo taps; `CC64` Sustain hold/release; Pitch Bend (`440 → 493.88 Hz` within `2.5 Hz`).
   - `[11–15]` Sample-rate independence across `44.1 / 48 / 96 kHz` (`440 Hz` within `2 Hz`); extreme settings finite and `reset()` leaves `0.0` (`< 1e-7` over `20,000` echo samples); Mono→Poly leaves `0` phantom voices; Unison whole-group voice stealing.
-- **`SeleneUiCheck`:** Verifies `"Selene Poly"`, `38` parameters, `1280×800` (16:10) non-overlapping layout, `24` presets & `<`/`>` wrap, A/B compare, Undo/Redo, audition keyboard trigger, advice notes (`≤ 108` chars), and state round-trip.
+  - `[16]` Strings in tune over each instrument's range at `44.1 / 48 / 96 kHz`: plucked within `1 ct` (first partial), bowed within `5 ct`.
+  - `[17]` Plucked: the 12th partial dies more than `6 dB` faster than the first; `Ring` at 0, 50 and 100% differ more than threefold; plucked at `50%` the 2nd partial is over `25 dB` weaker than at `14%`; steel's 14th partial is sharp, nylon's hardly; a plectrum and a hard note are brighter.
+  - `[18]` Bowed: violin, viola, cello and double bass speak at all `144` settings of note, `Place`, `Touch` and `Ring` tried each, hold their level within `1 dB`, and die away when the bow is lifted.
+  - `[19–20]` `Type Off` leaves the other string knobs without effect bit for bit; hammer-on, pull-off, slur, release, change of instrument under a held note; notes 0 to 127 at `8` and `192 kHz` finite.
+- **`SeleneUiCheck`:** Verifies `"Selene Poly"`, `43` parameters, `1280×800` (16:10) non-overlapping layout, `38` presets & `<`/`>` wrap, every string preset alone and at a playable level, A/B compare, Undo/Redo, audition keyboard trigger, advice notes (`≤ 108` chars), and state round-trip.
 
 ### Limits
 
 - **16 voices max:** Unison uses 4 voices per note, capping simultaneous unison notes at 4 before voice stealing engages.
 - **Stereo synth only:** MIDI in, stereo out (`0 in / 2 out`); no external audio sidechain or audio-in filtering.
+- **A model, not a recording:** the bodies are six resonances of the right size, not measured instruments; no fret noise, no strum, no bow changes, and one bow stroke lasts as long as the key. The bow's place is held to where it speaks, so there is no *ponticello* scrape.
+- **Not judged by ear:** the strings are checked by measurement only.
 - **No oversampling on filter/FM drive:** High FM depths and resonance near `98%` at very high pitches can exhibit mild aliasing.
 
 ## Build & develop

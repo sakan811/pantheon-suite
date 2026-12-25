@@ -31,11 +31,11 @@ int main()
            "the reported name is Selene Poly");
     check (proc.acceptsMidi() && ! proc.producesMidi() && ! proc.isMidiEffect(),
            "processor accepts MIDI and is a stereo synth (not MIDI effect)");
-    check (proc.getParameters().size() == 38,
-           fmt ("%d parameters (expected 38)", proc.getParameters().size()));
+    check (proc.getParameters().size() == 43,
+           fmt ("%d parameters (expected 43)", proc.getParameters().size()));
     check (voiceModeNames.size() == kNumVoiceModes && oscWaveNames.size() == kNumOscWaves
                && filterModeNames.size() == kNumFilterModes && lfoWaveNames.size() == kNumLfoWaves
-               && chorusModeNames.size() == kNumChorusModes,
+               && chorusModeNames.size() == kNumChorusModes && stringTypeNames.size() == kNumStringTypes,
            "choice lists match engine enums");
 
     // Audio output on MIDI NoteOn and silence after NoteOff
@@ -106,8 +106,9 @@ int main()
                              { &editor.ampA, &editor.ampD, &editor.ampS, &editor.ampR, &editor.velAmp,
                                &editor.fltA, &editor.fltD, &editor.fltS, &editor.fltR, &editor.velFlt,
                                &editor.lfoWave, &editor.lfoRate, &editor.lfoPitch, &editor.lfoFilter, &editor.lfoPwm });
-        checkNonOverlapping ("Row 3 (ANALOG, CHORUS & ECHO, AUDITION)",
+        checkNonOverlapping ("Row 3 (ANALOG, STRING, CHORUS & ECHO, AUDITION)",
                              { &editor.glide, &editor.drift, &editor.masterGain,
+                               &editor.stringType, &editor.stringPos, &editor.stringTouch, &editor.stringRing, &editor.stringBody,
                                &editor.chorusMode, &editor.echoTime, &editor.echoFeedback, &editor.echoMix,
                                &editor.auditionKeyboard });
     }
@@ -121,7 +122,7 @@ int main()
         auto& editor = ui::innerOf<SeleneEditor> (*holder);
         editor.setVisible (true);
 
-        check (editor.presetBox.getNumItems() == (int) presets().size() + 1 && presets().size() == 24 && q.getNumPrograms() == 24,
+        check (editor.presetBox.getNumItems() == (int) presets().size() + 1 && presets().size() == 38 && q.getNumPrograms() == 38,
                fmt ("presetBox lists all %d presets", q.getNumPrograms()));
 
         const auto findPreset = [&] (const juce::String& name)
@@ -155,6 +156,34 @@ int main()
         check (bass.voiceMode == VoiceMode::mono && bass.chorusMode == ChorusMode::off && bass.subLevel > 0.65f,
                "Slap Synth Bass loads Mono + Chorus Off + high Sub");
 
+        // Every string preset is the string alone, and each sounds.
+        int strings = 0, silent = 0;
+        for (int i = 0; i < q.getNumPrograms(); ++i)
+        {
+            q.setCurrentProgram (i);
+            const auto s = readParams (q.apvts);
+            if (s.string.type == StringType::off)
+                continue;
+            ++strings;
+            SeleneProcessor one;
+            one.setPlayConfigDetails (0, 2, 48000.0, 512);
+            one.prepareToPlay (48000.0, 512);
+            one.setCurrentProgram (i);
+            juce::AudioBuffer<float> buf (2, 512);
+            juce::MidiBuffer midi;
+            midi.addEvent (juce::MidiMessage::noteOn (1, 57, 0.8f), 0);
+            float peak = 0.0f;
+            for (int b = 0; b < 40; ++b)
+            {
+                one.processBlock (buf, midi);
+                midi.clear();
+                peak = std::max (peak, buf.getMagnitude (0, 512));
+            }
+            std::printf ("    %-20s peak %.3f\n", q.getProgramName (i).toRawUTF8(), peak);
+            silent += peak < 0.08f || peak > 0.7f || s.oscMix > 0.0f || s.subLevel > 0.0f ? 1 : 0;
+        }
+        check (strings == 14 && silent == 0, fmt ("%d string presets: the string alone, each at a playable level", strings));
+
         // Preset step buttons (< / >) advance and wrap cleanly
         q.setCurrentProgram (0);
         editor.tickDisplay();
@@ -170,7 +199,7 @@ int main()
         juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
         const int steppedOne = q.getCurrentProgram();
         const int syncedOneId = editor.presetBox.getSelectedId();
-        check (wrappedBack == 23 && syncedBackId == 24 && wrappedForward == 0 && syncedFwdId == 1 && steppedOne == 1 && syncedOneId == 2,
+        check (wrappedBack == 37 && syncedBackId == 38 && wrappedForward == 0 && syncedFwdId == 1 && steppedOne == 1 && syncedOneId == 2,
                fmt ("prev/next preset buttons wrap and step cleanly (0 -> %d -> %d -> %d)", wrappedBack, wrappedForward, steppedOne));
     }
 
@@ -260,6 +289,7 @@ int main()
         in.params.keytrack = 0.0f;
         in.params.voiceMode = VoiceMode::unison;
         in.params.chorusMode = ChorusMode::both;
+        in.params.string.type = StringType::violin;
         const auto list = adviceFor (in);
         bool fits = ! list.empty();
         for (const auto& n : list)
