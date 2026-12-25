@@ -3356,20 +3356,21 @@ void MainComponent::chooseFolder()
 // The render dialog's default: bit depth and mix only, the choice remembered in settings.xml. Modal, so the caller gets the answer at once.
 bool MainComponent::askRenderDialog (RenderOptions& options)
 {
+    juce::ToggleButton mixOnly ("Mix only (no stems)");   // before the box: the box does not own it
     juce::AlertWindow box ("Render the stems", "The mix is the sum of every audible track, with the master gain. Stems are one file per track.",
                            juce::AlertWindow::NoIcon);
     box.addComboBox ("bits", { "32-bit float", "24-bit", "16-bit" }, "Bit depth:");
     box.getComboBoxComponent ("bits")->setSelectedItemIndex (options.bits == 16 ? 2 : options.bits == 24 ? 1 : 0, juce::dontSendNotification);
-    auto* mixOnly = new juce::ToggleButton ("Mix only (no stems)");   // the box takes ownership of it
-    mixOnly->setToggleState (! options.writeStems, juce::dontSendNotification);
-    box.addCustomComponent (mixOnly);
+    mixOnly.setSize (360, 24);   // the box lays it out by the size it has
+    mixOnly.setToggleState (! options.writeStems, juce::dontSendNotification);
+    box.addCustomComponent (&mixOnly);
     box.addButton ("Render", 1, juce::KeyPress (juce::KeyPress::returnKey));
     box.addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     if (box.runModalLoop() != 1)
         return false;
     const int index = box.getComboBoxComponent ("bits")->getSelectedItemIndex();
     options.bits = index == 2 ? 16 : index == 1 ? 24 : 32;
-    options.writeStems = ! mixOnly->getToggleState();
+    options.writeStems = ! mixOnly.getToggleState();
     options.writeMix = true;
     return true;
 }
@@ -3377,13 +3378,18 @@ bool MainComponent::askRenderDialog (RenderOptions& options)
 bool MainComponent::askExportDialog (RenderOptions& options, bool& exportMidi)
 {
     exportMidi = false;
+    juce::ToggleButton stemsToo ("Also the stems, in a folder \"stems\"");   // before the box: the box does not own it
     juce::AlertWindow box ("Export final audio",
-                           "Writes the final mix (mix.wav) with the master gain, or one file per range. No stems are written, and the monitor/headphone chain is never rendered.",
+                           "Writes the final mix (mix.wav) with the master gain, or one file per range. The monitor/headphone chain is never rendered. A profile of your own sets everything but the range.",
                            juce::AlertWindow::NoIcon);
     box.addComboBox ("bits", { "32-bit float", "24-bit", "16-bit" }, "Bit depth (a profile sets its own):");
     box.getComboBoxComponent ("bits")->setSelectedItemIndex (options.bits == 16 ? 2 : options.bits == 24 ? 1 : 0, juce::dontSendNotification);
-    box.addComboBox ("profile", { "Plain mix, no level change", "Streaming, -14 LUFS, 24-bit", "CD, 16-bit with dither", "Master, 24-bit" }, "Profile:");
-    box.getComboBoxComponent ("profile")->setSelectedItemIndex (settings.exportProfile == "streaming" ? 1 : settings.exportProfile == "cd_16" ? 2 : settings.exportProfile == "master_24" ? 3 : 0, juce::dontSendNotification);
+    settings.refreshShared (opts.settingsFile);   // the MCP server keeps its profiles there too
+    juce::StringArray profileLabels { "Plain mix, no level change", "Streaming, -14 LUFS, 24-bit", "CD, 16-bit with dither", "Master, 24-bit" };
+    juce::StringArray profileIds { "plain", "streaming", "cd_16", "master_24" };
+    for (const auto& p : settings.exportProfiles) { profileLabels.add ("Yours: " + p.name); profileIds.add (p.name); }
+    box.addComboBox ("profile", profileLabels, "Profile:");
+    box.getComboBoxComponent ("profile")->setSelectedItemIndex (juce::jmax (0, profileIds.indexOf (settings.exportProfile)), juce::dontSendNotification);
     box.addComboBox ("format", { "WAV", "FLAC (16 or 24-bit)", "AIFF (16 or 24-bit)" }, "File format:");
     box.getComboBoxComponent ("format")->setSelectedItemIndex (settings.exportFormat == "flac" ? 1 : settings.exportFormat == "aiff" ? 2 : 0, juce::dontSendNotification);
     box.addComboBox ("lufs", { "As it is", "-14 LUFS (streaming)", "-16 LUFS", "-23 LUFS (broadcast)" }, "Loudness target (stops at -1 dBTP):");
@@ -3393,6 +3399,17 @@ bool MainComponent::askExportDialog (RenderOptions& options, bool& exportMidi)
     box.addTextBlock ("Mono averages left and right into one channel.");
     box.addComboBox ("channels", { "Stereo", "Mono" }, "Channels:");
     box.getComboBoxComponent ("channels")->setSelectedItemIndex (settings.exportMono ? 1 : 0, juce::dontSendNotification);
+    juce::StringArray rates { "The project's" };
+    for (const int r : kExportRates) rates.add (juce::String (r / 1000.0, 1) + " kHz");
+    box.addComboBox ("rate", rates, "Sample rate:");
+    int rateIndex = 0;
+    for (int i = 0; i < juce::numElementsInArray (kExportRates); ++i)
+        if (kExportRates[i] == settings.exportRate) rateIndex = i + 1;
+    box.getComboBoxComponent ("rate")->setSelectedItemIndex (rateIndex, juce::dontSendNotification);
+    stemsToo.setSize (360, 24);
+    stemsToo.setToggleState (settings.exportStems, juce::dontSendNotification);
+    box.addCustomComponent (&stemsToo);
+    box.addTextEditor ("keep", {}, "Keep these choices as a profile named (optional):");
     box.addButton ("Export", 1, juce::KeyPress (juce::KeyPress::returnKey));
     box.addButton ("Export all MIDI...", 2);
     box.addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
@@ -3406,8 +3423,10 @@ bool MainComponent::askExportDialog (RenderOptions& options, bool& exportMidi)
         return false;
     const int index = box.getComboBoxComponent ("bits")->getSelectedItemIndex();
     options.bits = index == 2 ? 16 : index == 1 ? 24 : 32;
-    const int profile = box.getComboBoxComponent ("profile")->getSelectedItemIndex();
-    settings.exportProfile = profile == 1 ? "streaming" : profile == 2 ? "cd_16" : profile == 3 ? "master_24" : "plain";
+    settings.exportProfile = profileIds[box.getComboBoxComponent ("profile")->getSelectedItemIndex()];
+    const int rate = box.getComboBoxComponent ("rate")->getSelectedItemIndex();
+    settings.exportRate = rate > 0 ? kExportRates[rate - 1] : 0;
+    settings.exportStems = stemsToo.getToggleState();
     const int format = box.getComboBoxComponent ("format")->getSelectedItemIndex();
     settings.exportFormat = format == 1 ? "flac" : format == 2 ? "aiff" : "wav";
     settings.exportMono = box.getComboBoxComponent ("channels")->getSelectedItemIndex() == 1;
@@ -3417,7 +3436,49 @@ bool MainComponent::askExportDialog (RenderOptions& options, bool& exportMidi)
     settings.exportRange = range == 1 ? "loop" : range == 2 ? "markers" : "whole";
     options.writeStems = false;
     options.writeMix = true;
+    if (const auto name = box.getTextEditorContents ("keep").trim(); name.isNotEmpty())
+        return keepExportProfile (name, options.bits);
     return true;
+}
+
+// The Export dialog's choices as the options of an export (`bits`: the dialog's depth, which only a plain mix uses).
+exportmix::Options MainComponent::exportChoices (int bits) const
+{
+    exportmix::Options o;
+    if (const auto* saved = findSaved (settings.exportProfiles, settings.exportProfile))
+    {
+        exportmix::applySaved (*saved, o);
+        return o;
+    }
+    const bool plainLevel = settings.exportProfile == "plain";
+    o.profile = plainLevel ? juce::String ("float") : settings.exportProfile;
+    // a plain mix keeps the dialog's bit depth; FLAC and AIFF hold 16 or 24 bits, so 32 becomes 24
+    if (plainLevel)
+        o.bits = (settings.exportFormat != "wav" && bits == 32) ? 24 : bits;
+    o.format = settings.exportFormat;
+    o.channels = settings.exportMono ? 1 : 2;
+    o.sampleRate = settings.exportRate;
+    o.stems = settings.exportStems;
+    if (settings.exportLufs != 0.0)
+    {
+        o.normalise = (int) exportmix::Normalise::Loudness;
+        o.target = settings.exportLufs;
+    }
+    return o;
+}
+
+// Keeps the dialog's choices under `name` and chooses that profile. False, with the reason shown, when it cannot.
+bool MainComponent::keepExportProfile (const juce::String& name, int bits)
+{
+    SavedExportProfile saved;
+    juce::String error;
+    if (exportmix::toSaved (name, exportChoices (bits), saved, error))
+        settings.saveShared (opts.settingsFile, [&] (Settings& s)
+        {
+            if (exportmix::keepSaved (s.exportProfiles, saved, error)) s.exportProfile = saved.name;
+        });
+    if (error.isNotEmpty()) showError (error);
+    return error.isEmpty();
 }
 
 void MainComponent::runRenderJob (const juce::File& folder, RenderOptions choice, const juce::String& title)
@@ -3543,8 +3604,9 @@ void MainComponent::chooseAndExport()
         if (! exportmix::rangesFor (session, settings.exportRange, ranges, rangeError)) { showError (rangeError); return; }
     }
     const auto start = session.projectFile != juce::File() ? session.projectFile.getParentDirectory() : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
-    // a plain WAV mix keeps the old path (the render's own bytes); a profile, FLAC, AIFF, mono or a range goes through exportmix::run
-    const bool plain = settings.exportRange == "whole" && settings.exportProfile == "plain" && settings.exportFormat == "wav" && ! settings.exportMono && settings.exportLufs == 0.0;
+    // a plain WAV mix keeps the old path (the render's own bytes); a profile, FLAC, AIFF, mono, a rate, stems or a range goes through exportmix::run
+    const bool plain = settings.exportRange == "whole" && settings.exportProfile == "plain" && settings.exportFormat == "wav" && ! settings.exportMono && settings.exportLufs == 0.0
+                       && settings.exportRate == 0 && ! settings.exportStems;
     if (plain)
     {
         launchRenderChooser ("Export final audio into this folder", "Exporting final audio", start, choice);
@@ -3573,20 +3635,8 @@ void MainComponent::runProfiledExport (const juce::File& folder, int bits, const
     closeTrackEditors();
     session.prepare (true);
     struct RestoreRealtime { Session& s; ~RestoreRealtime() { s.prepare (false); } } restoreRealtime { session };
-    exportmix::Options o;
+    auto o = exportChoices (bits);
     o.folder = folder;
-    const bool plainLevel = settings.exportProfile == "plain";
-    o.profile = plainLevel ? juce::String ("float") : settings.exportProfile;
-    // a plain mix keeps the dialog's bit depth; FLAC and AIFF hold 16 or 24 bits, so 32 becomes 24
-    if (plainLevel)
-        o.bits = (settings.exportFormat != "wav" && bits == 32) ? 24 : bits;
-    o.format = settings.exportFormat;
-    o.channels = settings.exportMono ? 1 : 2;
-    if (settings.exportLufs != 0.0)
-    {
-        o.normalise = (int) exportmix::Normalise::Loudness;
-        o.target = settings.exportLufs;
-    }
     o.ranges = ranges;
     exportmix::Result result;
     juce::String error;

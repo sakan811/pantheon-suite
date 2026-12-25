@@ -4525,6 +4525,21 @@ public:
         return true;
     }
 
+    // The name of a track's stem, without its extension, and the names of the stems a render would write now (the audible tracks). Under the lock.
+    juce::String stemNameLocked (int track) const
+    {
+        return juce::String (track + 1).paddedLeft ('0', 2) + "-" + juce::File::createLegalFileName (tracks[(size_t) track]->name);
+    }
+    juce::StringArray stemNamesLocked() const
+    {
+        std::vector<bool> audible, preOnly;
+        computeTrackAudibilityLocked (audible, preOnly);
+        juce::StringArray names;
+        for (int ti = 0; ti < (int) tracks.size(); ++ti)
+            if (audible[(size_t) ti]) names.add (stemNameLocked (ti));
+        return names;
+    }
+
     // Writes every audible track as a WAV of its own (named `NN-track.wav`, after its clips, chain, fader and pan, aligned to the audio:
     // the chain's latency is taken off the front; no master gain), and the mix (the stems summed, with the master gain). All tracks run
     // together, block by block, which is what a plugin that listens to the others (Hestia's bus) needs. `progress` gets 0..1 and returns
@@ -4544,10 +4559,7 @@ public:
         const juce::int64 stemLength = length() + (juce::int64) std::llround (tail * sampleRate);
         if (stemLength > (juce::int64) (limits::kRenderHours * 3600.0 * sampleRate)) { error = "The render would be longer than three hours."; return false; }
         const auto mixFile = options.folder.getChildFile ("mix.wav");
-        const auto stemFile = [&] (int ti)
-        {
-            return options.folder.getChildFile (juce::String (ti + 1).paddedLeft ('0', 2) + "-" + juce::File::createLegalFileName (tracks[(size_t) ti]->name) + ".wav");
-        };
+        const auto stemFile = [&] (int ti) { return options.folder.getChildFile (stemNameLocked (ti) + ".wav"); };
         std::vector<bool> trackAudible, trackPreOnly;
         computeTrackAudibilityLocked (trackAudible, trackPreOnly);
         {

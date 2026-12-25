@@ -50,7 +50,7 @@ Olympus embeds no script language: its scripting surface is **the MCP server**, 
 
 ### Export
 
-- A sample rate other than the session's; stems in the same call as `export_mix`; named export profiles stored in a file; a person's look at the loudness meter on the Mac.
+- A person's look at the loudness meter on the Mac.
 
 ### MIDI
 

@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "ExportProfiles.h"
+
 #include <juce_core/juce_core.h>
 
 // What Olympus remembers between runs: the folders it looks for plugins in, whether it hosts only the suite's own, and the project it had open. The
@@ -32,6 +34,9 @@ struct Settings
     juce::String exportProfile = "plain", exportFormat = "wav";
     bool exportMono = false;
     double exportLufs = 0.0; // 0: no loudness target; otherwise -14, -16 or -23 LUFS (a gain, stopped by the -1 dBTP ceiling)
+    int exportRate = 0;        // 0: the session's sample rate; otherwise one of kExportRates
+    bool exportStems = false;  // the stems too, in a folder "stems" beside the mix
+    std::vector<SavedExportProfile> exportProfiles;   // the user's own, by name; `exportProfile` may name one
     // What the export writes: "whole" (the mix), "loop" (the loop range) or "markers" (one file per marker section, see Export.h rangesFor).
     juce::String exportRange = "whole";
     // The count-in before a take (F5): 0, 1 or 2 bars of clicks before the take starts. A preference of the machine, saved beside the render's.
@@ -88,7 +93,10 @@ struct Settings
             s.renderBits = (bits == 16 || bits == 24 || bits == 32) ? bits : 32;
             s.renderStems = xml->getBoolAttribute ("renderStems", true);
             const auto profile = xml->getStringAttribute ("exportProfile", "plain");
-            s.exportProfile = (profile == "streaming" || profile == "cd_16" || profile == "master_24") ? profile : juce::String ("plain");
+            s.exportProfile = (profile == "streaming" || profile == "cd_16" || profile == "master_24" || findSaved (s.exportProfiles, profile) != nullptr) ? profile : juce::String ("plain");
+            s.exportRate = xml->getIntAttribute ("exportRate", 0);
+            if (! isExportRate (s.exportRate)) s.exportRate = 0;
+            s.exportStems = xml->getBoolAttribute ("exportStems", false);
             const auto format = xml->getStringAttribute ("exportFormat", "wav");
             s.exportFormat = (format == "flac" || format == "aiff") ? format : juce::String ("wav");
             s.exportMono = xml->getBoolAttribute ("exportMono", false);
@@ -114,8 +122,8 @@ struct Settings
         return s;
     }
 
-    // The window and the MCP server run side by side and both keep the recent projects and the template folder in this one file. So the file
-    // owns those two: a program reads them again before it shows them, and changes them only through saveShared, which reads, changes and
+    // The window and the MCP server run side by side and both keep the recent projects, the template folder and the saved export profiles in this one file. So the file
+    // owns those three: a program reads them again before it shows them, and changes them only through saveShared, which reads, changes and
     // writes under a lock that the other program takes too. False (nothing taken) when the file is missing or is not settings.
     bool refreshShared (const juce::File& file = defaultFile())
     {
@@ -128,7 +136,7 @@ struct Settings
         return true;
     }
 
-    // Saves these settings with the file's own recent projects and template folder, after `change` (which may change those two).
+    // Saves these settings with the file's own recent projects, template folder and export profiles, after `change` (which may change those).
     void saveShared (const juce::File& file = defaultFile(), const std::function<void (Settings&)>& change = {})
     {
         const FileLock guard (file);
@@ -137,7 +145,7 @@ struct Settings
         save (file);
     }
 
-    // For a program that keeps only the shared two (the server): everything else in the file stays as it is there.
+    // For a program that keeps only the shared ones (the server): everything else in the file stays as it is there.
     void updateShared (const juce::File& file, const std::function<void (Settings&)>& change)
     {
         const FileLock guard (file);
@@ -165,6 +173,9 @@ struct Settings
         xml.setAttribute ("exportMono", exportMono ? 1 : 0);
         xml.setAttribute ("exportLufs", exportLufs);
         xml.setAttribute ("exportRange", exportRange);
+        xml.setAttribute ("exportRate", exportRate);
+        xml.setAttribute ("exportStems", exportStems ? 1 : 0);
+        for (const auto& p : exportProfiles) p.write (xml);
         xml.setAttribute ("countInBars", juce::jlimit (0, 2, countInBars));
         xml.setAttribute ("parallelTracks", parallelTracks ? 1 : 0);
         for (auto& u : unlicensedPlugins)
@@ -216,6 +227,10 @@ private:
         for (auto* r : xml.getChildWithTagNameIterator ("Recent"))
             if (const auto path = r->getStringAttribute ("path"); path.trim().isNotEmpty() && recentProjects.size() < kMaxRecent)
                 recentProjects.addIfNotAlreadyThere (path);
+        exportProfiles.clear();
+        for (auto* e : xml.getChildWithTagNameIterator ("ExportProfile"))
+            if (SavedExportProfile p; p.read (*e) && findSaved (exportProfiles, p.name) == nullptr && (int) exportProfiles.size() < kMaxExportProfiles)
+                exportProfiles.push_back (std::move (p));
     }
 };
 }
