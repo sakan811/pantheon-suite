@@ -89,7 +89,7 @@ Audio (16 kHz YIN + full-file Viterbi + full-rate refine, PitchAnalysis.h)
 
 ### Measured
 
-Measured by `Tests/Tests.cpp` and `Tests/UiCheck.cpp` on a synthetic two-formant harmonic singer:
+Measured by `Tests/Tests.cpp` and `OrpheusUiCheck` (`Tests/UiCheck.cpp`, `Tests/Window/`) on a synthetic two-formant harmonic singer:
 
 | Test case | Measured result |
 |---|---|
