@@ -4,23 +4,27 @@
 #
 # One way to configure, build and check a plugin or app of this repository, as fast as this machine allows.
 #
-#   scripts/build.sh [-v] <name> [what...]
+#   scripts/build.sh [-v] [--fast] <name> [what...]
 #
-#   <name>   a folder of plugins/ or apps/ (hestia, aegis, orpheus, ...)
+#   <name>   a folder of plugins/ or apps/ (hestia, aegis, orpheus, ...), or `suite`: every one of them, three at a time (default: bin)
 #   what     check (default)  the DSP tests and the editor check, built together and run
 #            tests | ui | snap | host   <Name>Tests, <Name>UiCheck, <Name>Snapshot, <Name>HostCheck (built and run; snap writes docs/screenshot.png;
 #                                       Harmonia's editor check is `HarmoniaDevTool selftest`, Themis' is ThemisSmoke; host
 #                                       loads the built VST3, so ask for vst3 with it)
 #            vst3 | au | app            the plugin formats and the standalone (built, not run)
-#            all                        everything above that the plugin has
+#            mcp                        the app's MCP server (built, not run)
+#            bin                        vst3, au, app and mcp, those that the module has
+#            all                        check, host, vst3, au and app, those that the plugin has
 #            tests=<group> | ui=<group>  only that group of the check program (olympus ui=42, olympus tests=engine); refused when the
 #                                       program takes none, which is read from the file its main is in: it knows "--group", or uses argv[1]
 #                                       for more than comparing it with a fixed word
 #            anything else              taken as a CMake target name, built (and run if it is a console tool)
 #   -v       print everything (so does CI, when the variable CI is set)
+#   --fast   for working on this machine: its own processor only (not a universal binary) and no link-time optimisation, in
+#            <module>/build-fast, which never installs. Measure DSP speed and install from the full build.
 #
 # Without -v it prints what fails: the compiler's errors, its warnings about this repository's files, and of each check program the failing
-# lines under their group heading and the summary. The rest is in <module>/build/logs/: build.log and one <Program>.log for each program.
+# lines under their group heading and the summary. The rest is in logs/ of the build folder: build.log and one <Program>.log for each program.
 #
 # What makes it quick: one `cmake --build` for all the targets asked for (so the cores are shared between them, not used
 # one target after another); every core; configure only when the build folder has no CMakeCache.txt (CMake re-configures by itself when a
@@ -33,12 +37,23 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 verbose=""; [ -z "${CI:-}" ] || verbose=1
+fast=""
 args=()
-for a in "$@"; do if [ "$a" = -v ]; then verbose=1; else args+=("$a"); fi; done
+for a in "$@"; do case "$a" in -v) verbose=1 ;; --fast) fast=1 ;; *) args+=("$a") ;; esac; done
 set -- ${args[@]+"${args[@]}"}
-[ $# -ge 1 ] || { sed -n '5,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 1 ] || { sed -n '5,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 
 name="$1"; shift
+if [ "$name" = suite ]; then
+    [ $# -ge 1 ] || set -- bin
+    # Three at a time: linking leaves cores idle that another module's compiler can use. xargs ends with an error if any module failed.
+    for d in "$root"/apps/*/CMakeLists.txt "$root"/plugins/*/CMakeLists.txt; do basename "$(dirname "$d")"; done \
+        | xargs -P 3 -I{} bash -c 'self="$1"; fast="$2"; verbose="$3"; name="$4"; shift 4; begin=$SECONDS; rc=0
+            out="$("$self" ${fast:+--fast} ${verbose:+-v} "$name" "$@" 2>&1)" || rc=$?
+            printf "%s\n== %s: %s in %ss\n" "$out" "$name" "$([ $rc = 0 ] && echo ok || echo FAILED)" "$((SECONDS - begin))"; exit $((rc != 0))' \
+            _ "$root/scripts/build.sh" "$fast" "$verbose" {} "$@"
+    exit
+fi
 dir=""
 for base in plugins apps; do [ -f "$root/$base/$name/CMakeLists.txt" ] && dir="$root/$base/$name"; done
 [ -n "$dir" ] || { echo "no plugin or app called '$name' (see plugins/ and apps/)" >&2; exit 2; }
@@ -46,13 +61,19 @@ Name="$(tr '[:lower:]' '[:upper:]' <<< "${name:0:1}")${name:1}"
 [ $# -ge 1 ] || set -- check
 
 jobs="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
-build="$dir/build"
+build="$dir/build${fast:+-fast}"
 logs="$build/logs"
 
 if [ ! -f "$build/CMakeCache.txt" ]; then
     args=(-S "$dir" -B "$build" -DCMAKE_BUILD_TYPE=Release)
     command -v ninja >/dev/null && args+=(-G Ninja)
     command -v ccache >/dev/null && args+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache)
+    [ "$name" != themis ] || args+=(-DTHEMIS_BUILD_SMOKE=ON)   # its editor check, which is off by default
+    if [ -n "$fast" ]; then
+        args+=(-DPANTHEON_LTO=OFF)
+        [ "$dir" != "$root/plugins/$name" ] || args+=("-D$(tr '[:lower:]' '[:upper:]' <<< "$name")_INSTALL_AFTER_BUILD=OFF")   # apps have none
+        [ "$(uname)" != Darwin ] || args+=("-DCMAKE_OSX_ARCHITECTURES=$(uname -m)")
+    fi
     cmake "${args[@]}" >/dev/null
     command -v ccache >/dev/null || echo "note: ccache is not installed; \`brew install ccache\` makes every later build of JUCE a cache hit" >&2
 fi
@@ -106,6 +127,9 @@ for w in "$@"; do
         vst3)  add "${Name}_VST3" no      || echo "no VST3 target for $name" >&2 ;;
         au)    add "${Name}_AU" no        || echo "no AU target for $name" >&2 ;;
         app)   add "${Name}_Standalone" no || add "$Name" no || echo "no standalone for $name" >&2 ;;
+        mcp)   add "${Name}Mcp" no        || echo "no MCP server for $name" >&2 ;;
+        bin)   for t in _VST3 _AU Mcp; do add "$Name$t" no || true; done
+               add "${Name}_Standalone" no || add "$Name" no || true ;;
         all)   add "${Name}Tests" run || add "${name}_tests" run || true
                add "${Name}UiCheck" run || add "${Name}DevTool" run || add "${Name}Smoke" run || true
                add "${Name}HostCheck" run || true

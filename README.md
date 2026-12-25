@@ -118,12 +118,13 @@ Three root scripts build targets, launch apps, and regenerate `docs/showcase.gif
 
 | Script | Usage | What it does |
 |---|---|---|
-| [`scripts/build.sh`](scripts/build.sh) | `scripts/build.sh <name> [targets...]` | Configures `build/` if needed and builds (`check` = DSP tests + UI check by default; `snap`, `app`, `vst3`, `au`). |
+| [`scripts/build.sh`](scripts/build.sh) | `scripts/build.sh [--fast] <name> [targets...]` | Configures `build/` if needed and builds (`check` = DSP tests + UI check by default; `snap`, `app`, `vst3`, `au`, `mcp`). `--fast` builds for this machine only, without link-time optimisation, in the module's own `build-fast/`; the name `suite` builds every module. |
 | [`scripts/open.sh`](scripts/open.sh) | `scripts/open.sh <app> [file...]` | Launches a standalone app, building `app` if missing (see [Try it](#try-it)). |
 | [`scripts/showcase.sh`](scripts/showcase.sh) | `scripts/showcase.sh <name\|all>` | Captures frames from `<Name>Snapshot` (`HarmoniaDevTool` / `ThemisSmoke` for Harmonia/Themis) and encodes `docs/showcase.gif` via `ffmpeg`. |
 
 ```bash
 scripts/build.sh aegis               # build and run Aegis DSP tests + UI check
+scripts/build.sh --fast suite        # every plugin, app and MCP server, quickly, for this machine
 scripts/build.sh olympus snap        # regenerate apps/olympus/docs/screenshot*.png
 scripts/showcase.sh orpheus          # regenerate apps/orpheus/docs/showcase.gif (requires ffmpeg)
 scripts/showcase.sh all              # regenerate docs/showcase.gif for every plugin and app
