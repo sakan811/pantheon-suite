@@ -4,66 +4,14 @@
 #pragma once
 
 #include "Bands.h"
+#include <pantheon/dsp/Fft.h>
 #include <complex>
 #include <vector>
 
-// The linear-phase equaliser: the magnitude of the bands made into a symmetric FIR, and the FIR run by FFT overlap-save, one frame per hop. Plain C++ (its own FFT),
+// The linear-phase equaliser: the magnitude of the bands made into a symmetric FIR, and the FIR run by FFT overlap-save, one frame per hop. Plain C++ (the suite's FFT),
 // so the engine has no JUCE in it. Latency = (frame + hop) / 2: the kernel's own delay, (frame - hop) / 2, plus the hop the output waits for.
 namespace apollo
 {
-class Fft
-{
-public:
-    void prepare (int n)
-    {
-        size = n;
-        twiddle.resize ((size_t) n / 2);
-        for (int k = 0; k < n / 2; ++k)
-            twiddle[(size_t) k] = std::polar (1.0, -2.0 * M_PI * k / n);
-        rev.resize ((size_t) n);
-        int bits = 0;
-        while ((1 << bits) < n)
-            ++bits;
-        for (int i = 0; i < n; ++i)
-        {
-            int r = 0;
-            for (int b = 0; b < bits; ++b)
-                r |= ((i >> b) & 1) << (bits - 1 - b);
-            rev[(size_t) i] = r;
-        }
-    }
-
-    // In place. The inverse is scaled by 1 / n.
-    void transform (std::vector<std::complex<double>>& x, bool inverse) const noexcept
-    {
-        for (int i = 0; i < size; ++i)
-            if (i < rev[(size_t) i])
-                std::swap (x[(size_t) i], x[(size_t) rev[(size_t) i]]);
-        for (int len = 2; len <= size; len <<= 1)
-        {
-            const int half = len / 2, step = size / len;
-            for (int start = 0; start < size; start += len)
-                for (int k = 0; k < half; ++k)
-                {
-                    auto w = twiddle[(size_t) (k * step)];
-                    if (inverse)
-                        w = std::conj (w);
-                    const auto a = x[(size_t) (start + k)], b = x[(size_t) (start + k + half)] * w;
-                    x[(size_t) (start + k)] = a + b;
-                    x[(size_t) (start + k + half)] = a - b;
-                }
-        }
-        if (inverse)
-            for (auto& v : x)
-                v /= (double) size;
-    }
-
-private:
-    int size = 0;
-    std::vector<std::complex<double>> twiddle;
-    std::vector<int> rev;
-};
-
 // The sizes for a sample rate: the same resolution in hertz (about 12 Hz) at any rate.
 struct LinearSizes
 {
@@ -139,14 +87,14 @@ public:
             if (k > 0 && k < F / 2)
                 work[(size_t) (F - k)] = m;
         }
-        fft.transform (work, true); // zero phase: a real, symmetric impulse response around 0
+        inverse(); // zero phase: a real, symmetric impulse response around 0
         std::fill (kernel.begin(), kernel.end(), std::complex<double> {});
         for (int n = -half; n <= half; ++n)
         {
             const double window = 0.5 + 0.5 * std::cos (M_PI * n / (half + 1.0));
             kernel[(size_t) (n + half)] = work[(size_t) ((n + F) % F)].real() * window;
         }
-        fft.transform (kernel, false);
+        fft.transform (kernel.data(), false);
         kernelIsIdentity = identity;
     }
 
@@ -172,10 +120,10 @@ public:
             count = 0;
             for (size_t i = 0; i < F; ++i)
                 work[i] = ring[(head + i) % F]; // the oldest first
-            fft.transform (work, false);
+            fft.transform (work.data(), false);
             for (size_t i = 0; i < F; ++i)
                 work[i] *= kernel[i];
-            fft.transform (work, true);
+            inverse();
             for (size_t i = 0; i < H; ++i)
                 current[i] = work[F - H + i].real();
             previous.swap (current);
@@ -186,7 +134,15 @@ public:
     LinearSizes sizes;
 
 private:
-    Fft fft;
+    // `work` back to samples, scaled by 1 / n (the shared transform scales nothing).
+    void inverse() noexcept
+    {
+        fft.transform (work.data(), true);
+        for (auto& v : work)
+            v /= (double) fft.size();
+    }
+
+    pdsp::Fft<double> fft;
     std::vector<double> ring, previous, current, exact;
     std::vector<std::complex<double>> work, kernel;
     std::vector<double> cosW, cos2W;

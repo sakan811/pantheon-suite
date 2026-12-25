@@ -54,8 +54,8 @@ inline std::vector<int64_t> detectTransients (const std::vector<const float*>& c
     // of almost nothing, but is nothing beside the tone.
     const double share = 0.02 + 0.1 * (1.0 - s);
     const auto mono = detail::monoAverage (channels, length);
-    const auto window = detail::hannWindow (kFft);
-    detail::Fft fft (kFft);
+    const auto window = hannWindow<double> (kFft);
+    const Fft<double> fft (kFft);
 
     const int64_t frames = length / kHop + 1; // frame t is centred on sample t * kHop
     std::vector<double> flux ((std::size_t) frames, 0.0), total ((std::size_t) frames, 0.0);
@@ -70,7 +70,7 @@ inline std::vector<int64_t> detectTransients (const std::vector<const float*>& c
             const double v = (n >= 0 && n < length) ? (double) mono[(std::size_t) n] : 0.0;
             buffer[(std::size_t) i] = std::complex<double> (v * window[(std::size_t) i], 0.0);
         }
-        fft.forward (buffer.data());
+        fft.transform (buffer.data(), false);
         double f = 0.0;
         for (int b = 0; b < kBins; ++b)
         {

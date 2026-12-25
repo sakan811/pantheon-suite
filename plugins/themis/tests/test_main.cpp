@@ -732,6 +732,51 @@ TEST (tonal_analyzer_cost_per_frame)
     CHECK (ms < 3000.0 * 0.05); // < 5% realtime
 }
 
+// The shared transform (pdsp::Fft) has two forms, and scales neither: Apollo, Hephaestus and the stretcher use the double and the complex one.
+TEST (fft_complex_form_agrees_and_inverts_unscaled)
+{
+    std::mt19937 rng (22);
+    std::uniform_real_distribution<double> d (-1.0, 1.0);
+    for (int n : { 1, 2, 8, 1024 })
+    {
+        const size_t size = static_cast<size_t> (n);
+        std::vector<std::complex<double>> x (size);
+        std::vector<double> re (size), im (size);
+        for (size_t i = 0; i < size; ++i)
+        {
+            x[i] = { d (rng), d (rng) };
+            re[i] = x[i].real();
+            im[i] = x[i].imag();
+        }
+        const auto original = x;
+        const pdsp::Fft<double> fft (n);
+        fft.transform (re.data(), im.data());
+        fft.transform (x.data(), false);
+        double apart = 0.0, back = 0.0;
+        for (size_t i = 0; i < size; ++i)
+            apart = std::max (apart, std::abs (x[i] - std::complex<double> (re[i], im[i])));
+        fft.transform (x.data(), true);
+        for (size_t i = 0; i < size; ++i)
+            back = std::max (back, std::abs (x[i] / static_cast<double> (n) - original[i]));
+        CHECK (apart < 1.0e-10);
+        CHECK (back < 1.0e-12);
+    }
+}
+
+TEST (hann_window_is_periodic_and_sums_to_a_constant)
+{
+    const int n = 64, hop = n / 4;
+    const auto w = pdsp::hannWindow<double> (n);
+    CHECK (w[0] == 0.0 && std::fabs (w[static_cast<size_t> (n / 2)] - 1.0) < 1.0e-12);
+    for (int i = 0; i < hop; ++i)
+    {
+        double sum = 0.0;
+        for (int k = 0; k < 4; ++k)
+            sum += w[static_cast<size_t> (i + k * hop)];
+        CHECK (std::fabs (sum - 2.0) < 1.0e-12); // the symmetric window does not
+    }
+}
+
 TEST (fft_real_and_complex_match_naive_dft)
 {
     std::mt19937 rng (21);

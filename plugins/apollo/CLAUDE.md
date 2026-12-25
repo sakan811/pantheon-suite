@@ -13,7 +13,7 @@ Build, test and snapshot commands live in [README.md](README.md) (`## Build & de
 
 ```
 Source/DSP/Bands.h         BandParams, Section (the filter of a band), isIdentity(), responseDb()  <- the curve the editor draws and the filter the engine runs
-Source/DSP/LinearPhase.h   Fft, LinearSizes, Convolver (the kernel from the magnitude, FFT overlap-save, the exact delay for the idle case)
+Source/DSP/LinearPhase.h   LinearSizes, Convolver (the kernel from the magnitude, FFT overlap-save, the exact delay for the idle case)
 Source/DSP/Engine.h        the signal path, the tick, the smoothing, Mid/Side, the phase mode, latency, GAIN MATCH, DELTA
 Source/Parameters.h        bandIds(), defaultBand(), readParams(), pasteBands() (PASTE)
 Source/UI/CurveView.h      the display and its nodes

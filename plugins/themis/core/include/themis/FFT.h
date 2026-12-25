@@ -5,93 +5,14 @@
 
 #include "Common.h"
 
+#include <pantheon/dsp/Fft.h>
+
 #include <cstddef>
-#include <utility>
 #include <vector>
 
 namespace themis
 {
-// Minimal in-place radix-2 complex FFT (split re/im arrays). Not realtime-safe to construct; transform() is.
-// Twiddles are stored per stage so every butterfly pass reads them contiguously (vectoriser-friendly).
-class FFT
-{
-public:
-    explicit FFT (int sizePow2)
-        : n (sizePow2), twRe (static_cast<size_t> (sizePow2 > 1 ? sizePow2 - 1 : 0)), twIm (twRe.size()),
-          rev (static_cast<size_t> (sizePow2))
-    {
-        // Stage with half-length h (1, 2, 4 ... n/2) owns entries [h-1, 2h-1): w_k = exp(-i*pi*k/h).
-        for (int h = 1; h < n; h <<= 1)
-            for (int k = 0; k < h; ++k)
-            {
-                const double a = -kPi * k / h;
-                twRe[static_cast<size_t> (h - 1 + k)] = static_cast<float> (std::cos (a));
-                twIm[static_cast<size_t> (h - 1 + k)] = static_cast<float> (std::sin (a));
-            }
-        int bits = 0;
-        while ((1 << bits) < n)
-            ++bits;
-        for (int i = 0; i < n; ++i)
-        {
-            int r = 0;
-            for (int b = 0; b < bits; ++b)
-                if (i & (1 << b))
-                    r |= 1 << (bits - 1 - b);
-            rev[static_cast<size_t> (i)] = r;
-        }
-    }
-
-    int size() const { return n; }
-
-    // re/im each hold n samples.
-    void transform (float* re, float* im) const
-    {
-        for (int i = 0; i < n; ++i)
-        {
-            const int j = rev[static_cast<size_t> (i)];
-            if (j > i)
-            {
-                std::swap (re[i], re[j]);
-                std::swap (im[i], im[j]);
-            }
-        }
-        // First stage: w = 1, no multiplies.
-        for (int i = 0; i + 1 < n; i += 2)
-        {
-            const float tr = re[i + 1], ti = im[i + 1];
-            re[i + 1] = re[i] - tr;
-            im[i + 1] = im[i] - ti;
-            re[i] += tr;
-            im[i] += ti;
-        }
-        for (int h = 2; h < n; h <<= 1)
-        {
-            const float* wr = twRe.data() + (h - 1);
-            const float* wi = twIm.data() + (h - 1);
-            for (int i = 0; i < n; i += 2 * h)
-            {
-                float* THEMIS_RESTRICT ar = re + i;
-                float* THEMIS_RESTRICT br = re + i + h;
-                float* THEMIS_RESTRICT ai = im + i;
-                float* THEMIS_RESTRICT bi = im + i + h;
-                for (int k = 0; k < h; ++k)
-                {
-                    const float tr = br[k] * wr[k] - bi[k] * wi[k];
-                    const float ti = br[k] * wi[k] + bi[k] * wr[k];
-                    br[k] = ar[k] - tr;
-                    bi[k] = ai[k] - ti;
-                    ar[k] += tr;
-                    ai[k] += ti;
-                }
-            }
-        }
-    }
-
-private:
-    int n;
-    std::vector<float> twRe, twIm;
-    std::vector<int> rev;
-};
+using FFT = pdsp::Fft<float>;
 
 // FFT of a real signal of length n (power of two, >= 4) using one complex FFT of length n/2.
 // Produces bins 0..n/2. Holds scratch buffers, so one instance must not be used from two threads at once.
