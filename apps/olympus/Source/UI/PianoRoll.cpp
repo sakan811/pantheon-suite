@@ -3,6 +3,7 @@
 
 #include "PianoRoll.h"
 
+#include "StepGrid.h"
 #include "../MidiTools.h"
 
 #include <algorithm>
@@ -67,21 +68,42 @@ juce::String pitchName (int pitch)
     return juce::String (kNames[p % 12]) + juce::String (octave);
 }
 
-// The controllers the lane can show: a control change by number, or the pitch bend.
+// The controllers the box always lists; the other control changes a clip holds, or a lane shows, follow by number.
 struct ControllerChoice
 {
     const char* label;
     const char* tag;      // the gutter's word
-    int number;
-    bool bend;
+    PianoRollView::LaneControl control;
 };
+using Kind = MidiController::Kind;
 constexpr ControllerChoice kControllerChoices[] = {
-    { "Sustain (64)",    "SUS",  64, false },
-    { "Mod wheel (1)",   "MOD",   1, false },
-    { "Volume (7)",      "VOL",   7, false },
-    { "Expression (11)", "EXP",  11, false },
-    { "Pitch bend",      "BEND",  0, true  } };
-constexpr int kNumControllers = (int) (sizeof (kControllerChoices) / sizeof (kControllerChoices[0]));
+    { "Sustain (64)",     "SUS",  { Kind::Cc, 64 } },
+    { "Mod wheel (1)",    "MOD",  { Kind::Cc, 1 } },
+    { "Volume (7)",       "VOL",  { Kind::Cc, 7 } },
+    { "Expression (11)",  "EXP",  { Kind::Cc, 11 } },
+    { "Pitch bend",       "BEND", { Kind::Bend, 0 } },
+    { "Channel pressure", "PRES", { Kind::Pressure, 0 } },
+    { "Key pressure",     "KEY",  { Kind::KeyPressure, 0 } },
+    { "Program change",   "PROG", { Kind::Program, 0 } } };
+constexpr int kOtherControllerId = 99, kNumberId = 100;   // ids of the box: 1 and up the list above, kNumberId + n control change n
+
+PianoRollView::LaneControl controlOf (const MidiController& c)
+{
+    return { c.kind, c.kind == Kind::Cc ? c.number : 0 };   // a lane of key pressure shows every key's
+}
+
+const ControllerChoice* usualChoice (const PianoRollView::LaneControl& control)
+{
+    for (const auto& c : kControllerChoices)
+        if (c.control == control) return &c;
+    return nullptr;
+}
+
+juce::String controllerLabel (const PianoRollView::LaneControl& control)
+{
+    const auto* usual = usualChoice (control);
+    return usual != nullptr ? juce::String (usual->label) : "Controller " + juce::String (control.number);
+}
 constexpr Grid kStepGrids[] = { Grid::Quarter, Grid::Eighth, Grid::Sixteenth, Grid::ThirtySecond };
 
 // A whole number typed in a dialog field, or -1 when it is not one (the step checks refuse -1 with their own reason).
@@ -89,6 +111,15 @@ int typedWhole (const juce::String& text)
 {
     const auto t = text.trim();
     return (t.isNotEmpty() && t.length() <= 6 && t.containsOnly ("0123456789")) ? t.getIntValue() : -1;
+}
+
+// A pitch typed as a number 0-127 or a note name, or -1.
+int typedPitch (const juce::String& text)
+{
+    const auto t = text.trim();
+    if (t.isNotEmpty() && t.length() <= 3 && t.containsOnly ("0123456789"))
+        return t.getIntValue() <= 127 ? t.getIntValue() : -1;
+    return miditools::parsePitch (juce::var (t));
 }
 
 bool samePoint (const MidiController& a, const MidiController& b)
@@ -182,12 +213,16 @@ PianoRollView::PianoRollView (Session& s, Editor& e) : session (s), editor (e)
                            "Shift+click adds it or takes it away, Shift+drag selects a range; Delete, Cmd+C, Cmd+X and Cmd+V act on the selected points.");
     ctrlButton.onClick = [this] { selectedControllers.clear(); resized(); repaint(); };
 
-    for (int i = 0; i < kNumControllers; ++i)
-        controllerBox.addItem (kControllerChoices[i].label, i + 1);
-    controllerBox.setSelectedItemIndex (0, juce::dontSendNotification);
+    updateControllerBox (nullptr);
     controllerBox.setWantsKeyboardFocus (false);
-    controllerBox.setTooltip ("The controller the lane shows.");
-    controllerBox.onChange = [this] { selectedControllers.clear(); repaint(); }; // a point that is not drawn is not acted on
+    controllerBox.setTooltip ("The controller the lane shows; with several lanes, the lane that was clicked last (its name is lit).");
+    controllerBox.onChange = [this] { controllerBoxChanged(); };
+    moreLanesButton.setWantsKeyboardFocus (false);
+    moreLanesButton.setTooltip ("Show another controller in a lane of its own (up to 4).");
+    moreLanesButton.onClick = [this] { addLane(); };
+    fewerLanesButton.setWantsKeyboardFocus (false);
+    fewerLanesButton.setTooltip ("Take away the lane that was clicked last. Its points stay in the clip.");
+    fewerLanesButton.onClick = [this] { removeLane(); };
 
     const auto stepBars = [this] (int deltaBars)
     {
@@ -228,7 +263,8 @@ PianoRollView::PianoRollView (Session& s, Editor& e) : session (s), editor (e)
 
     for (auto* b : std::initializer_list<juce::Component*> { &scaleButton, &stepsButton, &ctrlButton, &toolsButton, &lengthMinusButton, &lengthLabel, &lengthPlusButton, &snapButton, &gridButton, &quantizeButton, &closeButton })
         addAndMakeVisible (*b);
-    addChildComponent (controllerBox);
+    for (auto* b : std::initializer_list<juce::Component*> { &controllerBox, &moreLanesButton, &fewerLanesButton })
+        addChildComponent (*b);
 
     centerOnPitch (60);
 }
@@ -473,6 +509,7 @@ void PianoRollView::followNotes (const PianoRollSnapshot& s)
 void PianoRollView::syncToolbar (const PianoRollSnapshot& s)
 {
     snapButton.setToggleState (s.snapOn, juce::dontSendNotification);
+    updateControllerBox (s.valid ? &s.clip : nullptr);
     const auto gText = juce::String (gridName (s.grid));
     if (gridButton.getButtonText() != gText)
         gridButton.setButtonText (gText);
@@ -746,7 +783,7 @@ void PianoRollView::pasteNotes()
 void PianoRollView::runToolsAction (int actionId)
 {
     if (! targetRef.valid()) return;
-    if (actionId != 7 && actionId != 8 && actionId != 13 && refusedByRender()) return; // 7 asks for itself, 8 only selects and 13 only shows
+    if (actionId != 7 && actionId != 8 && actionId != 13 && actionId != 16 && refusedByRender()) return; // 7 asks for itself, 8 and 16 only select and 13 only shows
     const auto sp = snapshotPtr();
     if (! sp->valid) return;
     followNotes (*sp);
@@ -815,6 +852,9 @@ void PianoRollView::runToolsAction (int actionId)
                 report (error);
             edited();
             break;
+        case 16:
+            openSelectDialog();
+            break;
         case 13:
             showGhostNotes = ! showGhostNotes;
             repaint();
@@ -850,6 +890,7 @@ void PianoRollView::showToolsMenu (juce::Component* target, juce::Point<int> loc
     menu.addSeparator();
     menu.addItem (7, "Duplicate", ! selectedNotes.empty());
     menu.addItem (8, "Select All");
+    menu.addItem (16, "Select Notes By...");
     menu.addSeparator();
     menu.addItem (13, "Ghost Notes", true, showGhostNotes);
 
@@ -900,16 +941,134 @@ juce::Rectangle<int> PianoRollView::velocityLaneBounds() const
     return { kKeyWidth, vy, juce::jmax (0, getWidth() - kKeyWidth), juce::jmax (0, bottom - vy) };
 }
 
-// The controller lane sits under the velocity lane and takes its height out of the note grid; hidden, it is no height at all.
+// The controller lanes sit under the velocity lane and take their height out of the note grid; hidden, they are no height at all. Several share
+// what a low window has left beside six rows of notes, but each keeps 30 pixels while two rows are left (the splitter above gives the roll more).
 int PianoRollView::controllerLaneHeight() const
 {
-    return controllerLaneShown() ? juce::jmin (kControllerHeight, getHeight()) : 0;
+    if (! controllerLaneShown()) return 0;
+    const int n = (int) lanes.size(), below = getHeight() - kToolbarHeight - kRulerHeight - kVelocityHeight;
+    const int wanted = juce::jmax (below - 6 * kRowHeight, juce::jmin (n * 30, below - 2 * kRowHeight));
+    return juce::jmin (n * kControllerHeight, juce::jmax (juce::jmin (kControllerHeight, getHeight()), wanted));
 }
 
-juce::Rectangle<int> PianoRollView::controllerLaneBounds() const
+juce::Rectangle<int> PianoRollView::controllerLaneBounds (int lane) const
 {
-    const int h = controllerLaneHeight();
-    return { kKeyWidth, getHeight() - h, juce::jmax (0, getWidth() - kKeyWidth), h };
+    if (lane < 0) lane = activeLane;
+    const int h = controllerLaneHeight(), n = (int) lanes.size(), top = getHeight() - h;
+    const int y0 = top + lane * h / n, y1 = top + (lane + 1) * h / n;
+    return { kKeyWidth, y0, juce::jmax (0, getWidth() - kKeyWidth), y1 - y0 };
+}
+
+PianoRollView::LaneControl PianoRollView::laneControl (int lane) const
+{
+    return lanes[(size_t) (lane < 0 ? activeLane : lane)];
+}
+
+void PianoRollView::setActiveLane (int lane)
+{
+    if (lane == activeLane || ! juce::isPositiveAndBelow (lane, (int) lanes.size())) return;
+    activeLane = lane;
+    lanesChanged();
+}
+
+void PianoRollView::showController (LaneControl control)
+{
+    const auto found = std::find (lanes.begin(), lanes.end(), control);
+    if (found != lanes.end()) activeLane = (int) (found - lanes.begin());
+    else lanes[(size_t) activeLane] = control;
+    lanesChanged();
+}
+
+// A new lane under the others: the first of the usual controllers that none shows, those the clip holds before the rest.
+void PianoRollView::addLane()
+{
+    if ((int) lanes.size() >= kMaxLanes) return;
+    const auto sp = snapshotPtr();
+    const auto isNew = [this] (const LaneControl& c) { return std::find (lanes.begin(), lanes.end(), c) == lanes.end(); };
+    std::optional<LaneControl> next;
+    if (sp->valid)
+        for (const auto& c : sp->clip.controllers)
+            if (! next && isNew (controlOf (c))) next = controlOf (c);
+    for (const auto& c : kControllerChoices)
+        if (! next && isNew (c.control)) next = c.control;
+    if (! next) return;
+    lanes.push_back (*next);
+    activeLane = (int) lanes.size() - 1;
+    lanesChanged();
+}
+
+void PianoRollView::removeLane()
+{
+    if (lanes.size() < 2) return;
+    lanes.erase (lanes.begin() + activeLane);   // the lane only: its points stay in the clip
+    activeLane = juce::jmin (activeLane, (int) lanes.size() - 1);
+    lanesChanged();
+}
+
+void PianoRollView::lanesChanged()
+{
+    selectedControllers.clear();   // the keys act on the active lane's points alone
+    const auto sp = snapshotPtr();
+    updateControllerBox (sp->valid ? &sp->clip : nullptr);
+    resized();
+    repaint();
+}
+
+void PianoRollView::updateControllerBox (const MidiClip* clip)
+{
+    std::vector<int> numbers;
+    const auto add = [&numbers] (const LaneControl& c)
+    {
+        if (c.kind == Kind::Cc && usualChoice (c) == nullptr && std::find (numbers.begin(), numbers.end(), c.number) == numbers.end()) numbers.push_back (c.number);
+    };
+    for (const auto& l : lanes) add (l);
+    if (clip != nullptr)
+        for (const auto& c : clip->controllers) add (controlOf (c));
+    std::sort (numbers.begin(), numbers.end());
+    if (controllerBox.getNumItems() == 0 || numbers != boxNumbers)
+    {
+        boxNumbers = numbers;
+        controllerBox.clear (juce::dontSendNotification);
+        for (int i = 0; i < juce::numElementsInArray (kControllerChoices); ++i) controllerBox.addItem (kControllerChoices[i].label, i + 1);
+        for (const int n : numbers) controllerBox.addItem (controllerLabel ({ Kind::Cc, n }), kNumberId + n);
+        controllerBox.addItem ("Other controller...", kOtherControllerId);
+    }
+    const auto control = laneControl();
+    const auto* usual = usualChoice (control);
+    controllerBox.setSelectedId (usual != nullptr ? (int) (usual - kControllerChoices) + 1 : kNumberId + control.number, juce::dontSendNotification);
+    moreLanesButton.setEnabled ((int) lanes.size() < kMaxLanes);
+    fewerLanesButton.setEnabled (lanes.size() > 1);
+}
+
+void PianoRollView::controllerBoxChanged()
+{
+    const int id = controllerBox.getSelectedId();
+    if (id == kOtherControllerId)
+    {
+        const auto show = [this] (int number)
+        {
+            if (number >= 0 && number < 120) showController ({ Kind::Cc, number });
+            else
+            {
+                if (number != -1) report ("A control change's number is 0 to 119.");
+                lanesChanged();   // the box goes back to what the lane shows
+            }
+        };
+        if (chooseControllerNumber) { show (chooseControllerNumber()); return; }
+        auto* box = new juce::AlertWindow ("Other controller", "The number of the control change to show, 0 to 119.", juce::MessageBoxIconType::NoIcon);
+        box->addTextEditor ("number", "74");
+        box->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        box->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<PianoRollView> (this), show, box] (int result)
+        {
+            if (safe == nullptr) return;
+            const int typed = typedWhole (box->getTextEditorContents ("number"));
+            show (result != 1 ? -1 : typed < 0 ? 128 : typed);
+        }), true);
+        return;
+    }
+    if (id >= kNumberId) showController ({ Kind::Cc, id - kNumberId });
+    else if (id >= 1) showController (kControllerChoices[id - 1].control);
 }
 
 // The leftmost control of the toolbar's right-hand group: the title stops before it.
@@ -917,25 +1076,21 @@ int PianoRollView::toolbarLeftEdge() const
 {
     int left = juce::jmin (scaleButton.getX(), juce::jmin (stepsButton.getX(), ctrlButton.getX()));
     if (controllerBox.isVisible())
-        left = juce::jmin (left, controllerBox.getX());
+        left = juce::jmin (left, fewerLanesButton.getX());
     return left;
 }
 
-bool PianoRollView::isShownController (const MidiController& c) const
+bool PianoRollView::isShownController (const MidiController& c, int lane) const
 {
-    const auto& choice = kControllerChoices[juce::jlimit (0, kNumControllers - 1, controllerBox.getSelectedItemIndex())];
-    if (choice.bend)
-        return c.kind == MidiController::Kind::Bend;
-    return c.kind == MidiController::Kind::Cc && c.number == choice.number;
+    return controlOf (c) == laneControl (lane);
 }
 
-// A controller value as a height in the lane: a control change 0 at the bottom and 127 at the top, a pitch bend 0 at the middle.
-int PianoRollView::ctrlValueToY (int value) const
+// A controller value as a height in its lane: 0 at the bottom and 127 at the top, a pitch bend 0 at the middle.
+int PianoRollView::ctrlValueToY (int value, int lane) const
 {
-    const auto r = controllerLaneBounds();
+    const auto r = controllerLaneBounds (lane);
     const double usable = juce::jmax (1, r.getHeight() - 12);
-    const auto& choice = kControllerChoices[juce::jlimit (0, kNumControllers - 1, controllerBox.getSelectedItemIndex())];
-    if (choice.bend)
+    if (laneControl (lane).kind == Kind::Bend)
         return juce::roundToInt ((double) r.getCentreY() - (double) juce::jlimit (-8192, 8191, value) / 8192.0 * usable / 2.0);
     return r.getBottom() - 4 - juce::roundToInt ((double) juce::jlimit (0, 127, value) / 127.0 * usable);
 }
@@ -944,8 +1099,7 @@ int PianoRollView::yToCtrlValue (int y) const
 {
     const auto r = controllerLaneBounds();
     const double usable = juce::jmax (1, r.getHeight() - 12);
-    const auto& choice = kControllerChoices[juce::jlimit (0, kNumControllers - 1, controllerBox.getSelectedItemIndex())];
-    if (choice.bend)
+    if (laneControl().kind == Kind::Bend)
         return juce::jlimit (-8192, 8191, juce::roundToInt ((double) (r.getCentreY() - y) / (usable / 2.0) * 8192.0));
     return juce::jlimit (0, 127, juce::roundToInt ((double) (r.getBottom() - 4 - y) / usable * 127.0));
 }
@@ -1145,7 +1299,10 @@ void PianoRollView::resized()
     stepsButton.setBounds (scaleButton.getX() - 66, by, 60, bh);
     ctrlButton.setBounds (stepsButton.getX() - 52, by, 46, bh);
     controllerBox.setBounds (ctrlButton.getX() - 126, by, 120, bh);
-    controllerBox.setVisible (controllerLaneShown());
+    moreLanesButton.setBounds (controllerBox.getX() - 28, by, 24, bh);
+    fewerLanesButton.setBounds (moreLanesButton.getX() - 28, by, 24, bh);
+    for (auto* b : std::initializer_list<juce::Component*> { &controllerBox, &moreLanesButton, &fewerLanesButton })
+        b->setVisible (controllerLaneShown());
 
     if (! centeredOnce && noteGridBounds().getHeight() > 0)
     {
@@ -1447,59 +1604,11 @@ void PianoRollView::paint (juce::Graphics& g)
         g.restoreState();
     }
 
-    // Controller lane: the shown controller's points as stems from its baseline (a pitch bend's is the centre, 0)
-    const auto ctl = controllerLaneBounds();
-    if (ctl.getHeight() > 0)
-    {
-        const auto& choice = kControllerChoices[juce::jlimit (0, kNumControllers - 1, controllerBox.getSelectedItemIndex())];
-        ui::hw::fillMetal (g, juce::Rectangle<float> (0.0f, (float) ctl.getY(), (float) kKeyWidth, (float) ctl.getHeight()),
-                           colours::background);
-        ui::hw::drawLabel (g, choice.tag, { 4, ctl.getY(), kKeyWidth - 8, ctl.getHeight() }, juce::Justification::centred, colours::dim, 9.5f);
-        g.setColour (colours::panelEdge);
-        g.fillRect (0, ctl.getY(), bounds.getWidth(), 1);
-
-        g.setColour (colours::glass);
-        g.fillRect (ctl);
-        g.saveState();
-        g.reduceClipRegion (ctl);
-        const int baseline = ctrlValueToY (0);
-        g.setColour (colours::glassGrid.withAlpha (0.5f));
-        g.drawHorizontalLine (ctrlValueToY (choice.bend ? 0 : 127), (float) ctl.getX(), (float) ctl.getRight());
-        g.drawHorizontalLine (baseline, (float) ctl.getX(), (float) ctl.getRight());
-        if (s.valid)
-        {
-            if (mode == Mode::controllerRange && ! marqueeRect.isEmpty())
-            {
-                g.setColour (colours::highlight.withAlpha (0.14f));
-                g.fillRect (marqueeRect);
-                g.setColour (colours::highlight.withAlpha (0.8f));
-                g.drawRect (marqueeRect, 1);
-            }
-            for (const auto& c : s.clip.controllers)
-            {
-                if (! isShownController (c)) continue;
-                const int cx = juce::roundToInt (beatToX (c.beat));
-                if (cx < ctl.getX() - 8 || cx > ctl.getRight() + 8)
-                    continue;
-                const int vy = ctrlValueToY (c.value);
-                const bool sel = isControllerSelected (c);
-                const auto colour = sel ? colours::highlight : colours::accent;
-                g.setColour (colour.withAlpha (0.85f));
-                g.fillRect (cx - 1, juce::jmin (baseline, vy), 3, juce::jmax (2, std::abs (vy - baseline)));
-                g.setColour (colour);
-                g.fillEllipse ((float) cx - 3.5f, (float) vy - 3.5f, 7.0f, 7.0f);
-                if (sel)
-                {
-                    g.setColour (colours::text);
-                    g.drawEllipse ((float) cx - 4.0f, (float) vy - 4.0f, 8.0f, 8.0f, 1.0f);
-                }
-            }
-        }
-        g.restoreState();
-    }
+    for (int lane = 0; controllerLaneShown() && lane < (int) lanes.size(); ++lane)
+        paintControllerLane (g, s, lane);
 
     // Playhead across ruler, grid, and velocity lane (and the controller lane, when it is shown)
-    const int phBottom = controllerLaneHeight() > 0 ? ctl.getBottom() : vel.getBottom();
+    const int phBottom = controllerLaneHeight() > 0 ? getHeight() : vel.getBottom();
     if (s.valid && s.tempo.sampleRate > 0.0)
     {
         const double phBeat = s.tempo.samplesToBeats (playhead) - s.tempo.samplesToBeats ((double) s.clip.start);
@@ -1521,6 +1630,60 @@ void PianoRollView::paint (juce::Graphics& g)
             }
         }
     }
+}
+
+// One controller lane: its points as stems from the baseline (a pitch bend's is the centre, 0). The active lane's word is lit when there are several.
+void PianoRollView::paintControllerLane (juce::Graphics& g, const PianoRollSnapshot& s, int lane)
+{
+    const auto ctl = controllerLaneBounds (lane);
+    if (ctl.getHeight() <= 0) return;
+    const auto control = laneControl (lane);
+    const auto* usual = usualChoice (control);
+    const bool isBend = control.kind == Kind::Bend, isActive = lane == activeLane;
+    ui::hw::fillMetal (g, juce::Rectangle<float> (0.0f, (float) ctl.getY(), (float) kKeyWidth, (float) ctl.getHeight()),
+                       colours::background);
+    ui::hw::drawLabel (g, usual != nullptr ? juce::String (usual->tag) : "CC" + juce::String (control.number), { 4, ctl.getY(), kKeyWidth - 8, ctl.getHeight() }, juce::Justification::centred, isActive && lanes.size() > 1 ? colours::highlight : colours::dim, 9.5f);
+    g.setColour (colours::panelEdge);
+    g.fillRect (0, ctl.getY(), getWidth(), 1);
+
+    g.setColour (colours::glass);
+    g.fillRect (ctl);
+    g.saveState();
+    g.reduceClipRegion (ctl);
+    const int baseline = ctrlValueToY (0, lane);
+    g.setColour (colours::glassGrid.withAlpha (0.5f));
+    g.drawHorizontalLine (ctrlValueToY (isBend ? 0 : 127, lane), (float) ctl.getX(), (float) ctl.getRight());
+    g.drawHorizontalLine (baseline, (float) ctl.getX(), (float) ctl.getRight());
+    if (s.valid)
+    {
+        if (isActive && mode == Mode::controllerRange && ! marqueeRect.isEmpty())
+        {
+            g.setColour (colours::highlight.withAlpha (0.14f));
+            g.fillRect (marqueeRect);
+            g.setColour (colours::highlight.withAlpha (0.8f));
+            g.drawRect (marqueeRect, 1);
+        }
+        for (const auto& c : s.clip.controllers)
+        {
+            if (! isShownController (c, lane)) continue;
+            const int cx = juce::roundToInt (beatToX (c.beat));
+            if (cx < ctl.getX() - 8 || cx > ctl.getRight() + 8)
+                continue;
+            const int vy = ctrlValueToY (c.value, lane);
+            const bool sel = isControllerSelected (c);
+            const auto colour = sel ? colours::highlight : colours::accent;
+            g.setColour (colour.withAlpha (0.85f));
+            g.fillRect (cx - 1, juce::jmin (baseline, vy), 3, juce::jmax (2, std::abs (vy - baseline)));
+            g.setColour (colour);
+            g.fillEllipse ((float) cx - 3.5f, (float) vy - 3.5f, 7.0f, 7.0f);
+            if (sel)
+            {
+                g.setColour (colours::text);
+                g.drawEllipse ((float) cx - 4.0f, (float) vy - 4.0f, 8.0f, 8.0f, 1.0f);
+            }
+        }
+    }
+    g.restoreState();
 }
 
 void PianoRollView::mouseMove (const juce::MouseEvent& e)
@@ -1606,8 +1769,10 @@ void PianoRollView::mouseDown (const juce::MouseEvent& e)
     marqueeRect = {};
     marqueeInitialSelection.clear();
 
-    if (controllerLaneShown() && controllerLaneBounds().contains (p) && targetRef.valid())
+    if (controllerLaneShown() && p.x >= kKeyWidth && p.y >= getHeight() - controllerLaneHeight() && targetRef.valid())
     {
+        for (int lane = 0; lane < (int) lanes.size(); ++lane)
+            if (controllerLaneBounds (lane).contains (p)) setActiveLane (lane);
         const auto sp = snapshotPtr();
         if (sp->valid)
             controllerPress (*sp, e);
@@ -1725,7 +1890,7 @@ void PianoRollView::mouseDown (const juce::MouseEvent& e)
                     if (! juce::isPositiveAndBelow (idx, (int) sp->clip.notes.size()))
                         continue;
                     const auto& sn = sp->clip.notes[(size_t) idx];
-                    origNotes.push_back ({ idx, sn.startBeat, sn.durationBeats, sn.pitch });
+                    origNotes.push_back ({ idx, sn.startBeat, sn.durationBeats, sn.pitch, sn.channel });
                 }
                 sendPreviewNoteOn (n.pitch, n.velocity);
 
@@ -1841,7 +2006,7 @@ void PianoRollView::mouseDrag (const juce::MouseEvent& e)
         const int incPitch = deltaPitch - appliedDeltaPitch;
         if (std::abs (incBeats) >= 1e-9 || incPitch != 0)
         {
-            if (editor.moveMidiNotes (editRef().track, editRef().clip, selectedNotes, incBeats, incPitch, error))
+            if (editor.moveMidiNotes (editRef().track, editRef().clip, selectedNotes, incBeats, incPitch, error, false))
             {
                 appliedDeltaBeats = deltaBeats;
                 appliedDeltaPitch = deltaPitch;
@@ -1982,6 +2147,18 @@ void PianoRollView::beginDrag (Mode kind, const juce::String& label)
 
 void PianoRollView::endDrag()
 {
+    if (mode == Mode::moveNote && appliedDeltaPitch != 0 && targetRef.valid())
+    {
+        std::vector<MidiNote> was;
+        std::vector<int> pitches;
+        for (const auto& n : origNotes)
+        {
+            was.push_back ({ n.startBeat, n.durationBeats, n.pitch, 100, n.channel });
+            pitches.push_back (n.pitch + appliedDeltaPitch);
+        }
+        juce::String error;
+        if (! editor.carryKeyPressure (editRef().track, editRef().clip, was, pitches, error)) report (error);
+    }
     mode = Mode::none;
     dragNote = -1;
     origNotes.clear();
@@ -2061,11 +2238,18 @@ void PianoRollView::controllerPress (const PianoRollSnapshot& s, const juce::Mou
     double beat = juce::jmin (1.0e7, juce::jmax (0.0, xToBeat (p.x)));
     if (s.snapOn)
         beat = juce::jmax (0.0, std::floor (beat / step + 0.5 + TempoMap::kGridEps) * step);
-    const auto& choice = kControllerChoices[juce::jlimit (0, kNumControllers - 1, controllerBox.getSelectedItemIndex())];
+    const auto control = laneControl();
     MidiController c;
     c.beat = beat;
-    c.kind = choice.bend ? MidiController::Kind::Bend : MidiController::Kind::Cc;
-    c.number = choice.number;
+    c.kind = control.kind;
+    c.number = control.number;
+    if (c.kind == Kind::KeyPressure)
+    {
+        if (! selectedNotes.empty() && juce::isPositiveAndBelow (selectedNotes.front(), (int) s.clip.notes.size()))
+            lastKey = s.clip.notes[(size_t) selectedNotes.front()].pitch;
+        if (lastKey < 0) { report ("Key pressure is for one key: select a note of that key first."); return; }
+        c.number = lastKey;
+    }
     c.value = yToCtrlValue (p.y);
     c.channel = 1;
     auto list = s.clip.controllers;
@@ -2124,9 +2308,7 @@ void PianoRollView::pasteControllers()
     if (! sp->valid || copiedControllers.empty() || refusedByRender()) return;
     if (! controllerLaneShown() || ! isShownController (copiedControllers.front()))
     {
-        for (const auto& choice : kControllerChoices)
-            if (choice.bend == (copiedControllers.front().kind == MidiController::Kind::Bend) && (choice.bend || choice.number == copiedControllers.front().number))
-                report ("The copied points are for " + juce::String (choice.label) + ": show that controller in the CTRL lane to paste them.");
+        report ("The copied points are for " + controllerLabel (controlOf (copiedControllers.front())) + ": show that controller in the CTRL lane to paste them.");
         return;
     }
     const double from = pasteBeat (*sp), end = clipBeats (*sp);
@@ -2148,9 +2330,26 @@ void PianoRollView::pasteControllers()
 // An edit takes the session lock, which a render holds to its end (as ArrangeView::refusedByRender).
 bool PianoRollView::refusedByRender()
 {
+    if (editsHeld && editsHeld()) return true;   // the overlay says why
     if (! session.renderRunning()) return false;
     report ("A render is running: wait for it or cancel it first.");
     return true;
+}
+
+void PianoRollView::fillGrid (StepGrid& grid, const StepDialog& d)
+{
+    grid.setLane (0, d.pitch, d.pattern);
+    for (int r = 0; r < juce::jmin ((int) d.rows.size(), StepGrid::kRows - 1); ++r)
+        grid.setLane (r + 1, d.rows[(size_t) r].pitch, d.rows[(size_t) r].pattern);
+}
+
+void PianoRollView::readGrid (const StepGrid& grid, StepDialog& d)
+{
+    d.pitch = grid.pitchText (0);
+    d.pattern = grid.patternText (0);
+    d.rows.clear();
+    for (int r = 1; r < StepGrid::kRows; ++r)
+        if (grid.hasHits (r)) d.rows.push_back ({ grid.pitchText (r), grid.patternText (r) });
 }
 
 // The Steps dialog: the test seam answers it when set; otherwise a modal box asks, and OK writes the notes.
@@ -2167,10 +2366,18 @@ void PianoRollView::openStepDialog()
         return;
     }
     stepDialogOpen = true;
-    auto* box = new juce::AlertWindow ("Steps", "A step pattern for this clip: x a hit, X an accent, . a rest. The notes are one undo step.",
+    auto* box = new juce::AlertWindow ("Steps", "Click a step for a hit, again for an accent, again for a rest; drag to fill. The notes are one undo step.",
                                        juce::MessageBoxIconType::NoIcon);
-    box->addTextEditor ("pitch", d.pitch, "Pitch (a name or a number)");
-    box->addTextEditor ("pattern", d.pattern, "Pattern");
+    auto grid = std::make_shared<StepGrid>();   // the box does not own it: the callback below does
+    fillGrid (*grid, d);
+    box->addCustomComponent (grid.get());
+    static constexpr int kStepCounts[] = { 8, 12, 16, 24, 32, 48, 64 };
+    juce::StringArray counts;
+    for (const int n : kStepCounts) counts.add (juce::String (n));
+    box->addComboBox ("steps", counts, "Steps");
+    auto* count = box->getComboBoxComponent ("steps");
+    count->setSelectedItemIndex (2, juce::dontSendNotification);
+    count->onChange = [grid = grid.get(), count] { grid->setSteps (kStepCounts[juce::jlimit (0, juce::numElementsInArray (kStepCounts) - 1, count->getSelectedItemIndex())]); };
     box->addComboBox ("grid", { "1/4", "1/8", "1/16", "1/32" }, "Step");
     box->getComboBoxComponent ("grid")->setSelectedItemIndex (d.gridIndex, juce::dontSendNotification);
     box->addTextEditor ("repeat", d.repeat, "Repeat");
@@ -2180,14 +2387,13 @@ void PianoRollView::openStepDialog()
     box->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
     box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     juce::Component::SafePointer<PianoRollView> safe (this);
-    box->enterModalState (true, juce::ModalCallbackFunction::create ([safe, box] (int result)
+    box->enterModalState (true, juce::ModalCallbackFunction::create ([safe, box, grid] (int result)
     {
         if (safe == nullptr) return;
         safe->stepDialogOpen = false;
         if (result != 1) return;
         StepDialog answer;
-        answer.pitch = box->getTextEditorContents ("pitch");
-        answer.pattern = box->getTextEditorContents ("pattern");
+        readGrid (*grid, answer);
         answer.gridIndex = box->getComboBoxComponent ("grid")->getSelectedItemIndex();
         answer.repeat = box->getTextEditorContents ("repeat");
         answer.velocity = box->getTextEditorContents ("velocity");
@@ -2195,6 +2401,77 @@ void PianoRollView::openStepDialog()
         answer.gate = box->getTextEditorContents ("gate");
         safe->applySteps (answer);
     }), true);
+}
+
+void PianoRollView::openSelectDialog()
+{
+    SelectDialog d;
+    if (chooseSelection)
+    {
+        if (chooseSelection (d)) applySelection (d);
+        return;
+    }
+    auto* box = new juce::AlertWindow ("Select notes by", "Every field that is filled in must hold; an empty one is no condition. The tools then act on the selected notes.",
+                                       juce::MessageBoxIconType::NoIcon);
+    struct Field { const char* id; const char* label; juce::String SelectDialog::* value; };
+    static const Field fields[] = { { "pitch_min", "Lowest pitch (C3 or 48)", &SelectDialog::pitchMin }, { "pitch_max", "Highest pitch", &SelectDialog::pitchMax },
+                                    { "velocity_min", "Lowest velocity (1-127)", &SelectDialog::velocityMin }, { "velocity_max", "Highest velocity", &SelectDialog::velocityMax },
+                                    { "channel", "Channel (1-16)", &SelectDialog::channel }, { "start_min", "Starts at beat, or later (0 is the clip's start)", &SelectDialog::startMin },
+                                    { "start_max", "Starts before beat", &SelectDialog::startMax } };
+    for (const auto& f : fields) box->addTextEditor (f.id, {}, f.label);
+    box->addButton ("Select", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    box->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<PianoRollView> (this), box] (int result)
+    {
+        if (safe == nullptr || result != 1) return;
+        SelectDialog answer;
+        for (const auto& f : fields) answer.*f.value = box->getTextEditorContents (f.id);
+        safe->applySelection (answer);
+    }), true);
+}
+
+// The notes that meet every condition become the selection (miditools::select, which transform_notes uses). A field that cannot be read, or no
+// note that matches, says so and leaves the selection as it was.
+void PianoRollView::applySelection (const SelectDialog& d)
+{
+    const auto sp = snapshotPtr();
+    if (! sp->valid) return;
+    miditools::Selection sel;
+    juce::String bad;
+    const auto whole = [&bad] (const juce::String& text, const char* what, int lo, int hi, int& out)
+    {
+        if (text.trim().isEmpty()) return;
+        const int n = typedWhole (text);
+        if (n < lo || n > hi) bad = juce::String (what) + " must be a whole number from " + juce::String (lo) + " to " + juce::String (hi) + ".";
+        else out = n;
+    };
+    const auto pitch = [&bad] (const juce::String& text, int& out)
+    {
+        if (text.trim().isEmpty()) return;
+        const int n = typedPitch (text);
+        if (n < 0) bad = "A pitch must be a number 0-127 or a note name like \"C2\". 60 is C4.";
+        else out = n;
+    };
+    const auto beat = [&bad] (const juce::String& text, double& out)
+    {
+        const auto t = text.trim();
+        if (t.isEmpty()) return;
+        if (t.length() > 12 || ! t.containsOnly ("0123456789.") || ! t.containsAnyOf ("0123456789") || t.indexOfChar ('.') != t.lastIndexOfChar ('.')) bad = "A beat must be a number, 0 or more.";
+        else out = t.getDoubleValue();
+    };
+    pitch (d.pitchMin, sel.pitchMin);
+    pitch (d.pitchMax, sel.pitchMax);
+    whole (d.velocityMin, "A velocity", 1, 127, sel.velocityMin);
+    whole (d.velocityMax, "A velocity", 1, 127, sel.velocityMax);
+    whole (d.channel, "The channel", 1, 16, sel.channel);
+    beat (d.startMin, sel.startMin);
+    beat (d.startMax, sel.startMax);
+    if (bad.isEmpty() && (sel.pitchMin > sel.pitchMax || sel.velocityMin > sel.velocityMax || sel.startMin >= sel.startMax)) bad = "The lowest must be below the highest.";
+    const auto found = bad.isEmpty() ? miditools::select (sp->clip, sel) : std::vector<int> {};
+    if (bad.isEmpty() && found.empty()) bad = "No note matches, so the selection is as it was.";
+    if (bad.isNotEmpty()) { report (bad); return; }
+    selectNotes (found);
+    repaint();
 }
 
 // The pattern becomes notes at the grid's step from the start: the first selected note's start, else the playhead when it is inside the
@@ -2205,13 +2482,18 @@ void PianoRollView::applySteps (const StepDialog& d)
     const auto sp = snapshotPtr();
     if (! sp->valid) return;
 
-    const auto pitchText = d.pitch.trim();
-    int pitch = -1;
-    if (pitchText.isNotEmpty() && pitchText.length() <= 3 && pitchText.containsOnly ("0123456789"))
-        pitch = pitchText.getIntValue();
-    else
-        pitch = miditools::parsePitch (juce::var (pitchText));
-    if (pitch < 0 || pitch > 127)
+    std::vector<miditools::StepLane> stepLanes;
+    const auto addLaneOf = [&stepLanes] (const juce::String& pitchText, const juce::String& pattern)
+    {
+        miditools::StepLane lane;
+        lane.pitch = typedPitch (pitchText);
+        lane.pattern = pattern;
+        stepLanes.push_back (lane);
+        return lane.pitch >= 0;
+    };
+    bool pitchesOk = addLaneOf (d.pitch, d.pattern);
+    for (const auto& row : d.rows) pitchesOk = addLaneOf (row.pitch, row.pattern) && pitchesOk;
+    if (! pitchesOk)
     {
         report ("'pitch' must be a number 0-127 or a note name like \"C2\". 60 is C4.");
         return;
@@ -2246,12 +2528,9 @@ void PianoRollView::applySteps (const StepDialog& d)
     const auto gateText = d.gate.trim();
     spec.gate = (gateText.isNotEmpty() && gateText.containsOnly ("0123456789.")) ? gateText.getDoubleValue() : -1.0;
 
-    miditools::StepLane lane;
-    lane.pitch = pitch;
-    lane.pattern = d.pattern;
     std::vector<MidiNote> notes;
     miditools::StepRefusal refusal;
-    if (! miditools::stepNotes (spec, { lane }, notes, refusal))
+    if (! miditools::stepNotes (spec, stepLanes, notes, refusal))
     {
         report (refusal.why + " " + refusal.fix);
         return;
@@ -2294,6 +2573,7 @@ void PianoRollView::mouseWheelMove (const juce::MouseEvent& e, const juce::Mouse
 
 bool PianoRollView::keyPressed (const juce::KeyPress& key)
 {
+    if (editsHeld && editsHeld()) return true;   // the view has the focus under the overlay, and gets the key before the window
     const auto code = key.getKeyCode();
     const auto text = lowerCase (key.getTextCharacter());
     const auto mods = key.getModifiers();
@@ -2366,6 +2646,8 @@ bool PianoRollView::keyPressed (const juce::KeyPress& key)
             const auto sp = snapshotPtr();
             if (! sp->valid) return false;
             beginGesture ("Transpose MIDI notes in scale");
+            std::vector<MidiNote> was;
+            std::vector<int> pitches;
             for (int idx : selectedNotes)
             {
                 if (! juce::isPositiveAndBelow (idx, (int) sp->clip.notes.size()))
@@ -2374,7 +2656,9 @@ bool PianoRollView::keyPressed (const juce::KeyPress& key)
                 const int nextPitch = stepPitchInScale (n.pitch, dir);
                 if (nextPitch != n.pitch && ! editor.moveMidiNote (editRef().track, editRef().clip, idx, n.startBeat, nextPitch, error))
                     report (error);
+                else if (nextPitch != n.pitch) { was.push_back (n); pitches.push_back (nextPitch); }
             }
+            if (! editor.carryKeyPressure (editRef().track, editRef().clip, was, pitches, error)) report (error);
             endGesture();
         }
         else

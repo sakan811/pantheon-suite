@@ -34,6 +34,8 @@ Source/ReaperProject.h the reader of an .rpp text session: tempo, tracks with vo
 Source/SessionImport.h `sessionimport::run`: the import of either format as one batch, used by `import_session` and by
 Source/LiveLoudness.h the master's momentary, short-term and integrated loudness (BS.1770, gated, a fixed histogram),
 Source/Export.h  export_mix's core
+Source/ExportProfiles.h  a saved export profile
+Source/Resample.h  the sample-rate conversion of an export
 Source/Listen.h  what a sound is like, for an agent that cannot hear; Source/ListenTools.h the six MCP tools over it
 Source/Analyze.h  DSP mixing & mastering analysis
 Source/Settings.h  plugin folders, scanSuiteOnly, unlicensedPlugins
@@ -42,6 +44,7 @@ Source/ProtocolOut.h  claimStdout and FdBuffer
 Source/UI/MainComponent.h / .cpp  the window
 Source/UI/Arrange.h / .cpp  ArrangeView, the arrangement in the window's body
 Source/UI/PianoRoll.h / .cpp  PianoRollView
+Source/UI/StepGrid.h  the step sequencer of the Steps dialog
 Source/UI/LampButton.h  LampButton
 Source/UI/TrackColours.h  the track and group palette
 Source/UI/LevelMeter.h  the meter's ballistics and bar
@@ -66,7 +69,7 @@ Tests/  Tests.cpp
 - The server writes only what it is told to
 - The monitor chain is playback only, never in a render, not in the project, saved in `monitor.xml`
 - MIDI input has two FIFOs, and only the piano roll's preview shares the message thread's
-- A take captures hardware notes, the sustain pedal and pitch bends, and before the try-lock
+- A take captures hardware notes and controllers, and before the try-lock
 - A MIDI-only REC is valid: no file, but a take
 - An armed MIDI track plays its live input while the transport is stopped, and only its live input
 - Recording is real-time safe, its files are written by a thread, and a take lands minus the latency

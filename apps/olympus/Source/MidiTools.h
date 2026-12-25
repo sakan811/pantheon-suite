@@ -116,6 +116,12 @@ inline juce::var describeClip (const Session& session, int clipIndex, const Midi
             auto* co = new juce::DynamicObject();
             co->setProperty ("beat", c.beat);
             if (c.kind == MidiController::Kind::Bend) co->setProperty ("bend", c.value);
+            else if (c.kind == MidiController::Kind::Program) co->setProperty ("program", c.value);
+            else if (c.kind == MidiController::Kind::Pressure || c.kind == MidiController::Kind::KeyPressure)
+            {
+                co->setProperty ("pressure", c.value);
+                if (c.kind == MidiController::Kind::KeyPressure) co->setProperty ("key", c.number);
+            }
             else { co->setProperty ("cc", c.number); co->setProperty ("value", c.value); }
             co->setProperty ("channel", c.channel);
             ctl.add (juce::var (co));

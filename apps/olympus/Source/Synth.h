@@ -300,7 +300,7 @@ private:
     }
 };
 
-// Lock-free single-producer / single-consumer ring buffer for live 3-byte MIDI events. A producer that is not the only one (the hardware input,
+// Lock-free single-producer / single-consumer ring buffer for live channel messages (two or three bytes). A producer that is not the only one (the hardware input,
 // several devices on several threads) holds its own lock around push(); the consumer (the audio thread) never does.
 class MidiFifo
 {
@@ -367,7 +367,8 @@ public:
                 if (! (offset >= 0.0))
                     offset = 0.0;
                 const int at = offset >= (double) maxOffset ? maxOffset : (int) offset;
-                dest.addEvent (msg, 3, at);
+                const int kind = ev.status & 0xF0;
+                dest.addEvent (msg, kind == 0xC0 || kind == 0xD0 ? 2 : 3, at);   // a program change and a channel pressure are two bytes
                 ++count;
             }
         };
@@ -391,13 +392,14 @@ private:
     juce::AbstractFifo fifo { kCapacity };
     std::array<MidiEvent, kCapacity> events {};
 };
-// Captures hardware MIDI for a take: a ring of 32768 events, preallocated. start() and stop() run on the message thread; push() runs on the audio
+// Captures hardware MIDI for a take: a ring of kCapacity events, preallocated. start() and stop() run on the message thread; push() runs on the audio
 // thread and allocates nothing and takes no lock. Its `busy` flag is what stop() waits for, so once stop() returns no push is in flight and
 // drainAll() may read the ring. An event that finds the ring full is counted in `lost`, not kept.
 class MidiRecorder
 {
 public:
-    static constexpr int kCapacity = 32768;
+    static constexpr int kCapacity = 262144;             // it is emptied after the take: some twenty minutes of a keyboard that never stops sending pressure
+    static constexpr int kNoteReserve = kCapacity / 8;   // the end of it is for notes and the pedal alone
 
     struct Event
     {
@@ -430,7 +432,9 @@ public:
         busy.store (true);   // before the check, so that stop() cannot miss a push that is about to write
         if (recording.load() && bytes != nullptr && size > 0)
         {
-            const auto scope = fifo.write (1);
+            const int kind = bytes[0] & 0xF0;
+            const bool essential = kind == 0x80 || kind == 0x90 || (kind == 0xB0 && size > 1 && bytes[1] == 64);
+            const auto scope = fifo.write (essential || fifo.getFreeSpace() > kNoteReserve ? 1 : 0);
             if (scope.blockSize1 < 1)
                 lost.fetch_add (1);
             else
@@ -471,7 +475,7 @@ public:
 private:
     // AbstractFifo keeps one slot free, so it is made one larger than the events it holds
     juce::AbstractFifo fifo { kCapacity + 1 };
-    std::array<Event, kCapacity + 1> events {};
+    std::vector<Event> events = std::vector<Event> ((size_t) kCapacity + 1);   // on the heap: a Session is often on the stack
     std::atomic<bool> recording { false }, busy { false };
     std::atomic<juce::int64> lost { 0 };
 };

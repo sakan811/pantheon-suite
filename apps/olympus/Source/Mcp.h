@@ -1148,9 +1148,9 @@ private:
         list.add (tool ("add_notes", "Adds notes to a MIDI clip in one undo step (at most 500 a call): each is {start_beats, duration_beats, pitch, velocity?, channel?}, with times in beats from the clip's start, pitch a number 0-127 or a name (\"C4\" is 60, \"F#3\", \"Bb2\"), velocity 1-127 (default 100) and channel 1-16 (default 1). Nothing is added if one note is refused. The answer names the index of the first note added (describe_midi lists them).",
                         { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'") },
                           { "notes", object ({ { "type", "array" }, { "description", "[{start_beats, duration_beats, pitch, velocity?, channel?}]" }, { "items", object ({ { "type", "object" } }) } }) } }, { "track", "clip", "notes" }));
-        list.add (tool ("add_controllers", "Adds controller events to a MIDI clip in one undo step (at most 500 a call): each is {beats, cc, value, channel?} for a control change (cc 0-127, value 0-127; the sustain pedal is cc 64) or {beats, bend, channel?} for a pitch bend (-8192 to 8191, 0 is centre), with beats from the clip's start. 'clear' true removes the clip's own first; without 'controllers' it only empties the clip's controllers. They play to the track's plugin or synth with the notes, are kept in the project (version 14) and in an exported MIDI file; describe_midi lists them.",
+        list.add (tool ("add_controllers", "Adds controller events to a MIDI clip in one undo step (at most 500 a call): each is {beats, cc, value, channel?} for a control change (cc 0-127, value 0-127; the sustain pedal is cc 64), {beats, bend, channel?} for a pitch bend (-8192 to 8191, 0 is centre), {beats, pressure, channel?} for channel pressure (0-127; with 'key', a number or a name like \"C4\", the pressure of that key alone) or {beats, program, channel?} for a program change (0-127), with beats from the clip's start. 'clear' true removes the clip's own first; without 'controllers' it only empties the clip's controllers. They play to the track's plugin or synth with the notes, are kept in the project and in an exported MIDI file; describe_midi lists them.",
                         { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'") },
-                          { "controllers", object ({ { "type", "array" }, { "description", "[{beats, cc, value, channel?} or {beats, bend, channel?}]" }, { "items", object ({ { "type", "object" } }) } }) },
+                          { "controllers", object ({ { "type", "array" }, { "description", "[{beats, cc, value, channel?}, {beats, bend, channel?}, {beats, pressure, key?, channel?} (the channel's, or one key's) or {beats, program, channel?}]" }, { "items", object ({ { "type", "object" } }) } }) },
                           { "clear", prop ("boolean", "true: remove the clip's controllers first (default false)") } }, { "track", "clip" }));
         list.add (tool ("step_sequence", "Writes a step pattern into a MIDI clip in one undo step: 'lanes' are [{pitch, pattern, velocity?}] where the pattern is a string of steps, 'x' a hit, 'X' an accent, '.' (or '-') a rest, e.g. {\"pitch\":\"C2\",\"pattern\":\"x...x...x...x...\"}. A step is 'step_beats' long (a grid \"1/16\" or a number of beats; default 1/16); the pattern runs 'repeat' times (default 1) from 'start_beats' (default 0). A hit lasts 'gate' of a step (default 0.5). At most 500 notes; nothing is added if one lane is refused.",
                         { { "track", trackRef }, { "clip", prop ("integer", "A MIDI clip number from 0 on 'track'") },
@@ -1504,15 +1504,28 @@ private:
             {
                 const auto& e = list.getReference (i);
                 const auto where = "Controller " + juce::String (i) + ": ";
-                if (e.getDynamicObject() == nullptr) return fail (where + "is not an object.", "Each is {beats, cc, value, channel?} or {beats, bend, channel?}.");
+                if (e.getDynamicObject() == nullptr) return fail (where + "is not an object.", "Each is {beats, cc, value, channel?}, {beats, bend, channel?}, {beats, pressure, key?, channel?} or {beats, program, channel?}.");
                 MidiController c;
                 if (! finiteNumber (e["beats"], c.beat) || c.beat < 0.0 || c.beat > 1e7) return fail (where + "'beats' must be a number from 0 to 1e7.", "Beats from the clip's start.");
-                const bool hasCc = e.hasProperty ("cc"), hasBend = e.hasProperty ("bend");
-                if (hasCc == hasBend) return fail (where + "give 'cc' with 'value', or 'bend', not both and not neither.", "{beats:0, cc:64, value:127} or {beats:0, bend:2048}.");
+                const bool hasCc = e.hasProperty ("cc"), hasBend = e.hasProperty ("bend"), hasPressure = e.hasProperty ("pressure"), hasProgram = e.hasProperty ("program");
+                if ((int) hasCc + (int) hasBend + (int) hasPressure + (int) hasProgram != 1)
+                    return fail (where + "give one of 'cc' with 'value', 'bend', 'pressure' and 'program', not both and not neither.", "{beats:0, cc:64, value:127}, {beats:0, bend:2048}, {beats:0, pressure:90}, {beats:0, pressure:90, key:\"C4\"} or {beats:0, program:4}.");
+                if (e.hasProperty ("key") && ! hasPressure) return fail (where + "'key' goes with 'pressure'.", "Leave it out.");
                 if (hasBend)
                 {
                     c.kind = MidiController::Kind::Bend;
                     if (! wholeNumber (e["bend"], c.value) || c.value < -8192 || c.value > 8191) return fail (where + "'bend' must be a whole number from -8192 to 8191.", "0 is centre.");
+                }
+                else if (hasProgram)
+                {
+                    c.kind = MidiController::Kind::Program;
+                    if (! wholeNumber (e["program"], c.value) || c.value < 0 || c.value > 127) return fail (where + "'program' must be a whole number from 0 to 127.", "0 is the first program.");
+                }
+                else if (hasPressure)
+                {
+                    c.kind = e.hasProperty ("key") ? MidiController::Kind::KeyPressure : MidiController::Kind::Pressure;
+                    if (! wholeNumber (e["pressure"], c.value) || c.value < 0 || c.value > 127) return fail (where + "'pressure' must be a whole number from 0 to 127.", "0 is none.");
+                    if (e.hasProperty ("key") && (c.number = miditools::parsePitch (e["key"])) < 0) return fail (where + "'key' must be a number 0-127 or a note name like \"C4\".", "Leave it out for the pressure of the whole channel.");
                 }
                 else
                 {
@@ -2779,7 +2792,6 @@ private:
 #endif
             juce::Array<juce::var> missing;
             for (const char* m : { "live playback or recording over MCP (the window plays and records; the server edits and renders)",
-                                   "channel pressure and other controller kinds inside a MIDI clip (control changes and pitch bends only)",
                                    "a plugin window for a clip's effects" })
                 missing.add (juce::String::fromUTF8 (m));
             int trackCount = 0;

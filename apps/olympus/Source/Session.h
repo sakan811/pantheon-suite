@@ -52,7 +52,7 @@
 // back to the lock-free playback snapshot when `lock` is held. Offline rendering holds it throughout. The audio pool is touched on the message thread only.
 namespace olympus
 {
-inline constexpr int kProjectVersion = 15; // 15: a mixer scene with a strip that records nothing (a Strip with only an absent attribute: a track added after the save and moved before a recorded one); 14: controllers in a MIDI clip (Controller children of a MidiClip); 13: a track's stereo width (a width attribute on a Track or a scene's Strip); 12: a muted track that keeps its pre-fader sends (a track's mutePreSends attribute); 11: post-fader plugins (a slot's postFader attribute); 10: solo-isolate or solo-safe (a track's soloIsolate and soloSafe attributes); 9: mixer scenes (a Scenes child of the project); 8: clip effects (a clip's fxOriginal and its Effect children; its file is the rendered WAV); 7: playlists (Playlist children of a Track, the alternatives of its clips); 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
+inline constexpr int kProjectVersion = 16; // 16: channel pressure, key pressure or a program change in a MIDI clip (a Controller's kind); 15: a mixer scene with a strip that records nothing (a Strip with only an absent attribute: a track added after the save and moved before a recorded one); 14: controllers in a MIDI clip (Controller children of a MidiClip); 13: a track's stereo width (a width attribute on a Track or a scene's Strip); 12: a muted track that keeps its pre-fader sends (a track's mutePreSends attribute); 11: post-fader plugins (a slot's postFader attribute); 10: solo-isolate or solo-safe (a track's soloIsolate and soloSafe attributes); 9: mixer scenes (a Scenes child of the project); 8: clip effects (a clip's fxOriginal and its Effect children; its file is the rendered WAV); 7: playlists (Playlist children of a Track, the alternatives of its clips); 6: time-stretched clips (stretch, pitch, stretchFast and Warp children); 5: tempo ramps, more than one meter, beat-locked clips and markers; 4: clip layers, the layered flag, the crossfade and the clip gain lines (a version 3 reader would sum them)
 // A project with no ramp, one meter and no beat-locked item is written as version 4 exactly as before, so an older Olympus still opens it.
 // A project with no playlist is written as the version it always was (6 when a clip is stretched), so its bytes do not change.
 // A project with no clip effect is written as version 7 or lower, as before; only one with an effect is version 8.
@@ -64,6 +64,7 @@ inline constexpr int kProjectVersion = 15; // 15: a mixer scene with a strip tha
 // A project where every scene strip is recorded is written as version 14 or lower, as before; only one with an absent strip is version 15 (a
 // version 14 reader would recall such a track to 0 dB).
 inline constexpr int kProjectVersionControllers = 14;
+inline constexpr int kProjectVersionAbsentStrip = 15;
 inline constexpr int kProjectVersionWidth = 13;
 inline constexpr int kProjectVersionMute = 12;
 inline constexpr int kProjectVersionPost = 11;
@@ -347,11 +348,45 @@ struct MidiNote
     int channel = 1;
 };
 
-// A controller event of a MIDI clip: a control change (kind Cc, `number` 0-127, `value` 0-127) or a pitch bend (kind Bend, `value` -8192 to 8191),
-// at a beat from the clip's start. The sustain pedal is CC 64.
+// A controller event of a MIDI clip, at a beat from the clip's start: a control change (kind Cc, `number` 0-127, `value` 0-127; the sustain pedal
+// is CC 64), a pitch bend (Bend, `value` -8192 to 8191), channel pressure (Pressure, `value` 0-127), the pressure of one key (KeyPressure,
+// `number` the pitch, `value` 0-127) or a program change (Program, `value` 0-127). `number` is 0 where the kind has none.
 struct MidiController
 {
-    enum class Kind { Cc = 0, Bend = 1 };
+    enum class Kind { Cc = 0, Bend = 1, Pressure = 2, KeyPressure = 3, Program = 4 };
+    static constexpr int kKinds = 5;
+    static const char* kindName (Kind k)   // the project file's word for it
+    {
+        static const char* const names[kKinds] = { "cc", "bend", "pressure", "key-pressure", "program" };
+        return names[juce::jlimit (0, kKinds - 1, (int) k)];
+    }
+    // The message a clip plays and a MIDI file holds.
+    juce::MidiMessage message() const
+    {
+        const int ch = juce::jlimit (1, 16, channel), n = juce::jlimit (0, 127, number), v = juce::jlimit (0, 127, value);
+        switch (kind)
+        {
+            case Kind::Bend:        return juce::MidiMessage::pitchWheel (ch, juce::jlimit (0, 16383, value + 8192));
+            case Kind::Pressure:    return juce::MidiMessage::channelPressureChange (ch, v);
+            case Kind::KeyPressure: return juce::MidiMessage::aftertouchChange (ch, n, v);
+            case Kind::Program:     return juce::MidiMessage::programChange (ch, v);
+            case Kind::Cc:          break;
+        }
+        return juce::MidiMessage::controllerEvent (ch, n, v);
+    }
+    // The other way, all but the beat. False for a message that is none of these.
+    bool read (const juce::MidiMessage& m)
+    {
+        number = 0;
+        if (m.isController())           { kind = Kind::Cc; number = m.getControllerNumber(); value = m.getControllerValue(); }
+        else if (m.isPitchWheel())      { kind = Kind::Bend; value = m.getPitchWheelValue() - 8192; }
+        else if (m.isChannelPressure()) { kind = Kind::Pressure; value = m.getChannelPressureValue(); }
+        else if (m.isAftertouch())      { kind = Kind::KeyPressure; number = m.getNoteNumber(); value = m.getAfterTouchValue(); }
+        else if (m.isProgramChange())   { kind = Kind::Program; value = m.getProgramChangeNumber(); }
+        else return false;
+        channel = m.getChannel();
+        return channel >= 1 && channel <= 16;
+    }
     double beat = 0.0;
     Kind kind = Kind::Cc;
     int number = 0;
@@ -376,6 +411,12 @@ private:
     }
 };
 
+// In order of time, those of one beat as they were: what playback counts on (Session::firstControllerFrom).
+inline void sortControllers (std::vector<MidiController>& list)
+{
+    std::stable_sort (list.begin(), list.end(), [] (const MidiController& a, const MidiController& b) { return a.beat < b.beat; });
+}
+
 struct MidiClip
 {
     ClipIdentity identity;
@@ -383,7 +424,7 @@ struct MidiClip
     juce::int64 start = 0;
     juce::int64 length = 0;
     std::vector<MidiNote> notes;
-    std::vector<MidiController> controllers; // sorted by beat when written by the tools; played as they stand
+    std::vector<MidiController> controllers; // in order of time (sortControllers): playback finds its place by bisection
     bool mute = false;
     bool beatLocked = false; // the lock of Clip::beatLocked; the notes already stay in beats
     juce::int64 beatTicks = 0;
@@ -600,22 +641,24 @@ struct ActiveNoteMask
     }
 };
 
-// The keys, sustain pedals and pitch wheels held down live on a track (its input and the piano roll's preview), on the audio thread.
+// The keys, sustain pedals, pitch wheels and channel pressure held down live on a track (its input and the piano roll's preview), on the audio thread.
 struct LiveHeld
 {
     ActiveNoteMask notes;
-    std::array<int, 16> pedal {}, bend {};   // up and centred: 0
+    std::array<int, 16> pedal {}, bend {}, pressure {};   // up, centred and none: 0
 
     // The events of [offset, offset + count) of the block's live input.
     void update (const juce::MidiBuffer& input, int offset, int count) noexcept
     {
         for (const auto metadata : input)
         {
-            if (metadata.samplePosition < offset || metadata.samplePosition >= offset + count || metadata.numBytes < 3)
+            if (metadata.samplePosition < offset || metadata.samplePosition >= offset + count || metadata.numBytes < 2)
                 continue;
             const auto* d = metadata.data;
             const int kind = d[0] & 0xF0, channel = (d[0] & 0x0F) + 1;
             const auto i = (std::size_t) channel - 1;
+            if (kind == 0xD0) pressure[i] = d[1];
+            if (metadata.numBytes < 3) continue;
             if (kind == 0x90 && d[2] != 0)
                 notes.set (channel, d[1]);
             else if (kind == 0x80 || kind == 0x90)
@@ -644,10 +687,11 @@ struct LiveHeld
         }
         for (std::size_t i = 0; i < pedal.size(); ++i)
         {
-            if ((pedal[i] != 0 && now.pedal[i] == 0) || (bend[i] != 0 && now.bend[i] == 0))
+            if ((pedal[i] != 0 && now.pedal[i] == 0) || (bend[i] != 0 && now.bend[i] == 0) || (pressure[i] != 0 && now.pressure[i] == 0))
                 channels = (juce::uint16) (channels | (1u << i));
             if (now.pedal[i] == 0) pedal[i] = 0;
             if (now.bend[i] == 0) bend[i] = 0;
+            if (now.pressure[i] == 0) pressure[i] = 0;
         }
     }
 };
@@ -878,7 +922,7 @@ struct Track
     bool pendingNoteFlush = false;
     ActiveNoteMask releasedNotes;                        // notes of a clip that stopped playing while they sounded: ended in the next block (releaseStoppedLocked)
     LiveHeld live;                                       // what is held down live on it: an edit of its clips does not end that
-    juce::uint16 releasedChannels = 0;                   // channels whose sustain pedal or pitch bend that clip had set
+    juce::uint16 releasedChannels = 0;                   // channels whose sustain pedal, pitch bend or pressure that clip had set
     EngineNode engine;                                   // this track's engine stats (Session::engineStats): with the track, so a removed one takes them
 };
 
@@ -2444,12 +2488,15 @@ public:
 
     // Whether a track or a mixer scene's strip has a width other than 1: such a project is written as version 13 (a version 12 reader
     // would play it as it is, and so would drop the width).
-    bool anyControllers() const
+    // Whether a MIDI clip holds a controller; `newerKinds`: one that is no control change and no pitch bend (version 16: a version 15 reader
+    // would take it for controller 0).
+    bool anyControllers (bool newerKinds = false) const
     {
-        const auto has = [] (const std::vector<MidiClip>& clips)
+        const auto has = [newerKinds] (const std::vector<MidiClip>& clips)
         {
             for (const auto& mc : clips)
-                if (! mc.controllers.empty()) return true;
+                for (const auto& c : mc.controllers)
+                    if (! newerKinds || (c.kind != MidiController::Kind::Cc && c.kind != MidiController::Kind::Bend)) return true;
             return false;
         };
         for (const auto& t : tracks)
@@ -3585,39 +3632,48 @@ public:
         mixClipList (t.clips, start, n, dest, layered, crossfadeSamples);
     }
 
-    // The sustain pedal and the pitch bend of each channel as the clips that play have left them before `at`: up and centred when none has set them.
+    // The sustain pedal, the pitch bend and the channel pressure of each channel as the clips that play have left them before `at`: up and centred when none has set them.
     struct HeldControllers
     {
-        std::array<int, 16> pedal {}, bend {};
+        std::array<int, 16> pedal {}, bend {}, pressure {};
     };
+    // A clip's controllers are in order of time wherever they come from (Editor, the project's reader, a take, a MIDI file), so a block finds
+    // its own without walking a take's hundred thousand. The first one at `sample` or later.
+    static std::vector<MidiController>::const_iterator firstControllerFrom (const MidiClip& mc, const TempoMap& map, double clipStartBeats, double sample)
+    {
+        return std::partition_point (mc.controllers.begin(), mc.controllers.end(), [&] (const MidiController& c) { return map.beatsToSamples (clipStartBeats + c.beat) < sample; });
+    }
     static HeldControllers heldControllers (const std::vector<MidiClip>& midiClips, const TempoMap& map, juce::int64 at)
     {
         HeldControllers held;
-        std::array<double, 16> pedalAt, bendAt;
-        pedalAt.fill (-1.0);
-        bendAt.fill (-1.0);
+        std::array<double, 48> latest;   // when each was set: 16 pedals, 16 bends, 16 pressures
+        latest.fill (-1.0);
         for (const auto& mc : midiClips)
         {
             if (mc.mute || mc.length <= 0 || mc.start >= at || mc.controllers.empty()) continue;
             const double clipStartBeats = map.samplesToBeats ((double) mc.start);
-            for (const auto& c : mc.controllers)
+            // the list is in order of time, so the last one of each before `at` is what holds; only those are worked out in samples
+            std::array<const MidiController*, 48> last {};
+            const auto end = firstControllerFrom (mc, map, clipStartBeats, (double) juce::jmin (mc.end(), at));
+            for (auto c = firstControllerFrom (mc, map, clipStartBeats, (double) mc.start); c < end; ++c)
             {
-                const bool isBend = c.kind == MidiController::Kind::Bend;
-                if (c.channel < 1 || c.channel > 16 || ! (isBend || c.number == 64) || ! std::isfinite (c.beat)) continue;
-                const double when = map.beatsToSamples (clipStartBeats + c.beat);
-                if (! std::isfinite (when) || when < (double) mc.start || when >= (double) mc.end() || when >= (double) at) continue;
-                const auto ch = (size_t) (c.channel - 1);
-                auto& latest = isBend ? bendAt[ch] : pedalAt[ch];
-                if (when < latest) continue;
-                latest = when;
-                (isBend ? held.bend : held.pedal)[ch] = c.value;
+                const int slot = c->kind == MidiController::Kind::Cc && c->number == 64 ? 0 : c->kind == MidiController::Kind::Bend ? 16 : c->kind == MidiController::Kind::Pressure ? 32 : -1;
+                if (slot >= 0 && c->channel >= 1 && c->channel <= 16) last[(size_t) (slot + c->channel - 1)] = &*c;
+            }
+            for (size_t i = 0; i < last.size(); ++i)
+            {
+                if (last[i] == nullptr) continue;
+                const double when = map.beatsToSamples (clipStartBeats + last[i]->beat);
+                if (when < latest[i]) continue;
+                latest[i] = when;
+                (i < 16 ? held.pedal : i < 32 ? held.bend : held.pressure)[i % 16] = last[i]->value;
             }
         }
         return held;
     }
 
-    // Sends the pedal and the bend of these channels (a bit each) as heldControllers has them: for a clip that set them and stopped playing, so its
-    // own pedal-up never comes. A pedal or a wheel that is held live keeps its value.
+    // Sends the pedal, the bend and the pressure of these channels (a bit each) as heldControllers has them: for a clip that set them and stopped playing, so its
+    // own pedal-up never comes. A pedal, a wheel or a key that is held live keeps its value.
     static void restateControllers (const std::vector<MidiClip>& midiClips, const TempoMap& map, juce::int64 at, juce::uint16 channels, const LiveHeld& live, juce::MidiBuffer& dest)
     {
         if (channels == 0) return;
@@ -3627,8 +3683,10 @@ public:
             if ((channels & (1u << (ch - 1))) == 0) continue;
             const auto i = (size_t) ch - 1;
             const int pedal = live.pedal[i] != 0 ? live.pedal[i] : held.pedal[i], bend = live.bend[i] != 0 ? live.bend[i] : held.bend[i];
+            const int pressure = live.pressure[i] != 0 ? live.pressure[i] : held.pressure[i];
             dest.addEvent (juce::MidiMessage::controllerEvent (ch, 64, juce::jlimit (0, 127, pedal)), 0);
             dest.addEvent (juce::MidiMessage::pitchWheel (ch, juce::jlimit (0, 16383, bend + 8192)), 0);
+            dest.addEvent (juce::MidiMessage::channelPressureChange (ch, juce::jlimit (0, 127, pressure)), 0);
         }
     }
 
@@ -3681,18 +3739,16 @@ public:
             if (mc.mute || mc.length <= 0 || mc.controllers.empty() || mc.end() < start || mc.start >= blockEnd)
                 continue;
             const double clipStartBeats = map.samplesToBeats ((double) mc.start);
-            for (const auto& c : mc.controllers)
+            for (auto it = firstControllerFrom (mc, map, clipStartBeats, (double) start - 1.0); it != mc.controllers.end(); ++it)
             {
+                const auto& c = *it;
                 if (! std::isfinite (c.beat)) continue;
                 const double at = map.beatsToSamples (clipStartBeats + c.beat);
+                if (at > (double) blockEnd) break;
                 if (! std::isfinite (at) || at < (double) mc.start || at >= (double) mc.end()) continue;
                 const juce::int64 sample = (juce::int64) std::llround (at);
                 if (sample < start || sample >= blockEnd) continue;
-                const int ch = juce::jlimit (1, 16, c.channel);
-                if (c.kind == MidiController::Kind::Bend)
-                    dest.addEvent (juce::MidiMessage::pitchWheel (ch, juce::jlimit (0, 16383, c.value + 8192)), (int) (sample - start));
-                else
-                    dest.addEvent (juce::MidiMessage::controllerEvent (ch, juce::jlimit (0, 127, c.number), juce::jlimit (0, 127, c.value)), (int) (sample - start));
+                dest.addEvent (c.message(), (int) (sample - start));
             }
         }
 
@@ -4446,20 +4502,19 @@ public:
         liveHeld.update (inputMidiScratch, 0, juce::jmax (1, n));
     }
 
-    // Audio thread. The hardware notes of a block that the take keeps: note on and off, sustain (CC 64) and pitch bend, each at `start` plus its
-    // offset in the block. Other controllers are not recorded (a take keeps the sustain and the bends; the MIDI clip holds them as controllers).
+    // Audio thread. The hardware notes of a block that the take keeps: note on and off, control changes (all but the channel mode
+    // messages, 120 and up), pitch bend, both pressures and program changes, each at `start` plus its offset in the block.
     // Allocates nothing, takes no lock.
     void captureMidiInput (const juce::MidiBuffer& input, juce::int64 start) noexcept
     {
         for (const auto metadata : input)
         {
-            if (metadata.numBytes < 3)
+            if (metadata.numBytes < 2)
                 continue;
             const auto* d = metadata.data;
-            const int kind = d[0] & 0xF0;
-            const bool keep = kind == 0x80 || kind == 0x90 || kind == 0xE0 || (kind == 0xB0 && d[1] == 64);
-            if (keep)
-                midiRecorder.push (start + metadata.samplePosition, d, 3);
+            const int kind = d[0] & 0xF0, size = (kind == 0xC0 || kind == 0xD0) ? 2 : 3;
+            if (kind >= 0x80 && kind < 0xF0 && metadata.numBytes >= size && ! (kind == 0xB0 && d[1] >= 120))
+                midiRecorder.push (start + metadata.samplePosition, d, size);
         }
     }
 
@@ -4996,8 +5051,8 @@ public:
             {
                 auto* ce = k->createNewChildElement ("Controller");
                 ce->setAttribute ("beat", c.beat);
-                ce->setAttribute ("kind", c.kind == MidiController::Kind::Bend ? "bend" : "cc");
-                if (c.kind == MidiController::Kind::Cc) ce->setAttribute ("number", c.number);
+                ce->setAttribute ("kind", MidiController::kindName (c.kind));
+                if (c.kind == MidiController::Kind::Cc || c.kind == MidiController::Kind::KeyPressure) ce->setAttribute ("number", c.number);
                 ce->setAttribute ("value", c.value);
                 ce->setAttribute ("channel", c.channel);
             }
@@ -5007,7 +5062,7 @@ public:
     std::unique_ptr<juce::XmlElement> toXml (const juce::File& relativeTo, bool forUndo = false) const
     {
         auto xml = std::make_unique<juce::XmlElement> ("OlympusProject");
-        xml->setAttribute ("version", anyAbsentStrip() ? kProjectVersion : anyControllers() ? kProjectVersionControllers : anyWidth() ? kProjectVersionWidth : anyMuteKeepsPreSends() ? kProjectVersionMute : anyPostFader() ? kProjectVersionPost : anySoloFlags() ? kProjectVersionSolo : ! scenes.empty() ? kProjectVersionScenes : anyEffects() ? kProjectVersionEffects
+        xml->setAttribute ("version", anyControllers (true) ? kProjectVersion : anyAbsentStrip() ? kProjectVersionAbsentStrip : anyControllers() ? kProjectVersionControllers : anyWidth() ? kProjectVersionWidth : anyMuteKeepsPreSends() ? kProjectVersionMute : anyPostFader() ? kProjectVersionPost : anySoloFlags() ? kProjectVersionSolo : ! scenes.empty() ? kProjectVersionScenes : anyEffects() ? kProjectVersionEffects
                                       : anyPlaylists() ? kProjectVersionPlaylists : anyStretched() ? kProjectVersionStretched
                                       : (tempo.needsVersion5() || anyBeatLocked()) ? kProjectVersionBeats : kProjectVersionPlain);
         xml->setAttribute ("name", name);
@@ -5486,7 +5541,8 @@ public:
             const auto& was = before[i].controllers;
             const auto& is = after[i].controllers;
             for (size_t ch = 0; ch < 16; ++ch)
-                if ((was.pedal[ch] != 0 && was.pedal[ch] != is.pedal[ch]) || (was.bend[ch] != 0 && was.bend[ch] != is.bend[ch]))
+                if ((was.pedal[ch] != 0 && was.pedal[ch] != is.pedal[ch]) || (was.bend[ch] != 0 && was.bend[ch] != is.bend[ch])
+                    || (was.pressure[ch] != 0 && was.pressure[ch] != is.pressure[ch]))
                     t.releasedChannels = (juce::uint16) (t.releasedChannels | (1u << ch));
         }
     }
@@ -7016,13 +7072,15 @@ private:
                 MidiController c;
                 const double b = ce->getDoubleAttribute ("beat", 0.0);
                 c.beat = std::isfinite (b) ? juce::jlimit (0.0, 1e7, b) : 0.0;
-                c.kind = ce->getStringAttribute ("kind") == "bend" ? MidiController::Kind::Bend : MidiController::Kind::Cc;
+                for (int k = 0; k < MidiController::kKinds; ++k)
+                    if (ce->getStringAttribute ("kind") == MidiController::kindName ((MidiController::Kind) k)) c.kind = (MidiController::Kind) k;
                 c.number = juce::jlimit (0, 127, ce->getIntAttribute ("number", 0));
                 c.value = c.kind == MidiController::Kind::Bend ? juce::jlimit (-8192, 8191, ce->getIntAttribute ("value", 0))
                                                                 : juce::jlimit (0, 127, ce->getIntAttribute ("value", 0));
                 c.channel = juce::jlimit (1, 16, ce->getIntAttribute ("channel", 1));
                 m.controllers.push_back (c);
             }
+            sortControllers (m.controllers);   // a file may hold them in any order; playback needs them in time
             midiClips.push_back (std::move (m));
         }
     }

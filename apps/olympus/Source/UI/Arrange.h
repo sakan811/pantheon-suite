@@ -166,6 +166,7 @@ public:
     std::vector<int> recordingTracks;
     // Shared with the window when present: true while an askText box (or a window chooser) is open, so NEW/OPEN/Quit wait.
     bool* dialogOpen = nullptr;
+    std::function<bool()> editsHeld;   // true while the window shows that it is loading, writing or rendering: no key or menu edits then
 
     // ---- the view -------------------------------------------------------------------------------------------------------------
     // Takes the model as it is now: the meters are read here (the peak since the last read), the headers follow, and the playhead

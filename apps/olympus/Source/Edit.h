@@ -566,7 +566,7 @@ public:
         }
         for (auto h : held)
         {
-            const bool rests = h.value == 0 && (h.kind == MidiController::Kind::Bend || h.number == 64); // a pedal that is up or a wheel at rest needs no word
+            const bool rests = h.value == 0 && ((h.kind != MidiController::Kind::Cc && h.kind != MidiController::Kind::Program) || (h.kind == MidiController::Kind::Cc && h.number == 64)); // a pedal that is up, a wheel at rest or no pressure needs no word
             const bool setThere = std::any_of (onTheCut.begin(), onTheCut.end(), [&] (const MidiController& c) { return sameControl (c, h); });
             if (rests || setThere) continue;
             h.beat = edge;
@@ -2038,7 +2038,7 @@ public:
                     all.insert (all.end(), it.notes.begin(), it.notes.end());
                     allControllers.insert (allControllers.end(), it.controllers.begin(), it.controllers.end());
                 }
-                std::stable_sort (allControllers.begin(), allControllers.end(), [] (const MidiController& a, const MidiController& b) { return a.beat < b.beat; });
+                sortControllers (allControllers);
                 std::stable_sort (all.begin(), all.end(), [] (const MidiNote& a, const MidiNote& b) { return a.startBeat < b.startBeat; });
                 addClip (intoTrack, all, allControllers, file.getFileNameWithoutExtension());
                 touched.push_back (intoTrack);
@@ -2409,7 +2409,8 @@ public:
         return true;
     }
 
-    bool moveMidiNotes (int track, int clip, const std::vector<int>& notes, double deltaBeats, int deltaPitch, juce::String& error)
+    // The notes' key pressure goes with their pitch, unless `keyPressure` is false: a drag moves in steps and calls carryKeyPressure at its end.
+    bool moveMidiNotes (int track, int clip, const std::vector<int>& notes, double deltaBeats, int deltaPitch, juce::String& error, bool keyPressure = true)
     {
         if (! std::isfinite (deltaBeats)) { error = "Delta beats must be a finite number."; return false; }
         const juce::ScopedLock sl (session.lock);
@@ -2430,6 +2431,7 @@ public:
         }
         if (! changed) return true;
         auto before = captureIfNeeded (track);
+        if (keyPressure) rekeyPressure (mc->controllers, notesAt (*mc, targets), [deltaPitch] (size_t, int pitch) { return juce::jlimit (0, 127, pitch + deltaPitch); });
         for (int idx : targets)
         {
             auto& n = mc->notes[(size_t) idx];
@@ -2649,6 +2651,53 @@ public:
         return created;
     }
 
+    // The key pressure under a note goes to the note's new key, once each; `was` are the notes before the change, and newPitch (k, pitch) is where
+    // the k-th goes. Its place in time stays, as every controller's does. True when one moved.
+    template <class Fn>
+    static bool rekeyPressure (std::vector<MidiController>& list, const std::vector<MidiNote>& was, Fn&& newPitch)
+    {
+        if (std::none_of (list.begin(), list.end(), [] (const MidiController& c) { return c.kind == MidiController::Kind::KeyPressure; })) return false;
+        std::vector<std::vector<size_t>> onKey (17 * 128);   // a take may hold a hundred thousand of them: each asks only the notes of its key
+        for (size_t k = 0; k < was.size(); ++k)
+            if (was[k].channel >= 1 && was[k].channel <= 16 && was[k].pitch >= 0 && was[k].pitch < 128) onKey[(size_t) (was[k].channel * 128 + was[k].pitch)].push_back (k);
+        bool moved = false;
+        for (auto& c : list)
+        {
+            if (c.kind != MidiController::Kind::KeyPressure || c.channel < 1 || c.channel > 16 || c.number < 0 || c.number > 127) continue;
+            for (const auto k : onKey[(size_t) (c.channel * 128 + c.number)])
+            {
+                if (c.beat < was[k].startBeat || c.beat >= was[k].startBeat + was[k].durationBeats) continue;
+                const int to = newPitch (k, was[k].pitch);
+                moved = moved || to != c.number;
+                c.number = to;
+                break;
+            }
+        }
+        return moved;
+    }
+    static std::vector<MidiNote> notesAt (const MidiClip& mc, const std::vector<int>& targets)
+    {
+        std::vector<MidiNote> out;
+        for (const int idx : targets) out.push_back (mc.notes[(size_t) idx]);
+        return out;
+    }
+
+    // For an edit made in many small moves (a drag, a step in the scale): the pressure goes with the notes once, from where they were to where
+    // they are, so a note that is dragged past another does not take that one's. `pitches` are the new ones of `was`.
+    bool carryKeyPressure (int track, int clip, const std::vector<MidiNote>& was, const std::vector<int>& pitches, juce::String& error)
+    {
+        const juce::ScopedLock sl (session.lock);
+        MidiClip* mc = midiClipAt (track, clip, error);
+        if (mc == nullptr) return false;
+        if (pitches.size() != was.size()) { error = "Each note needs its new pitch."; return false; }
+        auto list = mc->controllers;
+        if (! rekeyPressure (list, was, [&pitches] (size_t k, int) { return juce::jlimit (0, 127, pitches[k]); })) return true;
+        auto before = captureIfNeeded (track);
+        mc->controllers = std::move (list);
+        record (before, "Move MIDI notes");
+        return true;
+    }
+
     bool transposeMidiNotes (int track, int clip, const std::vector<int>& notes, int semitones, juce::String& error)
     {
         const juce::ScopedLock sl (session.lock);
@@ -2667,6 +2716,7 @@ public:
         }
         if (! changed) return true;
         auto before = captureIfNeeded (track);
+        rekeyPressure (mc->controllers, notesAt (*mc, targets), [semitones] (size_t, int pitch) { return juce::jlimit (0, 127, pitch + semitones); });
         for (int idx : targets)
             mc->notes[(size_t) idx].pitch = juce::jlimit (0, 127, mc->notes[(size_t) idx].pitch + semitones);
         record (before, "Transpose MIDI notes");
@@ -2840,6 +2890,7 @@ public:
         if (! changed) return true;
 
         auto before = captureIfNeeded (track);
+        rekeyPressure (mc->controllers, notesAt (*mc, targets), [sum = minPitch + maxPitch] (size_t, int pitch) { return juce::jlimit (0, 127, sum - pitch); });
         for (int idx : targets)
             mc->notes[(size_t) idx].pitch = juce::jlimit (0, 127, minPitch + maxPitch - mc->notes[(size_t) idx].pitch);
         record (before, "Invert MIDI notes");
@@ -2954,11 +3005,13 @@ public:
             if (c.channel < 1 || c.channel > 16) { error = "A controller's channel is 1-16."; return false; }
             if (c.kind == MidiController::Kind::Cc && (c.number < 0 || c.number > 127 || c.value < 0 || c.value > 127)) { error = "A control change's number and value are 0-127."; return false; }
             if (c.kind == MidiController::Kind::Bend && (c.value < -8192 || c.value > 8191)) { error = "A pitch bend is -8192 to 8191."; return false; }
+            if (c.kind != MidiController::Kind::Cc && c.kind != MidiController::Kind::Bend && (c.value < 0 || c.value > 127)) { error = "A pressure's value and a program number are 0-127."; return false; }
+            if (c.kind == MidiController::Kind::KeyPressure && (c.number < 0 || c.number > 127)) { error = "The key of a key pressure is 0-127."; return false; }
         }
         return true;
     }
 
-    // Controller events (control changes and pitch bends) into a MIDI clip, one undo step; `clear` removes the clip's own first.
+    // Controller events (MidiController's kinds) into a MIDI clip, one undo step; `clear` removes the clip's own first.
     bool addMidiControllers (int track, int clip, const std::vector<MidiController>& events, bool clear, int& added, juce::String& error)
     {
         const juce::ScopedLock sl (session.lock);
@@ -2970,7 +3023,7 @@ public:
         auto before = captureIfNeeded (track);
         if (clear) mc->controllers.clear();
         for (const auto& c : events) mc->controllers.push_back (c);
-        std::stable_sort (mc->controllers.begin(), mc->controllers.end(), [] (const MidiController& a, const MidiController& b) { return a.beat < b.beat; });
+        sortControllers (mc->controllers);
         record (before, "Add MIDI controllers");
         return true;
     }
@@ -2984,7 +3037,7 @@ public:
         if (mc == nullptr) return false;
         if (! controllersValid (list, error)) return false;
         std::vector<MidiController> sorted = list;
-        std::stable_sort (sorted.begin(), sorted.end(), [] (const MidiController& a, const MidiController& b) { return a.beat < b.beat; });
+        sortControllers (sorted);
         bool same = sorted.size() == mc->controllers.size();
         for (size_t i = 0; same && i < sorted.size(); ++i)
         {

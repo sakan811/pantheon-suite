@@ -46,7 +46,7 @@ inline void capabilityChecks()
     bool claimsJournalMissing = false;
     for (const auto& m : *cap["not_available"].getArray())
         claimsJournalMissing = claimsJournalMissing || m.toString().contains ("journal") || m.toString().contains ("batch calls");
-    test::check (hasBatchTool && hasJournalTool && ! claimsJournalMissing && cap["not_available"].size() >= 3,
+    test::check (hasBatchTool && hasJournalTool && ! claimsJournalMissing && cap["not_available"].size() >= 2,
                  "not_available no longer claims batch calls or a journal: the server has both");
 
     // what the code has

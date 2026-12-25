@@ -21,6 +21,8 @@ struct PianoRollSnapshot;
 
 // Piano roll & velocity lane editor for one MIDI clip on a track.
 // Reads Session state non-blockingly (try-lock + revision cache; never waits while a render runs) and routes every edit through Editor.
+class StepGrid;
+
 class PianoRollView : public juce::Component
 {
 public:
@@ -28,7 +30,8 @@ public:
     static constexpr int kRulerHeight = 22;
     static constexpr int kKeyWidth = 54;
     static constexpr int kVelocityHeight = 64;
-    static constexpr int kControllerHeight = 64;   // the controller lane under the velocity lane, when CTRL is on
+    static constexpr int kControllerHeight = 64;   // each controller lane under the velocity lane, when CTRL is on (less in a low window)
+    static constexpr int kMaxLanes = 4;
     static constexpr int kRowHeight = 14;
     static constexpr double kDefaultPxPerBeat = 80.0;
 
@@ -59,9 +62,32 @@ public:
         juce::String velocity { "100" };
         juce::String accentVelocity { "127" };
         juce::String gate { "0.5" };
+        struct Row { juce::String pitch, pattern; };
+        std::vector<Row> rows;                   // the lanes after the first
     };
     // Answers the Steps dialog for the checks (false: cancelled). Without it a modal box asks.
     std::function<bool (StepDialog&)> chooseSteps;
+    static void fillGrid (StepGrid& grid, const StepDialog& d);   // the lanes of `d` into the dialog's grid, and what it shows back
+    static void readGrid (const StepGrid& grid, StepDialog& d);
+    std::function<bool()> editsHeld;   // as ArrangeView's
+
+    // "Select notes by..." in the tools menu: transform_notes' selection, as typed. An empty field is no condition.
+    struct SelectDialog
+    {
+        juce::String pitchMin, pitchMax, velocityMin, velocityMax, channel, startMin, startMax;   // starts in beats from the clip's start, below startMax
+    };
+    std::function<bool (SelectDialog&)> chooseSelection;   // answers for the checks, as chooseSteps
+
+    // What a lane of the CTRL area shows.
+    struct LaneControl
+    {
+        MidiController::Kind kind = MidiController::Kind::Cc;
+        int number = 64;
+        bool operator== (const LaneControl&) const = default;
+    };
+    const std::vector<LaneControl>& controllerLanes() const { return lanes; }
+    void showController (LaneControl control);          // in the active lane; one that another lane shows makes that lane the active one
+    std::function<int()> chooseControllerNumber;        // "Other controller...": the number, -1 for cancelled
 
     // Toolbar controls (public for UI checks)
     juce::TextButton scaleButton { "Scale" };
@@ -75,13 +101,15 @@ public:
     juce::TextButton closeButton { "Close" };
     juce::TextButton stepsButton { "Steps..." };
     juce::TextButton ctrlButton { "CTRL" };
-    juce::ComboBox controllerBox;            // the controller the lane shows; visible with CTRL on
+    juce::ComboBox controllerBox;            // the controller the active lane shows; visible with CTRL on, as are the next two
+    juce::TextButton moreLanesButton { "+" }, fewerLanesButton { "-" };
 
     // Test helpers for headless UI checks
     void addNoteForTest (double startBeat, double durationBeats, int pitch, int velocity = 100);
     juce::Rectangle<int> noteBoundsForTest (int noteIndex) const;
     juce::Rectangle<int> velocityLaneBoundsForTest() const { return velocityLaneBounds(); }
-    juce::Rectangle<int> controllerLaneBoundsForTest() const { return controllerLaneBounds(); }
+    juce::Rectangle<int> controllerLaneBoundsForTest (int lane = -1) const { return controllerLaneBounds (lane); }
+    int activeLaneForTest() const { return activeLane; }
     bool controllerLaneShownForTest() const { return controllerLaneShown(); }
     int controllerChoiceForTest() const { return controllerBox.getSelectedItemIndex(); }
     juce::Point<int> controllerPointCentreForTest (int controllerIndex) const;
@@ -122,6 +150,7 @@ private:
         double startBeat = 0.0;
         double durationBeats = 1.0;
         int pitch = 60;
+        int channel = 1;
     };
 
     Session& session;
@@ -168,6 +197,10 @@ private:
     std::unique_ptr<Gesture> gesture;
     bool stepDialogOpen = false;
     std::vector<MidiController> controllerOrig;   // the clip's controllers when a point's drag began
+    std::vector<LaneControl> lanes { LaneControl {} };
+    int activeLane = 0;                           // the lane the box, the keys and a paste act on: the one pressed last
+    std::vector<int> boxNumbers;                  // the control changes the box lists besides the usual ones
+    int lastKey = -1;                             // the key a new key-pressure point is for
     int dragController = -1;                      // the point dragged: its index in controllerOrig
     // The selected points of the lane, by value: an edit sorts the list by beat, so an index would become another point's. Never at the same
     // time as selected notes, so that the keys act on what is lit.
@@ -187,13 +220,23 @@ private:
     juce::Rectangle<int> keyboardBounds() const;
     juce::Rectangle<int> noteGridBounds() const;
     juce::Rectangle<int> velocityLaneBounds() const;
-    juce::Rectangle<int> controllerLaneBounds() const;
+    juce::Rectangle<int> controllerLaneBounds (int lane = -1) const;   // -1: the active one, here and below
     bool controllerLaneShown() const { return ctrlButton.getToggleState(); }
     int controllerLaneHeight() const;
     int toolbarLeftEdge() const;
-    bool isShownController (const MidiController& c) const;
+    bool isShownController (const MidiController& c, int lane = -1) const;
+    LaneControl laneControl (int lane = -1) const;
+    void setActiveLane (int lane);
+    void addLane();
+    void removeLane();
+    void lanesChanged();
+    void updateControllerBox (const MidiClip* clip);
+    void controllerBoxChanged();
+    void paintControllerLane (juce::Graphics& g, const PianoRollSnapshot& s, int lane);
+    void openSelectDialog();
+    void applySelection (const SelectDialog& d);
     int controllerIndexAt (const PianoRollSnapshot& s, juce::Point<int> p) const;
-    int ctrlValueToY (int value) const;
+    int ctrlValueToY (int value, int lane = -1) const;
     int yToCtrlValue (int y) const;
     bool setControllerList (const std::vector<MidiController>& list, const juce::String& label);
     bool isControllerSelected (const MidiController& c) const;

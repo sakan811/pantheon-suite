@@ -826,6 +826,7 @@ MainComponent::MainComponent (Options options) : opts (options)
 
     // the arrangement reports what the user did; the window owns the transport, the files, the menus and the plugin windows
     arrange.dialogOpen = &dialogOpen;
+    arrange.editsHeld = pianoRoll.editsHeld = [this] { return loadingProject || closingTake; };
     editor.runSlow = [this] (const std::function<void()>& job) { runBehindOverlay (job, "Rendering the clip"); };
     editor.onBeforeStructureChange = [this] { closeTrackEditors(); arrange.clearSelection(); };
     arrange.onSeek = [this] (juce::int64 s) { seek (s); };
@@ -1949,7 +1950,7 @@ void MainComponent::enableMidiInputs()
         deviceManager.setMidiInputDeviceEnabled (info.identifier, true);
 }
 
-// MIDI thread. A note on or off, a controller or a pitch bend (at most three bytes) goes into the input FIFO with its arrival time: the
+// MIDI thread. A channel message (two or three bytes) goes into the input FIFO with its arrival time: the
 // producers are the MIDI threads (several devices at once), so they take the FIFO's producer lock; the audio thread takes none. Nothing is
 // allocated here.
 void MainComponent::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& message)
@@ -1959,7 +1960,7 @@ void MainComponent::handleIncomingMidiMessage (juce::MidiInput*, const juce::Mid
     if (d == nullptr || size < 2 || size > 3)
         return;
     const int kind = d[0] & 0xF0;
-    if (kind != 0x80 && kind != 0x90 && kind != 0xB0 && kind != 0xE0)
+    if (kind < 0x80 || kind > 0xE0)   // notes, controllers, both pressures, program changes and bends; no system message
         return;
     const std::uint8_t data2 = size == 3 ? d[2] : 0;
     const juce::SpinLock::ScopedLockType producer (session.inputMidiLock);
