@@ -24,7 +24,8 @@ Source/DSP/        no GUI dependencies; everything here is covered by Tests/Test
   Saturator.h        Shaper: three curves, residual ADAA, DC block
   Crossover.h        RegionSplitter (the shared pdsp::BandSplitter: six regions, flat sum), regionName()
   Engine.h           the whole signal path, the tick, solo, delta, gain match, meters, analyzer taps
-Source/Parameters.h  presets, band helpers
+Source/Parameters.h  band helpers
+Source/Presets.h  the factory presets
 Source/UI/           `UI/IrisUi.h` (Iris' own words/colours), `UI/EqView.h` (display)
 ../../shared/dsp/    Biquad.h (with the EQ designs), AnalyzerTap.h, SpectrumAnalyzer.h, BandLink.h (PASTE), MusicBands.h (the six bands and their splitter): shared with Hephaestus and Themis, namespace `pdsp`
 Tests/               HostCheck.cpp (loads the VST3), TestSignals.h

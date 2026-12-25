@@ -719,7 +719,7 @@ int main()
     std::printf ("\nThe user's own presets\n");
     {
         const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
-        ui::checks::userPresets<AtlasProcessor, AtlasEditor> (say, [] (AtlasProcessor& p) -> ui::UserPresets& { return p.userPresets; },
+        ui::checks::userPresets<AtlasProcessor, AtlasEditor> (say, [] (AtlasProcessor& p) -> ui::UserPresets& { return p.programs.user; },
             [] (AtlasEditor& e) -> ui::PresetBox& { return e.presetSelector(); }, bandIds (0).threshold, id::out);
         std::printf ("\nUNDO / REDO and A / B\n");
         ui::checks::undoAndAb<AtlasProcessor, AtlasEditor> (say, bandIds (0).threshold);

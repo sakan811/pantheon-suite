@@ -85,7 +85,7 @@ AtlasEditor::AtlasEditor (AtlasProcessor& p)
       lookaheadBox (p.apvts, id::lookahead,
                     "The compressors read the sound this long before it is heard, so a fast peak is already being turned down when it arrives: set it "
                     "to about the ATTACK time. The whole sound is delayed by it (the host compensates). Changing it while playing restarts the bands."),
-      presetBox (p, p.userPresets, presets(), "The thresholds suit a master around -14 LUFS, so set THRESH where each band's meter first moves. Phase, oversampling, look-ahead, output and mix are kept."),
+      presetBox (p, p.programs.user, presets(), "The thresholds suit a master around -14 LUFS, so set THRESH where each band's meter first moves. Phase, oversampling, look-ahead, output and mix are kept."),
       undoButtons (p.apvts, *this),
       abButtons (p.ab),
       outKnob (p.apvts, id::out, "OUTPUT", "Output gain, after everything."),

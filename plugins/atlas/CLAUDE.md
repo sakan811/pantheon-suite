@@ -19,6 +19,7 @@ Source/DSP/        no GUI dependencies; covered by Tests/Tests.cpp
   Engine.h           the whole signal path, the tick, oversampling, makeup and gain match, solo and delta, meters, latency
 Source/Target.h      TARGET: the shifts of THRESH from a curve and the bands' typical levels; plain C++
 Source/Parameters.h  readParams(), layoutOf(), addSplit() / removeSplit()
+Source/Presets.h  the factory presets
 Source/UI/BandView.h the display (spectrogram, band edges, PEAK / JUMPS)
 ../../shared/dsp/    SpectrumIssues.h (`pdsp::SpectrumGrid`, `pdsp::IssueFinder`: plain C++, tested by AtlasTests [9]), SpectrumAnalyzer.h, AnalyzerTap.h
 ../../shared/ui/     Spectrogram.h (`ui::Spectrogram`: the ring of rows the display draws)
@@ -54,7 +55,7 @@ Source/UI/BandView.h the display (spectrogram, band edges, PEAK / JUMPS)
 - the six bands, their names, default edges and the zero-latency splitter -> `shared/dsp` MusicBands.h (shared: run the other plugins' tests too)
 - the defaults of a band -> `BandParams`
 - which signals a channel mode runs -> `usesMidSide` / `runsFirst` / `runsSecond` / `isLinked` in `Compressor.h`
-- the look-ahead choices -> `kLookaheadMs` / `lookaheadSamples()` in `Engine.h` (the parameter's names, the engine and the editor read them); the presets and what each is for -> `presets()` in `Parameters.h` (`Preset::purpose` is the tooltip; `isGlobalParameter()` says what a preset keeps)
+- the look-ahead choices -> `kLookaheadMs` / `lookaheadSamples()` in `Engine.h` (the parameter's names, the engine and the editor read them); the presets and what each is for -> `presets()` in `Presets.h` (`ui::Preset::purpose` is the tooltip; `isGlobalParameter()` says what a preset keeps)
 - the order of the crossovers -> `orderedCrossovers()` in `Engine.h` (the engine and the editor's labels use it)
 
 ## Gotchas already paid for

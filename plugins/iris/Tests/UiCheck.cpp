@@ -147,6 +147,7 @@ int main()
         for (auto& [pid, v] : preset.values)
             presetsOk = presetsOk && proc.apvts.getParameter (pid) != nullptr;
     check (presetsOk, "every parameter a preset sets exists");
+    check (std::all_of (presets().begin(), presets().end(), [] (const ui::Preset& p) { return juce::String (p.purpose).length() > 20; }), "every preset says what it is for");
     for (int i = 0; i < proc.getNumPrograms(); ++i)
         proc.setCurrentProgram (i);
     proc.setCurrentProgram (0);
@@ -450,7 +451,7 @@ int main()
         // A preset does not reset it: it is a session control, listed with the global parameters.
         IrisProcessor preset;
         setParameterValue (preset.apvts, id::pasteAmount, 40.0f);
-        applyPreset (preset.apvts, 1);
+        preset.setCurrentProgram (1);
         check (std::fabs (value (preset, id::pasteAmount) - 40.0f) < 0.01f, "a preset leaves PASTE AMOUNT alone");
     }
 
@@ -913,7 +914,7 @@ int main()
     std::printf ("\nThe user's own presets\n");
     {
         const auto say = [] (bool ok, const juce::String& what) { check (ok, what.toStdString()); };
-        ui::checks::userPresets<IrisProcessor, IrisEditor> (say, [] (IrisProcessor& p) -> ui::UserPresets& { return p.userPresets; },
+        ui::checks::userPresets<IrisProcessor, IrisEditor> (say, [] (IrisProcessor& p) -> ui::UserPresets& { return p.programs.user; },
             [] (IrisEditor& e) -> ui::PresetBox& { return e.presetSelector(); }, bandIds (0).gain, id::out);
     }
 

@@ -23,7 +23,8 @@ Source/DSP/        no GUI dependencies; everything here is covered by Tests/Test
   OctaveGenerator.h  the Octave fill: STFT peak synthesis, N - 1 samples of latency (see "Octave fill" below)
   Engine.h           BandParams, latency alignment, band mixing, M/S, gain match, delta, meters, analyzer taps
 ../../shared/dsp/  Biquad.h, AnalyzerTap.h, SpectrumAnalyzer.h (calibration pinned by test [10]), MusicBands.h (band solo strip; test [12b]), namespace `pdsp`, shared with Iris (and Themis)
-Source/Parameters.h  presets, band helpers, legacy migration
+Source/Parameters.h  band helpers, legacy migration
+Source/Presets.h  the factory presets
 Source/UI/HephaestusUi.h  words and mode colours
 Tests/               HostCheck.cpp (loads the VST3), TestSignals.h
 ```
@@ -58,7 +59,7 @@ Tests/               HostCheck.cpp (loads the VST3), TestSignals.h
 - where a band really sits (minimum width, the 2 kHz fill limit), where its harmonics land (the zone the display shades) and which harmonics
   fit below Nyquist -> `effectiveRange()` / `harmonicSpan()` / `highestHarmonic()` / `harmonicReach()` (the adaptive measurement region) in `Band.h`
   (engine, spectrum view and tests all call them; test [5f] pins the span against measured energy)
-- what a preset is for (its tooltip) -> `Preset::purpose` in `Parameters.h`, one line each; `UiCheck` fails a preset without one
+- what a preset is for (its tooltip) -> `ui::Preset::purpose` in `Presets.h`, one line each; `UiCheck` fails a preset without one
 - band colours -> `hep::gui::forMode()` in `UI/HephaestusUi.h`
 - knob id / caption / tooltip / panel membership -> `knobSpecs` and `panelSpecs` (character, master) and `bandKnobSpecs` (the six slots that follow the selected band) in `PluginEditor.cpp`
 - log-frequency axis -> `ui::FreqAxis` in `shared/ui` (`SpectrumView.h` only aliases it)

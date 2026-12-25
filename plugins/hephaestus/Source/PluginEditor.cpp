@@ -85,7 +85,7 @@ const char* modeName (BandMode mode) { return mode == BandMode::fill ? "HARMONIC
 HephaestusEditor::HephaestusEditor (HephaestusProcessor& p)
     : AudioProcessorEditor (&p), proc (p),
       spectrum (p.engine, p.apvts, p.currentSampleRate),
-      presetBox (p, p.userPresets, presets(), "Global settings (gain, mix, stereo mode, oversampling) are kept."),
+      presetBox (p, p.programs.user, presets(), "Global settings (gain, mix, stereo mode, oversampling) are kept."),
       stereoBox (p.apvts, id::stereo,
                  "Mid/Side saturates the centre and sides together; harmonic fill bands then work on the mid channel only, keeping bass centred."),
       osBox (p.apvts, id::oversampling,

@@ -9,6 +9,7 @@
 #include <pantheon/dsp/BypassDelay.h>
 #include <pantheon/ui/AbCompare.h>
 #include "Parameters.h"
+#include "Presets.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 
 class IrisProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
@@ -32,10 +33,10 @@ public:
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
 
-    int getNumPrograms() override { return (int) iris::presets().size(); }
-    int getCurrentProgram() override { return currentProgram; }
-    void setCurrentProgram (int index) override;
-    const juce::String getProgramName (int index) override;
+    int getNumPrograms() override { return programs.count(); }
+    int getCurrentProgram() override { return programs.current(); }
+    void setCurrentProgram (int index) override { ui::beginUndoStep (apvts, "Preset"); programs.set (index); } // a preset is one UNDO step, its name included
+    const juce::String getProgramName (int index) override { return programs.name (index); }
     void changeProgramName (int, const juce::String&) override {}
 
     void getStateInformation (juce::MemoryBlock&) override;
@@ -44,8 +45,8 @@ public:
     iris::Engine engine;
     juce::UndoManager undo; // UNDO / REDO of the parameters (shared/ui Undo.h); declared before the state that records into it
     juce::AudioProcessorValueTreeState apvts;
-    ui::UserPresets userPresets { apvts, iris::isGlobalParameter }; // the user's own presets (shared/ui UserPresets.h); after apvts
-    ui::AbCompare ab { apvts, [] (const juce::String& pid) { return pid == iris::id::match; }, { &currentProgram, &userPresets } }; // A/B compare (shared/ui AbCompare.h): two settings, one live
+    ui::Programs programs { apvts, iris::presets(), iris::isGlobalParameter }; // the factory presets and the user's own (shared/ui Presets.h); after apvts
+    ui::AbCompare ab { apvts, [] (const juce::String& pid) { return pid == iris::id::match; }, programs.shown() }; // A/B compare (shared/ui AbCompare.h): two settings, one live
     // What arrives at the sidechain input (another track), for the masking view only: it never reaches the audio.
     pdsp::StereoTap sidechainTap;
     // Whether the host handed the last block a sidechain: the editor says so next to a band set to listen to it.
@@ -68,7 +69,6 @@ private:
     std::atomic<int> reportedLatency { 0 };
     pdsp::BypassDelay bypassDelay;
 
-    int currentProgram = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (IrisProcessor)
 };
