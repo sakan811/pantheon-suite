@@ -17,6 +17,7 @@ void section1();
 void section2();
 void section3();
 void section4();
+void section5();
 
 int main (int argc, char** argv)
 {
@@ -30,6 +31,7 @@ int main (int argc, char** argv)
         { "2", section2 },
         { "3", section3 },
         { "4", section4 },
+        { "5", section5 },
     };
     int ran = 0;
     for (const auto& s : sections)

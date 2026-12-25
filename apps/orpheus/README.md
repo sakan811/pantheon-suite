@@ -2,7 +2,7 @@
 
 An offline pitch editor for solo vocals with Viterbi pitch tracking, piano-roll note editing, and transparent PSOLA resynthesis.
 
-**Format:** Standalone app (macOS · Linux CI; offline 24-bit WAV export)
+**Format:** Standalone app (macOS · Linux CI; offline 24-bit WAV export) + `OrpheusMcp` stdio server
 
 ![Orpheus Showcase](docs/showcase.gif)
 
@@ -66,6 +66,26 @@ See [Quick launch](../../README.md#quick-launch) to build and run Orpheus (optio
 > [!CAUTION]
 > **Watch `OUT PEAK` before exporting:** Positive `Gain` (up to `+12 dB`) or re-spaced PSOLA grains can exceed `0 dB` (red `OUT PEAK` + foot strip warning), clipping a 24-bit WAV export.
 
+## For an agent (MCP)
+
+`OrpheusMcp` is the same editor without a window, for an AI agent that cannot hear. It speaks MCP (JSON-RPC on stdin and stdout) and has `19` tools:
+
+| Job | Tools | What the agent gets |
+|---|---|---|
+| **Read the take** | `describe_vocal` · `list_notes` · `get_pitch_curve` · `view_pitch` | The take in words and numbers; per note the pitch, cents off the scale, vibrato rate and depth, drift, scoop, fall, level; the pitch line in rows; the piano roll as a picture |
+| **Tune it** | `set_key` · `correct_notes` · `set_notes` · `reset_notes` · `split_note` · `merge_notes` · `add_missed_note` · `remove_added_notes` · `undo` · `redo` | The notes it changed, as they are now (`set_key`: the take read again; `remove_added_notes`, `undo` and `redo`: what was done) |
+| **Check it** | `measure_output` | The corrected audio tracked again as if it were a new recording: how far each note is from its plan and from the scale, level change, peak |
+| **Files** | `open_audio` · `open_project` · `save_project` · `export_wav` | Projects the window opens too; the recording is never written over |
+
+With `bpm`, `list_notes` also gives beats and MIDI numbers as `add_notes` of [Olympus' server](../olympus/docs/MCP.md) takes them, so a sung line can become a part.
+
+```bash
+scripts/build.sh orpheus OrpheusMcp
+claude mcp add orpheus -- "$PWD/apps/orpheus/build/OrpheusMcp_artefacts/Release/OrpheusMcp"
+```
+
+It measures and does not judge: whether a tuned voice still sounds like the singer is for your ears.
+
 ## Reference
 
 ### Controls & shortcuts
@@ -101,6 +121,7 @@ Measured by `Tests/Tests.cpp` and `OrpheusUiCheck` (`Tests/UiCheck.cpp`, `Tests/
 | Vibrato `0% / 200%` · Drift `100%` · Bit-exactness · Undo · 24-bit WAV | Range `88 → 19 / 156 ct`; wander `19 → 4 ct`; unedited/partial = bit-exact; WAV `≤ 1e-6` |
 | `TRANSITION` `0%` (`841` frames) · `60 ms` slide (`100%` vs `0%`) · Centres | `0%` bit-identical (test `10a`); `100%` start **`0.0000 ct`** (`0.0002 ct` worst) vs `52.4 ct`; centres **`0.0000 ct`** |
 | Missed note added by hand (`54 dB` down · breath `3 dB` over the voice) | Found within `4` frames (`20 ms`) at both ends, pitch within `6 ct`; moved `+2 st` it is `< 1 ct` · `< 20 ct` off; `0` notes invented in `20` noise takes; the other notes keep their marks |
+| MCP server (`OrpheusUiCheck` section `5`) | The `9`-note phrase read through the server: still notes `< 1 ct`, starts `< 40 ms`; vibrato of `5.6 Hz` / `42 ct` read as `5.6 Hz` / `41 ct` (`OrpheusTests` `[12]`); audio that does not follow the plan is reported |
 | Speed (`20 s` audio) · Hand-tried macOS synth voices (`+3 / −4 st`) | Track `0.26 s`, marks `0.10 s`, full render `0.04 s` · Singing/cello `1–3 ct` median; speech `~3 ct` median |
 
 ### Limits
@@ -122,6 +143,7 @@ scripts/build.sh orpheus                  # OrpheusTests and OrpheusUiCheck
 scripts/build.sh orpheus snap             # docs/screenshot.png and docs/corrected.png
 scripts/showcase.sh orpheus               # regenerate docs/showcase.gif
 scripts/build.sh orpheus app              # Orpheus.app
+scripts/build.sh orpheus OrpheusMcp       # the MCP server
 ```
 
 Plain CMake (from `apps/orpheus`):
