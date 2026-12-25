@@ -14,7 +14,7 @@ Build, test and snapshot commands live in [README.md](README.md) (`## Build & de
 ## Layout
 
 ```
-Source/DSP/        no GUI dependencies; everything here is covered by Tests/Tests.cpp
+Source/DSP/        no GUI dependencies; everything here is covered by HephaestusTests (Tests/Tests.cpp has main and the table of groups, `HephaestusTests 5g` runs one; the groups are in Tests/Cases/, one file per topic)
   Band.h             BandMode, maxBands, effectiveRange(), harmonicReach(), harmonicSpan(): where a band really sits and where its harmonics land
   Waveshaper.h       curves + residual-ADAA shaper
   Saturator.h        user-placed saturate bands: band-pass, per-band oversample + shape, outputs only the distortion
@@ -63,7 +63,7 @@ Tests/               HostCheck.cpp (loads the VST3), TestSignals.h
 - band colours -> `hep::gui::forMode()` in `UI/HephaestusUi.h`
 - knob id / caption / tooltip / panel membership -> `knobSpecs` and `panelSpecs` (character, master) and `bandKnobSpecs` (the six slots that follow the selected band) in `PluginEditor.cpp`
 - log-frequency axis -> `ui::FreqAxis` in `shared/ui` (`SpectrumView.h` only aliases it)
-- test signals and `check()` -> `Tests/TestSignals.h`, `Tests/Check.h`
+- test signals and `check()` -> `Tests/TestSignals.h`, `Tests/Check.h`; what the groups share (`Rig`, `amplitudeAt`, `runFund`) -> `Tests/Cases/Support.h`
 
 ## Gotchas already paid for
 
