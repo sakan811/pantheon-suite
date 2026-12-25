@@ -183,13 +183,13 @@ const std::vector<McpServer::Prompt>& McpServer::promptList()
     static const std::vector<Prompt> list {
         { "mix_stems", "Mix a folder of stems into a balanced stereo mix.", "folder", "The folder with the stems", "the folder you were given",
           "Mix the stems in {arg}. Call get_capabilities first. Then new_project, add_track for each stem, save_snapshot named 'stems in', set_chain or add_plugin on each track, and set levels with set_track. "
-          "Call describe_arrangement to learn which part leads where. After each group of changes call analyze_audio on the session mix and compare it with the target, and compare_audio with the snapshot to see what the change did once loudness is matched; use batch for several edits that belong together, restore_snapshot if a step makes it worse. "
+          "Call describe_arrangement to learn which part leads where, and describe_mix for how loud each track is against the rest, how much of it is heard and what covers it: set faders and pans from its numbers before any EQ, and cut the covering track where it says. After each group of changes call analyze_audio on the session mix and compare it with the target, and compare_audio with the snapshot to see what the change did once loudness is matched; use batch for several edits that belong together, restore_snapshot if a step makes it worse. "
           "Finish with save_project and render_stems." },
         { "master_mix", "Master a stereo mix to a loudness target with the Pantheon chain.", "target_lufs", "Integrated loudness in LUFS", "-14",
-          "Master the mix in this session to {arg} LUFS integrated and -1 dBTP. save_snapshot first. Put the mastering chain on the master with set_chain on the master bus or add_plugin, check each stage with measure_plugin and analyze_audio and the whole with compare_audio against the snapshot, "
+          "Master the mix in this session to {arg} LUFS integrated and -1 dBTP. save_snapshot first. Put the mastering chain on the master with set_chain on the master bus or add_plugin, call measure_over_time to find where the peaks and the loud bars are, check each stage with measure_plugin and analyze_audio and the whole with compare_audio against the snapshot, "
           "then export_mix with normalise_to set to the target (dry_run first) and read the 'analysis' of each file it answers." },
         { "arrange_song", "Improve the arrangement of the song in this session.", "goal", "What the song should do or be like", "a clear build with one high point",
-          "Work on the arrangement of this session towards: {arg}. save_snapshot first. Call describe_arrangement and describe_harmony, and view_audio if you can see pictures; tell the user in plain words what the song does now, bar by bar. "
+          "Work on the arrangement of this session towards: {arg}. save_snapshot first. Call describe_arrangement, describe_harmony and describe_rhythm, and view_audio if you can see pictures; tell the user in plain words what the song does now, bar by bar. "
           "Then change who plays when before adding anything: mute or delete parts to make room, add_midi_clip and add_notes for a part that is missing, automation or level for builds; put markers on the sections. Keep notes in the key and parts out of each other's range unless the user wants otherwise. "
           "After each change call describe_arrangement again and check that its 'change' line says what you meant. Compare with the snapshot at the end and list for the user what to listen for, since you cannot hear it." },
         { "design_sound", "Shape an instrument's sound towards a description.", "sound", "The sound wanted, in words", "the sound the user described",
@@ -229,7 +229,8 @@ juce::String McpServer::instructions()
            "Use analyze_audio for DSP mixing and mastering analysis of the session mix/stems, a single track, or an audio file "
            "(loudness, true peak, tonal balance, resonance, harshness, phase/mono compatibility, and inter-track masking). "
            "You do not need to hear to work here: describe_arrangement says how the song moves, describe_harmony its key and chords, describe_sound what one note sounds like, measure_plugin what a plugin does to sound, "
-           "compare_audio what a change did with loudness matched, and view_audio draws a spectrogram. Listen this way before and after a change, and ask the user to judge by ear what numbers cannot settle.";
+           "describe_mix how loud each track is against the rest, how much of it is heard and what covers it, describe_chain what each plugin does to the song as it plays (its gain reduction, where and in which band), measure_over_time the numbers bar by bar with the moments that matter, "
+           "describe_rhythm the timing, swing and patterns of the parts, compare_audio what a change did with loudness matched, and view_audio draws a spectrogram. Listen this way before and after a change, and ask the user to judge by ear what numbers cannot settle.";
 }
 
 juce::var McpServer::tool (const char* name, const char* description, std::initializer_list<Pair> properties, std::initializer_list<const char*> required)

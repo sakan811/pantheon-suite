@@ -35,6 +35,8 @@
 #include "ProfileTests.h"
 #include "TakeControllerTests.h"
 #include "ListenTests.h"
+#include "ListenMixTests.h"
+#include "ListenChainTests.h"
 #include "ReaperImportTests.h"
 #include "EditDataTests.h"
 #include "TrackMoveTests.h"
@@ -296,6 +298,8 @@ int main (int argc, char* argv[])
         { "trackMoveChecks", trackMoveChecks },
         { "crudChecks", crudChecks },
         { "listenChecks", listenChecks },
+        { "listenMixChecks", listenMixChecks },
+        { "listenChainChecks", listenChainChecks },
         { "midiSplitChecks", midiSplitChecks },
         { "trackCopyChecks", trackCopyChecks },
         { "serverSettingsChecks", serverSettingsChecks },

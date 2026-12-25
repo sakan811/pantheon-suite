@@ -101,6 +101,14 @@ public:
     }
 };
 
+// Hears what goes into a slot and what comes out of it. Null except while a listening tool renders offline (ListenChain.h): it may allocate.
+struct SlotTap
+{
+    virtual ~SlotTap() = default;
+    virtual void input (const juce::AudioBuffer<float>&) = 0;
+    virtual void output (const juce::AudioBuffer<float>&) = 0;
+};
+
 struct Slot
 {
     juce::String plugin;                                 // the plugin's name, as the catalog knows it
@@ -112,6 +120,7 @@ struct Slot
     std::unique_ptr<juce::AudioPluginInstance> instance; // null while the plugin is not installed on this machine
     juce::MemoryBlock savedState;                        // what a missing plugin had, kept so a project that is saved again does not lose it
     LatencyWatch* watch = nullptr;                       // the session's listener on `instance`, removed before the instance goes
+    SlotTap* tap = nullptr;                              // set and cleared under Session::lock, around one offline render
     ParamTouchWatch touch;                               // hears the gestures of the instance's parameters (listenToParameters)
     // The parameters' names, read once when the slot is made (message thread, outside Session::lock). A plugin with thousands of parameters
     // (a sampler) takes long to name them all, and the arrangement's snapshot is rebuilt under the lock on every edit: it reads this list.

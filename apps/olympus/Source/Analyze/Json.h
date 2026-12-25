@@ -133,6 +133,16 @@ inline juce::var AnalysisResult::toVar() const
     return juce::var (root);
 }
 
+inline juce::var AnalysisResult::curveVar() const
+{
+    juce::Array<juce::var> rows;
+    const auto oneDecimal = [] (double v) { return std::round (v * 10.0) / 10.0; };
+    if (spectrumMeasured)
+        for (size_t i = 0; i < bandFreqsHz.size() && bandFreqsHz[i] <= std::min (20000.0, 0.45 * sampleRate); ++i) // above it nothing was measured (Buffer.h)
+            rows.add (juce::Array<juce::var> { std::round (bandFreqsHz[i]), oneDecimal (measuredDb[i]), oneDecimal (targetDb[i]) });
+    return rows;
+}
+
 inline juce::var MaskingResult::toVar() const
 {
     auto* root = new juce::DynamicObject();

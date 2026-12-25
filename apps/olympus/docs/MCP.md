@@ -1,6 +1,6 @@
 # Olympus: the MCP server
 
-`OlympusMcp` speaks JSON-RPC 2.0 over stdio and has `109` tools over the same session as the window. How to build and register it is in the [README](../README.md#build--develop).
+`OlympusMcp` speaks JSON-RPC 2.0 over stdio and has `113` tools over the same session as the window. How to build and register it is in the [README](../README.md#build--develop).
 
 A tool that belongs to one capability (playlists, scenes, export, ...) is described with it in [REFERENCE.md](REFERENCE.md). `Tests [n]` is a group of `OlympusTests`.
 
@@ -30,7 +30,7 @@ A tool that belongs to one capability (playlists, scenes, export, ...) is descri
 - **Scenes:** `list_scenes`/`save_scene`/`recall_scene`/`diff_scenes`/`delete_scene`.
 - **MIDI:** `import_midi`/`export_midi`, and `describe_midi`/`transform_notes`/`add_notes`/`add_controllers`/`step_sequence` (read and edit a clip's notes and controllers).
 - **Output:** `render_stems`, `export_mix` (named, measured files), `set_export_profile`, `analyze_audio`.
-- **Listening:** the six tools of [Listening for an agent that cannot hear](#listening-for-an-agent-that-cannot-hear).
+- **Listening:** the ten tools of [Listening for an agent that cannot hear](#listening-for-an-agent-that-cannot-hear).
 - **About the server:** `get_capabilities` (limits and what is not available); `get_engine_stats` measures the engine offline and reads the window's `engine.json`.
 
 ### Capabilities
@@ -87,15 +87,20 @@ A tool that belongs to one capability (playlists, scenes, export, ...) is descri
 
 ### Listening for an agent that cannot hear
 
-- Six read-only MCP tools answer in words with the numbers behind them.
+- Ten read-only MCP tools answer in words with the numbers behind them.
 - `describe_arrangement`: sections (from two or more markers, else where the sound changes), each one's loudness, attacks per bar, balance, width and parts.
 - It also says what changed from the section before, and gives notes such as "no contrast" or "never rests".
 - `describe_harmony`: key, chords with degrees, loops, each part's range, notes outside the key, semitone clashes and muddy bass voicings, from the MIDI notes when there are any, else from the sound.
 - `describe_sound`: one note of an instrument or a sample: attack, hold, release, tuning, harmonics, brightness over time, noise, vibrato, tremolo, width.
 - `measure_plugin`: what a plugin or chain does with its settings now: tone in 15 bands, ratio, times, harmonics, echoes, decay, latency.
 - `compare_audio`: a snapshot, a track or a file against another with loudness matched.
+- `describe_mix`: each track's level against all the others together (also per section), steadiness, pan and width, how much of it stands clear of the rest, and what covers it, at which frequencies and bar. A track is heard as it leaves for its bus, without what the bus does to it.
+- `describe_chain`: what each plugin of a track, a bus or the master does to the song as it plays: dB turned down (typical, deepest, where, how often), what it follows, the band that moves, tone, level, peaks and width. It works with any plugin.
+- `measure_over_time`: one row per bar or per some seconds (loudness, true peak, crest, six bands, width, phase, attacks), then the moments that matter, such as the five highest true peaks.
+- `describe_rhythm`: each part's grid, how many ms it is early or late, its scatter, swing and pattern, and which parts hit together. MIDI is read from its notes, audio from its attacks.
+- These four, and `analyze_audio`, take `start_seconds` and `length_seconds`. `analyze_audio` with `spectrum_curve` also gives the spectrum in 1/6 octaves beside the target.
 - `view_audio`: waveform and spectrogram as a PNG the client shows the model.
-- A sound or a plugin is measured on a fresh copy, and the tools never change the session or its history. Tests `[128]`.
+- A sound or a plugin is measured on a fresh copy, and the tools never change the session or its history. Tests `[128]`, `[134]`, `[135]`.
 
 ## Trying, undoing and repeating
 

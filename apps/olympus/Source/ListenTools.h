@@ -5,6 +5,9 @@
 
 #include "Edit.h"
 #include "Listen.h"
+#include "ListenChain.h"
+#include "ListenMix.h"
+#include "ListenTime.h"
 #include "MidiTools.h"
 #include "OlympusLimits.h"
 #include "Session.h"
@@ -93,6 +96,48 @@ inline bool readSoundFile (const juce::File& f, juce::AudioBuffer<float>& buf, d
     return true;
 }
 
+// 'start_seconds' and 'length_seconds': the part of a sound a call is about (left out: all of it).
+struct Range
+{
+    double start = 0.0, length = 0.0;   // length 0: to the end
+    bool given = false;
+
+    bool read (const juce::var& a, juce::String& error)
+    {
+        const auto one = [&] (const char* key, double lo, double& value)
+        {
+            if (! a.hasProperty (key) || a[key].isVoid()) return true;
+            const auto& v = a[key];
+            if (! (v.isInt() || v.isInt64() || v.isDouble()) || ! std::isfinite ((double) v) || (double) v < lo || (double) v > 3600.0 * limits::kRenderHours)
+            {
+                error = "'" + juce::String (key) + "' must be a number of seconds, " + juce::String (lo) + " or more.";
+                return false;
+            }
+            value = (double) v;
+            given = true;
+            return true;
+        };
+        return one ("start_seconds", 0.0, start) && one ("length_seconds", limits::kShortestRange, length);
+    }
+
+    // Cuts the sound to the range. False when it starts after the end, or leaves less than the shortest range.
+    bool cut (Audio& audio, double rate, juce::String& error) const
+    {
+        if (! given) return true;
+        const int n = audio.getNumSamples(), from = (int) std::min<double> (n, start * rate);
+        const int count = length > 0.0 ? (int) std::min<double> (n - from, length * rate) : n - from;
+        if (count < (int) (0.9 * limits::kShortestRange * rate))
+        {
+            error = "The sound is " + num ((double) n / rate) + " s long: 'start_seconds' leaves nothing to measure.";
+            return false;
+        }
+        Audio part (audio.getNumChannels(), count);
+        for (int c = 0; c < part.getNumChannels(); ++c) part.copyFrom (c, 0, audio, c, from, count);
+        audio = std::move (part);
+        return true;
+    }
+};
+
 class Tools
 {
 public:
@@ -100,7 +145,8 @@ public:
 
     static bool handles (const juce::String& name)
     {
-        for (const char* n : { "describe_arrangement", "describe_harmony", "describe_sound", "measure_plugin", "compare_audio", "view_audio" })
+        for (const char* n : { "describe_arrangement", "describe_harmony", "describe_sound", "measure_plugin", "compare_audio", "view_audio",
+                               "describe_mix", "measure_over_time", "describe_rhythm", "describe_chain" })
             if (name == n) return true;
         return false;
     }
@@ -115,6 +161,10 @@ public:
         if (name == "describe_sound") return describeOneSound (a, error);
         if (name == "measure_plugin") return measurePlugin (a, error);
         if (name == "compare_audio") return compareAudio (a, error);
+        if (name == "describe_mix") return describeBalance (a, error);
+        if (name == "measure_over_time") return measureOverTime (a, error);
+        if (name == "describe_rhythm") return describeTiming (a, error);
+        if (name == "describe_chain") return describeChain (a, error);
         return viewAudio (a, error);
     }
 
@@ -844,6 +894,287 @@ private:
                          { "how_to_read", "Top: the waveform. Below: time runs right, pitch runs up (30 Hz to 20 kHz, each octave the same height), brighter is louder. "
                                           "Horizontal lines are held notes and their overtones, vertical lines are drum hits and attacks, a haze after them is reverb. Green lines are bars or markers." },
                          { kImageProperty, juce::Base64::toBase64 (png.getData(), png.getDataSize()) } });
+    }
+
+    // What is common to the tools that place things in time: a time of the sound as the reader counts it. For a session that is its bars.
+    juce::String placeName (double seconds, bool inBars) const
+    {
+        if (! inBars) return num (seconds) + " s";
+        const auto at = session.tempo.barBeatAt (seconds * session.sampleRate + 0.5);
+        return "bar " + juce::String (at.bar) + (at.beat > 1 ? "." + juce::String (at.beat) : juce::String());
+    }
+
+    // The markers as sections, clipped to [from, to) and counted from `from`; none when there are fewer than two.
+    std::vector<Span> sectionsOf (double from, double to) const
+    {
+        std::vector<Span> out;
+        if (session.markers.size() < 2) return out;
+        auto markers = session.markers;
+        std::sort (markers.begin(), markers.end(), [] (const Marker& x, const Marker& y) { return x.start < y.start; });
+        const auto add = [&] (double start, double end, const juce::String& name)
+        {
+            if (std::min (end, to) - std::max (start, from) > 0.2) out.push_back ({ std::max (start, from) - from, std::min (end, to) - from, name });
+        };
+        add (0.0, (double) markers.front().start / session.sampleRate, "(before the first marker)");
+        for (size_t i = 0; i < markers.size(); ++i)
+            add ((double) markers[i].start / session.sampleRate, i + 1 < markers.size() ? (double) markers[i + 1].start / session.sampleRate : 1e12, markers[i].name);
+        return out;
+    }
+
+    // The plugins of a track, a bus or the master, each as the song goes through it.
+    juce::var describeChain (const juce::var& a, juce::String& error)
+    {
+        Range range;
+        if (! range.read (a, error)) return {};
+        const bool master = ! given (a, "track") || (a["track"].isString() && a["track"].toString().trim().equalsIgnoreCase ("master"));
+        const int track = master ? -1 : session.findTrack (a["track"], error);
+        if (! master && track < 0) return {};
+        const juce::ScopedLock sl (session.lock);   // recursive: the render takes it again, and no block may play while the taps are set
+        auto& chain = master ? session.masterChain : session.tracks[(size_t) track]->chain;
+        const juce::String owner = master ? juce::String ("The master") : session.tracks[(size_t) track]->name;
+        if (chain.empty()) { error = owner + " has no plugins."; return {}; }
+        if (! master && session.tracks[(size_t) track]->frozen) { error = owner + " is frozen, so its plugins do not run. Unfreeze it first."; return {}; }
+        const auto from = (juce::int64) std::llround (range.start * session.sampleRate), length = session.length();
+        const auto to = range.length > 0.0 ? juce::jmin (length, from + (juce::int64) std::llround (range.length * session.sampleRate)) : length;
+        if (to - from < (juce::int64) (0.9 * limits::kShortestRange * session.sampleRate)) { error = "The song is " + num ((double) length / juce::jmax (1.0, session.sampleRate)) + " s long: 'start_seconds' leaves nothing to measure."; return {}; }
+        struct Taps   // taken off on every way out
+        {
+            std::vector<std::pair<Slot*, std::unique_ptr<SlotHearing>>> all;
+            ~Taps() { for (auto& t : all) t.first->tap = nullptr; }
+        } taps;
+        const auto latencies = [&] (const Slot* slot)
+        {
+            int before = 0;
+            if (! master) before = session.inputLatencyLocked (track) + (session.tracks[(size_t) track]->instrument != nullptr ? session.tracks[(size_t) track]->instrument->latency() : 0);
+            for (auto& s : chain)
+            {
+                if (s.get() == slot) break;
+                if (! s->bypass && s->instance != nullptr) before += s->latency();
+            }
+            return std::pair<int, int> { before, slot->latency() };
+        };
+        for (auto& s : chain)
+        {
+            if (s->bypass || s->instance == nullptr) continue;
+            taps.all.push_back ({ s.get(), std::make_unique<SlotHearing> (session.sampleRate, from, to, [&latencies, slot = s.get()] { return latencies (slot); }) });
+            s->tap = taps.all.back().second.get();
+        }
+        if (taps.all.empty()) { error = owner + " has no plugin that is switched on and installed."; return {}; }
+        Audio mix;
+        double rate = 0.0;
+        if (! render (false, true, {}, mix, rate, error)) return {};
+        for (auto& t : taps.all) t.second->finish();
+        if (taps.all.front().second->frames.empty()) { error = owner + " is not heard: it is muted, or others are soloed."; return {}; }
+        juce::Array<juce::var> plugins;
+        juce::StringArray words;
+        for (size_t i = 0, next = 0; i < chain.size(); ++i)
+        {
+            const auto& s = *chain[i];
+            juce::var one;
+            if (next < taps.all.size() && taps.all[next].first == &s) one = describeSlot (s.plugin, *taps.all[next++].second, [&] (double t) { return placeName (t, true); });
+            else one = object ({ { "plugin", s.plugin }, { "in_words", s.plugin + (s.bypass ? ": bypassed." : ": not installed, so it does nothing.") } });
+            one.getDynamicObject()->setProperty ("slot", (int) i);
+            words.add (one["in_words"].toString());
+            plugins.add (one);
+        }
+        return object ({ { "chain_of", owner }, { "in_words", words.joinIntoString (" ") }, { "seconds", juce::Array<juce::var> { r2 ((double) from / session.sampleRate), r2 ((double) to / session.sampleRate) } }, { "plugins", plugins } });
+    }
+
+    juce::var describeBalance (const juce::var& a, juce::String& error)
+    {
+        Range range;
+        if (! range.read (a, error)) return {};
+        std::vector<juce::String> names;
+        std::vector<bool> bus;
+        {
+            const juce::ScopedLock sl (session.lock);
+            for (const auto& t : session.tracks) { names.push_back (t->name); bus.push_back (t->isBus()); }
+        }
+        std::vector<bool> heard (names.size(), false);
+        std::unique_ptr<MixGrid> grid;
+        std::vector<MixTrack> tracks;
+        juce::String problem;
+        Audio none;
+        double rate = 0.0;
+        if (! render (true, false, [&] (int i, const Audio& stem)
+            {
+                if (! juce::isPositiveAndBelow (i, (int) names.size()) || problem.isNotEmpty()) return;
+                heard[(size_t) i] = true;
+                if (bus[(size_t) i]) return;   // a bus is its tracks again
+                Audio part;
+                part.makeCopyOf (stem);
+                if (! range.cut (part, session.sampleRate, problem)) return;
+                if (grid == nullptr) grid = std::make_unique<MixGrid> (session.sampleRate, part.getNumSamples());
+                tracks.push_back (readTrack (names[(size_t) i], part, *grid));
+            }, none, rate, error)) return {};
+        if (problem.isNotEmpty()) { error = problem; return {}; }
+        if (tracks.empty()) { error = "No track is heard: all are muted, empty or not soloed."; return {}; }
+        juce::var out;
+        {
+            const juce::ScopedLock sl (session.lock);
+            const double end = range.start + (double) grid->samples / grid->rate;
+            const double bar = juce::jlimit (0.5, 10.0, (session.tempo.sampleAtBar (2) - session.tempo.sampleAtBar (1)) / session.sampleRate);
+            out = describeMix (tracks, *grid, sectionsOf (range.start, end), [&] (double s) { return placeName (range.start + s, true).upToFirstOccurrenceOf (".", false, false); }, bar);
+        }
+        juce::StringArray silent, buses;
+        for (size_t i = 0; i < names.size(); ++i) { if (! heard[i]) silent.add (names[i]); else if (bus[i]) buses.add (names[i]); }
+        auto* o = out.getDynamicObject();
+        if (range.given) o->setProperty ("seconds", juce::Array<juce::var> { r2 (range.start), r2 (range.start + (double) grid->samples / grid->rate) });
+        if (! silent.isEmpty()) o->setProperty ("not_heard_muted_or_not_soloed", list (silent));
+        if (! buses.isEmpty()) o->setProperty ("buses_left_out", list (buses)), o->setProperty ("about_the_buses", "A track is heard as it leaves for its bus: what the bus's plugins and fader do to it is not in these numbers, nor is a reverb that returns on a bus. describe_chain reads a bus.");
+        return out;
+    }
+
+    juce::var measureOverTime (const juce::var& a, juce::String& error)
+    {
+        Range range;
+        double everySeconds = 0.0, everyBars = 1.0;
+        if (! range.read (a, error) || ! number (a, "every_seconds", 0.1, 600.0, everySeconds, error) || ! number (a, "every_bars", 1.0, 64.0, everyBars, error)) return {};
+        if (given (a, "every_seconds") && given (a, "every_bars")) { error = "Give 'every_seconds' or 'every_bars', not both."; return {}; }
+        const bool file = given (a, "file");
+        if (file && given (a, "every_bars")) { error = "'every_bars' needs the session's tempo. For a file give 'every_seconds'."; return {}; }
+        if (std::abs (everyBars - std::round (everyBars)) > 1e-9) { error = "'every_bars' must be a whole number."; return {}; }
+        Sound s;
+        if (! load (a, s, error) || ! range.cut (s.audio, s.rate, error)) return {};
+        const juce::int64 n = s.audio.getNumSamples(), from = (juce::int64) (range.start * s.rate);
+        const bool inBars = ! file && everySeconds <= 0.0;
+        if (file && everySeconds <= 0.0) everySeconds = 2.0;
+        std::vector<juce::int64> edges;
+        int step = std::max (1, (int) everyBars), widened = 0;
+        for (;; ++widened)   // too many rows help nobody: the steps are made wider, and that is said
+        {
+            edges = { 0 };
+            if (inBars)
+            {
+                const juce::ScopedLock sl (session.lock);
+                int bar = session.tempo.barBeatAt ((double) from + 0.5).bar;
+                while (edges.back() < n && (int) edges.size() <= limits::kTimeRows + 1)
+                    if (const auto e = (juce::int64) std::llround (session.tempo.sampleAtBar (bar += step)) - from; e > edges.back()) edges.push_back (std::min (n, e));
+            }
+            else
+                for (double at = everySeconds; edges.back() < n && (int) edges.size() <= limits::kTimeRows + 1; at += everySeconds)
+                    edges.push_back (std::min (n, (juce::int64) std::llround (at * s.rate)));
+            if ((int) edges.size() - 1 <= limits::kTimeRows) break;
+            step *= 2;
+            everySeconds *= 2.0;
+        }
+        // a sliver at the end is no step of its own
+        if (edges.size() > 2 && edges.back() - edges[edges.size() - 2] < (juce::int64) (0.05 * s.rate)) edges.erase (edges.end() - 2);
+        const juce::ScopedLock sl (session.lock);
+        auto out = overTime (s.audio, s.rate, edges, [&] (juce::int64 at) { return placeName ((double) (at + from) / s.rate, ! file); });
+        if (from > 0)   // the times are those of the whole sound
+        {
+            for (auto& row : *out["rows"].getArray()) row.getArray()->set (0, r2 ((double) row[0] + range.start));
+            for (auto& peak : *out["moments"]["highest_true_peaks"].getArray()) peak.getDynamicObject()->setProperty ("seconds", r2 ((double) peak["seconds"] + range.start));
+        }
+        auto* o = out.getDynamicObject();
+        o->setProperty ("source", s.name);
+        o->setProperty ("step", inBars ? juce::String (step) + (step == 1 ? " bar" : " bars") : num (everySeconds, 2) + " s");
+        if (widened > 0) o->setProperty ("widened", "The steps asked for made more than " + juce::String (limits::kTimeRows) + " rows, so they were made wider. Give a range for finer ones.");
+        return out;
+    }
+
+    juce::var describeTiming (const juce::var& a, juce::String& error)
+    {
+        Range range;
+        if (! range.read (a, error)) return {};
+        const auto inRange = [&] (double seconds) { return seconds >= range.start - 1e-6 && (range.length <= 0.0 || seconds < range.start + range.length); };
+        const auto keep = [&] (std::vector<Hit>& hits)
+        {
+            hits.erase (std::remove_if (hits.begin(), hits.end(), [&] (const Hit& h) { return ! inRange (h.seconds); }), hits.end());
+        };
+        std::vector<Part> parts;
+        if (given (a, "file"))
+        {
+            if (given (a, "tracks")) { error = "Give either 'file' or 'tracks', not both."; return {}; }
+            Sound s;
+            if (! load (a, s, error)) return {};
+            TempoMap tempo;
+            juce::var tempoSaid;
+            juce::int64 origin = 0;
+            if (! fileGrid (a, s, tempo, tempoSaid, origin, error)) return {};
+            Part part { s.name, false, hitsOf (s.audio, s.rate, tempo, 0) };
+            keep (part.hits);
+            if (part.hits.size() < 4) { error = "Fewer than four attacks were found, too few to speak of a rhythm."; return {}; }
+            const bool known = given (a, "bpm");
+            const auto fit = fitGrid (part.hits, tempo.points[0].bpm, known ? 0.0 : 0.01);
+            tempo.points[0].bpm = fit.bpm;
+            for (auto& h : part.hits) h.beat = tempo.samplesToBeats ((h.seconds - fit.startSeconds) * s.rate);
+            parts.push_back (std::move (part));
+            auto out = describeRhythm (parts, tempo);
+            auto* o = out.getDynamicObject();
+            o->setProperty ("tempo", object ({ { "bpm", r2 (fit.bpm) }, { "from", known ? "given" : "fitted to the attacks" }, { "fit", r2 (fit.fit) }, { "grid_starts_at_seconds", r2 (fit.startSeconds) } }));
+            o->setProperty ("beware", "The grid was laid through the attacks of this file, so a file that is late as a whole reads as on time, and the bar is counted from its first attack.");
+            return out;
+        }
+        if (given (a, "bpm") || given (a, "beats_per_bar")) { error = "'bpm' and 'beats_per_bar' go with 'file': the session has its own tempo."; return {}; }
+        std::vector<int> wanted;
+        if (given (a, "tracks"))
+        {
+            const auto* arr = a["tracks"].getArray();
+            if (arr == nullptr || arr->isEmpty()) { error = "'tracks' must be a list of track numbers or names."; return {}; }
+            for (const auto& t : *arr)
+            {
+                const int i = session.findTrack (t, error);
+                if (i < 0) return {};
+                wanted.push_back (i);
+            }
+        }
+        TempoMap tempo;
+        std::vector<Part> all;
+        std::vector<bool> fromSound, skip;
+        juce::StringArray silent;
+        {
+            const juce::ScopedLock sl (session.lock);
+            tempo = session.tempo;
+            for (int i = 0; i < (int) session.tracks.size(); ++i)
+            {
+                const auto& t = *session.tracks[(size_t) i];
+                Part part { t.name, t.isMidi, {} };
+                const bool no = t.isBus() || (wanted.empty() ? ! session.audible (t) : std::find (wanted.begin(), wanted.end(), i) == wanted.end());
+                if (t.isMidi && ! no)
+                {
+                    for (const auto& mc : t.midiClips)
+                    {
+                        if (mc.mute) continue;
+                        const double at = tempo.samplesToBeats ((double) mc.start), end = tempo.samplesToBeats ((double) mc.end());
+                        for (const auto& note : mc.notes)
+                            if (const double beat = at + note.startBeat; beat < end)
+                                part.hits.push_back ({ beat, tempo.beatsToSamples (beat) / tempo.sampleRate, (double) note.velocity });
+                    }
+                    std::sort (part.hits.begin(), part.hits.end(), [] (const Hit& x, const Hit& y) { return x.beat < y.beat; });
+                    std::vector<Hit> one;   // the notes of a chord are one attack, as loud as its loudest
+                    for (const auto& h : part.hits)
+                        if (! one.empty() && h.seconds - one.back().seconds < 0.015) one.back().strength = std::max (one.back().strength, h.strength);
+                        else one.push_back (h);
+                    part.hits = std::move (one);
+                }
+                if (no && ! t.isBus() && wanted.empty()) silent.add (t.name);
+                fromSound.push_back (! no && ! t.isMidi);
+                skip.push_back (no);
+                all.push_back (std::move (part));
+            }
+        }
+        if (std::find (fromSound.begin(), fromSound.end(), true) != fromSound.end())
+        {
+            Audio none;
+            double rate = 0.0;
+            std::vector<bool> heard (all.size(), false);
+            if (! render (true, false, [&] (int i, const Audio& stem)
+                {
+                    if (! juce::isPositiveAndBelow (i, (int) all.size()) || ! fromSound[(size_t) i]) return;
+                    heard[(size_t) i] = true;
+                    all[(size_t) i].hits = hitsOf (stem, session.sampleRate, tempo, 0);
+                }, none, rate, error)) return {};
+            for (size_t i = 0; i < all.size(); ++i) if (fromSound[i] && ! heard[i]) { skip[i] = true; silent.add (all[i].name); }
+        }
+        for (size_t i = 0; i < all.size(); ++i)
+            if (! skip[i]) { keep (all[i].hits); parts.push_back (std::move (all[i])); }
+        if (parts.empty()) { error = "No track is heard: all are muted, empty or not soloed."; return {}; }
+        auto out = describeRhythm (parts, tempo);
+        out.getDynamicObject()->setProperty ("tempo", juce::String (tempo.describe()));
+        if (! silent.isEmpty()) out.getDynamicObject()->setProperty ("not_heard_muted_or_not_soloed", list (silent));
+        return out;
     }
 };
 } // namespace olympus::listen

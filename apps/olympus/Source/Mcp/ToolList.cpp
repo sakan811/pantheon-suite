@@ -154,7 +154,10 @@ juce::var McpServer::baseTools()
                     { { "track", trackRef },
                       { "file", prop ("string", "Optional absolute path of an audio file to analyze directly") },
                       { "target", prop ("string", "Tonal target curve: modern_pop (default), electronic, rock, acoustic, flat") },
-                      { "target_lufs", prop ("number", "Target integrated loudness in LUFS (default -14.0)") } }));
+                      { "target_lufs", prop ("number", "Target integrated loudness in LUFS (default -14.0)") },
+                      { "start_seconds", prop ("number", "Measure only from here (default 0), for one section of the song") },
+                      { "length_seconds", prop ("number", "How much to measure, 0.1 s or more (default to the end)") },
+                      { "spectrum_curve", prop ("boolean", "true: also the whole spectrum in 1/6 octaves beside the target, as [hz, measured_db, target_db] rows ('spectrum.curve'); default false") } }));
 
     // listening, for an agent that cannot hear (ListenTools.h): words first, numbers behind them; nothing is changed
     list.add (tool ("describe_arrangement",
@@ -196,6 +199,25 @@ juce::var McpServer::baseTools()
                     { { "track", trackRef }, { "file", prop ("string", "An audio file instead of the session") },
                       { "start_seconds", prop ("number", "Where the picture starts (default 0)") },
                       { "length_seconds", prop ("number", "How much it shows (default to the end)") } }));
+
+    list.add (tool ("describe_mix",
+                    "The balance of the mix, track by track, for mixing without ears: how loud each track is while it plays and against all the others together (also per section, when there are markers), how steady it is, where it stands (pan, width), how much of it stands clear of the rest and, if not, what covers it, at which frequencies and at which bar. Parts are compared moment by moment, so two that take turns do not count as covering each other, and panned parts are judged in the ear where they are clearest. Use it before and after setting faders, pans and EQ: a lead that is 30 % clear is buried. Heard after the tracks' chains and faders, before their buses and the master.",
+                    { { "start_seconds", prop ("number", "Only from here (default 0)") }, { "length_seconds", prop ("number", "How much (default to the end)") } }));
+    list.add (tool ("describe_chain",
+                    "What each plugin of a track, a bus or the master does to this song while it plays through it: how many dB it turns down typically and at most, at which bars and for how much of the time, whether it follows the loud or the quiet moments or a side input, which bands move, the fixed change of tone, level, peaks in and out, width, and what rings on. The gain-reduction meter of every plugin, for one that cannot see it; it works with any plugin. Says so when a plugin changes nothing. Use it after setting a compressor, limiter, de-esser, gate or side-chain; measure_plugin says what the plugin does to test signals instead.",
+                    { { "track", object ({ { "description", "Track or bus (number or name), or 'master' (default)" } }) },
+                      { "start_seconds", prop ("number", "Only from here (default 0)") }, { "length_seconds", prop ("number", "How much (default to the end)") } }));
+    list.add (tool ("measure_over_time",
+                    "The numbers of a mix, a track or a file step by step (one row per bar, or per 'every_seconds'): loudness, true peak, crest, the six bands, width, phase and attacks; then the moments that matter: the five highest true peaks with their time (what a limiter would catch), loudest and quietest, where a band jumps out, clips, turns out of phase or falls silent. analyze_audio gives one average for the song; this says where. Use it to place automation, to find what drives a limiter, and to check a master did not flatten the sections.",
+                    { { "track", trackRef }, { "file", prop ("string", "An audio file instead of the session") },
+                      { "every_bars", prop ("integer", "Session only: bars per row, 1-64 (default 1)") }, { "every_seconds", prop ("number", "Seconds per row, 0.1-600 (a file: default 2)") },
+                      { "start_seconds", prop ("number", "Only from here (default 0)") }, { "length_seconds", prop ("number", "How much (default to the end)") } }));
+    list.add (tool ("describe_rhythm",
+                    "The timing and feel of the parts: for each track its grid (eighths, triplets, sixteenths), how many ms it sits ahead of or behind it and how much it scatters, swing, the pattern of a bar as one mark per sixteenth, and how even its accents are; then which parts hit together and by how many ms one is late against the other (kick and bass). MIDI tracks are read from their notes, audio tracks from their attacks. With 'file': the feel of a reference. Use it before quantising (conform_to_tempo, transform_notes) and when writing a part that should lock to another.",
+                    { { "tracks", object ({ { "type", "array" }, { "items", object ({}) }, { "description", "Optional tracks to read (numbers or names); left out, all that are heard" } }) },
+                      { "file", prop ("string", "An audio file instead of the session") },
+                      { "bpm", prop ("number", "With 'file': its tempo. Left out, it is estimated and fitted to the attacks") }, { "beats_per_bar", prop ("integer", "With 'file': beats in a bar (default 4)") },
+                      { "start_seconds", prop ("number", "Only from here (default 0)") }, { "length_seconds", prop ("number", "How much (default to the end)") } }));
 
     // the timeline: a position is given as seconds or as beats (quarter notes from the start), exactly one of the two
     const auto pos = [] (const char* what) { return prop ("number", what); };

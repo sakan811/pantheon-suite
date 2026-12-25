@@ -65,11 +65,13 @@ One claim per line; `[n]` is the group (`OlympusTests`) or section (`OlympusUiCh
 
 ### The MCP server
 
-- `109` MCP tools (`get_engine_stats` and `analyze_audio` among them).
-- [107] Capabilities: the tools, profiles and MIDI ops are the server's own and each reported limit is the number its tool refuses past.
+- `113` MCP tools (`get_engine_stats` and `analyze_audio` among them).
+- [107] Capabilities: the tools, profiles and MIDI ops are the server's own and each reported limit is the number its tool refuses past (`measure_over_time_rows`: the number it widens its steps to keep).
 - [127] What the server makes it can change and delete: MIDI clips, notes, controllers, automation lanes, markers, scenes, instruments, copies and missing files.
 - [128] The listening tools against sounds whose answer the test made: where parts enter, chords from notes and from sound, a vibrato, a 4:1 compressor, echoes and a 1.5 s decay.
 - [128] The listening tools: a louder copy that is found equal, and no change to the session.
+- [134] `describe_mix`, `measure_over_time` and `describe_rhythm` against parts whose level, pan, covering, peaks and timing the test made.
+- [135] `describe_chain` against plugins whose work the test made: a gain, a dip in one bar, a cut of the highs alone, a 4:1 compressor, ducking under a side-chain.
 - [131] The server's grid, arm and input, monitor chain and user presets.
 
 ## OlympusUiCheck (75 UI/lifecycle groups)

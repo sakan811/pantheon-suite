@@ -503,14 +503,30 @@ juce::var McpServer::callEngine (const juce::String& name, const juce::var& a, j
             }
             targetLufs = v;
         }
+        listen::Range range;
+        if (! range.read (a, error))
+            return {};
+        bool curve = false;
+        if (a.hasProperty ("spectrum_curve") && ! a["spectrum_curve"].isVoid())
+        {
+            if (! a["spectrum_curve"].isBool()) { error = "'spectrum_curve' must be true or false."; return {}; }
+            curve = (bool) a["spectrum_curve"];
+        }
+        const auto answer = [&] (const analyze::AnalysisResult& result)
+        {
+            auto v = result.toVar();
+            if (range.given) v.getDynamicObject()->setProperty ("start_seconds", range.start);
+            if (curve) v["spectrum"].getDynamicObject()->setProperty ("curve", result.curveVar());
+            return v;
+        };
 
         if (hasFile)
         {
             juce::AudioBuffer<float> buf;
             double rate = 0.0;
-            if (! listen::readSoundFile (resolvePath (a["file"].toString()), buf, rate, error))
+            if (! listen::readSoundFile (resolvePath (a["file"].toString()), buf, rate, error) || ! range.cut (buf, rate, error))
                 return {};
-            return listen::shortNumbers (analyze::analyzeBuffer (buf, rate, target, targetLufs).toVar());
+            return listen::shortNumbers (answer (analyze::analyzeBuffer (buf, rate, target, targetLufs)));
         }
 
         struct TempDirGuard
@@ -563,9 +579,9 @@ juce::var McpServer::callEngine (const juce::String& name, const juce::var& a, j
 
             juce::AudioBuffer<float> buf;
             double rate = 0.0;
-            if (! listen::readSoundFile (stemFile, buf, rate, error))
+            if (! listen::readSoundFile (stemFile, buf, rate, error) || ! range.cut (buf, rate, error))
                 return {};
-            return listen::shortNumbers (analyze::analyzeBuffer (buf, rate > 0.0 ? rate : session.sampleRate, target, targetLufs).toVar());
+            return listen::shortNumbers (answer (analyze::analyzeBuffer (buf, rate > 0.0 ? rate : session.sampleRate, target, targetLufs)));
         }
 
         RenderOptions opts;
@@ -582,7 +598,7 @@ juce::var McpServer::callEngine (const juce::String& name, const juce::var& a, j
         {
             juce::AudioBuffer<float> mixBuf;
             double mixRate = 0.0;
-            if (! listen::readSoundFile (juce::File (res.mixFile), mixBuf, mixRate, error))
+            if (! listen::readSoundFile (juce::File (res.mixFile), mixBuf, mixRate, error) || ! range.cut (mixBuf, mixRate, error))
                 return {};
             effectiveRate = mixRate > 0.0 ? mixRate : session.sampleRate;
             mixAnalysis = analyze::analyzeBuffer (mixBuf, effectiveRate, target, targetLufs);
@@ -598,7 +614,7 @@ juce::var McpServer::callEngine (const juce::String& name, const juce::var& a, j
             for (const auto& s : res.stems)
             {
                 double sRate = 0.0;
-                if (! listen::readSoundFile (juce::File (s.file), sb, sRate, error))
+                if (! listen::readSoundFile (juce::File (s.file), sb, sRate, error) || ! range.cut (sb, sRate, error))
                     return {};
                 analyze::TrackSummary summary;
                 std::array<double, pdsp::bands::kCount> bands {};
@@ -611,7 +627,7 @@ juce::var McpServer::callEngine (const juce::String& name, const juce::var& a, j
         const auto maskingVar = masking.toVar();
         const auto trackList = maskingVar["tracks"];
         maskingVar.getDynamicObject()->removeProperty ("tracks");   // said once, beside it
-        return listen::shortNumbers (object ({ { "mix", mixAnalysis.toVar() },
+        return listen::shortNumbers (object ({ { "mix", answer (mixAnalysis) },
                                                { "tracks", trackList },
                                                { "masking", maskingVar } }));
     }
@@ -1015,7 +1031,8 @@ juce::var McpServer::callHistory (const juce::String& name, const juce::var& a, 
                                    { "batch_calls", limits::kBatchCalls }, { "snapshots", snapshots::kMaxSnapshots },
                                    { "snapshot_name_chars", snapshots::kMaxNameChars },
                                    { "listen_bars", limits::kListenBars }, { "describe_harmony_chords_listed", limits::kChordsListed },
-                                   { "describe_sound_seconds", limits::kSoundSeconds } }) },
+                                   { "describe_sound_seconds", limits::kSoundSeconds },
+                                   { "measure_over_time_rows", limits::kTimeRows }, { "shortest_range_seconds", limits::kShortestRange } }) },
             { "export", object ({ { "profiles", profileList }, { "saved_profiles", savedProfilesVar() }, { "sample_rates", juce::Array<juce::var> { 44100, 48000, 88200, 96000, 176400, 192000 } }, { "stems", true }, { "bits", juce::Array<juce::var> { 16, 24, 32 } }, { "file_formats", juce::Array<juce::var> { "wav", "flac", "aiff" } }, { "channel_layouts", juce::Array<juce::var> { "stereo", "mono" } } }) },
             { "midi", object ({ { "ops", ops }, { "grids", grids } }) },
             { "plugin_formats", formats },

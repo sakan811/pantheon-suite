@@ -27,4 +27,6 @@ inline constexpr int kListenBars = 1000;          // describe_arrangement and de
 inline constexpr int kChordsListed = 200;         // describe_harmony: chords listed
 inline constexpr int kFindingsListed = 12;        // describe_harmony: notes outside the key, and clashes, listed (all are counted)
 inline constexpr double kSoundSeconds = 15.0;     // describe_sound: the longest stretch of a file
+inline constexpr double kShortestRange = 0.1;     // analyze_audio and the listening tools: the shortest stretch measured, in seconds
+inline constexpr int kTimeRows = 200;             // measure_over_time: rows in one answer (the steps are made wider past it)
 } // namespace olympus::limits
