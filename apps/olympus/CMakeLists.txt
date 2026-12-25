@@ -71,8 +71,48 @@ endfunction()
 
 add_library(OlympusCore STATIC)
 target_sources(OlympusCore PRIVATE
-    Source/UI/MainComponent.cpp
+    Source/Session/Audio.cpp
+    Source/Session/Chains.cpp
+    Source/Session/Clips.cpp
+    Source/Session/Describe.cpp
+    Source/Session/Live.cpp
+    Source/Session/Monitor.cpp
+    Source/Session/Playback.cpp
+    Source/Session/ProjectRead.cpp
+    Source/Session/ProjectWrite.cpp
+    Source/Session/Render.cpp
+    Source/Session/Routing.cpp
+    Source/Session/Timeline.cpp
+    Source/Session/Tracks.cpp
+    Source/Session/Workers.cpp
+    Source/Edit/Automation.cpp
+    Source/Edit/Clipboard.cpp
+    Source/Edit/Clips.cpp
+    Source/Edit/Midi.cpp
+    Source/Edit/Mix.cpp
+    Source/Edit/Stretch.cpp
+    Source/Edit/Timeline.cpp
+    Source/Edit/Tracks.cpp
+    Source/Edit/Undo.cpp
+    Source/Mcp/Arguments.cpp
+    Source/Mcp/Clips.cpp
+    Source/Mcp/Mix.cpp
+    Source/Mcp/Plugins.cpp
+    Source/Mcp/Project.cpp
+    Source/Mcp/Server.cpp
+    Source/Mcp/Timeline.cpp
+    Source/Mcp/ToolList.cpp
     Source/UI/Arrange.cpp
+    Source/UI/ArrangeMenus.cpp
+    Source/UI/ArrangeMouse.cpp
+    Source/UI/ArrangePaint.cpp
+    Source/UI/MainComponent.cpp
+    Source/UI/MainComponentAudio.cpp
+    Source/UI/MainComponentLibrary.cpp
+    Source/UI/MainComponentMonitor.cpp
+    Source/UI/MainComponentProject.cpp
+    Source/UI/MainComponentRecording.cpp
+    Source/UI/MainComponentTracks.cpp
     Source/UI/PianoRoll.cpp
     Source/UI/MixerView.cpp)
 target_include_directories(OlympusCore PUBLIC Source)
@@ -143,7 +183,9 @@ target_link_libraries(OlympusMcp
 #   cmake --build build --target OlympusTests
 # ---------------------------------------------------------------------------------------
 juce_add_console_app(OlympusTests PRODUCT_NAME "OlympusTests")
-target_sources(OlympusTests PRIVATE Tests/Tests.cpp)
+target_sources(OlympusTests PRIVATE Tests/Tests.cpp
+    Tests/Cases/Automation.cpp Tests/Cases/Catalog.cpp Tests/Cases/Editing.cpp Tests/Cases/Engine.cpp Tests/Cases/Midi.cpp
+    Tests/Cases/Project.cpp Tests/Cases/Recording.cpp Tests/Cases/Server.cpp Tests/Cases/Tracks.cpp)
 target_include_directories(OlympusTests PRIVATE Tests)
 target_compile_definitions(OlympusTests PRIVATE PANTHEON_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../..")
 target_link_libraries(OlympusTests
@@ -162,7 +204,8 @@ endif()
 #   cmake --build build --target OlympusUiCheck
 # ---------------------------------------------------------------------------------------
 juce_add_console_app(OlympusUiCheck PRODUCT_NAME "OlympusUiCheck")
-target_sources(OlympusUiCheck PRIVATE Tests/UiCheck.cpp)
+target_sources(OlympusUiCheck PRIVATE Tests/UiCheck.cpp
+    Tests/Window/Window.cpp Tests/Window/Recording.cpp Tests/Window/Safety.cpp Tests/Window/Editing.cpp Tests/Window/Tracks.cpp Tests/Window/Menus.cpp)
 target_include_directories(OlympusUiCheck PRIVATE Tests)
 target_link_libraries(OlympusUiCheck
     PRIVATE OlympusCore
