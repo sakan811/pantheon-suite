@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The Pantheon authors
 
+// The editor: its layout, and what each control is bound to.
+
 #include "PluginEditor.h"
 
 using namespace harmonia;

@@ -3,6 +3,8 @@
 
 #pragma once
 
+// The factory presets, and the values each one sets.
+
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <pantheon/ui/Presets.h>
 

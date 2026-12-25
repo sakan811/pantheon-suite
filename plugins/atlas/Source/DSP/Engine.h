@@ -3,6 +3,8 @@
 
 #pragma once
 
+// The whole signal path: split, compress each band, sum, oversampling, meters.
+
 #include "Compressor.h"
 #include "LinearSplit.h"
 #include "Learn.h"

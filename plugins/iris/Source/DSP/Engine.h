@@ -3,6 +3,8 @@
 
 #pragma once
 
+// The whole signal path: the bands, dynamics, saturation, solo, delta, gain match and meters.
+
 #include "Band.h"
 #include "Crossover.h"
 #include "Dynamics.h"

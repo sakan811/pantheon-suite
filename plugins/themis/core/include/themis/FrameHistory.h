@@ -3,6 +3,8 @@
 
 #pragma once
 
+// The last seconds of analysed frames, for the time graphs, and where the sound starts and ends.
+
 #include <algorithm>
 #include <array>
 #include <atomic>

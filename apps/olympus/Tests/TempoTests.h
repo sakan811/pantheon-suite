@@ -3,6 +3,8 @@
 
 #pragma once
 
+// Checks for olympus::TempoMap (Source/Tempo.h). 48 kHz throughout.
+
 #include "Check.h"
 #include "Tempo.h"
 

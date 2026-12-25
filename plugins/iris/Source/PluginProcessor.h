@@ -3,6 +3,8 @@
 
 #pragma once
 
+// The plugin's processor: parameters, state, presets and the engine.
+
 #include <atomic>
 
 #include "DSP/Peers.h"

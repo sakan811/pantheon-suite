@@ -3,6 +3,8 @@
 
 #pragma once
 
+// The factory presets, and the values each one sets.
+
 #include "Parameters.h"
 #include <pantheon/ui/Presets.h>
 

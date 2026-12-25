@@ -3,6 +3,8 @@
 
 #pragma once
 
+// The parameters: their IDs, ranges, defaults and texts.
+
 #include "DSP/Engine.h"
 #include "DSP/ReferenceMatch.h"
 

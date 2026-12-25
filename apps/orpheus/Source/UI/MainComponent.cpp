@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The Pantheon authors
 
+// The window: files, panels, keys and the analysis thread.
+
 #include "MainComponent.h"
 
 namespace orpheus::gui

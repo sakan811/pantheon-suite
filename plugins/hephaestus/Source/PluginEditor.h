@@ -3,6 +3,8 @@
 
 #pragma once
 
+// The editor: its controls and displays.
+
 #include "Advice.h"
 #include "PluginProcessor.h"
 #include "UI/HephaestusUi.h"

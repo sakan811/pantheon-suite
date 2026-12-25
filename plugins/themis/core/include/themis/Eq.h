@@ -3,6 +3,8 @@
 
 #pragma once
 
+// The 6-band mastering equaliser: high-pass, low shelf, three bells, high shelf; each on L/R, mid or side.
+
 #include "Biquad.h"
 
 #include <array>
