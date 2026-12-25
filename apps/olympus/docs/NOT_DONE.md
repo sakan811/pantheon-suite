@@ -25,5 +25,5 @@ By hand on a Mac, with a real device: the list is in [STATUS.md](../../../docs/S
 - **Sound:** nothing has been listened to: clips, the loop's wrap, the metronome, stretching, export dither, monitoring.
 - **Devices:** no check opens an audio or MIDI device. Recording, its placement and latency, the microphone prompt, a device that stops or changes, and a stalled disk (about six seconds of buffer, then the lost samples are counted and shown) have run only against a fake device.
 - **Parallel tracks** give the same bytes as serial ([91]) and are off by default; no speed-up has been measured on a device.
-- **Third-party plugins:** the tests use `test::GainPlugin`. Hermes alone has been hosted by hand, on Linux, and the real-plugin check (`OLYMPUS_PLUGIN_DIR`) has not been run on the clip engine; no correction plugin has run in the monitor chain.
+- **Third-party plugins:** the tests use `test::GainPlugin`. Hermes alone has been hosted for real, on Linux, by hand and by the real-plugin check (`OLYMPUS_PLUGIN_DIR`); no correction plugin has run in the monitor chain.
 - **The window:** drags, menus, other sizes, native dialogs, the autosave timer and automation passes with a playing transport.
