@@ -1,18 +1,28 @@
-# Olympus: not done yet (do not describe it as done)
+# Olympus: what it does not do (do not describe it as done)
 
-Moved out of `CLAUDE.md`.
+## To fix
 
-- A clip's effects have no plugin window: they take a plugin's defaults or the settings of the track's plugins.
-- The Export dialog has no dither switch, no true-peak target and no free ranges (the server's `export_mix` has). The master's live loudness read-out is not fed by the snapshot fallback (`processBlockFromSnapshot`) and counts 100 ms blocks, not the overlapped 400 ms of the offline measure. The export's dither and loudness numbers have been checked by the tests, not listened to.
-- A track's plugins are not drawn on the arrangement: the FX button lists them (open, bypass, move, remove).
-- No macOS CI job, and the app has not been run against the other twelve built plugins by a person; only Hermes was hosted by hand on Linux.
-- No inline plugin parameter panel: a plugin is edited in its own window.
-- Only the playlist that plays is drawn: the others are names in the menu of the track.
-- Nothing has been listened to. Real-time playback of clips, the loop wrap and the metronome, the audio device, hosting a real third-party plugin and the plugin editors are checked only by the automated tests (the callback's own code, `renderAudioBlock`, `DeviceCallback::deviceBlock` with the checks' buffers), and a person must check them on the Mac. The real-plugin check (`OLYMPUS_PLUGIN_DIR`) has not been run on the clip engine.
-- **MIDI input has never been played.** The keyboards, their MIDI threads and the AUDIO dialog's MIDI switches are not checked on a Mac: the checks give `handleIncomingMidiMessage` its events and time them with the blocks the fake device runs. A person must play a keyboard into a MIDI track, record and check the clip's place and its latency.
-- **Recording has never run on a real interface.** No check opens a device: the take, its placement and its undo are checked with a fake device (`setDeviceForTest`) and fed blocks. Not checked: the AUDIO dialog (`AudioDeviceSelectorComponent`, a non-modal `DialogWindow`), the macOS microphone prompt (`MICROPHONE_PERMISSION_*` in CMake), a device's real latency values, a stop or change of the device under a real driver (its handling is the flag and `audioDeviceAboutToStart`), and the take files on a real disk under a long stall (six seconds of buffer, then dropped samples are counted by `Recorder::lost` and shown at stop as lost samples, and a file whose writes failed is named; neither has been seen on a real disk). A stalled disk keeps the window answering during a take's close (`runPumpedIfSlow`, test [67]), but the close still lasts as long as the writer's buffer (up to about six seconds) takes to be written, and no real slow disk has been tried.
-- A take's sub-lane shows its clip as a block, not its waveform, and a comp is not drawn in the sub-lanes (the main lane shows what plays). Recording again on a track adds another take group over the first, not a take of the same group.
-- The arrangement's drags, menus and the look at other sizes are checked by its methods and one screenshot, not by a person's hand.
-- **Monitoring has run only with a stand-in plugin** (`test::GainPlugin`). A real headphone correction plugin (a third-party VST3 or AU) has not been hosted in the chain, its editor not opened, its state not saved and read back, and nothing has been heard through it. The strip's buttons and menus are checked by the window's functions and one picture, not by a person's hand.
-- The autosave timer itself is not checked (the checks call `autosaveNow()`); the save prompt's, the render's, the Steps and the `Select Notes By...` dialogs' own windows (the Steps grid itself is checked) are only their defaults, which no check runs: the checks replace them, so a person must try them on the Mac.
-- Automation passes are checked with the transport moved by the checks (`AutomationWriter::tick` with its own positions, and the window's fader drags), not with a playing transport on the Mac: a person must hear a Touch, Latch or Write pass there.
+- **Latency compensation is per route**, not per path through sends, buses and sidechains.
+- **The loop's wrap and the end of the audio are not ramped**, so a click there is possible.
+- **The master's live loudness** counts 100 ms blocks, not the overlapped 400 ms of the offline measure, and gets nothing from a block played by the snapshot fallback (`processBlockFromSnapshot`).
+
+## Not planned
+
+Say so if asked; build one only when the user asks for it.
+
+- Clips are held whole in memory; nothing streams from disk. Stretching is offline.
+- Plugins are edited in their own windows, with no inline panel, and are listed by the FX button, not drawn on the arrangement. A clip's effects have no window: they take a plugin's defaults or the settings of the track's plugins.
+- Only the playlist that plays is drawn. A take's sub-lane shows a block, not its waveform, and a comp is not drawn there. Recording again on a track adds another take group.
+- The Export dialog has no dither switch, true-peak target or free ranges; the server's `export_mix` has them.
+- The journal records what the server is asked, not the window's edits. Some refusals carry the generic `fix`.
+- Sessions are imported from DAWproject and `.rpp` only, without their plugins and with little of their automation; the DAWproject reader has been checked only against files the tests build.
+
+## Checked only by the tests, never by a person
+
+By hand on a Mac, with a real device: the list is in [STATUS.md](../../../docs/STATUS.md#by-hand-on-a-mac). Until then none of this is described as verified:
+
+- **Sound:** nothing has been listened to: clips, the loop's wrap, the metronome, stretching, export dither, monitoring.
+- **Devices:** no check opens an audio or MIDI device. Recording, its placement and latency, the microphone prompt, a device that stops or changes, and a stalled disk (about six seconds of buffer, then the lost samples are counted and shown) have run only against a fake device.
+- **Parallel tracks** give the same bytes as serial ([91]) and are off by default; no speed-up has been measured on a device.
+- **Third-party plugins:** the tests use `test::GainPlugin`. Hermes alone has been hosted by hand, on Linux; no correction plugin has run in the monitor chain.
+- **The window:** drags, menus, other sizes, native dialogs, the autosave timer and automation passes with a playing transport.

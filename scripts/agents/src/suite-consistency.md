@@ -1,6 +1,6 @@
 ---
 name: suite-consistency
-description: Read-only auditor of how the modules compare with each other (tier 2): the same conventions in all 16 (build and verify defaults, presets, advice, README shape, screenshots and captions, parameter-ID permanence, naming). Use when asked whether the suite is uniform, when a change touches more than one module, or before adding a module. A single module goes to its m-<name> agent.
+description: Read-only auditor of how the modules compare with each other (tier 2): the same conventions in all 16 (build and verify defaults, presets, advice, README shape, screenshots and captions, parameter-ID permanence, naming). Use when asked whether the suite is uniform, when a change touches more than one module, or before adding a module. A single module goes to its `module-owner`.
 model: sonnet
 tools: Read, Grep, Glob, Bash
 maxTurns: 16

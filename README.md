@@ -59,7 +59,7 @@ Alongside the 11-stage mastering chain sit **Hestia Space** (inter-stem spacer),
 | App | What it is | Showcase |
 |---|---|---|
 | [Orpheus Pitch Editor](apps/orpheus/README.md) | Offline pitch editor for solo vocals: Viterbi pitch roll, per-note PSOLA resynthesis, 24-bit WAV export. | [docs/showcase.gif](apps/orpheus/docs/showcase.gif) |
-| [Olympus Studio](apps/olympus/README.md) | Multitrack studio: VST3/AU chains, MIDI keyboards and files, groups and VCAs, layered takes with comping, live automation, punch and loop recording, stem render, and a 105-tool MCP server with which an agent that cannot hear can read, measure, and compare the sound. | [docs/showcase.gif](apps/olympus/docs/showcase.gif) |
+| [Olympus Studio](apps/olympus/README.md) | Multitrack studio: VST3/AU chains, MIDI keyboards and files, groups and VCAs, layered takes with comping, live automation, punch and loop recording, stem render, and a 109-tool MCP server with which an agent that cannot hear can read, measure, and compare the sound. | [docs/showcase.gif](apps/olympus/docs/showcase.gif) |
 
 ### UI colour legend (`Hardware.h`)
 

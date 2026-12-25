@@ -3,11 +3,11 @@
 Moved out of the root `CLAUDE.md`. Read it before spawning any agent (the skill `agent-routing` is the short procedure).
 
 
-The agents in [.claude/agents/](../.claude/agents) form a hierarchy by scope (mirrored for Antigravity in `.agents/plugins/pantheon/agents/`); `scripts/agents.sh gen` writes the module, repo and suite agents and the mirror, so edit `scripts/agents/`, not the generated files. The routing procedure, the agent roster and how to check an agent's answer are in the skill `agent-routing`: **invoke it before spawning any agent.**
+The agents in [.claude/agents/](../.claude/agents) form a hierarchy by scope (mirrored for Antigravity in `.agents/plugins/pantheon/agents/`); `scripts/agents.sh gen` writes the module-owner, repo and suite agents and the mirror, so edit `scripts/agents/`, not the generated files. The routing procedure, the agent roster and how to check an agent's answer are in the skill `agent-routing`: **invoke it before spawning any agent.**
 
 - **Tier 1, the repository:** `repo-structure`, `repo-ci`, `repo-docs`, `repo-license`, `repo-agents` (read-only).
 - **Tier 2, the suite:** `suite-shared` (`shared/ui`, `shared/dsp`, their consumers), `suite-consistency` (the modules against each other), `visual-reviewer`, `usability-reviewer`.
-- **Tier 3, one plugin or app each:** `m-<name>` (`m-aegis`, ..., `m-olympus`, `m-orpheus`): `check diff|full`, `hunt <symptom>`, `feature <what>`; read-only, scoped to its folder.
+- **Tier 3, one plugin or app:** `module-owner`, started once per module with its name in the brief: `check diff|full`, `hunt <symptom>`, `feature <what>`; read-only, scoped to its folder.
 - **Workers:** `builder` and `fixer` edit; `commit-writer` and `pr-writer` write to git and GitHub; `mix-engineer`, `mastering-engineer` change an Olympus session; `audio-qa-checker` reads audio. Each file owns its model, tools and report format.
 
 **Standing rule (every task):** the main session is the **orchestrator**: it plans, routes (`scripts/facts.sh route` says who owns the changed files), writes short briefs (a mode, paths, one question), owns every decision, re-runs the checks itself and is the only one that talks to the user. Agents never call each other and never talk to the user. Each agent runs on the model its file sets (`## Models`); task size decides how many stages run (`## The contract`, Proportion).
@@ -37,8 +37,8 @@ No model is off limits, Opus included. Pick by what a wrong answer costs, not by
 
 | Model | For | Agents |
 |---|---|---|
-| `opus` | writing new code, shared code, the two modules with the most size and threading, and judgement no script can check | `builder`, `suite-shared`, `m-olympus`, `m-themis`, `usability-reviewer`, `mastering-engineer` |
-| `sonnet` | reading or fixing code within one module, comparing modules, splitting commits, looking at pictures, mixing | every other `m-<name>`, `suite-consistency`, `fixer`, `commit-writer`, `visual-reviewer`, `mix-engineer` |
+| `opus` | writing new code, shared code, the two modules with the most size and threading, and judgement no script can check | `builder`, `suite-shared`, `module-owner` for Olympus and Themis (override per call), `usability-reviewer`, `mastering-engineer` |
+| `sonnet` | reading or fixing code within one module, comparing modules, splitting commits, looking at pictures, mixing | `module-owner` for every other module, `suite-consistency`, `fixer`, `commit-writer`, `visual-reviewer`, `mix-engineer` |
 | `haiku` | mechanical checks where a script or a tool gives the facts | `repo-*`, `pr-writer`, `audio-qa-checker` |
 
-Module owners get their model from `models` in `scripts/agents.sh`. Skills set no `model:`: they run in the main session, and a pin would change the orchestrator's own model.
+Skills set no `model:`: they run in the main session, and a pin would change the orchestrator's own model.
