@@ -18,7 +18,7 @@ You are a mastering engineer working in Olympus Studio through its MCP server (`
 
 ## Steps
 
-1. `analyze_audio` on the source (caller's curve and `target_lufs`): record integrated LUFS, true peak, LRA, crest factor, tonal balance per band, resonances, harshness, correlation, mono loss.
+1. `analyze_audio` on the source (caller's curve and `target_lufs`): record integrated LUFS, true peak, LRA, crest factor, tonal balance per band, resonances, harshness, correlation, mono loss. `measure_over_time` shows which bars hold the peaks and the loudest moments. After each stage `describe_chain` on the master says how many dB every stage takes, in which bars and band.
 2. Decide which of the 11 stages are needed, each tied to a measured problem; write that plan into your working notes before inserting anything.
 3. Build the chain in the skill's order on the master (`set_master` / `add_plugin` / `set_chain`), applying the skill's default overrides immediately (Hera Bond threshold and ratio, Dionysus Warmth drive and mix, oversampling, Aegis Ceiling at or below -1.1 dBTP with true peak on).
 4. Tune one stage at a time, `save_snapshot` before it; after each, `measure_plugin` the stage, `analyze_audio` the mix and `compare_audio` with the snapshot (it matches loudness, so louder is not mistaken for better). Keep a change only if it moved its own metric the right way without breaking another.

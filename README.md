@@ -51,15 +51,15 @@ Alongside the 11-stage mastering chain sit **Hestia Space** (inter-stem spacer),
 | [Hestia Space](plugins/hestia/README.md) | Inter-stem spacer: instances on shared mixes duck conflicting bands for higher-priority stems with depth control and sidechain. | [docs/showcase.gif](plugins/hestia/docs/showcase.gif) |
 | [Iris Prism](plugins/iris/README.md) | Dynamic EQ: L/R/M/S bands, clean/saturated mode, delta/gain-match, region solos, and reference matching. | [docs/showcase.gif](plugins/iris/docs/showcase.gif) |
 | [Nemesis Hush](plugins/nemesis/README.md) | De-esser: band detector, split-band or wideband, absolute or relative detection, and listen switch. | [docs/showcase.gif](plugins/nemesis/docs/showcase.gif) |
-| [Selene Poly](plugins/selene/README.md) | 16-voice City Pop analog-style synth: dual oscillators with sub and FM, ZDF filter, dual ADSR, LFO, BBD chorus, tape echo. | [docs/showcase.gif](plugins/selene/docs/showcase.gif) |
+| [Selene Poly](plugins/selene/README.md) | 16-voice City Pop analog-style synth: dual oscillators with sub and FM, plucked and bowed strings by physical model (guitars, basses, violin to double bass), ZDF filter, dual ADSR, LFO, BBD chorus, tape echo. | [docs/showcase.gif](plugins/selene/docs/showcase.gif) |
 | [Themis Verdict](plugins/themis/README.md) | Mastering check suite: tonal balance, translation, phase, clipping, loudness, and prioritised Master Plan. | [docs/showcase.gif](plugins/themis/docs/showcase.gif) |
 
 ### Standalone Apps
 
 | App | What it is | Showcase |
 |---|---|---|
-| [Orpheus Pitch Editor](apps/orpheus/README.md) | Offline pitch editor for solo vocals: Viterbi pitch roll, per-note PSOLA resynthesis, 24-bit WAV export. | [docs/showcase.gif](apps/orpheus/docs/showcase.gif) |
-| [Olympus Studio](apps/olympus/README.md) | Multitrack studio: VST3/AU chains, MIDI keyboards and files, groups and VCAs, layered takes with comping, live automation, punch and loop recording, stem render, and a 109-tool MCP server with which an agent that cannot hear can read, measure, and compare the sound. | [docs/showcase.gif](apps/olympus/docs/showcase.gif) |
+| [Orpheus Pitch Editor](apps/orpheus/README.md) | Offline pitch editor for solo vocals: Viterbi pitch roll, per-note PSOLA resynthesis, 24-bit WAV export, and a 19-tool MCP server that reads a vocal note by note for an agent that cannot hear. | [docs/showcase.gif](apps/orpheus/docs/showcase.gif) |
+| [Olympus Studio](apps/olympus/README.md) | Multitrack studio: VST3/AU chains, MIDI keyboards and files, groups and VCAs, layered takes with comping, live automation, punch and loop recording, stem render, and a 113-tool MCP server with which an agent that cannot hear can read, measure, and compare the sound. | [docs/showcase.gif](apps/olympus/docs/showcase.gif) |
 
 ### UI colour legend (`Hardware.h`)
 

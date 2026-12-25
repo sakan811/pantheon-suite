@@ -15,8 +15,11 @@ Arrange and design sounds through the `olympus` MCP server. You cannot hear; the
 |---|---|
 | How does the song move, who plays when, where is it empty or crowded? | `describe_arrangement` |
 | Key, chords, wrong notes, clashing parts, muddy bass voicings | `describe_harmony` |
+| Is a part early or late, does it swing, do kick and bass lock? | `describe_rhythm` |
+| Is each part heard, and what covers it? | `describe_mix` |
+| Which bar is loudest, thinnest, widest? | `measure_over_time` |
 | What does this note or sample sound like? | `describe_sound` |
-| What does this plugin or chain really do? | `measure_plugin` |
+| What does this plugin or chain really do? | `measure_plugin`; to this song, `describe_chain` |
 | Did the change help, apart from being louder? | `compare_audio` |
 | What is going on in these bars? (if you can see pictures) | `view_audio`, a few bars at a time |
 
@@ -26,7 +29,7 @@ Arrange and design sounds through the `olympus` MCP server. You cannot hear; the
 2. **Subtract before you add.** Most flat songs have everything playing all the time. Take parts out of the verse before adding any to the chorus.
 3. Give each section one reason to exist: something enters, leaves, opens up or changes rhythm. Check that its `change` line says what you meant.
 4. Keep parts out of each other's range (`describe_harmony` gives them), at most one busy part at a time, and no close intervals below about C3.
-5. New parts: `add_midi_clip`, then `add_notes` or `step_sequence`, on chords from `describe_harmony`. Put markers on the sections, so the later calls use them.
+5. New parts: `add_midi_clip`, then `add_notes` or `step_sequence`, on chords from `describe_harmony` and with the grid, swing and lateness `describe_rhythm` gives for the parts they play with. Put markers on the sections, so the later calls use them.
 6. Transitions: a filter or level ramp with `set_automation`, a bar with the drums out, or an *Echo Repeat* `Vocal Throw` on the last word.
 
 ## Sound design
@@ -43,7 +46,7 @@ Arrange and design sounds through the `olympus` MCP server. You cannot hear; the
 | thick, wide | several detuned voices, width up (check the mono figure) |
 | alive | vibrato, tremolo or brightness that moves |
 
-2. Put the instrument on a MIDI track (`Selene Poly` in the suite), `list_presets`, start from the nearest, and call `describe_sound` at the notes and velocities the part plays, not only at C4.
+2. Put the instrument on a MIDI track (`Selene Poly` in the suite), `list_presets`, start from the nearest (guitars, basses, bowed and plucked strings are the `STRING` ones: `MIX` and `SUB` at 0% leave the string alone; `Mono` with overlapping notes slurs or hammers on), and call `describe_sound` at the notes and velocities the part plays, not only at C4.
 3. Matching a sample: `describe_sound(file=...)` gives the target; work in the order attack and hold, harmonics, brightness over time, movement, then effects.
 4. Before trusting a setting of any plugin, `measure_plugin` it: it reports the ratio, times and tone the plugin really has.
 
