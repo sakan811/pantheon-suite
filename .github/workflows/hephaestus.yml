@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The Pantheon authors
+
+name: hephaestus
+
+# Builds and checks on Linux; the steps are .github/actions/checks, the path filter .github/actions/relevant.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      relevant: ${{ steps.diff.outputs.relevant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        uses: ./.github/actions/relevant
+        with:
+          changed: '^plugins/hephaestus/|^shared/|^\.github/workflows/hephaestus\.yml$'
+
+  linux:
+    # A name of its own: with one name for every module, GitHub takes the first to report for all of them.
+    name: linux (hephaestus)
+    needs: changes
+    # A `changes` job that failed counts as relevant: a job skipped because of it would report success.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.relevant == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/checks
+        with:
+          module: hephaestus
+          what: check vst3 host

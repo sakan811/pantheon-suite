@@ -1,9 +1,11 @@
-# Keeps the SHA-pinned actions in .github/workflows up to date. JUCE is fetched by CMake (FetchContent) and is not
+# Keeps the SHA-pinned actions in .github/workflows and .github/actions up to date. JUCE is fetched by CMake (FetchContent) and is not
 # covered by Dependabot; bump its tag by hand (see cmake/Juce.cmake).
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

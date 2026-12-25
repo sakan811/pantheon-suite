@@ -165,7 +165,7 @@ Tests/             HephaestusTests, HephaestusUiCheck, HephaestusHostCheck, Heph
 docs/              screenshot.png, showcase.gif
 ```
 
-CI in [.github/workflows](../../.github/workflows) does not build or test Hephaestus yet; run the checks above locally.
+CI ([hephaestus.yml](../../.github/workflows/hephaestus.yml)) runs these checks and builds the VST3 on Linux.
 
 </details>
 

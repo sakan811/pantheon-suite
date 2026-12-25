@@ -26,10 +26,7 @@ concurrency:
 
 jobs:
   changes:
-    # The path filter that used to sit on the whole workflow, as a job. A workflow skipped by `paths:` never reports its
-    # checks, so a required check named `linux` waited for ever on a pull request that touched none of these paths; a job
-    # skipped by `if:` reports success. Anything this cannot work out (no base commit, a failed diff, or this
-    # job itself failing: see the `if:` of the others) counts as relevant.
+    # In place of a `paths:` filter: .github/actions/relevant says why.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -39,20 +36,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Did anything this plugin builds from change?
-        id: diff
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          relevant=true
-          if [ "$EVENT" = pull_request ] || [ "$EVENT" = push ]; then
-            if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null \
-               && files=$(git diff --name-only "$BASE" "$GITHUB_SHA"); then
-              grep -Eq '^plugins/themis/|^shared/|^\.github/workflows/codeql\.yml$' <<< "$files" || relevant=false
-            fi
-          fi
-          echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
+      - id: diff
+        uses: ./.github/actions/relevant
+        with:
+          changed: '^plugins/themis/|^shared/|^\.github/workflows/codeql\.yml$'
 
   analyze:
     needs: changes
