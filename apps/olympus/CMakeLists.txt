@@ -103,6 +103,8 @@ target_sources(OlympusCore PRIVATE
     Source/Mcp/Timeline.cpp
     Source/Mcp/ToolList.cpp
     Source/UI/Arrange.cpp
+    Source/UI/ArrangeClipMenus.cpp
+    Source/UI/ArrangeKeys.cpp
     Source/UI/ArrangeMenus.cpp
     Source/UI/ArrangeMouse.cpp
     Source/UI/ArrangePaint.cpp
@@ -114,6 +116,11 @@ target_sources(OlympusCore PRIVATE
     Source/UI/MainComponentRecording.cpp
     Source/UI/MainComponentTracks.cpp
     Source/UI/PianoRoll.cpp
+    Source/UI/PianoRollControllers.cpp
+    Source/UI/PianoRollMenus.cpp
+    Source/UI/PianoRollMouse.cpp
+    Source/UI/PianoRollPaint.cpp
+    Source/UI/PianoRollTools.cpp
     Source/UI/MixerView.cpp)
 target_include_directories(OlympusCore PUBLIC Source)
 target_compile_definitions(OlympusCore PUBLIC ${OLYMPUS_DEFINITIONS} JUCE_STANDALONE_APPLICATION=1)
@@ -205,7 +212,9 @@ endif()
 # ---------------------------------------------------------------------------------------
 juce_add_console_app(OlympusUiCheck PRODUCT_NAME "OlympusUiCheck")
 target_sources(OlympusUiCheck PRIVATE Tests/UiCheck.cpp
-    Tests/Window/Window.cpp Tests/Window/Recording.cpp Tests/Window/Safety.cpp Tests/Window/Editing.cpp Tests/Window/Tracks.cpp Tests/Window/Menus.cpp)
+    Tests/Window/Editing.cpp Tests/Window/ImportExport.cpp Tests/Window/Menus.cpp Tests/Window/Mixer.cpp Tests/Window/PianoRollBasics.cpp
+    Tests/Window/PianoRollEditing.cpp Tests/Window/Recording.cpp Tests/Window/Safety.cpp Tests/Window/TrackMoves.cpp Tests/Window/Tracks.cpp
+    Tests/Window/TransportGuards.cpp Tests/Window/Window.cpp)
 target_include_directories(OlympusUiCheck PRIVATE Tests)
 target_link_libraries(OlympusUiCheck
     PRIVATE OlympusCore
