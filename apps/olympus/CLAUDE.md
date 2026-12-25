@@ -19,8 +19,9 @@ Build, test and snapshot commands live in [README.md](README.md) (`## Build & de
 Source/Session.h, Session/   the session: what it holds (SessionTypes.h), one .cpp per topic (Playback, Render, ProjectRead, ...)
 Source/Edit.h, Edit/         Editor: every timeline edit and its undo, one .cpp per topic
 Source/Mcp.h, Mcp/           the MCP server; a tool's schema is in ToolList.cpp, what it does in the .cpp of its topic
-Source/UI/                   the window (MainComponent*.cpp), the arrangement (Arrange*.cpp), piano roll, mixer
-Source/*.h                   one job each: scan, tempo, transport, recording, export, analysis, imports
+Source/UI/                   the window (MainComponent*.cpp), the arrangement (Arrange*.cpp), the piano roll (PianoRoll*.cpp), mixer
+Source/Analyze.h, Analyze/   the mixing and mastering analysis, one header per topic
+Source/*.h                   one job each: scan, tempo, transport, recording, export, imports
 Tests/Cases/, Tests/*Tests.h the session's checks (OlympusTests); Tests/Window/ the window's (OlympusUiCheck)
 ```
 
@@ -113,5 +114,8 @@ Tests/Cases/, Tests/*Tests.h the session's checks (OlympusTests); Tests/Window/ 
 
 ## New work, and what is not done
 
+- [docs/REFERENCE.md](docs/REFERENCE.md): what each control and capability does, by topic; search it for the title. Like the README, every claim in it is backed by a test.
+- [docs/MCP.md](docs/MCP.md): the MCP server's tools, batches, snapshots, journal and refusals; search it for the tool. Every claim is backed by a test.
+- [docs/MEASURED.md](docs/MEASURED.md): what each test group proves; search it for `[n]`. A line is written after its test passes.
 - [docs/RULES.md](docs/RULES.md): the licence gate, the contract each new tool meets, when work is finished. Read it before adding a capability.
 - [docs/NOT_DONE.md](docs/NOT_DONE.md): what must not be described as done. Read it before writing a README or doc claim.
