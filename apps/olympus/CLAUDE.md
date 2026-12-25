@@ -1,6 +1,17 @@
 # CLAUDE.md
 
-Olympus Studio: a JUCE standalone app (macOS, builds on Linux for CI) that holds a timeline of clips on tracks (with a tempo map, markers, a loop and undo), a chain of plugins on each track, and writes the stems out; plus an MCP server over the same session so an agent can place the chains. See [README.md](README.md) for what it does, and [../../CLAUDE.md](../../CLAUDE.md) (`## Layout
+Olympus Studio: a JUCE standalone app (macOS, builds on Linux for CI) that holds a timeline of clips on tracks (with a tempo map, markers, a loop and undo), a chain of plugins on each track, and writes the stems out; plus an MCP server over the same session so an agent can place the chains. See [README.md](README.md) for what it does, and [../../CLAUDE.md](../../CLAUDE.md) (`## Layout and dependency direction`) for the runtime-only plugin hosting, `suiteNames()`, and `scanSuiteOnly` rules.
+
+## Build and verify
+
+Build, test and snapshot commands live in [README.md](README.md) (`## Build & develop`); shared defaults and `scripts/build.sh` live in [../../CLAUDE.md](../../CLAUDE.md) (`## Building and checking`, `## Module conventions & defaults`).
+
+- `OlympusMcp` is the MCP server target; `OLYMPUS_PLUGIN_DIR=$PWD/plugins/hermes/build scripts/build.sh olympus tests` runs the real plugin hosting check (run it by hand after touching `Catalog.h`).
+- `OlympusTests` and `OlympusUiCheck` need no built plugin and no audio device: plugins are `test::GainPlugin` (`Tests/TestPlugin.h`, a gain with two presets and an optional latency).
+- `UiCheck` runs headless with no display: it replaces `makeEditorWindow` so no native window is opened (a native window under a bare X server aborts the process).
+- There is no listening test. Real-time playback, the audio device and the plugin editors in their own windows are checked by a person on the Mac; say so in the commit.
+
+## Layout
 
 `scripts/map.sh olympus` lists every file with its purpose (`scripts/map.sh olympus Session` only some); `scripts/map.sh find <name> olympus` says where something is defined. By folder:
 
@@ -13,7 +24,7 @@ Source/*.h                   one job each: scan, tempo, transport, recording, ex
 Tests/Cases/, Tests/*Tests.h the session's checks (OlympusTests); Tests/Window/ the window's (OlympusUiCheck)
 ```
 
-`OlympusTests <part of a group's name>` and `OlympusUiCheck <section number>` run one group in under a second; run both whole before finishing.
+`OlympusTests <part of a group's name>` and `OlympusUiCheck <section number>` run one group, most in under a second; run both whole before finishing.
 
 ## Invariants (titles only; **read the full bullet in [docs/INVARIANTS.md](docs/INVARIANTS.md) before editing the code it names**: search it for the title)
 

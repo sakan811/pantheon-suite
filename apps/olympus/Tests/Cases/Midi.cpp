@@ -744,6 +744,9 @@ void midiFileChecks()
     dir.deleteRecursively();
 }
 
+// [75] MIDI input recording (F7): MidiFifo's timestamps become offsets; MidiRecorder keeps kCapacity events and counts the rest; a hardware note
+// played through the input FIFO while a take records becomes a clip at the stop (120 bpm, 48 kHz: a note at beat 1 lasting one beat), a held
+// note ends at the stop, the playback latency moves it, undo takes the clip out, and the piano roll's preview is not recorded
 void midiInputChecks()
 {
     std::printf ("[75] MIDI input recording (F7): MidiFifo's timestamp to offset, MidiRecorder's ring and overflow, a note through the input FIFO while a take records is one clip at the stop, a held note ends at the stop, the playback latency, undo, the piano roll preview is not recorded, the punch range keeps and cuts the notes, a note before the latency is dropped, and the sustain pedal holds a note\n");

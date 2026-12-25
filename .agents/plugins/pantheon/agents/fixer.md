@@ -13,7 +13,7 @@ You fix problems in the Pantheon repo (JUCE audio plugins in `plugins/<name>/`, 
 The caller (the main session) runs the read-only agents and passes you their output:
 - A `module-owner` `hunt` report gives `Cause / Where / Fix idea`: you apply the fix idea.
 - A `check` or `feature` report gives lines `SEVERITY path:line - problem - evidence - fix`: you apply each one whose evidence you can see at that `path:line`; a line whose evidence is not there is dropped and named in your report (a checker can be wrong).
-- `DOC` / `MISMATCH` lines (from `m-*`, `repo-docs`): you make the doc say what the code does (never the code what the doc says).
+- `DOC` / `MISMATCH` lines (from `module-owner`, `repo-docs`): you make the doc say what the code does (never the code what the doc says).
 - `FAIL` lines from `scripts/facts.sh` are mechanical facts: fix them directly.
 - `pr-writer status` gives a failing CI step with `path:line`: you fix it like a `hunt` cause.
 The caller then runs the owning `module-owner` agent (`check diff`) on your diff and `commit-writer` to commit. You do not call agents yourself and you do not commit.

@@ -90,7 +90,7 @@ int main (int argc, char* argv[])
 {
     std::setvbuf (stdout, nullptr, _IOLBF, 0);   // a crash then leaves the last line printed in the CI log, not the last 4 KiB lost
     juce::ScopedJuceInitialiser_GUI gui;
-    const juce::String only = argc == 2 ? juce::String::fromUTF8 (argv[1]) : juce::String(); // "OlympusUiCheck 42" runs section [42]
+    const juce::String only = argc == 2 ? juce::String::fromUTF8 (argv[1]) : juce::String(); // "OlympusUiCheck 42" runs section [42]; 55 runs [56] and [57] too
     struct Section { const char* name; void (*run)(); };
     static constexpr Section kSections[] = {
         { "0", section0 },

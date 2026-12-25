@@ -590,6 +590,9 @@ void structuralUndoChecks()
     dir.deleteRecursively();
 }
 
+// [70] Track colour, polarity (Ø), groups (relative gain, mute/solo/arm links, alone), VCA faders: the polarity null in the three paths,
+// the VCA level in the three paths and on an automated volume lane, the XML round trip and the out-of-range group, each Editor edit's
+// undo and redo, and the MCP tools
 void trackColourGroupChecks()
 {
     std::printf ("[70] Track colour, polarity, groups (relative gain, links, alone), VCA, XML round trip, undo and redo, MCP colour/polarity/group and group tools\n");
@@ -874,6 +877,10 @@ void trackColourGroupChecks()
     dir.deleteRecursively();
 }
 
+// [71] Layered clips (F3): the layer rule and the order of new clips, the cover of an upper clip and its equal-power edges, the crossfade
+// length, the clip gain line through a trim and a split, layered off as the plain sum, a version 3 file as layered off and a version 4 file
+// round trip, a version 5 file refused, each new edit's undo, the three mix paths agreeing, and the MCP tools set_clip (gain_envelope,
+// layer) and set_layering
 void layeredClipChecks()
 {
     std::printf ("[71] Layered clips (F3): the layer rule and new clips on top, the cover and equal-power edges, the crossfade length, the gain line through trim and split, layered off as the sum, v3 and v4 files, v5 refused, undo of each new edit, the three mix paths agree, MCP set_clip gain_envelope and layer, set_layering\n");
