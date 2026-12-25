@@ -135,11 +135,11 @@ scripts/showcase.sh harmonia          # regenerate docs/showcase.gif
 scripts/build.sh                      # configure, build VST3 + AU + Standalone, install, ad-hoc sign
 scripts/build_tests.sh                # JUCE-free offline DSP tests (tune_wav, dsp_test, pitch_track, stress_corrector)
 cmake --build build --target HarmoniaDevTool
-build/HarmoniaDevTool_artefacts/Release/HarmoniaDevTool selftest
+build/HarmoniaDevTool_artefacts/Release/HarmoniaDevTool selftest   # the editor check of scripts/build.sh harmonia
 build/HarmoniaDevTool_artefacts/Release/HarmoniaDevTool snapshot docs/screenshot.png
 ```
 
-Installs to `~/Library/Audio/Plug-Ins/VST3/Harmonia Pitch.vst3` and `~/Library/Audio/Plug-Ins/Components/Harmonia Pitch.component`. Extra tools: `build-tools/tune_wav`, `build-tools/pitch_track`, `build-tools/stress_corrector`, and `HarmoniaDevTool process`.
+`plugins/harmonia/scripts/build.sh` installs (any other build only with `-DHARMONIA_INSTALL_AFTER_BUILD=ON`) to `~/Library/Audio/Plug-Ins/VST3/Harmonia Pitch.vst3` and `~/Library/Audio/Plug-Ins/Components/Harmonia Pitch.component`. Extra tools: `build-tools/tune_wav`, `build-tools/pitch_track`, `build-tools/stress_corrector`, and `HarmoniaDevTool process`.
 
 <details>
 <summary>Repository layout & CI status</summary>

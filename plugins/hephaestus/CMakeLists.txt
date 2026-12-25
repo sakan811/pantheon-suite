@@ -12,6 +12,8 @@ project(Hephaestus VERSION 1.0.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+option(HEPHAESTUS_INSTALL_AFTER_BUILD "Copy the plugin into the user plugin folders after building (macOS)" OFF)
+
 # JUCE is not vendored: cmake/Juce.cmake fetches it (and owns the version).
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/Juce.cmake) # JUCE, one version for the repository
 
@@ -40,7 +42,7 @@ juce_add_plugin(Hephaestus
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
-    COPY_PLUGIN_AFTER_BUILD TRUE)
+    COPY_PLUGIN_AFTER_BUILD ${HEPHAESTUS_INSTALL_AFTER_BUILD})
 
 target_sources(Hephaestus PRIVATE
     Source/PluginProcessor.cpp

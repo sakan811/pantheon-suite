@@ -145,7 +145,7 @@ scripts/showcase.sh hephaestus        # regenerate docs/showcase.gif
 
 # Manual CMake from plugins/hephaestus/:
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target Hephaestus_VST3 Hephaestus_AU Hephaestus_Standalone   # installs to ~/Library/Audio/Plug-Ins/{VST3,Components}
+cmake --build build --target Hephaestus_VST3 Hephaestus_AU Hephaestus_Standalone   # add -DHEPHAESTUS_INSTALL_AFTER_BUILD=ON to the line above to install (macOS)
 auval -v aufx Hphs Hpha
 
 cmake --build build --target HephaestusTests && ./build/HephaestusTests_artefacts/Release/HephaestusTests

@@ -31,8 +31,8 @@ hints = {
     "olympus": "Look first at: the audio thread and `Session::lock` (the callback only try-locks), plugins made on the message thread, the project file's version, and the server's tools listed in README against `Source/Mcp.h`.",
     "orpheus": "Look first at: the offline pitch tracker and PSOLA in `Source/Dsp` (whole-file, not real-time), and the project file's version.",
     "themis": "Layout differs: `core/` (JUCE-free engine), `plugin/` and `tests/`, not `Source/` and `Tests/`. Look first at the single-sources-of-truth section of its CLAUDE.md.",
-    "harmonia": "Its build copies the plugin on every build (`COPY_PLUGIN_AFTER_BUILD`), so report it, never build it. Pitch tracking is its own code.",
-    "hephaestus": "Its build copies the plugin on every build (`COPY_PLUGIN_AFTER_BUILD`), so report it, never build it. Its presets are its own code, not the kit's.",
+    "harmonia": "Its editor check is `HarmoniaDevTool selftest`, not a UiCheck. Pitch tracking is its own code.",
+    "hephaestus": "Its presets are its own code, not the kit's.",
     "iris": "It has a `HostCheck` target as well as Tests and UiCheck; the resonance finder is its own code.",
     "atlas": "It uses the shared spectrogram and issue finder; check that its pictures and captions list each mode.",
 }

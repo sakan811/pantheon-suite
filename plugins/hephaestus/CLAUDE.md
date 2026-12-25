@@ -9,8 +9,7 @@ you need to change it safely.
 
 Build, test and snapshot commands live in [README.md](README.md) (`## Build & develop`); shared defaults and `scripts/build.sh` live in [../../CLAUDE.md](../../CLAUDE.md) (`## Building and checking`, `## Module conventions & defaults`).
 
-- After rebuilding the plugin, also run `HephaestusHostCheck` on the installed VST3 bundle and `auval -v aufx Hphs Hpha` (`pluginval` is not available in the sandbox).
-- Note: `COPY_PLUGIN_AFTER_BUILD TRUE` is unconditional (see [docs/STATUS.md](../../docs/STATUS.md)).
+- After installing a rebuilt plugin (`HEPHAESTUS_INSTALL_AFTER_BUILD`), also run `HephaestusHostCheck` on the installed VST3 bundle and `auval -v aufx Hphs Hpha` (`pluginval` is not available in the sandbox).
 
 ## Layout
 
