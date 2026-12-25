@@ -3483,15 +3483,7 @@ private:
             }
             bool dryRun = false;
             if (! dryRunArg (a, dryRun, error)) return {};
-            // the folder a freeze picks: beside the project file, or the Music folder while the project is unsaved (tests never use it)
-            juce::File folder;
-            {
-                const juce::ScopedLock sl (session.lock);
-                const auto projName = juce::File::createLegalFileName (session.name.isNotEmpty() ? session.name : "Untitled");
-                folder = session.projectFile != juce::File()
-                             ? session.projectFile.getParentDirectory().getChildFile (projName + " Effects")
-                             : juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Olympus Effects");
-            }
+            const auto folder = editor.clipEffectsFolder();
             Editor::ClipEffectsResult res;
             if (! editor.setClipEffects (track, clip, specs, folder, dryRun, res, error)) return {};
             if (dryRun)

@@ -8009,6 +8009,234 @@ int main()
         w->stopRecording();
     }
 
+    // [82] What only the server could do is in the window's menus: each choice through the menu's own action, one undo step each.
+    std::printf ("[82] The menus of the track, the clip, the marker, the lane, the plugin, the piano roll and Lib: solo isolate and safe, mute point, width, playlists, copied plugins, conform, stretch, silence, ripple, effects, beat lock, insert point, scenes, strum, parallel tracks\n");
+    {
+        juce::String error;
+        const auto settingsFile = takesFolder().getChildFile ("settings.xml");
+        settingsFile.getParentDirectory().createDirectory();
+        auto w = makeWindow (true, settingsFile);
+        auto& view = w->arrange;
+        view.headlessDialogs = true;
+        w->addTracks ({ makeWav ("menu-a.wav").getFullPathName(), makeWav ("menu-b.wav").getFullPathName() });
+        w->editor.addPlugin (0, "Test Gain", -1, error);
+        w->session.projectFile = takesFolder().getChildFile ("menus").getChildFile ("menus.olympus");
+        w->session.projectFile.getParentDirectory().createDirectory();
+        w->refreshNow();
+        const auto track = [&w] (int i) -> Track& { return *w->session.tracks[(size_t) i]; };
+        // the ids a menu offers that can be chosen, its submenus included
+        const std::function<bool (const juce::PopupMenu&, int, bool)> offers = [&offers] (const juce::PopupMenu& menu, int id, bool ticked)
+        {
+            for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
+                if (it.getItem().itemID == id) return it.getItem().isEnabled && it.getItem().isTicked == ticked;
+            return false;
+        };
+        const auto undone = [&w] (const char* label)
+        {
+            const bool named = w->editor.undoLabel() == label;
+            if (! named) std::printf ("      (the step is '%s')\n", w->editor.undoLabel().toRawUTF8());
+            w->undoEdit();
+            return named;
+        };
+        gErrors.clear();
+
+        // the track's switches and width
+        test::check (offers (view.trackNameMenuItems (0), ArrangeView::menuSoloIsolate, false) && offers (view.trackNameMenuItems (0), ArrangeView::menuSoloSafe, false)
+                         && offers (view.trackNameMenuItems (0), ArrangeView::menuMutePreSends, true) && offers (view.trackNameMenuItems (0), ArrangeView::menuWidthFirst, true),
+                     "the track's menu shows the switches and the width as they are");
+        view.trackMenuAction (0, ArrangeView::menuSoloIsolate);
+        test::check (track (0).soloIsolate && offers (view.trackNameMenuItems (0), ArrangeView::menuSoloIsolate, true), "solo isolate goes on and is ticked");
+        w->undoEdit();
+        test::check (! track (0).soloIsolate, "one undo takes it back");
+        view.trackMenuAction (0, ArrangeView::menuSoloSafe);
+        test::check (track (0).soloSafe, "solo safe goes on");
+        w->undoEdit();
+        view.trackMenuAction (0, ArrangeView::menuMutePreSends);
+        test::check (! track (0).soloSafe && ! track (0).mutePreSends, "the mute point moves");
+        w->undoEdit();
+        view.trackMenuAction (0, ArrangeView::menuWidthFirst + 4);
+        test::check (track (0).mutePreSends && juce::exactlyEqual (track (0).width, 0.0f), "Mono is a width of 0");
+        view.trackMenuAction (0, ArrangeView::menuWidthOther);
+        view.finishOpenDialogForTest (true, "35%");
+        test::check (std::abs (track (0).width - 0.35f) < 1e-6f && offers (view.trackNameMenuItems (0), ArrangeView::menuWidthOther, true), "Other takes a number of per cent, and is ticked for it");
+        view.trackMenuAction (0, ArrangeView::menuWidthOther);
+        view.finishOpenDialogForTest (true, "wide");
+        test::check (std::abs (track (0).width - 0.35f) < 1e-6f && gErrors.size() == 1, "a word is refused, and told");
+        w->undoEdit();
+        w->undoEdit();
+        test::check (juce::exactlyEqual (track (0).width, 1.0f), "each width is one undo step");
+
+        // playlists
+        const auto clipsBefore = track (0).clips.size();
+        view.selected = { 0, 0 };
+        view.trackMenuAction (0, ArrangeView::menuPlaylistNew);
+        test::check (track (0).playlists.size() == 2 && track (0).activePlaylist == 1 && track (0).clips.empty() && view.selectedCount() == 0, "a new playlist is empty and plays, and the selection lets go");
+        view.trackMenuAction (0, ArrangeView::menuPlaylistRename);
+        view.finishOpenDialogForTest (true, "second");
+        test::check (track (0).playlistNames()[1] == "second", "the playing one is renamed");
+        view.trackMenuAction (0, ArrangeView::menuPlaylistFirst);
+        test::check (track (0).activePlaylist == 0 && track (0).clips.size() == clipsBefore && offers (view.trackNameMenuItems (0), ArrangeView::menuPlaylistFirst, true)
+                         && offers (view.trackNameMenuItems (0), ArrangeView::menuPlaylistDeleteFirst + 1, false), "the first plays again, with its clips");
+        view.trackMenuAction (0, ArrangeView::menuPlaylistDeleteFirst + 1);
+        test::check (track (0).playlists.size() == 1 && undone ("Delete playlist") && track (0).playlists.size() == 2, "the other is deleted, and undo brings it back");
+        view.trackMenuAction (0, ArrangeView::menuPlaylistCopy);
+        test::check (track (0).playlists.size() == 3 && track (0).clips.size() == clipsBefore && undone ("New playlist"), "a copy starts with the playing clips");
+
+        // the chain of one track on another, and the insert point
+        w->openEditor (0, 0);
+        view.trackMenuAction (0, ArrangeView::menuCopyChainFirst + 1);
+        test::check (track (1).chain.size() == 1 && w->openEditors() == 0 && undone ("Copy chain") && track (1).chain.empty(), "the plugins are copied to the other track");
+        w->choosePoint (0, 0, true);
+        test::check (track (0).chain[0]->postFader && undone ("Plugin post-fader") && ! track (0).chain[0]->postFader, "a plugin goes after the fader, and back");
+
+        // the clip: stretch, pitch, effects, silence, ripple
+        gErrors.clear();
+        const auto clip = [&track] (int i = 0) -> Clip& { return track (0).clips[(size_t) i]; };
+        const auto length = clip().length;
+        view.openClipActionForTest ({ 0, 0 }, ArrangeView::clipStretch);
+        view.finishOpenDialogForTest (true, "150");
+        test::check (std::abs ((double) clip().length / (double) length - 1.5) < 0.001 && offers (view.clipMenuForTest ({ 0, 0 }), ArrangeView::clipUnstretch, false), "150% is half as long again");
+        view.openClipActionForTest ({ 0, 0 }, ArrangeView::clipPitch);
+        view.finishOpenDialogForTest (true, "-3");
+        test::check (clip().pitch == -3.0 && clip().stretch == 1.5, "a pitch keeps the length");
+        view.openClipActionForTest ({ 0, 0 }, ArrangeView::clipPitch);
+        view.finishOpenDialogForTest (true, "30");
+        test::check (clip().pitch == -3.0 && gErrors.size() == 1, "a pitch out of range is refused, and told");
+        view.openClipActionForTest ({ 0, 0 }, ArrangeView::clipFastStretch);
+        test::check (clip().stretchFast, "Fast is a switch");
+        view.openClipActionForTest ({ 0, 0 }, ArrangeView::clipUnstretch);
+        test::check (! clip().isStretched() && clip().length == length, "and the original comes back at its length");
+        for (int i = 0; i < 4; ++i) w->undoEdit();
+        test::check (! clip().isStretched() && clip().length == length, "each was one undo step");
+
+        gErrors.clear();
+        dynamic_cast<juce::AudioProcessor*> (track (0).chain[0]->instance.get())->getParameters()[0]->setValueNotifyingHost (0.25f);
+        view.openClipActionForTest ({ 0, 0 }, ArrangeView::clipEffectsFromTrack);
+        {
+            const juce::ScopedLock sl (w->session.lock);
+            test::check (clip().fx.size() == 1 && clip().fx[0].plugin == "Test Gain" && clip().fx[0].state == w->session.stateOf (*track (0).chain[0]) && clip().file.existsAsFile(), "the track's plugin is rendered on the clip, with its settings");
+        }
+        view.addClipEffect ({ 0, 0 }, "Test Gain");
+        test::check (clip().fx.size() == 2 && offers (view.clipMenuForTest ({ 0, 0 }), ArrangeView::clipEffectRemoveFirst + 1, false), "a second goes after it");
+        view.openClipActionForTest ({ 0, 0 }, ArrangeView::clipEffectRemoveFirst);
+        test::check (clip().fx.size() == 1, "one is taken out");
+        view.openClipActionForTest ({ 0, 0 }, ArrangeView::clipEffectsRestore);
+        test::check (clip().fx.empty() && gErrors.empty(), "and the original comes back");
+        for (int i = 0; i < 4; ++i) w->undoEdit();
+        w->editor.setPluginWet (0, 0, 0.5f, error);
+        view.openClipActionForTest ({ 0, 0 }, ArrangeView::clipEffectsFromTrack);
+        test::check (clip().fx.empty() && gErrors.size() == 1 && gErrors.back().contains ("50%"), "a plugin mixed at half is refused, and told why");
+        w->undoEdit();
+
+        // a render that takes long: the window shows it and holds the edits
+        bool shown = false, held = false;
+        w->editor.runSlow ([&] { juce::Thread::sleep (400); });
+        juce::Timer::callAfterDelay (150, [&] { shown = w->loadingOverlay.isVisible(); held = w->closingTakeForChecks(); });
+        w->editor.runSlow ([] { juce::Thread::sleep (400); });
+        test::check (shown && held && ! w->loadingOverlay.isVisible() && ! w->closingTakeForChecks(), "a slow render pumps the window under a message, and lets go after");
+
+        // ripple: a second clip on this track, and the other track's
+        gErrors.clear();
+        w->editor.addClip (0, makeWav ("menu-a.wav"), length * 2, 0, length, error);
+        w->editor.moveClip (1, 0, length * 3, error);
+        w->refreshNow();
+        view.openClipActionForTest ({ 0, 0 }, ArrangeView::clipRippleDelete);
+        test::check (track (0).clips.size() == 1 && clip().start == length && track (1).clips[0].start == length * 3, "ripple delete closes the gap on this track only");
+        w->undoEdit();
+        view.openClipActionForTest ({ 0, 0 }, ArrangeView::clipRippleDeleteAll);
+        test::check (track (0).clips.size() == 1 && clip().start == length && track (1).clips[0].start == length * 2, "or on every track");
+        w->undoEdit();
+        view.playhead = 1000.0;
+        view.openClipActionForTest ({ 0, 0 }, ArrangeView::clipRippleMove);
+        test::check (clip().start == 1000 && clip (1).start == length * 2 + 1000 && track (1).clips[0].start == length * 3, "ripple move takes what follows along");
+        w->undoEdit();
+        view.openClipActionForTest ({ 0, 0 }, ArrangeView::clipRippleMoveAll);
+        test::check (clip().start == 1000 && track (1).clips[0].start == length * 3 + 1000, "on every track too");
+        w->undoEdit();
+        test::check (gErrors.empty(), "nothing was refused");
+
+        // silence and conform on a track with four hits
+        const int hits = w->editor.addEmptyTrack ("hits");
+        {
+            auto audio = std::make_shared<juce::AudioBuffer<float>> (2, 96000);
+            audio->clear();
+            for (int h = 0; h < 4; ++h)
+                for (int i = 0; i < 4800; ++i)
+                    for (int ch = 0; ch < 2; ++ch)
+                        audio->setSample (ch, h * 24000 + 1200 * (h % 2) + i, 0.8f * std::exp (-(float) i / 900.0f) * std::sin ((float) i * 0.13f));
+            Clip c;
+            c.name = "hits";
+            c.audio = audio;
+            c.length = 96000;
+            {
+                const juce::ScopedLock sl (w->session.lock);
+                w->session.tracks[(size_t) hits]->clips.push_back (c);
+            }
+            w->editor.renameTrack (hits, "four hits", error);   // an edit: the view reads the clip
+        }
+        w->refreshNow();
+        view.openClipActionForTest ({ hits, 0 }, ArrangeView::clipStripSilence);
+        view.finishOpenDialogForTest (true, "-45");
+        test::check (track (hits).clips.size() == 4, test::fmt ("silence is stripped: %d clips", (int) track (hits).clips.size()));
+        w->undoEdit();
+        test::check (track (hits).clips.size() == 1, "in one undo step");
+        view.trackMenuAction (hits, ArrangeView::menuConformFirst + 2);
+        test::check (! track (hits).clips[0].warp.empty() && undone ("Conform to tempo") && track (hits).clips[0].warp.empty(), "the late hits are warped onto the beats, in one step");
+
+        // the marker, the lane, the notes
+        w->editor.addMarker ("here", 48000);
+        w->refreshNow();
+        view.openMarkerActionForTest (0, ArrangeView::markerLock);
+        test::check (w->session.markers[0].beatLocked && offers (view.markerMenuItems (w->session.markers[0]), ArrangeView::markerLock, true) && undone ("Lock marker to beats"), "a marker is locked to its beat");
+        w->editor.addAutomationPoint (0, "volume", 0, -6.0f, AutoCurveType::Linear, error);
+        w->refreshNow();
+        view.deleteShownAutomationLane (0);
+        test::check (track (0).automation.empty() && undone ("Delete automation lane") && track (0).automation.size() == 1, "the lane shown is deleted with its points, and undo brings it back");
+        press (w->addMidiButton);
+        const int midi = (int) w->session.tracks.size() - 1;
+        view.openLaneActionForTest (midi, 0, 2);
+        for (const int pitch : { 60, 64, 67 }) w->editor.addMidiNote (midi, 0, 0.0, 2.0, pitch, 100, error);
+        w->refreshNow();
+        view.onOpenMidiClip ({ midi, 0 });
+        const auto startOf = [&] (int pitch)
+        {
+            for (const auto& n : track (midi).midiClips[0].notes) if (n.pitch == pitch) return n.startBeat;
+            return -1.0;
+        };
+        w->pianoRoll.runToolsActionForTest (14);
+        test::check (startOf (60) == 0.0 && startOf (64) == 1.0 / 16.0 && startOf (67) == 2.0 / 16.0, "a down stroke starts at the low note");
+        w->undoEdit();
+        w->pianoRoll.runToolsActionForTest (15);
+        test::check (startOf (67) == 0.0 && startOf (60) == 2.0 / 16.0, "an up stroke at the high one");
+
+        // scenes and the parallel switch
+        w->editor.setTrackGain (0, -4.0f, error);
+        test::check (w->saveSceneNamed ("verse"), "the mix is saved as a scene");
+        w->editor.setTrackGain (0, -12.0f, error);
+        test::check (w->recallSceneNamed ("verse") && juce::exactlyEqual (track (0).gainDb, -4.0f) && undone ("Recall scene") && juce::exactlyEqual (track (0).gainDb, -12.0f), "and recalled in one step");
+        w->askReplace = [] (const juce::String&) { return false; };
+        test::check (! w->saveSceneNamed ("Verse") && w->session.scenes.size() == 1, "over a scene of that name it asks, and No keeps the old one");
+        w->renameSceneAsked ("verse");
+        view.finishOpenDialogForTest (true, "chorus");
+        test::check (w->session.scenes[0]->name == "chorus" && w->deleteSceneNamed ("chorus") && w->session.scenes.empty(), "renamed, and deleted");
+        w->setParallelTracks (true);
+        test::check (w->session.parallelTracks() && Settings::load (settingsFile).parallelTracks, "parallel tracks go on at once and are kept");
+        w->setParallelTracks (false);
+        test::check (! w->session.parallelTracks() && ! Settings::load (settingsFile).parallelTracks, "and off");
+
+        // a render refuses them all
+        gErrors.clear();
+        w->session.renderBusy = true;
+        view.trackMenuAction (0, ArrangeView::menuSoloIsolate);
+        view.openClipActionForTest ({ 0, 0 }, ArrangeView::clipRippleDelete);
+        w->choosePoint (0, 0, true);
+        w->copyChain (0, 1);
+        w->setParallelTracks (true);
+        const bool saved = w->saveSceneNamed ("busy");
+        w->session.renderBusy = false;
+        test::check (! saved && gErrors.size() == 6 && ! track (0).soloIsolate && ! w->session.parallelTracks(), "a render refuses each of them, with a message");
+    }
+
     tempFolder().deleteRecursively();
     return test::finish ("OlympusUiCheck");
 }

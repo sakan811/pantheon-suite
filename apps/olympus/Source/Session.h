@@ -807,6 +807,8 @@ struct Track
         return juce::isPositiveAndBelow (activePlaylist, (int) playlists.size()) ? playlists[(size_t) activePlaylist].name : juce::String();
     }
     // Every playlist's name in order, the implicit one included.
+    // The playlist that plays (0 for a track with none of its own).
+    int playingPlaylist() const { return playlists.empty() ? 0 : activePlaylist; }
     juce::StringArray playlistNames() const
     {
         juce::StringArray names;
