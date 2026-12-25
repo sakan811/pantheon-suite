@@ -12,7 +12,7 @@
 // What the editor says in its status window when nothing else is being said, so that the plugin is not used for what it cannot do
 // (it measures; it does not process) and what is heard is not mistaken for the master. Plain C++, no JUCE (the notes are shared/ui
 // Note.h). The master plan is the plugin's advice about the *audio*; these notes are about *how it is being used*. Tested by
-// tests/test_main.cpp and pinned by the smoke test.
+// tests/cases/usage_notes.cpp and pinned by the smoke test.
 namespace usage
 {
 struct Input
