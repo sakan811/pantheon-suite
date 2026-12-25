@@ -2,9 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-@README.md
-
-The README above is imported on purpose: it is the user-facing description of the product (features, how to use, build and test commands, file layout, `### Limits`, `### Measured`). Read it as part of these instructions and treat it as the owner of those facts; this file does not repeat them.
+[README.md](README.md) owns the features, the build and test commands, the limits and the measured numbers; it is not loaded with this file, so open only the section you need (`scripts/facts.sh module themis` prints its outline with line numbers).
 
 ## Single sources of truth (read this first)
 
@@ -35,13 +33,20 @@ Rules that keep it that way:
 
 The README's "Core philosophy" says these to the user; this section is what they mean for a change to the code.
 
-- **Clean and transparent: monitoring and decisions only.** Themis never processes the audio: no EQ, dynamics, limiter, gain or dither, bit-exact pass-through, zero latency. A feature belongs here if it helps the user *judge* a master (a measurement, a verdict, a graph, advice); it does not belong if it *processes* the signal. The only output-altering exceptions are `Audition` ([Audition.h](core/include/themis/Audition.h)) and `ListenStage` ([Listen.h](core/include/themis/Listen.h)) — see `## Architecture` below; don't add other output-altering features, and keep the unused mastering chain left in `core/` untouched.
-- **The plugin tells the user what to do, from measurements only.** [MasterAdvisor.h](core/include/themis/MasterAdvisor.h) is the one place that turns measurements into advice (`advise()`, a pure function on `MasterInputs`, tested without a UI). A new check adds its own item there, with the amount and place computed from a measurement, a tooltip-length *why*, a `hear` audition hint where there is something to listen to, and a test; it reuses the verdict functions that already own the limits (`translation::`, `history::`, `lowcrest::`) instead of redefining thresholds. Never invent a number: if a recommended amount is not derived from a measurement, leave it out of the text.
-- **Two kinds of advice, kept apart.** `MasterAdvisor.h` advises on the *audio* (the master plan). How the plugin is *used* (audition or COMPARE left on, no signal, PRESS RESET TO START, a Custom target without a curve, too little audio measured, the first-run checklist and its Next line) and what the GUIDE says (with its glossary) are [UsageNotes.h](plugin/Source/UsageNotes.h): plain C++ on `usage::Input`, produced by the processor (`ThemisProcessor::usageState()`), drawn in the status window between messages (`showIdleStatus()`), tested in `tests/test_main.cpp` and pinned by `plugin_smoke.cpp`. The notes are `ui::Note` from [Note.h](../../shared/ui/include/pantheon/ui/Note.h); keep them to `usage::kMaxChars`, and never put a measurement-based verdict in them.
+- **Clean and transparent: monitoring and decisions only.** Themis never processes the audio: no EQ, dynamics, limiter, gain or dither, bit-exact pass-through, zero latency.
+  - A feature belongs here if it helps the user *judge* a master (a measurement, a verdict, a graph, advice); it does not belong if it *processes* the signal.
+  - The only output-altering exceptions are `Audition` ([Audition.h](core/include/themis/Audition.h)) and `ListenStage` ([Listen.h](core/include/themis/Listen.h)) — see `## Architecture` below; don't add other output-altering features, and keep the unused mastering chain left in `core/` untouched.
+- **The plugin tells the user what to do, from measurements only.** [MasterAdvisor.h](core/include/themis/MasterAdvisor.h) is the one place that turns measurements into advice (`advise()`, a pure function on `MasterInputs`, tested without a UI).
+  - A new check adds its own item there, with the amount and place computed from a measurement, a tooltip-length *why*, a `hear` audition hint where there is something to listen to, and a test; it reuses the verdict functions that already own the limits (`translation::`, `history::`, `lowcrest::`) instead of redefining thresholds.
+  - Never invent a number: if a recommended amount is not derived from a measurement, leave it out of the text.
+- **Two kinds of advice, kept apart.** `MasterAdvisor.h` advises on the *audio* (the master plan).
+  - How the plugin is *used* (audition or COMPARE left on, no signal, PRESS RESET TO START, a Custom target without a curve, too little audio measured, the first-run checklist and its Next line) and what the GUIDE says (with its glossary) are [UsageNotes.h](plugin/Source/UsageNotes.h): plain C++ on `usage::Input`, produced by the processor (`ThemisProcessor::usageState()`), drawn in the status window between messages (`showIdleStatus()`), tested in [tests/cases/usage_notes.cpp](tests/cases/usage_notes.cpp) and pinned by [tests/smoke/editor.cpp](tests/smoke/editor.cpp).
+  - The notes are `ui::Note` from [Note.h](../../shared/ui/include/pantheon/ui/Note.h); keep them to `usage::kMaxChars`, and never put a measurement-based verdict in them.
 - **Everything a mastering check needs, in one place.** New checks should read from the shared analysis (one FFT, one grid) and surface as a readout, a graph or an overlay in the existing editor, with a tooltip explaining the numbers. Say plainly in the UI/README when a limit is a rule of thumb rather than measured data.
-- **Screenshots (`ThemisSmoke`).** Regenerate [docs/screenshot.png](docs/screenshot.png), [docs/graphs.png](docs/graphs.png), and [docs/hold.png](docs/hold.png) with `ThemisSmoke` (all three paths; see [README.md](README.md) `## Build & develop`); if a feature has no visible trace in `runDemoProgramme` ([tests/plugin_smoke.cpp](tests/plugin_smoke.cpp)), extend the demo programme so it does.
+- **Screenshots (`ThemisSmoke`).** Regenerate [docs/screenshot.png](docs/screenshot.png), [docs/graphs.png](docs/graphs.png), and [docs/hold.png](docs/hold.png) with `ThemisSmoke` (all three paths; see [README.md](README.md) `## Build & develop`); if a feature has no visible trace in `runDemoProgramme` ([tests/smoke/support.h](tests/smoke/support.h)), extend the demo programme so it does.
 - **Colour-blindness rule.** A level is never shown by colour alone: every lamp, bar or readout that shows one also carries its word (`themis::plan::levelWord`, drawn through `gui::levelMark`), because about 8 % of men cannot tell red from green.
-- **DRY, in code.** Look for the existing helper before writing logic: [Common.h](core/include/themis/Common.h), `translation::classify`, `kEnergyRanges`, `FrameStats::forEachField`, the `history::` verdicts ([HistoryChecks.h](core/include/themis/HistoryChecks.h), the one place that decides what a graph's verdict line says), `gui::signedDb`/`gui::hzText`, `ui::MeterCell`, `gui::HistoryPanel`, `colours::forLevel`, the test helpers (`analyseWhole`, `runBlocks`). If a second copy of a constant, threshold, formula, label or drawing routine appears, move it to the one place that owns it and use it from both.
+- **DRY, in code.** Look for the existing helper before writing logic: [Common.h](core/include/themis/Common.h), `translation::classify`, `kEnergyRanges`, `FrameStats::forEachField`, the `history::` verdicts ([HistoryChecks.h](core/include/themis/HistoryChecks.h), the one place that decides what a graph's verdict line says), `gui::signedDb`/`gui::hzText`, `ui::MeterCell`, `gui::HistoryPanel`, `colours::forLevel`, the test helpers (`analyseWhole`, `runBlocks`).
+  - If a second copy of a constant, threshold, formula, label or drawing routine appears, move it to the one place that owns it and use it from both.
 
 ## Commands
 
@@ -49,7 +54,8 @@ Build, install, test and screenshot commands live in [README.md](README.md) (`##
 
 - **JUCE-free DSP tests:** `CXX=clang++ make test` (no JUCE or network; compiles with `-Wall -Wextra -Wpedantic -Wconversion`, whereas the plugin target uses JUCE's recommended warning flags and is kept warning-free in Themis' own sources).
 - **CMake options:** `THEMIS_INSTALL_AFTER_BUILD` (default `${APPLE}`; pass `-DTHEMIS_INSTALL_AFTER_BUILD=OFF` to avoid touching `~/Library/Audio/Plug-Ins`), `THEMIS_BUILD_PLUGIN`, `THEMIS_BUILD_TESTS` (default `ON`), `THEMIS_BUILD_SMOKE` (`OFF`).
-- **Running a single test:** [tests/test_main.cpp](tests/test_main.cpp) uses a tiny custom framework (`TEST`, `CHECK`, `CHECK_NEAR`) with no CLI filter; temporarily comment out others or add an early filter in `main()` to iterate on one.
+- **Running a single test:** `build/themis_tests <topic or test name>` (a topic is a file of [tests/cases/](tests/cases); `TEST`, `CHECK` and `CHECK_NEAR` are in [tests/support.h](tests/support.h)), and `ThemisSmoke --group <number or name> [images]` for one group of [tests/smoke/](tests/smoke). A name that matches nothing prints the list and exits 2.
+- **A new test file:** `TEST_FILE (topic)` at its top, a row in the table of [tests/test_main.cpp](tests/test_main.cpp) (its order is the run order) and a line in [CMakeLists.txt](CMakeLists.txt); a file missing from the table fails `make test`.
 
 ## Architecture (index; full text in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): search it for the item before editing the file it names)
 
@@ -87,11 +93,11 @@ Two layers with a hard dependency direction: `plugin/` → `core/`, never the re
 - Built-in target names and the `target` choice (Custom last)
 
 Tests:
-- tests/test_main.cpp (no JUCE; the core library)
-- tests/plugin_smoke.cpp (the plugin through `processBlock`)
+- tests/test_main.cpp (no JUCE; the core library): the table of topics, one file each in tests/cases/, helpers in tests/support.h
+- tests/plugin_smoke.cpp (the plugin through `processBlock`): the table of groups, in tests/smoke/, helpers in tests/smoke/support.h
 
 ## Gotchas
 
 - The README `### Limits` (and `### Measured` on Nyquist white noise) document the limiter's behaviour near Nyquist (the reader under-reads there, and the figures are only good to ~0.1 dB); don't "fix" core tests by loosening ceilings without checking that note.
 - Stereo in/stereo out only; `isBusesLayoutSupported` rejects everything else (no test calls it yet).
-- The README `### Limits` were probed against the code on 2026-10-29 and hold. The probes are not in the repo (scratch programs that include `tests/test_main.cpp` with `main` renamed), so add a `TEST` before relying on their numbers. One probe found a bug (a mix of sources with different offsets was named as one `delay`), fixed by `phasecheck::kMinRunCoherence` and guarded by `phase_check_does_not_name_one_delay_for_sources_with_different_offsets`; the README states the resulting limit.
+- The README `### Limits` were probed against the code on 2026-10-29 and hold. The probes are not in the repo (scratch programs that included the tests with `main` renamed), so add a `TEST` before relying on their numbers. One probe found a bug (a mix of sources with different offsets was named as one `delay`), fixed by `phasecheck::kMinRunCoherence` and guarded by `phase_check_does_not_name_one_delay_for_sources_with_different_offsets`; the README states the resulting limit.

@@ -26,7 +26,13 @@ target_compile_features(themis_core INTERFACE cxx_std_17)
 
 if(THEMIS_BUILD_TESTS)
     enable_testing()
-    add_executable(themis_tests tests/test_main.cpp)
+    # One file per topic; the Makefile takes every file of tests/cases.
+    add_executable(themis_tests tests/test_main.cpp
+        tests/cases/loudness.cpp tests/cases/processors.cpp tests/cases/tonal_analyzer.cpp tests/cases/crest.cpp
+        tests/cases/target_engine.cpp tests/cases/translation.cpp tests/cases/phase.cpp tests/cases/history.cpp
+        tests/cases/clipping.cpp tests/cases/history_verdicts.cpp tests/cases/audition.cpp tests/cases/loudness_monitor.cpp
+        tests/cases/advisor.cpp tests/cases/event_log.cpp tests/cases/advisor_findings.cpp tests/cases/usage_notes.cpp
+        tests/cases/delivery.cpp tests/cases/resonance.cpp tests/cases/plan_copy.cpp)
     target_link_libraries(themis_tests PRIVATE themis_core)
     # UsageNotes.h (the status window's plain-C++ notes and the first-run checklist) is tested here; Note.h is plain C++ in shared/ui.
     target_include_directories(themis_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui/include)
@@ -99,6 +105,13 @@ if(THEMIS_BUILD_PLUGIN)
         juce_add_console_app(ThemisSmoke PRODUCT_NAME "ThemisSmoke")
         target_sources(ThemisSmoke PRIVATE
             tests/plugin_smoke.cpp
+            tests/smoke/audio.cpp
+            tests/smoke/measurements.cpp
+            tests/smoke/session.cpp
+            tests/smoke/reference.cpp
+            tests/smoke/transport.cpp
+            tests/smoke/editor.cpp
+            tests/smoke/frames.cpp
             plugin/Source/Parameters.cpp
             plugin/Source/PluginProcessor.cpp
             plugin/Source/PluginEditor.cpp)

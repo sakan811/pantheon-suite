@@ -16,7 +16,7 @@
 
 // COPY ALL: the whole master plan as ONE pdsp::link text, for the plugins that read it (Iris and Apollo for the bands, Hephaestus
 // for a fill band, Aegis for the limiter line, Castor for the width line). Plain C++, no JUCE: the rules are tested in
-// tests/test_main.cpp, and the master plan's panel only copies the text and shows the status line.
+// tests/cases/plan_copy.cpp, and the master plan's panel only copies the text and shows the status line.
 //
 // The rules, all about one clipboard text that is pasted once in each plugin:
 //  - every copyable item contributes what its own COPY would: its bands, its limiter setting and its width line; the `limiter` line

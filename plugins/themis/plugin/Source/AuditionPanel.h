@@ -118,7 +118,7 @@ public:
         clear.setBounds (titleBounds.removeFromRight (46).reduced (0, 1));
         alertBounds = titleBounds.withTrimmedLeft (juce::roundToInt (juce::GlyphArrangement::getStringWidth (ui::labelFont(), "AUDITION")) + 12);
 
-        // A button fills its row but for a 1 px gap under it (12 px high: the smallest a control may be, see plugin_smoke's audit).
+        // A button fills its row but for a 1 px gap under it (12 px high: the smallest a control may be, see the audit in tests/smoke/editor.cpp).
         const auto button = [] (juce::Rectangle<int> slot) { return slot.reduced (1, 0).withTrimmedBottom (1); };
         // Fit the three groups (a label row each, then one row per source) into what is left.
         const int labelRows = static_cast<int> (groups.size()), rows = themis::kNumSources + 2;
