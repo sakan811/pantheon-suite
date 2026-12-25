@@ -3,6 +3,8 @@
 
 #pragma once
 
+// The plugin's processor: parameters, state, presets and the engine.
+
 #include "Parameters.h"
 #include "Presets.h"
 #include <juce_audio_processors/juce_audio_processors.h>

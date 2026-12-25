@@ -3,6 +3,8 @@
 
 #pragma once
 
+// Small helpers and constants the whole core uses.
+
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>

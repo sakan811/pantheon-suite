@@ -2,7 +2,7 @@
 
 Rules for the shared DSP `shared/dsp` (target `pantheon_dsp`, header-only, namespace `pdsp`). Repo-wide rules, the dependency direction and the build script live in [../../CLAUDE.md](../../CLAUDE.md); read the `shared-change` skill ([../../.claude/skills/shared-change/SKILL.md](../../.claude/skills/shared-change/SKILL.md)) before calling a change here done: it touches every plugin that includes it.
 
-- What two or more plugins both need, and nothing a single plugin owns:
+- What two or more plugins both need, and nothing a single plugin owns (no plugin types, parameters, verdicts, words, colours or GUI):
   - [Biquad.h](include/pantheon/dsp/Biquad.h): double-precision RBJ designs (bell, shelves, notch), Butterworth cascades (12–48 dB/oct), `magnitudeAt` for drawing and tests. Pinned by `ApolloTests`, `AtlasTests`, `CastorTests`, `DionysusTests`, `HeraTests`, `HermesTests`, `HestiaTests`, `IrisTests`, `NemesisTests`, `HephaestusTests`, and Themis `make test`.
   - [AnalyzerTap.h](include/pantheon/dsp/AnalyzerTap.h) and [SpectrumAnalyzer.h](include/pantheon/dsp/SpectrumAnalyzer.h): lock-free FIFOs from audio thread to display and calibrated GUI-free FFT analyzer. Pinned by `HephaestusTests` (test [10] pins calibration), `IrisTests`, `ApolloTests` (`ApolloUiCheck` pins processor tap reads), and `AtlasTests`.
   - [TruePeak.h](include/pantheon/dsp/TruePeak.h): `pdsp::TruePeakReader` (8× 64-tap windowed sinc, plain C++, delayed by `kTruePeakDelay` samples) so plugins agree on true peak. Pinned by `AegisTests`, `HermesTests`, and Themis `make test`.

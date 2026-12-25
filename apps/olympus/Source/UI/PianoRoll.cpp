@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The Pantheon authors
 
+// PianoRollView: drawing and editing the notes, velocities and controllers of a MIDI clip.
+
 #include "PianoRoll.h"
 
 #include "StepGrid.h"

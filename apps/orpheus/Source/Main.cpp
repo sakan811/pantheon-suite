@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The Pantheon authors
 
+// The application and its window.
+
 #include "UI/MainComponent.h"
 
 #include <pantheon/ui/Aspect.h>

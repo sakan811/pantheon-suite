@@ -3,6 +3,8 @@
 
 #pragma once
 
+// One equaliser band: its type, placement and parameters, its filter, and the curve the display draws.
+
 #include <pantheon/dsp/Biquad.h>
 #include <pantheon/dsp/MusicBands.h>
 

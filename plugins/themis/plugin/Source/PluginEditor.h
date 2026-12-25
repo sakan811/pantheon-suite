@@ -3,6 +3,8 @@
 
 #pragma once
 
+// The editor: its controls and displays.
+
 #include "AdvicePanel.h"
 #include "AuditionPanel.h"
 #include "HistoryViews.h"

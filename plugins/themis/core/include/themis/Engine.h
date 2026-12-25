@@ -3,6 +3,8 @@
 
 #pragma once
 
+// The whole signal path and the taps every measurement reads.
+
 #include "Compressor.h"
 #include "Eq.h"
 #include "Limiter.h"

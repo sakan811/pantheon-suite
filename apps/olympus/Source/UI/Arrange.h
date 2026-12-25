@@ -3,6 +3,8 @@
 
 #pragma once
 
+// ArrangeView: the arrangement (track headers, ruler, clips, lanes) and its mouse and menus.
+
 #include "../Edit.h"
 #include "../Session.h"
 

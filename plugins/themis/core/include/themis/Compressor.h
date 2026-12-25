@@ -3,6 +3,8 @@
 
 #pragma once
 
+// A stereo-linked glue compressor with a soft knee.
+
 #include "Biquad.h"
 
 namespace themis

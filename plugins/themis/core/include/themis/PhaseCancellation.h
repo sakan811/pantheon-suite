@@ -3,6 +3,8 @@
 
 #pragma once
 
+// Where left and right cancel, and whether a delay or a flipped polarity explains it.
+
 #include "Translation.h"
 
 #include <algorithm>

@@ -3,6 +3,8 @@
 
 #pragma once
 
+// MixerView: the mixer, one strip per track, and the master.
+
 #include "LampButton.h"
 #include "LevelMeter.h"
 #include "../Edit.h"

@@ -3,6 +3,8 @@
 
 #pragma once
 
+// Finds transients and silences in a buffer.
+
 #include "Stretch.h"
 
 #include <algorithm>

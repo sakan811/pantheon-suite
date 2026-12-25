@@ -3,6 +3,8 @@
 
 #pragma once
 
+// A look-ahead true-peak limiter.
+
 #include <pantheon/dsp/TruePeak.h> // the true peak the Pantheon plugins read (8x, 64 taps); plain C++
 
 #include <vector>

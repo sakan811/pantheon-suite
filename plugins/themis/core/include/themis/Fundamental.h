@@ -3,6 +3,8 @@
 
 #pragma once
 
+// The bass: where its fundamental is, and its level against its harmonics.
+
 #include "Common.h"
 #include "FrameHistory.h"
 

@@ -3,6 +3,8 @@
 
 #pragma once
 
+// The settings and gain computer of one band.
+
 #include <algorithm>
 #include <cmath>
 #include <pantheon/dsp/MusicBands.h>

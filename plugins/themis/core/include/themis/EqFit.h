@@ -3,6 +3,8 @@
 
 #pragma once
 
+// Fits equaliser moves so that the measured balance meets a target curve.
+
 #include "Eq.h"
 #include "EqMove.h"
 #include "Fundamental.h"
