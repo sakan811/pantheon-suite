@@ -44,9 +44,18 @@ juce_add_plugin(Iris
     NEEDS_MIDI_OUTPUT FALSE
     COPY_PLUGIN_AFTER_BUILD ${IRIS_INSTALL_AFTER_BUILD})
 
+# The editor and its display: the plugin, the snapshot and the UI check all compile these.
+set(IRIS_EDITOR_SOURCES
+    Source/PluginEditor.cpp
+    Source/UI/EqViewPaint.cpp
+    Source/UI/EqViewInput.cpp
+    Source/UI/EqViewAnalyser.cpp
+    Source/UI/EqViewReference.cpp
+    Source/UI/EqViewMasking.cpp)
+
 target_sources(Iris PRIVATE
     Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp)
+    ${IRIS_EDITOR_SOURCES})
 
 target_compile_definitions(Iris PUBLIC ${PANTHEON_JUCE_DEFINITIONS})
 
@@ -65,7 +74,9 @@ target_link_libraries(Iris
 # Headless DSP tests (no plugin, no GUI):  cmake --build build --target IrisTests
 # ---------------------------------------------------------------------------------------
 juce_add_console_app(IrisTests PRODUCT_NAME "IrisTests")
-target_sources(IrisTests PRIVATE Tests/Tests.cpp)
+target_sources(IrisTests PRIVATE Tests/Tests.cpp
+    Tests/Cases/Filters.cpp Tests/Cases/Dynamics.cpp Tests/Cases/Saturation.cpp Tests/Cases/Monitoring.cpp
+    Tests/Cases/Robustness.cpp Tests/Cases/Analysis.cpp Tests/Cases/LinearPhase.cpp Tests/Cases/Peers.cpp)
 target_include_directories(IrisTests PRIVATE Source Tests)
 target_link_libraries(IrisTests
     PRIVATE
@@ -82,7 +93,7 @@ set_target_properties(IrisTests PROPERTIES EXCLUDE_FROM_ALL TRUE OSX_ARCHITECTUR
 #   cmake --build build --target IrisSnapshot
 # ---------------------------------------------------------------------------------------
 juce_add_console_app(IrisSnapshot PRODUCT_NAME "IrisSnapshot")
-target_sources(IrisSnapshot PRIVATE Tests/Snapshot.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+target_sources(IrisSnapshot PRIVATE Tests/Snapshot.cpp Source/PluginProcessor.cpp ${IRIS_EDITOR_SOURCES})
 target_include_directories(IrisSnapshot PRIVATE Source Tests)
 target_compile_definitions(IrisSnapshot PRIVATE JucePlugin_Name="${IRIS_PLUGIN_NAME}" JUCE_MODAL_LOOPS_PERMITTED=1 ${PANTHEON_JUCE_DEFINITIONS})
 target_link_libraries(IrisSnapshot
@@ -100,7 +111,7 @@ set_target_properties(IrisSnapshot PROPERTIES EXCLUDE_FROM_ALL TRUE OSX_ARCHITEC
 #   cmake --build build --target IrisUiCheck
 # ---------------------------------------------------------------------------------------
 juce_add_console_app(IrisUiCheck PRODUCT_NAME "IrisUiCheck")
-target_sources(IrisUiCheck PRIVATE Tests/UiCheck.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+target_sources(IrisUiCheck PRIVATE Tests/UiCheck.cpp Source/PluginProcessor.cpp ${IRIS_EDITOR_SOURCES})
 target_include_directories(IrisUiCheck PRIVATE Source Tests)
 target_compile_definitions(IrisUiCheck PRIVATE JucePlugin_Name="${IRIS_PLUGIN_NAME}" JUCE_MODAL_LOOPS_PERMITTED=1 ${PANTHEON_JUCE_DEFINITIONS})
 target_link_libraries(IrisUiCheck
