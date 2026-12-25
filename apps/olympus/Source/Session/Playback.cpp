@@ -487,6 +487,13 @@ void Session::processSlot (Slot& s, juce::AudioBuffer<float>& buf, juce::MidiBuf
 {
     if (s.bypass || s.instance == nullptr)
         return;
+    if (s.tap != nullptr) s.tap->input (buf);
+    runSlot (s, buf, midi);
+    if (s.tap != nullptr) s.tap->output (buf);
+}
+
+void Session::runSlot (Slot& s, juce::AudioBuffer<float>& buf, juce::MidiBuffer& midi)
+{
     const float w = juce::jlimit (0.0f, 1.0f, s.wet);
     if (w >= 0.9999f)
     {

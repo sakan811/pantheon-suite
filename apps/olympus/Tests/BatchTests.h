@@ -15,7 +15,7 @@ inline void batchChecks()
     using olympus::Editor;
     using olympus::Session;
     std::printf ("[108] batch: results in order, a later call sees the earlier ones, one undo step, a refused call rolls everything back "
-                 "(tracks, plugins, history, dirty flag), a dry run changes nothing, file-writing tools are refused up front; 109 tools\n");
+                 "(tracks, plugins, history, dirty flag), a dry run changes nothing, file-writing tools are refused up front; 113 tools\n");
     juce::String err;
 
     const auto build = [&] (Session& s, Editor& ed)
@@ -150,7 +150,7 @@ inline void batchChecks()
         test::check (s.masterDb == 0.0f, "the set_master before each refused call never ran");
     }
 
-    // 7. the server lists 109 tools, batch among them
+    // 7. the server lists 113 tools, batch among them
     {
         Session s;
         olympus::McpServer server (s);
@@ -161,6 +161,6 @@ inline void batchChecks()
         if (tools.getArray() != nullptr)
             for (const auto& t : *tools.getArray())
                 named = named || t["name"].toString() == "batch";
-        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 109 && named, "the server lists 109 tools, batch among them");
+        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 113 && named, "the server lists 113 tools, batch among them");
     }
 }

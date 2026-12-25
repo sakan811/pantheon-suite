@@ -566,9 +566,9 @@ inline void asTheOthers()
     for (const char* tool : { "add_midi_clip", "duplicate_clip", "relink_clip", "delete_notes", "set_automation", "set_marker", "rename_scene", "set_instrument" })
         for (int i = 0; i < listed.size(); ++i)
             if (listed[i]["name"].toString() == tool) { ++named; dry += listed[i]["inputSchema"]["properties"].hasProperty ("dry_run") ? 1 : 0; }
-    test::check (listed.size() == 109 && named == 8 && dry == 8, test::fmt ("109 tools; the 8 new ones that edit take a dry_run (%d, %d)", named, dry));
+    test::check (listed.size() == 113 && named == 8 && dry == 8, test::fmt ("113 tools; the 8 new ones that edit take a dry_run (%d, %d)", named, dry));
     const auto caps = toolJson (r.call ("get_capabilities", "{}"));
-    test::check ((int) caps["tool_count"] == 109 && (int) caps["limits"]["automation_points_set_per_call"] == 5000 && (int) caps["limits"]["describe_midi_controllers_per_call"] == 2000, "get_capabilities reports them and their limits");
+    test::check ((int) caps["tool_count"] == 113 && (int) caps["limits"]["automation_points_set_per_call"] == 5000 && (int) caps["limits"]["describe_midi_controllers_per_call"] == 2000, "get_capabilities reports them and their limits");
 
     const auto song = juce::String ("{\"calls\":[{\"tool\":\"add_track\",\"arguments\":{\"kind\":\"midi\",\"name\":\"Keys\"}},{\"tool\":\"add_midi_clip\",\"arguments\":{\"track\":\"Keys\",\"length_beats\":4}},"
                                     "{\"tool\":\"add_notes\",\"arguments\":{\"track\":0,\"clip\":0,\"notes\":[{\"start_beats\":0,\"duration_beats\":1,\"pitch\":60}]}},{\"tool\":\"duplicate_clip\",\"arguments\":{\"track\":0,\"clip\":0}}");
@@ -723,7 +723,7 @@ inline void mutedClip()
 inline void crudChecks()
 {
     std::printf ("[127] The server edits what it makes: MIDI clips, notes, controllers, automation lanes, markers, scenes, instruments, copies and missing files; each edit one undo step with a dry run, "
-                 "a refusal changes nothing; a muted MIDI clip is silent in every path; 109 tools\n");
+                 "a refusal changes nothing; a muted MIDI clip is silent in every path; 113 tools\n");
     crudcheck::midiClips();
     crudcheck::notesAndControllers();
     crudcheck::automation();

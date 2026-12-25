@@ -123,6 +123,7 @@ struct AnalysisResult
     std::vector<Recommendation> recommendations;
 
     juce::var toVar() const;
+    juce::var curveVar() const;   // the whole 1/6-octave spectrum beside its target: [[hz, measured_db, target_db], ...]
 };
 
 struct TrackAudio

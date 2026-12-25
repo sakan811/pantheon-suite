@@ -1084,7 +1084,16 @@ private:
     using Pool = std::map<juce::String, std::weak_ptr<const juce::AudioBuffer<float>>>;
     Pool pool;
 
-public: // the stretch cache is read and written by the editor under the lock
+public:
+    // How late a track's input arrives: 0, or for a bus the longest latency of what feeds it. Under the lock.
+    int inputLatencyLocked (int track) const
+    {
+        std::vector<int> order, inLat, outLat;
+        computeRoutingLocked (order, inLat, outLat);
+        return inLat[(size_t) track];
+    }
+
+    // The stretch cache is read and written by the editor under the lock.
     // The stretched audio of a source with these parameters, if a live clip holds one (see StretchCacheEntry).
     std::shared_ptr<const juce::AudioBuffer<float>> findStretched (const std::shared_ptr<const juce::AudioBuffer<float>>& source, double rate, double ratio, double pitch,
                                                                    bool fast, const std::vector<StretchWarp>& warp);
@@ -1414,6 +1423,7 @@ private:
 
     // Processes one chain slot in place, blending dry and wet when wet < 0.9999f. Real-time safe (uses pre-allocated dryScratch).
     static void processSlot (Slot& s, juce::AudioBuffer<float>& buf, juce::MidiBuffer& midi);
+    static void runSlot (Slot& s, juce::AudioBuffer<float>& buf, juce::MidiBuffer& midi);
 
     // Copies [start, start + n) of `frozenAudio` into `dest` (cleared first, clamped to buffer length). Audio-thread safe.
     static void copyFrozenSlice (const juce::AudioBuffer<float>& frozenAudio, juce::int64 start, int n, juce::AudioBuffer<float>& dest);

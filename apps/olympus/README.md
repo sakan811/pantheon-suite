@@ -1,6 +1,6 @@
 # Olympus Studio
 
-A multitrack studio for the Pantheon plugins with audio and MIDI tracks, VST3/AU hosting, live recording, stem rendering, and a 109-tool MCP server with which an agent that cannot hear can read, measure, and compare the sound.
+A multitrack studio for the Pantheon plugins with audio and MIDI tracks, VST3/AU hosting, live recording, stem rendering, and a 113-tool MCP server with which an agent that cannot hear can read, measure, and compare the sound.
 
 **Format:** Standalone app (macOS · Linux CI; hosts VST3 + AU on macOS) + `OlympusMcp` stdio server
 
@@ -42,7 +42,7 @@ See [Quick launch](../../README.md#quick-launch) to build and run Olympus (optio
 | **Headphone correction (`MONITOR`)** | Click `+` in `MONITOR` strip, add correction last, shift-click or `CORRECTION / BYPASS` to toggle | Runs on playback only (`monitor.xml`); never baked into stems or `mix.wav`; warns if latency `> 30 ms`. |
 | **Record from interface** | Pick `IN` (`In 1`, `In 1+2`), arm `R` (meter shows live input), set `MON` (`AUTO` or `IN`) to hear the input on headphones, optionally set `COUNT` (0, 1 or 2 bars of clicks) and `PUNCH` (`I` and `O` set its ends; needs layered clips), press `REC` (or `R`), stop (`Space` / `REC`). | Audio writes 32-bit float WAVs to `<project> Recordings/` (or `~/Music/Olympus Recordings/`); lands minus round-trip + monitor + max track latency, trimmed to the punch range. |
 | **Render stems / export** | **Render stems** (`32-bit float` default, `24`/`16-bit`, or `Mix only`) or **Export** (`mix.wav`) | Writes `01-Vocal.wav` etc. + `mix.wav` aligned (chain latency trimmed, up to `1 min` tail); all tracks run block-by-block so Hestia listens across stems. |
-| **Agent mixing (`OlympusMcp`)** | *"Add stems in `~/song/`, put Hestia and Hermes on each, Aegis on vocal, save `song.olympus`, render stems"* | `109` MCP tools edit via `Editor` undo; saving `.olympus` externally auto-reloads a clean window (or prompts if dirty). |
+| **Agent mixing (`OlympusMcp`)** | *"Add stems in `~/song/`, put Hestia and Hermes on each, Aegis on vocal, save `song.olympus`, render stems"* | `113` MCP tools edit via `Editor` undo; saving `.olympus` externally auto-reloads a clean window (or prompts if dirty). |
 
 **Loop takes.** With the loop on and layered clips, `REC` records each pass of the loop as a take, one on top of the last. `TAKES` on the track header opens a lane per take: a drag across a take's lane comps that range, and a click on its `Take N` label puts that take on top.
 
@@ -141,7 +141,7 @@ scripts/build.sh olympus            # OlympusTests and OlympusUiCheck
 scripts/build.sh olympus snap       # docs/screenshot.png, screenshot-record.png, screenshot-mixer.png and screenshot-pianoroll.png
 scripts/showcase.sh olympus         # regenerate docs/showcase.gif
 scripts/build.sh olympus app        # standalone app
-scripts/build.sh olympus OlympusMcp # 109-tool MCP stdio server
+scripts/build.sh olympus OlympusMcp # 113-tool MCP stdio server
 OLYMPUS_PLUGIN_DIR=$PWD/plugins/hermes/build scripts/build.sh olympus tests
 # and that load_preset finds the settings a preset names, by the ids of that plugin:
 OLYMPUS_PRESET_IDS=trim,ref_trim,listen OLYMPUS_PLUGIN_DIR=$PWD/plugins/hermes/build scripts/build.sh olympus tests
