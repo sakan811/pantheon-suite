@@ -8,6 +8,8 @@
 #include <cmath>
 #include <vector>
 
+#include <pantheon/dsp/Fft.h>
+
 namespace hep
 {
 // The Octave fill: harmonics of every partial in a band, made one partial at a time, so that nothing the band holds is ever
@@ -42,29 +44,8 @@ public:
         mask = n - 1;
         hop = n / 4;
 
-        window.resize ((size_t) n);
-        for (int i = 0; i < n; ++i)
-            window[(size_t) i] = 0.5 - 0.5 * std::cos (2.0 * kPi * (double) i / (double) n);
-
-        // Bit reversal and twiddles of the radix-2 transform.
-        bitReverse.resize ((size_t) n);
-        int bits = 0;
-        while ((1 << bits) < n) ++bits;
-        for (int i = 0; i < n; ++i)
-        {
-            int r = 0;
-            for (int b = 0; b < bits; ++b)
-                if (i & (1 << b))
-                    r |= 1 << (bits - 1 - b);
-            bitReverse[(size_t) i] = r;
-        }
-        cosTable.resize ((size_t) n / 2);
-        sinTable.resize ((size_t) n / 2);
-        for (int i = 0; i < n / 2; ++i)
-        {
-            cosTable[(size_t) i] = std::cos (2.0 * kPi * (double) i / (double) n);
-            sinTable[(size_t) i] = -std::sin (2.0 * kPi * (double) i / (double) n);
-        }
+        window = pdsp::hannWindow<double> (n);
+        fft.prepare (n);
 
         // The Hann window's transform at a fractional distance from a bin, 1 at the centre: what a sine looks like in the spectrum.
         kernel.resize ((size_t) (2 * kKernelReach * kKernelSteps + 2));
@@ -160,35 +141,6 @@ private:
         return (0.5 * dirichlet (x) + 0.25 * (dirichlet (x - 1.0) + dirichlet (x + 1.0))) / (0.5 * (double) n);
     }
 
-    // In place, forward (e^-j) transform of the n points in re / im.
-    void fft (std::vector<double>& xr, std::vector<double>& xi) noexcept
-    {
-        for (int i = 0; i < n; ++i)
-        {
-            const int j = bitReverse[(size_t) i];
-            if (j > i)
-            {
-                std::swap (xr[(size_t) i], xr[(size_t) j]);
-                std::swap (xi[(size_t) i], xi[(size_t) j]);
-            }
-        }
-        for (int len = 2; len <= n; len <<= 1)
-        {
-            const int half = len / 2, stride = n / len;
-            for (int start = 0; start < n; start += len)
-                for (int k = 0; k < half; ++k)
-                {
-                    const double wr = cosTable[(size_t) (k * stride)], wi = sinTable[(size_t) (k * stride)];
-                    const size_t a = (size_t) (start + k), b = a + (size_t) half;
-                    const double tr = xr[b] * wr - xi[b] * wi, ti = xr[b] * wi + xi[b] * wr;
-                    xr[b] = xr[a] - tr;
-                    xi[b] = xi[a] - ti;
-                    xr[a] += tr;
-                    xi[a] += ti;
-                }
-        }
-    }
-
     void makeFrame (Channel& ch, double lo, double hi, const double (&weights)[kHarmonics]) noexcept
     {
         // The oldest sample of the last n sits where the next one will be written. The frame is rotated by half its length so
@@ -200,7 +152,7 @@ private:
             re[at] = ch.input[(size_t) ((oldest + i) & mask)] * window[(size_t) i];
             im[at] = 0.0;
         }
-        fft (re, im);
+        fft.transform (re.data(), im.data());
 
         const int half = n / 2;
         for (int m = 0; m <= half; ++m)
@@ -276,7 +228,7 @@ private:
             im[(size_t) (n - q)] = yi[(size_t) q];
         }
         re[0] = im[0] = re[(size_t) half] = im[(size_t) half] = 0.0;
-        fft (re, im);
+        fft.transform (re.data(), im.data());
 
         // Overlap-add: Hann frames at a quarter of their length sum to 2, so each carries half.
         const double gain = 0.5 / (double) n;
@@ -288,8 +240,8 @@ private:
     int n = 2048, mask = 2047, hop = 512;
     long long seen = 0;
 
-    std::vector<double> window, cosTable, sinTable, kernel, re, im, mag, synthRe, synthIm;
-    std::vector<int> bitReverse;
+    std::vector<double> window, kernel, re, im, mag, synthRe, synthIm;
+    pdsp::Fft<double> fft;
     std::array<Channel, maxChannels> channel;
 };
 }

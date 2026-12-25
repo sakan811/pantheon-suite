@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "Fft.h"
+
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -34,72 +36,6 @@ inline float finiteOrZero (float x) noexcept
 {
     return std::isfinite (x) ? x : 0.0f;
 }
-
-inline std::vector<double> hannWindow (int size)
-{
-    std::vector<double> w ((std::size_t) size);
-    for (int i = 0; i < size; ++i)
-        w[(std::size_t) i] = 0.5 - 0.5 * std::cos (2.0 * kPi * i / size);
-    return w;
-}
-
-// Radix-2 complex FFT. Twiddles and the bit-reversal table are made once, so a frame allocates nothing.
-// The inverse is not scaled: it returns N times the inverse transform.
-class Fft
-{
-public:
-    explicit Fft (int size)
-        : n (size), rev ((std::size_t) size), twiddle ((std::size_t) size / 2)
-    {
-        int bits = 0;
-        while ((1 << bits) < n)
-            ++bits;
-        for (int i = 0; i < n; ++i)
-        {
-            int r = 0;
-            for (int b = 0; b < bits; ++b)
-                if (i & (1 << b))
-                    r |= 1 << (bits - 1 - b);
-            rev[(std::size_t) i] = r;
-        }
-        for (int k = 0; k < n / 2; ++k)
-            twiddle[(std::size_t) k] = std::polar (1.0, -2.0 * kPi * k / n);
-    }
-
-    void forward (std::complex<double>* x) const noexcept { transform (x, false); }
-    void inverse (std::complex<double>* x) const noexcept { transform (x, true); }
-
-private:
-    void transform (std::complex<double>* x, bool inv) const noexcept
-    {
-        for (int i = 0; i < n; ++i)
-        {
-            const int r = rev[(std::size_t) i];
-            if (r > i)
-                std::swap (x[i], x[r]);
-        }
-        for (int len = 2; len <= n; len <<= 1)
-        {
-            const int half = len / 2;
-            const int step = n / len;
-            for (int start = 0; start < n; start += len)
-                for (int j = 0; j < half; ++j)
-                {
-                    std::complex<double> w = twiddle[(std::size_t) (j * step)];
-                    if (inv)
-                        w = std::conj (w);
-                    const std::complex<double> a = x[start + j];
-                    const std::complex<double> b = x[start + j + half] * w;
-                    x[start + j] = a + b;
-                    x[start + j + half] = a - b;
-                }
-        }
-    }
-
-    int n;
-    std::vector<int> rev;
-    std::vector<std::complex<double>> twiddle;
-};
 
 // Piecewise linear through the anchors; the end segments continue past the ends, so the edge frames still map.
 template <bool Forward>
@@ -228,7 +164,7 @@ inline std::vector<std::vector<float>> timeStretch (const std::vector<const floa
 
     // The synthesis windows overlap-add to a sum that depends only on the output position modulo the hop;
     // it is computed once per residue and divided out.
-    const auto window = detail::hannWindow (N);
+    const auto window = hannWindow<double> (N);
     std::vector<double> norm ((std::size_t) hop, 0.0);
     for (int r = 0; r < hop; ++r)
         for (int64_t j = -(int64_t) half / hop - 2; j <= (int64_t) half / hop + 2; ++j)
@@ -238,7 +174,7 @@ inline std::vector<std::vector<float>> timeStretch (const std::vector<const floa
                 norm[(std::size_t) r] += window[(std::size_t) i] * window[(std::size_t) i];
         }
 
-    detail::Fft fft (N);
+    const Fft<double> fft (N);
     std::vector<std::vector<std::complex<double>>> spec (numChannels, std::vector<std::complex<double>> ((std::size_t) N));
     std::vector<std::vector<std::complex<double>>> prev (numChannels, std::vector<std::complex<double>> ((std::size_t) N));
     std::vector<std::complex<double>> work ((std::size_t) N);
@@ -257,7 +193,7 @@ inline std::vector<std::vector<float>> timeStretch (const std::vector<const floa
     {
         for (int i = 0; i < N; ++i)
             dest[(std::size_t) i] = std::complex<double> (sample (c, centre - half + i) * window[(std::size_t) i], 0.0);
-        fft.forward (dest.data());
+        fft.transform (dest.data(), false);
     };
 
     // Frames whose window reaches the output, with one spare frame at each end.
@@ -355,7 +291,7 @@ inline std::vector<std::vector<float>> timeStretch (const std::vector<const floa
             }
             for (int b = 1; b < half; ++b)
                 work[(std::size_t) (N - b)] = std::conj (work[(std::size_t) b]);
-            fft.inverse (work.data());
+            fft.transform (work.data(), true);
             for (int i = 0; i < N; ++i)
             {
                 const int64_t n = ts - half + i;
