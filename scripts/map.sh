@@ -5,13 +5,14 @@
 # A map of the code, made from the code, so it cannot go stale: read this before opening files.
 #
 #   scripts/map.sh                    the whole repository: every module with its size, and every shared header with its purpose
-#   scripts/map.sh <module> [text]    one plugin, app or `shared`: each source file with its size and purpose (only paths holding `text`)
+#   scripts/map.sh <module> [text]    one plugin, app or `shared`: each source file with its size and purpose (only paths holding `text`,
+#                                     or all of several texts); without a text the tests are only counted: `map.sh <module> tests` lists them
 #   scripts/map.sh find <name> [module]   where a function, class, constant or macro whose name holds `name` is declared (path:line)
 #
 # A file's purpose is the comment above its first code; `scripts/facts.sh repo` fails a source file that has none.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-[ "${1:-}" = -h ] || [ "${1:-}" = --help ] && { sed -n '5,11p' "scripts/map.sh" | sed 's/^# \{0,1\}//'; exit 0; }
+[ "${1:-}" = -h ] || [ "${1:-}" = --help ] && { sed -n '5,12p' "scripts/map.sh" | sed 's/^# \{0,1\}//'; exit 0; }
 exec python3 -I - "$@" <<'PY'
 import os, re, signal, subprocess, sys
 signal.signal(signal.SIGPIPE, signal.SIG_DFL)   # `| head` ends it quietly
@@ -20,23 +21,27 @@ listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-s
 files = [f for f in listed if f.endswith((".h", ".cpp")) and f.split("/")[0] in ("plugins", "apps", "shared") and os.path.isfile(f)]
 read = lambda f: open(f, encoding="utf-8", errors="replace").read()
 
+is_test = lambda f: "/tests/" in f.lower()
+
 def module(f):
     p = f.split("/")
     return "/".join(p[:2])
 
-def purpose(text, most=150):
+END = re.compile(r"""(?<!\be\.g)(?<!\bi\.e)(?<!\bvs)(?<!\bcf)[.!?]["')`]*(?=\s|$)""")   # a full stop, not the one in "e.g." or in "Tests.cpp"
+
+def purpose(text, most=150, least=20):   # `least`: "The display." says too little, so the next sentence comes with it
     said = []   # a comment inside the first class is about a member, so it does not count
     for line in text.split("\n")[2:]:
         s = line.strip()
         if s.startswith("//"):
             if not re.search(r"[A-Za-z]{3}", s) or s.startswith(("// ---", "// ===")): continue
             said.append(s.lstrip("/ ").strip())
-            if re.search(r"[.:](\s|$)", said[-1]) or len(" ".join(said)) > most: break
+            if END.search(" ".join(said), least) or len(" ".join(said)) > most: break
         elif said: break
         elif s and not re.match(r"#|using |namespace\b|\{|template\b|(class|struct) \w+;", s): break
     s = " ".join(said)
-    m = re.match(r"(.*?[.:])\s", s + " ")
-    s = m.group(1) if m and len(m.group(1)) > 20 else s
+    m = END.search(s, least)
+    s = s[:m.end()] if m else s
     return s if len(s) <= most else s[:most].rsplit(" ", 1)[0] + " ..."
 
 def definitions(text):
@@ -104,10 +109,13 @@ elif args[:1] == ["find"] and len(args) > 1:
     if n > 60: print("... %d more: give a longer name or a module" % (n - 60))
     if n == 0: print("nothing is defined under that name")
 elif args:
-    name, text = args[0].rstrip("/").split("/")[-1], args[1] if len(args) > 1 else ""
+    name, texts = args[0].rstrip("/").split("/")[-1], [a.lower() for a in args[1:]]
     base = next((b for b in ("plugins/" + name, "apps/" + name, name) if os.path.isdir(b)), None)
     if base is None: sys.exit("no plugin, app or folder called '%s'" % name)
-    show([f for f in files if f.startswith(base + "/") and text.lower() in f.lower()], base)
+    found = [f for f in files if f.startswith(base + "/") and all(t in f.lower() for t in texts)]
+    tests = [] if texts else [f for f in found if is_test(f)]
+    show([f for f in found if f not in tests], base)
+    if tests: print("tests: %d files, %d lines (`scripts/map.sh %s tests` lists them)" % (len(tests), sum(read(f).count("\n") for f in tests), name))
 else:
     print("modules (source lines, test lines; what each is: docs/MODULES.md; `scripts/map.sh <name>` for its files)")
     for m in sorted({module(f) for f in files if not f.startswith("shared/")}):
@@ -115,8 +123,8 @@ else:
         for f in files:
             if f.startswith(m + "/"):
                 n = read(f).count("\n")
-                if "/Tests/" in f or "/tests/" in f: test += n
+                if is_test(f): test += n
                 else: src += n
         print("  %s: %d, %d" % (m, src, test))
-    show([f for f in files if f.startswith("shared/") and "/Tests/" not in f], ".")
+    show([f for f in files if f.startswith("shared/") and not is_test(f)], ".")
 PY

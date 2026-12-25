@@ -6,16 +6,17 @@ Rules for the whole repository. A module's own rules are in `plugins/<name>/CLAU
 
 ```bash
 scripts/map.sh                       # the whole repository: modules with sizes, shared headers with their purpose
-scripts/map.sh <name> [text]         # one module's files, each with its size and purpose
+scripts/map.sh <name> [text]         # one module's files, each with its size and purpose (`tests` for its test files)
 scripts/map.sh find <word> [name]    # where a function, class or constant is defined
 scripts/facts.sh module <name>       # its targets, tests, shared headers, and its docs by line number
-scripts/build.sh <name> [check]      # build and run its checks
+scripts/build.sh <name> [check]      # build and run its checks: prints the failures and the log paths (-v: everything)
+scripts/build.sh <name> ui=<group>   # one group of a check program that takes one (also tests=<group>)
 scripts/facts.sh repo && scripts/facts.sh suite   # every rule a script can check
 ```
 
 - **A task in one module:** its `CLAUDE.md`, then the map narrowed to the topic, then only the files the map names. Read a rule's full text (`docs/RULES.md`, `ARCHITECTURE.md` or `INVARIANTS.md`: search its title) before editing the code it names.
 - **A broad task** (compare modules, change something everywhere, "how does the suite do X"): `scripts/map.sh`, [docs/MODULES.md](docs/MODULES.md) (roles and how modules connect), then `scripts/map.sh find <word>` or one Grep across `plugins apps shared`. Open one module as the example and check the rest by search, not by reading each. If many files must be read, have read-only agents each return a short answer with `path:line`.
-- Never read a file over 400 lines whole. Pipe long build and test output to a file and read the failures.
+- Never read a file over 400 lines whole, and search a log instead of printing it.
 
 | The task | Start with |
 |---|---|
@@ -37,7 +38,7 @@ Invoke a matching skill before you start, unprompted. Skills live in [.claude/sk
 - **A new test is seen to fail** without the change it is for.
 - **At most 2 rounds** of autonomous fixing or CI retries, then ask the user.
 - **The writer does not review:** an independent `check diff` and `scripts/facts.sh repo` before a commit or PR. A change a script checks fully (a typo, a link) needs no agent. Never say "done" on an agent's word or an unrun build.
-- **Split by topic:** a source file past about 1500 lines is hard to work in; put code in a `.cpp` per topic, and start every file with one comment saying what it is for (the map prints it, `facts.sh` checks it).
+- **Split by topic:** a source file has at most 1500 lines; put code in a `.cpp` per topic, and start every file with one comment saying what it is for (the map prints its first sentence). `facts.sh repo` checks both.
 - A convention corrected twice becomes a check in `scripts/facts.sh`, a hook or a test, not more prose. Hooks ([scripts/hooks/](scripts/hooks)) and CI refuse what breaks the rules above.
 
 ## Layout and dependency direction

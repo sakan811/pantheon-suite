@@ -9,7 +9,7 @@
 #   scripts/facts.sh suite            dependency direction, who uses each shared/ header, what every module has: lines as above
 #   scripts/facts.sh module <name>    one plugin or app: targets, test groups, files, outline of its CLAUDE.md and README (line numbers)
 #   scripts/facts.sh checks [commit]  the check every pull request gets from each CI job, by name: what GitHub must require on main
-#   scripts/facts.sh route [base]     the agents that own the changed files (default base: main), one `agent: files` line each
+#   scripts/facts.sh route [base]     the agents that own the changed files (default base: origin/main, or main without one), one `agent: files` line each
 #
 # A FAIL line is a mechanical fact (a file is missing, a header absent): it needs no judgement and no second look. What it cannot decide
 # (does a caption match its picture, is a design right) is left to the agents, which say so.
@@ -101,6 +101,12 @@ for md in sys.stdin.read().split():
     bad=$(scripts/map.sh --no-purpose | tr '\n' ' ')
     if [ -z "$bad" ]; then say ok map "every source file says what it is for (scripts/map.sh)"; else say FAIL map "no first comment saying what the file is for: $bad"; fi
 
+    bad=$(git ls-files --cached --others --exclude-standard -- plugins apps shared | grep -E '\.(h|cpp)$' | while read -r f; do
+              [ -f "$f" ] || continue
+              n=$(wc -l < "$f" | tr -d ' '); [ "$n" -le 1500 ] || echo "$f ($n)"
+          done | tr '\n' ' ')
+    if [ -z "$bad" ]; then say ok file-size "no source file is over 1500 lines"; else say FAIL file-size "over 1500 lines, split by topic: $bad"; fi
+
     # agents: frontmatter name = file name, the mirror has the same set
     bad=""
     for f in .claude/agents/*.md; do
@@ -187,13 +193,13 @@ cmd_module()
     for b in plugins apps; do [ -f "$b/$name/CMakeLists.txt" ] && m="$b/$name"; done
     [ -n "$m" ] || { echo "no plugin or app called '$name'" >&2; exit 2; }
     echo "module: $m ($(echo "$m" | cut -d/ -f1 | sed 's/s$//'))"
-    echo "build: scripts/build.sh $name [check|tests|ui|snap|app|vst3|au|all]"
+    echo "build: scripts/build.sh $name [check|tests|ui|tests=<group>|ui=<group>|snap|app|vst3|au|all]"
     echo "targets: $(grep -hoE '(add_executable|juce_add_[a-z_]+)\s*\(\s*[A-Za-z0-9_]+' "$m/CMakeLists.txt" | sed -E 's/.*\(\s*//' | sort -u | tr '\n' ' ')"
     local srcd="$m/Source" testd="$m/Tests"
     [ "$m" = "plugins/themis" ] && { srcd="$m/core $m/plugin"; testd="$m/tests"; }
-    echo "source: $(git ls-files $srcd | wc -l | tr -d ' ') files, $(git ls-files $srcd | xargs cat 2>/dev/null | wc -l | tr -d ' ') lines; tests: $(git ls-files $testd | wc -l | tr -d ' ') files"
+    echo "source: $(git ls-files --cached --others --exclude-standard $srcd | wc -l | tr -d ' ') files, $(git ls-files --cached --others --exclude-standard $srcd | xargs cat 2>/dev/null | wc -l | tr -d ' ') lines; tests: $(git ls-files --cached --others --exclude-standard $testd | wc -l | tr -d ' ') files"
     local last
-    last=$(grep -hoE '(// \[[0-9]{1,3}\]|"(\\n)?\[[0-9]{1,3}\])' $(git ls-files "$testd" | grep -E '\.(h|cpp)$') 2>/dev/null | grep -oE '[0-9]+' | sort -n | tail -1)
+    last=$(grep -hoE '(// \[[0-9]{1,3}\]|"(\\n)?\[[0-9]{1,3}\])' $(git ls-files --cached --others --exclude-standard "$testd" | grep -E '\.(h|cpp)$') 2>/dev/null | grep -oE '[0-9]+' | sort -n | tail -1)
     echo "highest test group number: ${last:-none found}"
     echo "docs: $(ls "$m"/docs 2>/dev/null | tr '\n' ' ')"
     echo "shared used:$(for h in $(git ls-files shared | grep -E '\.h$'); do grep -rqF "${h#shared/*/include/}" $srcd 2>/dev/null && printf ' %s' "${h#shared/}"; done)"
@@ -206,7 +212,9 @@ cmd_module()
 
 cmd_route()
 {
-    local base="${1:-main}" files
+    local base="${1:-}" files
+    # the local main is often behind: comparing with it would name the owners of work that is already merged
+    [ -n "$base" ] || { base=main; git rev-parse -q --verify refs/remotes/origin/main >/dev/null && base=origin/main; }
     files=$( { git diff --name-only "$base"... 2>/dev/null; git diff --name-only; git diff --name-only --cached; git ls-files --others --exclude-standard; } | sort -u | grep -v '^$')
     [ -n "$files" ] || { echo "no changed files against $base"; return 0; }
     echo "$files" | python3 -I -c '
