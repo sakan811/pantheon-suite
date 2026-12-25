@@ -106,7 +106,9 @@ for w in "$@"; do
         vst3)  add "${Name}_VST3" no      || echo "no VST3 target for $name" >&2 ;;
         au)    add "${Name}_AU" no        || echo "no AU target for $name" >&2 ;;
         app)   add "${Name}_Standalone" no || add "$Name" no || echo "no standalone for $name" >&2 ;;
-        all)   for t in Tests UiCheck HostCheck; do add "$Name$t" run || true; done
+        all)   add "${Name}Tests" run || add "${name}_tests" run || true
+               add "${Name}UiCheck" run || add "${Name}DevTool" run || add "${Name}Smoke" run || true
+               add "${Name}HostCheck" run || true
                for t in _VST3 _AU _Standalone; do add "$Name$t" no || true; done ;;
         *)     has "$w" && { build_list+=("$w"); case "$w" in *Tests|*UiCheck|*Snapshot|*HostCheck|*Smoke) run_list+=("$w"); group_list+=("");; esac; } || { echo "no target '$w' in $name" >&2; exit 2; } ;;
     esac
