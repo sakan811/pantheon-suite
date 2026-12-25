@@ -9,7 +9,8 @@
 #   <name>   a folder of plugins/ or apps/ (hestia, aegis, orpheus, ...)
 #   what     check (default)  the DSP tests and the editor check, built together and run
 #            tests | ui | snap | host   <Name>Tests, <Name>UiCheck, <Name>Snapshot, <Name>HostCheck (built and run; snap writes docs/screenshot.png;
-#                                       Harmonia's editor check is `HarmoniaDevTool selftest`)
+#                                       Harmonia's editor check is `HarmoniaDevTool selftest`, Themis' is ThemisSmoke; host
+#                                       loads the built VST3, so ask for vst3 with it)
 #            vst3 | au | app            the plugin formats and the standalone (built, not run)
 #            all                        everything above that the plugin has
 #            anything else              taken as a CMake target name, built (and run if it is a console tool)
@@ -24,7 +25,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-[ $# -ge 1 ] || { sed -n '5,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 1 ] || { sed -n '5,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 
 name="$1"; shift
 dir=""
@@ -60,7 +61,8 @@ add() { # add <target> <run?>
 }
 for w in "$@"; do
     case "$w" in
-        check) add "${Name}Tests" run || add "${name}_tests" run || true; add "${Name}UiCheck" run || add "${Name}DevTool" run || true ;;
+        check) add "${Name}Tests" run || add "${name}_tests" run || { echo "no tests target for $name" >&2; exit 2; }
+               add "${Name}UiCheck" run || add "${Name}DevTool" run || add "${Name}Smoke" run || { echo "no editor check for $name" >&2; exit 2; } ;;
         tests) add "${Name}Tests" run || add "${name}_tests" run || echo "no tests target for $name" >&2 ;;
         ui)    add "${Name}UiCheck" run   || add "${Name}DevTool" run || echo "no UiCheck for $name" >&2 ;;
         snap)  add "${Name}Snapshot" run  || echo "no Snapshot for $name" >&2 ;;
@@ -85,6 +87,10 @@ for t in ${run_list[@]+"${run_list[@]}"}; do
     echo ">> running $t"
     case "$t" in
         *Snapshot) (cd "$dir" && "$exe" docs/screenshot.png) || status=1 ;;
+        *HostCheck)
+            vst3="$(find "$build" -type d -name '*.vst3' -path '*_artefacts/*' 2>/dev/null | head -1)"
+            [ -n "$vst3" ] || { echo "$t loads the built VST3: build it too (scripts/build.sh $name vst3 host)" >&2; status=1; continue; }
+            (cd "$dir" && "$exe" "$vst3") || status=1 ;;
         *DevTool)  (cd "$dir" && "$exe" selftest) || status=1 ;;
         *)         (cd "$dir" && "$exe") || status=1 ;;
     esac
