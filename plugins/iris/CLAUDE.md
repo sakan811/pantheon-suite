@@ -13,7 +13,7 @@ Build, test and snapshot commands live in [README.md](README.md) (`## Build & de
 ## Layout
 
 ```
-Source/DSP/        no GUI dependencies; everything here is covered by Tests/Tests.cpp
+Source/DSP/        no GUI dependencies; everything here is covered by Tests/Cases/*.cpp
   Band.h             BandType, Placement, BandParams, BandFilter (biquad or Butterworth cascade), bandResponseDb(): the curve the display draws
   Dynamics.h         Detector (band-matched filter + smoothed mean square) and dynamicOffsetDb(): the gain computer; DynamicsUsage (the editor's "never moves / always at full range" check)
   ResonanceFinder.h  narrow, lasting peaks in a spectrum (the display's markers); GUI-free, fed by the display's timer
@@ -26,9 +26,9 @@ Source/DSP/        no GUI dependencies; everything here is covered by Tests/Test
   Engine.h           the whole signal path, the tick, solo, delta, gain match, meters, analyzer taps
 Source/Parameters.h  band helpers
 Source/Presets.h  the factory presets
-Source/UI/           `UI/IrisUi.h` (Iris' own words/colours), `UI/EqView.h` (display)
+Source/UI/           `UI/IrisUi.h` (Iris' own words/colours), `UI/EqView.h` (the display: the class; its code is in EqViewPaint, EqViewInput, EqViewAnalyser, EqViewReference and EqViewMasking.cpp)
 ../../shared/dsp/    Biquad.h (with the EQ designs), AnalyzerTap.h, SpectrumAnalyzer.h, BandLink.h (PASTE), MusicBands.h (the six bands and their splitter): shared with Hephaestus and Themis, namespace `pdsp`
-Tests/               HostCheck.cpp (loads the VST3), TestSignals.h
+Tests/               Tests.cpp (the table of groups; `IrisTests masking` runs one), Cases/ (the DSP tests, one file per topic; Support.h is what they share), HostCheck.cpp (loads the VST3), TestSignals.h
 ```
 
 ## Rules that keep it correct (index; full text in [docs/RULES.md](docs/RULES.md): search it for the title before editing the code it names)

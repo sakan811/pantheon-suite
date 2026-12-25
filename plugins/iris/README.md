@@ -150,7 +150,7 @@ scripts/showcase.sh iris              # regenerate docs/showcase.gif
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target Iris_VST3 Iris_AU Iris_Standalone -j 10   # add -DIRIS_INSTALL_AFTER_BUILD=ON to install (macOS)
 
-cmake --build build --target IrisTests && ./build/IrisTests_artefacts/Release/IrisTests
+cmake --build build --target IrisTests && ./build/IrisTests_artefacts/Release/IrisTests   # add masking, solo, ... to run only the groups with that in their name
 cmake --build build --target IrisUiCheck && ./build/IrisUiCheck_artefacts/Release/IrisUiCheck
 cmake --build build --target IrisHostCheck && ./build/IrisHostCheck_artefacts/Release/IrisHostCheck "build/Iris_artefacts/Release/VST3/Iris Prism.vst3"
 cmake --build build --target IrisSnapshot && ./build/IrisSnapshot_artefacts/Release/IrisSnapshot docs/screenshot.png "Mono Bass, Wide Air" band=2
