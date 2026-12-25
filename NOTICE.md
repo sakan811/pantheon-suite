@@ -36,7 +36,7 @@ and apply to any binary you build.
 
 ## Ardour (reference for Olympus)
 
-Olympus' roadmap ([apps/olympus/docs/ROADMAP.md](apps/olympus/docs/ROADMAP.md)) takes the design of its engine's foundations from **Ardour** (<https://ardour.org>, GPL-2.0-or-later, copyright its authors; source at <https://github.com/Ardour/ardour>): time, processing graph, disk I/O, transport, regions, mixer and export. **No Ardour code is in this repository yet.** A file copied from it keeps its own copyright and licence header, is used under the "or any later version" grant (so under the AGPL here), and is listed in this section, with the files and the commit, in the same commit that adds it. A local checkout is read for reference only, in the git-ignored `third_party/`, and is never built or run.
+Olympus ([its rules](apps/olympus/docs/RULES.md)) takes the design of its engine's foundations from **Ardour** (<https://ardour.org>, GPL-2.0-or-later, copyright its authors; source at <https://github.com/Ardour/ardour>): time, processing graph, disk I/O, transport, regions, mixer and export. **No Ardour code is in this repository.** A file copied from it keeps its own copyright and licence header, is used under the "or any later version" grant (so under the AGPL here), and is listed in this section, with the files and the commit, in the same commit that adds it. A local checkout is read for reference only, in the git-ignored `third_party/`, and is never built or run.
 
 ## Third-party plugins hosted by Olympus
 

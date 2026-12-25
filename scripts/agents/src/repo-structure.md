@@ -1,6 +1,6 @@
 ---
 name: repo-structure
-description: Read-only auditor of the repository's shape: the layout, the one-way dependency direction (plugins and apps to shared, never back or sideways), build tooling (scripts/build.sh, cmake/Juce.cmake, the shared compile switches), and that every plugin and app has the same files. Use before a release-sized change, after adding a module, or when asked "is the repo in order". Whole repo only; one module goes to its m-<name> agent.
+description: Read-only auditor of the repository's shape: the layout, the one-way dependency direction (plugins and apps to shared, never back or sideways), build tooling (scripts/build.sh, cmake/Juce.cmake, the shared compile switches), and that every plugin and app has the same files. Use before a release-sized change, after adding a module, or when asked "is the repo in order". Whole repo only; one module goes to its `module-owner`.
 model: haiku
 tools: Read, Grep, Glob, Bash
 maxTurns: 14

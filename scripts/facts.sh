@@ -68,13 +68,13 @@ cmd_repo()
 
     bad=$(grep -nE '^\s+paths(-ignore)?:' .github/workflows/*.yml | head -5)
     if [ -z "$bad" ]; then say ok ci-paths "no workflow filters its triggers by paths:"; else say FAIL ci-paths "paths: filter at $(echo "$bad" | tr '\n' ' ')"; fi
-    bad=$(grep -nE '^\s*-?\s*uses:\s' .github/workflows/*.yml | grep -vE 'uses:\s+[^ @]+@[0-9a-f]{40}\b|uses:\s+\./' | head -5)
+    bad=$(grep -nE '^\s*-?\s*uses:\s' .github/workflows/*.yml .github/actions/*/action.yml | grep -vE 'uses:\s+[^ @]+@[0-9a-f]{40}\b|uses:\s+\./' | head -5)
     if [ -z "$bad" ]; then say ok ci-pins "every action is pinned to a commit SHA"; else say FAIL ci-pins "not SHA-pinned: $(echo "$bad" | tr '\n' ' ')"; fi
     bad=$(cmd_checks | sort | uniq -d | tr '\n' ';')
     if [ -z "$bad" ]; then say ok ci-check-names "every CI check has a name of its own"; else say FAIL ci-check-names "used by more than one job, so GitHub cannot require each: $bad"; fi
     bad=$(grep -LE '^permissions:' .github/workflows/*.yml | tr '\n' ' ')
     if [ -z "$bad" ]; then say ok ci-permissions "every workflow sets permissions:"; else say FAIL ci-permissions "no top-level permissions: in $bad"; fi
-    bad=$(grep -nE 'actions/(upload|download)-artifact|softprops/action-gh-release|gh release' .github/workflows/*.yml | head -3)
+    bad=$(grep -nE 'actions/(upload|download)-artifact|softprops/action-gh-release|gh release' .github/workflows/*.yml .github/actions/*/action.yml | head -3)
     if [ -z "$bad" ]; then say ok ci-no-release "no artifact upload or release step"; else say FAIL ci-no-release "$(echo "$bad" | tr '\n' ' ')"; fi
 
     bad=$(git ls-files -- '*.md' | grep -v '^third_party/' | xargs grep -nE 'JUCE[ -]v?[0-9]+(\.[0-9]+)*' 2>/dev/null | head -5)
@@ -96,6 +96,11 @@ for md in sys.stdin.read().split():
 ' | head -8)
     if [ -z "$bad" ]; then say ok md-links "every relative link and image resolves"; else say FAIL md-links "$(echo "$bad" | tr '\n' ';')"; fi
 
+    bad=$(for m in $(modules); do n=$(basename "$m"); [ "$n" = themis ] && n=build; [ -f ".github/workflows/$n.yml" ] || echo "$m"; done | tr '\n' ' ')
+    if [ -z "$bad" ]; then say ok ci-modules "every plugin and app has a workflow (Themis' is build.yml)"; else say FAIL ci-modules "no workflow for $bad"; fi
+    bad=$(scripts/map.sh --no-purpose | tr '\n' ' ')
+    if [ -z "$bad" ]; then say ok map "every source file says what it is for (scripts/map.sh)"; else say FAIL map "no first comment saying what the file is for: $bad"; fi
+
     # agents: frontmatter name = file name, the mirror has the same set
     bad=""
     for f in .claude/agents/*.md; do
@@ -113,7 +118,7 @@ for md in sys.stdin.read().split():
     # the module map and the split CLAUDE.md files: every module is listed, and a CLAUDE.md that moved detail out links it
     bad=$(for m in $(modules); do n=$(basename "$m"); grep -q "($m/\|(\.\./$m/\|\.\./$m/" docs/MODULES.md 2>/dev/null || grep -q "$m/README.md" docs/MODULES.md 2>/dev/null || echo "$n"; done | tr '\n' ' ')
     if [ -z "$bad" ]; then say ok module-map "docs/MODULES.md lists every plugin and app"; else say FAIL module-map "not in docs/MODULES.md: $bad"; fi
-    bad=$(for m in $(modules); do for f in "$m"/docs/*.md; do [ -f "$f" ] || continue; b=$(basename "$f"); [ "$b" = ROADMAP.md ] && continue; grep -q "docs/$b" "$m/CLAUDE.md" || echo "$m:$b"; done; done | tr '\n' ' ')
+    bad=$(for m in $(modules); do for f in "$m"/docs/*.md; do [ -f "$f" ] || continue; b=$(basename "$f"); grep -q "docs/$b" "$m/CLAUDE.md" || echo "$m:$b"; done; done | tr '\n' ' ')
     if [ -z "$bad" ]; then say ok module-detail "every module docs/*.md is linked from its CLAUDE.md"; else say FAIL module-detail "not linked: $bad"; fi
     bad=$(grep -oE '\.claude/skills/[a-z-]+' CLAUDE.md | sort -u | while read -r p; do [ -d "$p" ] || echo "$p"; done | tr '\n' ' ')
     if [ -z "$bad" ]; then say ok skills-exist "every skill the root CLAUDE.md names exists"; else say FAIL skills-exist "$bad"; fi
@@ -132,7 +137,7 @@ if missing: print(" ".join(missing))
     fi
     local claude_bytes
     claude_bytes=$(wc -c < CLAUDE.md | tr -d ' ')
-    if [ "$claude_bytes" -le 15000 ]; then say ok claude-md-size "CLAUDE.md is $claude_bytes bytes (<= 15000)"; else say FAIL claude-md-size "CLAUDE.md is $claude_bytes bytes (> 15000): every session loads it, so move detail to docs/"; fi
+    if [ "$claude_bytes" -le 8000 ]; then say ok claude-md-size "CLAUDE.md is $claude_bytes bytes (<= 8000)"; else say FAIL claude-md-size "CLAUDE.md is $claude_bytes bytes (> 8000): every session loads it, so move detail to docs/"; fi
 
     # every agent `route` can name is one that exists
     bad=$(sed -n '/^cmd_route/,/^}/p' scripts/facts.sh | grep -oE '"(repo|suite)-[a-z]+"' | tr -d '"' | sort -u | while read -r a; do [ -f ".claude/agents/$a.md" ] || echo "$a"; done | tr '\n' ' ')
@@ -211,7 +216,7 @@ def add(a, f): owners.setdefault(a, []).append(f)
 for f in sys.stdin.read().split("\n"):
     if not f: continue
     p = f.split("/")
-    if p[0] in ("plugins", "apps") and len(p) > 2: add("m-" + p[1], f)
+    if p[0] in ("plugins", "apps") and len(p) > 2: add("module-owner " + p[1], f)
     elif p[0] == "shared": add("suite-shared", f)
     elif p[0] == ".github": add("repo-ci", f)
     elif p[0] in (".claude", ".agents") or f == "scripts/agents.sh" or f.startswith("scripts/agents/"): add("repo-agents", f)
@@ -219,7 +224,7 @@ for f in sys.stdin.read().split("\n"):
     elif p[0] in ("cmake", "scripts"): add("repo-structure", f)
     else: add("repo-docs", f)
 for a, fs in owners.items(): print(a + ": " + " ".join(fs[:6]) + (" (+%d)" % (len(fs) - 6) if len(fs) > 6 else ""))
-if any(a.startswith("m-") for a in owners) and len([a for a in owners if a.startswith("m-")]) > 1: print("also: suite-consistency (more than one module changed)")
+if any(a.startswith("module-owner ") for a in owners) and len([a for a in owners if a.startswith("module-owner ")]) > 1: print("also: suite-consistency (more than one module changed)")
 '
 }
 

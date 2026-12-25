@@ -17,8 +17,8 @@ You orchestrate; agents do the work. Invoking this skill is the user's request t
 
 | Task | Make | Review (`check diff`) |
 |---|---|---|
-| bug | `m-<name>` `hunt` → `fixer`, with a test that failed before | the same `m-<name>` |
-| feature, new code | you design → `builder`, one slice at a time | `m-<name>`; `visual-reviewer` if a picture changed |
+| bug | `module-owner` `hunt` → `fixer`, with a test that failed before | the same `module-owner` |
+| feature, new code | you design → `builder`, one slice at a time | `module-owner`; `visual-reviewer` if a picture changed |
 | parameter, `shared/`, new plugin | its skill (`plugin-parameter-change`, `shared-change`, `new-plugin`) | the owners `route` names |
 | docs, CI, agents, licence | `fixer`, or you | the `repo-*` agent `route` names |
 

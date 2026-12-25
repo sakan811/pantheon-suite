@@ -125,7 +125,7 @@ Audio Inputs ──► [Recorder: 32-bit float WAV] ──(stop: -latency clip)�
 ### Limits
 
 - **Measured load is this process, offline, not the device.** `get_engine_stats` plays the session through `processBlock` in this process with no audio device; its load says nothing about the device's buffer, driver or other applications. The window's own figures (`engine.json`) cover its last run: from the first tick that sees a play or record to the stop, counted from the run's start (its counts are baselined, and a new project or an open resets the engine's stats).
-- **What comes next** (the plan, its order, its rules and the agent contract each new tool must meet) is in [docs/ROADMAP.md](docs/ROADMAP.md); which shipped designs were adopted, built on top or are Olympus' own is in [Credits and design lineage](#credits-and-design-lineage).
+- **What is not done** is in [docs/NOT_DONE.md](docs/NOT_DONE.md), and the rules for new work in [docs/RULES.md](docs/RULES.md); which shipped designs were adopted, built on top or are Olympus' own is in [Credits and design lineage](#credits-and-design-lineage).
 
 - **Tempo map:** a point can ramp linearly (in beats) to the next point's bpm, and the map can hold several meters; both are saved (project version 5 or later) and set by `set_tempo_map` or from the ruler's menu, which is pinned by tests `[78]` to `[80]`. A clip, a MIDI clip or a marker is sample-locked by default; `set_clip` (`lock`; on a MIDI track the same `lock` sets its MIDI clip) and `add_marker` (`lock`) lock it to its beat, and a tempo change moves a locked item to that beat in the same undo step (`set_tempo_map` lists the `moves`, dry run too). Every MIDI clip, locked or not and on every playlist, keeps its length in beats, so its notes are never cut by a slower tempo (a sample-locked one keeps its start while its length grows, so clips placed back to back can overlap: lock them to beats to keep them back to back); there and back gives the same length to the sample. The audio does not follow a tempo change.
 - **Parallel tracks are off by default, and never run on a real device.** `parallelTracks` in settings.xml turns on helper threads that render the independent tracks (the output is the same bytes, tested in [91]); `PLUGINS` > `Run tracks in parallel` is the switch. `get_engine_stats` takes `parallel` for one measure. The renders stay serial. No speed-up is claimed or measured on a device.
@@ -134,7 +134,7 @@ Audio Inputs ──► [Recorder: 32-bit float WAV] ──(stop: -latency clip)�
 - Fader/pan live in track headers; plugin UIs open in separate windows (no inline panel).
 - **Loop recording:** needs layered clips (refused at `REC` otherwise); each pass is cut at the stop, and a pass under `100 ms` is dropped; a note held across the loop's wrap ends at the loop's end; a take with a punch is not a loop take (the punch wins).
 - **Recording & hardware unverified by ear:** Never tested on a real audio interface, the macOS microphone prompt, a real disk stall (`~6 s` writer buffer; on a slow disk stopping a take shows `Writing the take` until its files are closed, then reads them back on the UI thread) or a real third-party correction plugin. Punch-in, loop recording, comping, take lanes, input monitoring and MIDI keyboard input have not been played on real hardware either.
-- **Scanning & UI details:** Plugin scanning runs on the message thread (hangs caught on next launch via `.pedal`); no macOS CI job yet.
+- **Scanning & UI details:** Plugin scanning runs on the message thread (hangs caught on next launch via `.pedal`). CI is Linux only.
 
 ## Build & develop
 
@@ -165,7 +165,7 @@ claude mcp add olympus -- /path/to/pantheon-suite/apps/olympus/build/OlympusMcp_
 
 ## Credits and design lineage
 
-Olympus' foundations follow the ideas of [Ardour](https://ardour.org), the open-source studio (GPL-2.0-or-later), whose designs for time, the processing graph, transport, regions and playlists, the mixer, and export have been proven over twenty years. **No Ardour code is in this repository**: each design was taken as an idea and written fresh (the licence check per file is in [docs/ROADMAP.md](docs/ROADMAP.md) §2). Credit and thanks to the Ardour authors. What is still to do is in the roadmap.
+Olympus' foundations follow the ideas of [Ardour](https://ardour.org), the open-source studio (GPL-2.0-or-later), whose designs for time, the processing graph, transport, regions and playlists, the mixer, and export have been proven over twenty years. **No Ardour code is in this repository**: each design was taken as an idea and written fresh (the licence check per file: [docs/RULES.md](docs/RULES.md)). Credit and thanks to the Ardour authors.
 
 Three columns: **Adopted** is the idea taken from Ardour and re-implemented; **Built on top** is the agent's surface (MCP tools) over that idea; **Olympus' own** is a design choice made here.
 

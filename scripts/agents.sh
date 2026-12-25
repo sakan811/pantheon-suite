@@ -4,8 +4,8 @@
 #
 # Writes the agent files that are generated, so the hierarchy cannot drift from the repository:
 #
-#   scripts/agents.sh gen     write .claude/agents/m-<module>.md (one per plugin and app, from scripts/agents/module.tmpl), the repo-* and
-#                             suite-* agents (from scripts/agents/src/*.md), and the mirror of every agent in .agents/plugins/pantheon/agents
+#   scripts/agents.sh gen     write the module-owner, repo-* and suite-* agents (from scripts/agents/src/*.md) into .claude/agents,
+#                             and the mirror of every agent in .agents/plugins/pantheon/agents
 #   scripts/agents.sh check   write nothing; exit 1 and name the files that gen would change
 #
 # The shared rules every agent follows are scripts/agents/protocol.md (put in each file where it says @PROTOCOL@). The older worker agents
@@ -23,38 +23,13 @@ import os, re, glob
 root, out = os.environ["ROOT"], os.environ["OUT"]
 src = os.path.join(root, "scripts", "agents")
 protocol = open(os.path.join(src, "protocol.md")).read().rstrip("\n")
-tmpl = open(os.path.join(src, "module.tmpl")).read()
 
-# What is true of one module and cannot be read from its CLAUDE.md at a glance: where an agent should look first. Nothing here is a fact
-# about the code that could go stale (those come from scripts/facts.sh); only the reading order and the kind of failure to look for.
-hints = {
-    "olympus": "Look first at: the audio thread and `Session::lock` (the callback only try-locks), plugins made on the message thread, the project file's version, and the server's tools listed in README against `Source/Mcp.h`.",
-    "orpheus": "Look first at: the offline pitch tracker and PSOLA in `Source/Dsp` (whole-file, not real-time), and the project file's version.",
-    "themis": "Layout differs: `core/` (JUCE-free engine), `plugin/` and `tests/`, not `Source/` and `Tests/`. Look first at the single-sources-of-truth section of its CLAUDE.md.",
-    "harmonia": "Its editor check is `HarmoniaDevTool selftest`, not a UiCheck. Pitch tracking is its own code.",
-    "hephaestus": "Its presets are its own code, not the kit's.",
-    "iris": "It has a `HostCheck` target as well as Tests and UiCheck; the resonance finder is its own code.",
-    "atlas": "It uses the shared spectrogram and issue finder; check that its pictures and captions list each mode.",
-}
-# The model each module's owner runs on. Reading code for bugs is judgement, so the default is sonnet; opus is for the modules whose size and
-# threading make a wrong answer likely and expensive. Any model may be named here (the policy is in docs/agents.md, "Models").
-models = {"olympus": "opus", "themis": "opus"}
-default_model = "sonnet"
-fmt = {"plugins": "plugin", "apps": "app"}
 written = []
 def write(rel, text):
     p = os.path.join(out, rel)
     os.makedirs(os.path.dirname(p), exist_ok=True)
     open(p, "w").write(text)
     written.append(rel)
-
-for kind_dir in ("plugins", "apps"):
-    for d in sorted(glob.glob(os.path.join(root, kind_dir, "*", "CMakeLists.txt"))):
-        name = os.path.basename(os.path.dirname(d))
-        t = tmpl.replace("@NAME@", name).replace("@KIND@", fmt[kind_dir]).replace("@DIR@", f"{kind_dir}/{name}").replace("@MODEL@", models.get(name, default_model))
-        t = t.replace("@HINT@", ("\n" + hints[name] + "\n") if name in hints else "")
-        t = t.replace("@PROTOCOL@", "\n" + protocol + "\n")
-        write(f".claude/agents/m-{name}.md", t)
 
 for f in sorted(glob.glob(os.path.join(src, "src", "*.md"))):
     t = open(f).read().replace("@PROTOCOL@", protocol)

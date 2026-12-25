@@ -1,57 +1,19 @@
 # CLAUDE.md
 
-Olympus Studio: a JUCE standalone app (macOS, builds on Linux for CI) that holds a timeline of clips on tracks (with a tempo map, markers, a loop and undo), a chain of plugins on each track, and writes the stems out; plus an MCP server over the same session so an agent can place the chains. See [README.md](README.md) for what it does, and [../../CLAUDE.md](../../CLAUDE.md) (`## Layout and dependency direction`) for the runtime-only plugin hosting, `suiteNames()`, and `scanSuiteOnly` rules.
+Olympus Studio: a JUCE standalone app (macOS, builds on Linux for CI) that holds a timeline of clips on tracks (with a tempo map, markers, a loop and undo), a chain of plugins on each track, and writes the stems out; plus an MCP server over the same session so an agent can place the chains. See [README.md](README.md) for what it does, and [../../CLAUDE.md](../../CLAUDE.md) (`## Layout
 
-## Build and verify
-
-Build, test and snapshot commands live in [README.md](README.md) (`## Build & develop`); shared defaults and `scripts/build.sh` live in [../../CLAUDE.md](../../CLAUDE.md) (`## Building and checking`, `## Module conventions & defaults`).
-
-- `OlympusMcp` is the MCP server target; `OLYMPUS_PLUGIN_DIR=$PWD/plugins/hermes/build scripts/build.sh olympus tests` runs the real plugin hosting check (run it by hand after touching `Catalog.h`).
-- `OlympusTests` and `OlympusUiCheck` need no built plugin and no audio device: plugins are `test::GainPlugin` (`Tests/TestPlugin.h`, a gain with two presets and an optional latency).
-- `UiCheck` runs headless with no display: it replaces `makeEditorWindow` so no native window is opened (a native window under a bare X server aborts the process).
-- There is no listening test. Real-time playback, the audio device and the plugin editors in their own windows are checked by a person on the Mac; say so in the commit.
-
-## Layout (short map; every file's full contract is in [docs/LAYOUT.md](docs/LAYOUT.md))
+`scripts/map.sh olympus` lists every file with its purpose (`scripts/map.sh olympus Session` only some); `scripts/map.sh find <name> olympus` says where something is defined. By folder:
 
 ```
-Source/Catalog.h  the scan
-Source/Session.h  hardware MIDI input
-Source/PluginProfiles.h  how a kind of third-party plugin is hosted
-Source/DelayLine.h  DelayLine
-Source/Transport.h  the transport's state machine
-Source/Synth.h  BasicSynth
-Source/Tempo.h  TempoMap
-Source/Edit.h  Editor
-Source/AutoWrite.h  AutomationWriter
-Source/MidiFiles.h  readMidiFile / writeMidiFile
-Source/Record.h  Recorder
-Source/Mcp.h  the MCP server
-Source/OlympusLimits.h the limits the render, export and MIDI tools enforce (`olympus::limits`), used by those paths
-Source/MidiTools.h  the MIDI tools of the server
-Source/Snapshots.h  the named checkpoints of the project
-Source/Dawproject.h  the reader of a DAWproject file
-Source/ReaperProject.h the reader of an .rpp text session: tempo, tracks with volume, pan and mute, audio items by
-Source/SessionImport.h `sessionimport::run`: the import of either format as one batch, used by `import_session` and by
-Source/LiveLoudness.h the master's momentary, short-term and integrated loudness (BS.1770, gated, a fixed histogram),
-Source/Export.h  export_mix's core
-Source/ExportProfiles.h  a saved export profile
-Source/Resample.h  the sample-rate conversion of an export
-Source/Listen.h  what a sound is like, for an agent that cannot hear; Source/ListenTools.h the six MCP tools over it
-Source/Analyze.h  DSP mixing & mastering analysis
-Source/Settings.h  plugin folders, scanSuiteOnly, unlicensedPlugins
-Source/Main.cpp  the app and its 16:10 window; Source/McpMain.cpp the server main
-Source/ProtocolOut.h  claimStdout and FdBuffer
-Source/UI/MainComponent.h / .cpp  the window
-Source/UI/Arrange.h / .cpp  ArrangeView, the arrangement in the window's body
-Source/UI/PianoRoll.h / .cpp  PianoRollView
-Source/UI/StepGrid.h  the step sequencer of the Steps dialog
-Source/UI/LampButton.h  LampButton
-Source/UI/TrackColours.h  the track and group palette
-Source/UI/LevelMeter.h  the meter's ballistics and bar
-Source/UI/  MainComponent.h holds SlotButton
-Source/UI/Diagnostics.h  AudioDiagnostics
-Tests/  Tests.cpp
+Source/Session.h, Session/   the session: what it holds (SessionTypes.h), one .cpp per topic (Playback, Render, ProjectRead, ...)
+Source/Edit.h, Edit/         Editor: every timeline edit and its undo, one .cpp per topic
+Source/Mcp.h, Mcp/           the MCP server; a tool's schema is in ToolList.cpp, what it does in the .cpp of its topic
+Source/UI/                   the window (MainComponent*.cpp), the arrangement (Arrange*.cpp), piano roll, mixer
+Source/*.h                   one job each: scan, tempo, transport, recording, export, analysis, imports
+Tests/Cases/, Tests/*Tests.h the session's checks (OlympusTests); Tests/Window/ the window's (OlympusUiCheck)
 ```
+
+`OlympusTests <part of a group's name>` and `OlympusUiCheck <section number>` run one group in under a second; run both whole before finishing.
 
 ## Invariants (titles only; **read the full bullet in [docs/INVARIANTS.md](docs/INVARIANTS.md) before editing the code it names**: search it for the title)
 
@@ -138,6 +100,7 @@ Tests/  Tests.cpp
 - An export renders the mix once as float and works on the result
 - The writer does nothing while a render runs
 
-## Not done yet
+## New work, and what is not done
 
-Gaps that must not be described as done are listed in [docs/NOT_DONE.md](docs/NOT_DONE.md); read it before writing README or doc claims about a feature.
+- [docs/RULES.md](docs/RULES.md): the licence gate, the contract each new tool meets, when work is finished. Read it before adding a capability.
+- [docs/NOT_DONE.md](docs/NOT_DONE.md): what must not be described as done. Read it before writing a README or doc claim.

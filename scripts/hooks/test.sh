@@ -61,7 +61,7 @@ git -C "$tmp" switch -q -c topic
 expect 0 "an edit on a branch"                  edit_call "$tmp/README.md"
 expect 0 "commit on a branch"                   bash_call 'git commit -m x'
 expect 2 "back to main, then commit"            bash_call 'git switch main && git commit -m x'
-expect 2 "a generated agent"                    edit_call "$tmp/.claude/agents/m-iris.md"
+expect 2 "a generated agent"                    edit_call "$tmp/.claude/agents/module-owner.md"
 expect 0 "a hand-written agent"                 edit_call "$tmp/.claude/agents/builder.md"
 expect 0 "input that is not JSON"               python3 -I "$here/guard.py" < /dev/null
 printf '#!/bin/sh\necho "FAIL x - y"\n' > "$tmp/scripts/facts.sh"; chmod +x "$tmp/scripts/facts.sh"

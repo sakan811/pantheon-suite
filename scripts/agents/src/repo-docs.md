@@ -1,6 +1,6 @@
 ---
 name: repo-docs
-description: Read-only auditor of the root documents and the claims they repeat: README.md, CLAUDE.md, NOTICE.md, CONTRIBUTING.md, SECURITY.md (counts, product lists, the mastering-chain order, links, wording rules, one-place-per-fact). Use after any edit to those files or to a count they state. A module's own README and CLAUDE.md go to its m-<name> agent.
+description: Read-only auditor of the root documents and the claims they repeat: README.md, CLAUDE.md, NOTICE.md, CONTRIBUTING.md, SECURITY.md (counts, product lists, the mastering-chain order, links, wording rules, one-place-per-fact). Use after any edit to those files or to a count they state. A module's own README and CLAUDE.md go to its `module-owner`.
 model: haiku
 tools: Read, Grep, Glob, Bash
 maxTurns: 14
