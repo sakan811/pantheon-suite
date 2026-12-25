@@ -7098,10 +7098,10 @@ void layeredClipChecks()
             const auto summed = layerMix (o.tracks[0]->clips, 9600, o.layered, o.crossfadeSamples);
             const auto plain = layerMix (o.tracks[0]->clips, 9600, false, 0);
             test::check (layerDiff (summed, plain, 0, 9600) == 0.0f, "v3: the clips are summed, as they were");
-            xml->setAttribute ("version", 16); // 15 is the absent scene strip, so the first version this reader refuses is 16
+            xml->setAttribute ("version", 17); // 16 is a pressure or a program change in a clip, so the first version this reader refuses is 17
             xml->writeTo (v3);
             Session f;
-            test::check (! f.load (v3, err) && err.contains ("newer"), "version 16 is refused: " + err);
+            test::check (! f.load (v3, err) && err.contains ("newer"), "version 17 is refused: " + err);
         }
     }
 
@@ -7820,7 +7820,7 @@ void monitoringChecks()
     }
 }
 
-// [75] MIDI input recording (F7): MidiFifo's timestamps become offsets; MidiRecorder keeps 32768 events and counts the rest; a hardware note
+// [75] MIDI input recording (F7): MidiFifo's timestamps become offsets; MidiRecorder keeps kCapacity events and counts the rest; a hardware note
 // played through the input FIFO while a take records becomes a clip at the stop (120 bpm, 48 kHz: a note at beat 1 lasting one beat), a held
 // note ends at the stop, the playback latency moves it, undo takes the clip out, and the piano roll's preview is not recorded
 namespace
@@ -7906,13 +7906,13 @@ void midiInputChecks()
             const std::uint8_t msg[3] = { 0x90, (std::uint8_t) (i & 0x7F), 100 };
             r.push (i, msg, 3);
         }
-        test::check (r.lostEvents() == 1, test::fmt ("32769 events into 32768 slots: 1 lost (got %d)", (int) r.lostEvents()));
+        test::check (r.lostEvents() == 1, test::fmt ("one event more than the ring holds: 1 lost (got %d)", (int) r.lostEvents()));
         r.stop();
         std::vector<MidiRecorder::Event> out;
         r.drainAll (out);
         test::check (out.size() == (size_t) MidiRecorder::kCapacity && out.front().position == 0
                          && out.back().position == MidiRecorder::kCapacity - 1 && out.front().size == 3 && out.front().bytes[0] == 0x90,
-                     "the ring hands back the first 32768 events in order, with their bytes");
+                     "the ring hands back all the others in order, with their bytes");
     }
 
     // 3. The spec's note: 120 bpm, 48 kHz, no latency. C4 on at sample 24000 and off at 48000 is one clip with one note at beat 1 lasting one
@@ -9837,6 +9837,7 @@ void parallelTrackChecks()
 #include "TrackCopyTests.h"
 #include "ServerSettingsTests.h"
 #include "ExportRateTests.h"
+#include "ControllerKindTests.h"
 
 // Part of [9]: OLYMPUS_PRESET_IDS names parameters of the built plugin as its own code calls them ("mix,feedback").
 static void builtPresets()
@@ -10103,6 +10104,7 @@ int main (int argc, char* argv[])
     trackCopyChecks();
     serverSettingsChecks();
     exportRateChecks();
+    controllerKindChecks();
     builtPresets();
     tempFolder().deleteRecursively();
     return test::finish ("OlympusTests");

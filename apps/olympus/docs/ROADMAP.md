@@ -52,10 +52,6 @@ Olympus embeds no script language: its scripting surface is **the MCP server**, 
 
 - A person's look at the loudness meter on the Mac.
 
-### MIDI
-
-- Channel pressure and other controller kinds beyond control changes and pitch bends; several controllers shown at once in the piano roll; the tools' selection spec in the piano roll; a step sequencer in the window.
-
 ### Agent layer (never finishes)
 
 - A tool-by-tool pass so each refusal's `fix` is written for that refusal (the generic one names the arguments).

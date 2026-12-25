@@ -3438,6 +3438,7 @@ void ArrangeView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWh
 // ---- keys and the menus --------------------------------------------------------------------------------------------------------
 bool ArrangeView::keyPressed (const juce::KeyPress& key)
 {
+    if (editsHeld && editsHeld()) return true;   // the view has the focus under the overlay, and gets the key before the window
     const auto code = key.getKeyCode();
     const auto mods = key.getModifiers();
 
@@ -4153,6 +4154,7 @@ juce::PopupMenu ArrangeView::rulerMenuForTest (const RulerSpot& spot) const
 // An edit takes the session lock, which a render holds to its end: the window would stand still and Cancel could not be clicked.
 bool ArrangeView::refusedByRender()
 {
+    if (editsHeld && editsHeld()) return true;   // the overlay says why
     if (! session.renderRunning()) return false;
     report ("A render is running: wait for it or cancel it first.");
     return true;

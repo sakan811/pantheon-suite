@@ -15,6 +15,7 @@
 #include "UI/MainComponent.h"
 #include "UI/TrackColours.h"
 #include "UI/LampButton.h"
+#include "UI/StepGrid.h"
 #include "Analyze.h"
 #include "Mcp.h"
 #include <atomic>
@@ -5581,6 +5582,8 @@ int main()
             w->handleIncomingMidiMessage (nullptr, juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
             juce::int64 fed = 0;
             feedDevice (*w, fed, 48000.0, 24000);
+            for (const auto& m : { juce::MidiMessage::channelPressureChange (1, 55), juce::MidiMessage::aftertouchChange (1, 60, 66), juce::MidiMessage::programChange (1, 9), juce::MidiMessage::controllerEvent (1, 1, 77) })
+                w->handleIncomingMidiMessage (nullptr, m);
             w->handleIncomingMidiMessage (nullptr, juce::MidiMessage::noteOff (1, 60));
             feedDevice (*w, fed, 48000.0, 24000);
             w->toggleRecord();
@@ -5588,6 +5591,9 @@ int main()
             test::check (clips.size() == 1 && clips[0].notes.size() == 1 && clips[0].notes[0].pitch == 60
                              && clips[0].notes[0].velocity == 100 && clips[0].notes[0].durationBeats > 0.0,
                          test::fmt ("the note played while recording is a MIDI clip at the stop (%zu clips)", clips.size()));
+            const auto heard = [&clips] (MidiController::Kind k, int value) { return std::any_of (clips[0].controllers.begin(), clips[0].controllers.end(), [&] (const MidiController& c) { return c.kind == k && c.value == value; }); };
+            test::check (clips.size() == 1 && clips[0].controllers.size() == 4 && heard (MidiController::Kind::Pressure, 55) && heard (MidiController::Kind::KeyPressure, 66)
+                             && heard (MidiController::Kind::Program, 9) && heard (MidiController::Kind::Cc, 77), "with the pressures, the program change and the mod wheel the keyboard sent");
             test::check (w->editor.undo() && w->session.tracks[(size_t) keys]->midiClips.empty(), "and one undo takes that clip out");
         }
         {
@@ -6770,7 +6776,7 @@ int main()
         {
             juce::Array<juce::Component*> bar { &pr.scaleButton, &pr.stepsButton, &pr.ctrlButton, &pr.toolsButton, &pr.lengthMinusButton, &pr.lengthLabel,
                                                 &pr.lengthPlusButton, &pr.snapButton, &pr.gridButton, &pr.quantizeButton, &pr.closeButton };
-            if (pr.controllerBox.isVisible()) bar.add (&pr.controllerBox);
+            if (pr.controllerBox.isVisible()) { bar.add (&pr.controllerBox); bar.add (&pr.moreLanesButton); bar.add (&pr.fewerLanesButton); }
             bool ok = inside (pr.stepsButton, pr) && pr.stepsButton.getBottom() <= PianoRollView::kToolbarHeight && pr.stepsButton.getX() >= 0;
             for (int i = 0; i < bar.size(); ++i)
             {
@@ -8157,7 +8163,15 @@ int main()
         // a render that takes long: the window shows it and holds the edits
         bool shown = false, held = false;
         w->editor.runSlow ([&] { juce::Thread::sleep (400); });
-        juce::Timer::callAfterDelay (150, [&] { shown = w->loadingOverlay.isVisible(); held = w->closingTakeForChecks(); });
+        const auto startBefore = clip().start;
+        juce::Timer::callAfterDelay (150, [&]
+        {
+            shown = w->loadingOverlay.isVisible();
+            held = w->closingTakeForChecks();
+            view.selected = { 0, 0 };
+            view.keyPressed (juce::KeyPress (juce::KeyPress::rightKey));   // the view keeps the focus under the overlay
+            held = held && clip().start == startBefore && w->pianoRoll.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
+        });
         w->editor.runSlow ([] { juce::Thread::sleep (400); });
         test::check (shown && held && ! w->loadingOverlay.isVisible() && ! w->closingTakeForChecks(), "a slow render pumps the window under a message, and lets go after");
 
@@ -8261,6 +8275,166 @@ int main()
         const bool saved = w->saveSceneNamed ("busy");
         w->session.renderBusy = false;
         test::check (! saved && gErrors.size() == 6 && ! track (0).soloIsolate && ! w->session.parallelTracks(), "a render refuses each of them, with a message");
+    }
+
+    // [83] The piano roll: several controller lanes, every controller kind, notes selected by rule, and the step grid of the Steps dialog.
+    std::printf ("[83] Piano roll: lanes for several controllers at once, pressure and program points, another controller by number, Select Notes By, the grid of the Steps dialog\n");
+    {
+        using Kind = MidiController::Kind;
+        juce::String error;
+        const auto dir = tempFolder().getChildFile ("piano-roll-lanes");
+        dir.createDirectory();
+        auto w = makeWindow (true, dir.getChildFile ("settings.xml"));
+        press (w->addMidiButton);
+        w->arrange.openLaneActionForTest (0, 0, 2);
+        w->refreshNow();
+        w->arrange.mouseDoubleClick (mouseAt (w->arrange, w->arrange.midiClipBounds ({ 0, 0 }).getCentre()));
+        auto& pr = w->pianoRoll;
+        const auto points = [&] () -> const std::vector<MidiController>& { return w->session.tracks[0]->midiClips[0].controllers; };
+        const auto notes = [&] () -> const std::vector<MidiNote>& { return w->session.tracks[0]->midiClips[0].notes; };
+        const auto click = [&] (juce::Point<int> p) { pr.mouseDown (mouseAtComp (pr, p)); pr.mouseUp (mouseAtComp (pr, p)); };
+        w->editor.setMidiControllers (0, 0, { { 1.0, Kind::Cc, 64, 100, 1 }, { 1.0, Kind::Cc, 74, 30, 1 }, { 1.0, Kind::Pressure, 0, 80, 1 } }, "Set", error);
+        w->refreshNow();
+
+        // two more lanes: those the clip has points for come first, all three are drawn at once, one under the other
+        test::check (! pr.moreLanesButton.isVisible() && ! pr.fewerLanesButton.isVisible(), "the lane buttons are away while CTRL is off");
+        press (pr.ctrlButton);
+        const int gridBefore = pr.noteGridBoundsForTest().getHeight();
+        pr.moreLanesButton.onClick();
+        pr.moreLanesButton.onClick();
+        const auto lanes = pr.controllerLanes();
+        test::check (lanes.size() == 3 && lanes[1] == PianoRollView::LaneControl { Kind::Cc, 74 } && lanes[2] == PianoRollView::LaneControl { Kind::Pressure, 0 } && pr.controllerBox.getText() == "Channel pressure",
+                     "+ adds a lane for each controller the clip holds (74, then channel pressure), and the box names the new one");
+        bool stacked = pr.controllerLaneBoundsForTest (2).getBottom() == pr.getHeight() && pr.velocityLaneBoundsForTest().getBottom() == pr.controllerLaneBoundsForTest (0).getY();
+        for (int i = 0; i < 2; ++i) stacked = stacked && pr.controllerLaneBoundsForTest (i).getBottom() == pr.controllerLaneBoundsForTest (i + 1).getY() && pr.controllerLaneBoundsForTest (i).getHeight() >= 28;
+        test::check (stacked && pr.noteGridBoundsForTest().getHeight() < gridBefore && pr.noteGridBoundsForTest().getHeight() >= 2 * PianoRollView::kRowHeight, "the lanes are stacked under the velocity lane, high enough to use, and notes stay in view"
+                     + test::fmt (" (roll %d, lane %d, notes %d)", pr.getHeight(), pr.controllerLaneBoundsForTest (0).getHeight(), pr.noteGridBoundsForTest().getHeight()));
+        const auto picture = pr.createComponentSnapshot (pr.getLocalBounds());
+        w->editor.setMidiControllers (0, 0, {}, "Clear", error);
+        w->refreshNow();
+        const auto bare = pr.createComponentSnapshot (pr.getLocalBounds());
+        int drawn = 0;
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto lane = pr.controllerLaneBoundsForTest (i);
+            const int x = pr.controllerPositionForTest (1.0, 0).x, y = lane.getBottom() - 7;
+            drawn += picture.getPixelAt (x, y) != bare.getPixelAt (x, y) ? 1 : 0;
+        }
+        test::check (drawn == 3, "every lane draws its own controller's points (" + juce::String (drawn) + " of 3)");
+        w->editor.undo();
+        w->refreshNow();
+
+        // a press makes a lane the active one and edits its controller
+        click ({ pr.controllerPositionForTest (2.0, 0).x, pr.controllerLaneBoundsForTest (1).getCentreY() });
+        test::check (pr.activeLaneForTest() == 1 && points().size() == 4 && points().back().kind == Kind::Cc && points().back().number == 74 && pr.controllerBox.getText() == "Controller 74",
+                     "a click in the second lane adds a point of controller 74 and the box follows");
+        click ({ pr.controllerPositionForTest (2.0, 0).x, pr.controllerLaneBoundsForTest (2).getCentreY() });
+        test::check (points().size() == 5 && points().back().kind == Kind::Pressure && std::abs (pr.controllerPositionForTest (2.0, points().back().value).y - pr.controllerLaneBoundsForTest (2).getCentreY()) <= 1, "and in the third one of channel pressure (" + juce::String (points().size()) + " points, " + juce::String (points().back().value) + ")");
+        w->editor.undo();
+        w->editor.undo();
+        w->refreshNow();
+        pr.fewerLanesButton.onClick();
+        test::check (pr.controllerLanes().size() == 2 && points().size() == 3, "- takes the lane away and leaves its points");
+
+        // any other control change by its number; a number that is none is refused and the lane stays
+        gErrors.clear();
+        pr.chooseControllerNumber = [] { return 71; };
+        pr.controllerBox.setSelectedId (99, juce::sendNotificationSync);
+        test::check (pr.controllerLanes()[1] == PianoRollView::LaneControl { Kind::Cc, 71 } && pr.controllerBox.getText() == "Controller 71", "Other controller... shows the number that is given");
+        pr.chooseControllerNumber = [] { return 128; };
+        pr.controllerBox.setSelectedId (99, juce::sendNotificationSync);
+        test::check (gErrors.size() == 1 && pr.controllerBox.getText() == "Controller 71", "128 is refused and the box goes back");
+        gErrors.clear();
+        pr.showController ({ Kind::Cc, 64 });
+        test::check (pr.activeLaneForTest() == 0 && pr.controllerLanes().size() == 2, "a controller that another lane shows makes that lane the active one");
+
+        // key pressure is for a key: the selected note's
+        pr.showController ({ Kind::KeyPressure, 0 });
+        const auto keyPoint = pr.controllerPositionForTest (2.0, 90);
+        click (keyPoint);
+        test::check (gErrors.size() == 1 && points().size() == 3, "a key pressure with no note selected is refused");
+        gErrors.clear();
+        int first = 0;
+        w->editor.addMidiNotes (0, 0, { { 0.0, 1.0, 60, 100, 1 }, { 1.0, 1.0, 64, 40, 1 }, { 2.0, 1.0, 72, 110, 2 }, { 3.0, 1.0, 60, 90, 1 } }, first, error);
+        w->refreshNow();
+
+        // Select Notes By...: every filled field must hold
+        const auto pick = [&] (PianoRollView::SelectDialog d)
+        {
+            pr.chooseSelection = [d] (PianoRollView::SelectDialog& out) { out = d; return true; };
+            pr.runToolsActionForTest (16);
+            return pr.selectedNotesCountForTest();
+        };
+        PianoRollView::SelectDialog high, loudOne, late, bad, none;
+        high.pitchMin = "E4";
+        loudOne.velocityMin = "90"; loudOne.channel = "1";
+        late.startMin = "1"; late.startMax = "3";
+        bad.pitchMin = "H4";
+        none.pitchMin = "100";
+        test::check (pick (high) == 2 && pick (loudOne) == 2 && pick (late) == 2, "Select Notes By: E4 and up, velocity 90 and up on channel 1, starts from beat 1 to 3");
+        test::check (pick (bad) == 2 && pick (none) == 2 && gErrors.size() == 2, "a pitch that is none, and a rule no note meets, say so and leave the selection");
+        gErrors.clear();
+        pick (high);
+        pr.runToolsActionForTest (5);
+        test::check (notes()[0].pitch == 60 && notes()[1].pitch == 76 && notes()[2].pitch == 84 && notes()[3].pitch == 60, "a tool then acts on those notes alone");
+        w->editor.undo();
+        w->refreshNow();
+        pick (high);
+        click (keyPoint);
+        test::check (points().size() == 4 && points().back().kind == Kind::KeyPressure && points().back().number == 64, "a key-pressure point is for the first selected note's key");
+        w->editor.undo();
+        w->editor.undo();
+        w->refreshNow();
+        test::check (notes().empty(), "the notes are away again");
+
+        // a drag past another note takes the dragged note's key pressure along and leaves the other's; so does a step in the scale
+        {
+            w->editor.setMidiControllers (0, 0, { { 0.5, Kind::KeyPressure, 60, 50, 1 }, { 0.6, Kind::KeyPressure, 61, 70, 1 } }, "Set", error);
+            w->editor.addMidiNotes (0, 0, { { 0.0, 1.0, 60, 100, 1 }, { 0.0, 1.0, 61, 100, 1 } }, first, error);
+            w->refreshNow();
+            pr.scrollToPitch (60);
+            const auto from = pr.noteBoundsForTest (0).getCentre();
+            const auto to = [&] (int up) { return from.translated (0, -up * PianoRollView::kRowHeight); };
+            pr.mouseDown (mouseAtComp (pr, from));
+            for (const int up : { 1, 2, 1, 2 }) pr.mouseDrag (mouseAtComp (pr, to (up)));
+            pr.mouseUp (mouseAtComp (pr, to (2)));
+            test::check (notes()[0].pitch == 62 && points()[0].number == 62 && points()[1].number == 61, test::fmt ("C4 dragged past C#4 to D4: its pressure is on %d, the other's on %d", points()[0].number, points()[1].number));
+            w->editor.undo();
+            w->refreshNow();
+            test::check (notes()[0].pitch == 60 && points()[0].number == 60, "in one undo step");
+            w->editor.undo();
+            w->editor.undo();
+            w->refreshNow();
+        }
+
+        // the Steps dialog's grid (the box round it needs a screen): it is clicked and dragged, and what it shows is written, every lane in one step
+        pr.playhead = 0.0;
+        pr.chooseSteps = [] (PianoRollView::StepDialog& d)
+        {
+            StepGrid grid;
+            PianoRollView::fillGrid (grid, d);
+            test::check (grid.patternText (0) == "x...x...x...x...", "Steps... opens a grid with a kick on every beat");
+            const auto press = [&grid] (int row, int step) { grid.mouseDown (mouseAtComp (grid, grid.cell (row, step).getCentre())); };
+            const auto let = [&grid] { grid.mouseUp (mouseAtComp (grid, {})); };
+            press (0, 0); let();    // hit to accent
+            press (3, 0);           // a drag over four steps of the fourth lane, one of them from another row
+            for (int i = 1; i < 4; ++i) grid.mouseDrag (mouseAtComp (grid, grid.cell (i == 2 ? 5 : 3, i).getCentre()));
+            let();
+            press (0, 12); let();
+            press (0, 12); let();   // accent to rest
+            test::check (grid.patternText (0) == "X...x...x......." && grid.patternText (3) == "xxxx............" && ! grid.hasHits (5), "clicks go hit, accent, rest; a drag fills its own lane");
+            grid.setSteps (8);
+            test::check (grid.patternText (0) == "X...x...", "8 steps shows the first eight");
+            PianoRollView::readGrid (grid, d);
+            return true;
+        };
+        pr.stepsButton.onClick();
+        int kicks = 0, hats = 0;
+        for (const auto& n : notes()) { kicks += n.pitch == 36 ? 1 : 0; hats += n.pitch == 42 ? 1 : 0; }
+        test::check (kicks == 2 && hats == 4 && notes().size() == 6 && notes()[0].velocity == 127 && w->editor.undo() && notes().empty(), "OK writes both lanes as one undo step");
+        pr.chooseSteps = [] (PianoRollView::StepDialog&) { return false; };
+        pr.stepsButton.onClick();
+        test::check (notes().empty(), "Cancel writes nothing");
     }
 
     tempFolder().deleteRecursively();

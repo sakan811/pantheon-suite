@@ -3,7 +3,6 @@
 Moved out of `CLAUDE.md`.
 
 - A clip's effects have no plugin window: they take a plugin's defaults or the settings of the track's plugins.
-- `describe_midi`, `transform_notes`, `add_notes`, `step_sequence` and `add_controllers` are MCP tools; the piano roll has the STEPS dialog and a CTRL lane for the sustain pedal, mod wheel, volume, expression and pitch bend (one controller at a time; no other kinds). A clip keeps control changes and pitch bends (`MidiClip::controllers`, version 14), and a take keeps CC 64 and bends too; channel pressure and other controller kinds are not kept. The selection spec of the tools is not shown in the piano roll.
 - The Export dialog has no dither switch, no true-peak target and no free ranges (the server's `export_mix` has). The master's live loudness read-out is not fed by the snapshot fallback (`processBlockFromSnapshot`) and counts 100 ms blocks, not the overlapped 400 ms of the offline measure. The export's dither and loudness numbers have been checked by the tests, not listened to.
 - A track's plugins are not drawn on the arrangement: the FX button lists them (open, bypass, move, remove).
 - No macOS CI job, and the app has not been run against the other twelve built plugins by a person; only Hermes was hosted by hand on Linux.
@@ -15,5 +14,5 @@ Moved out of `CLAUDE.md`.
 - A take's sub-lane shows its clip as a block, not its waveform, and a comp is not drawn in the sub-lanes (the main lane shows what plays). Recording again on a track adds another take group over the first, not a take of the same group.
 - The arrangement's drags, menus and the look at other sizes are checked by its methods and one screenshot, not by a person's hand.
 - **Monitoring has run only with a stand-in plugin** (`test::GainPlugin`). A real headphone correction plugin (a third-party VST3 or AU) has not been hosted in the chain, its editor not opened, its state not saved and read back, and nothing has been heard through it. The strip's buttons and menus are checked by the window's functions and one picture, not by a person's hand.
-- The autosave timer itself is not checked (the checks call `autosaveNow()`); the save prompt's and the render's dialogs are only their defaults, which no check runs: the checks replace them, so a person must try them on the Mac.
+- The autosave timer itself is not checked (the checks call `autosaveNow()`); the save prompt's, the render's, the Steps and the `Select Notes By...` dialogs' own windows (the Steps grid itself is checked) are only their defaults, which no check runs: the checks replace them, so a person must try them on the Mac.
 - Automation passes are checked with the transport moved by the checks (`AutomationWriter::tick` with its own positions, and the window's fader drags), not with a playing transport on the Mac: a person must hear a Touch, Latch or Write pass there.

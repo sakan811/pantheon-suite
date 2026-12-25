@@ -490,15 +490,15 @@ inline bool beginRecording (Recorder& recorder, Session& session, const juce::Fi
 // pedal (CC 64, down at 64 or more) holds the notes that are released while it is down: they end at the pedal up, at the same key played
 // again, or at the stop. With `punch` (the take's range on the timeline) only the notes that start in [punch.first, punch.second) are kept, and
 // each ends at punch.second at the latest. The clip starts at the bar before the first note's bar (at 0 at the earliest) and
-// ends at the bar after the last note-off's bar; its notes' beats count from its start. No note, no clip. The take's sustain (CC 64, up and
-// down) and pitch bends are kept as controllers, shifted by `latency` and placed as the notes are: one before the clip's start or outside the
+// ends at the bar after the last note-off's bar; its notes' beats count from its start. No note, no clip. The take's controllers
+// (Session::captureMidiInput says which) are kept, shifted by `latency` and placed as the notes are: one before the clip's start or outside the
 // punch range is dropped, and one after the clip's last sample lengthens the clip to hold it.
 struct RecordedMidi
 {
     juce::int64 start = 0;          // the clip's start on the timeline, in samples
     juce::int64 length = 0;         // the clip's length, in samples
     std::vector<MidiNote> notes;    // beats from the clip's start
-    std::vector<MidiController> controllers; // the take's sustain (CC 64) and pitch bends, beats from the clip's start, in the order they came
+    std::vector<MidiController> controllers; // the take's controllers, beats from the clip's start, in the order they came
 };
 
 // `wrapAt` (F8) is the loop's end when the take was a loop recording: the transport wraps there, so the positions are not in order. The events
@@ -549,24 +549,11 @@ inline RecordedMidi buildRecordedMidi (std::vector<MidiRecorder::Event> events, 
         const int kind = e.bytes[0] & 0xF0;
         const int channel = e.bytes[0] & 0x0F;
         const bool pedalEvent = kind == 0xB0 && e.size == 3 && e.bytes[1] == 64;
-        if ((pedalEvent || (kind == 0xE0 && e.size == 3)) && (punch == nullptr || (e.position - latency >= punch->first && e.position - latency < punch->second)))
+        const bool isNote = kind == 0x80 || kind == 0x90;
+        MidiController read;
+        if (! isNote && read.read (juce::MidiMessage (e.bytes, (int) e.size)) && (punch == nullptr || (e.position - latency >= punch->first && e.position - latency < punch->second)))
         {
-            // a bend is 14 bits, centred on 8192; the channel is kept as the notes keep theirs
-            Ctl k;
-            k.at = e.position - latency;
-            k.controller.channel = channel + 1;
-            if (pedalEvent)
-            {
-                k.controller.kind = MidiController::Kind::Cc;
-                k.controller.number = 64;
-                k.controller.value = e.bytes[2] & 0x7F;
-            }
-            else
-            {
-                k.controller.kind = MidiController::Kind::Bend;
-                k.controller.value = ((e.bytes[2] & 0x7F) << 7 | (e.bytes[1] & 0x7F)) - 8192;
-            }
-            ctls.push_back (k);
+            ctls.push_back ({ e.position - latency, read });
         }
         if (pedalEvent)   // the sustain pedal: up ends the notes it was holding
         {
@@ -643,6 +630,7 @@ inline RecordedMidi buildRecordedMidi (std::vector<MidiRecorder::Event> events, 
         c.beat = map.samplesToBeats ((double) k.at) - clipBeat;
         out.controllers.push_back (c);
     }
+    sortControllers (out.controllers);
     return out;
 }
 
