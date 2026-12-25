@@ -65,7 +65,7 @@ apps/<name>/     one self-contained standalone application each (no plugin forma
 [scripts/build.sh](scripts/build.sh) is the one way to configure, build and check a plugin or app (`scripts/build.sh hestia`, `scripts/build.sh aegis ui snap`, `scripts/build.sh orpheus app`); its header says what it takes. Use it instead of typing `cmake` by hand: it builds every target asked for in one `cmake --build` on all cores, configures only when the build folder has no `CMakeCache.txt`, and uses Ninja and ccache when installed (each target compiles its own copy of JUCE, so ccache is the biggest saving; `brew install ninja ccache`). If the script's behaviour changes, update its header, not a copy here.
 
 - **After changing anything in `shared/`**, run `scripts/build.sh` for every consumer (for `shared/ui`, build every consumer and regenerate/inspect screenshots where not byte-identical; for `shared/dsp`, run the consumer tests and checks listed in [shared/dsp/CLAUDE.md](shared/dsp/CLAUDE.md)).
-- **Installing on build:** `scripts/build.sh` installs nothing into `~/Library/Audio/Plug-Ins`, with exceptions on macOS (Themis, Harmonia, Hephaestus, and a build folder once configured to install): [docs/conventions.md](docs/conventions.md#installing-on-build).
+- **Installing on build:** `scripts/build.sh` installs nothing into `~/Library/Audio/Plug-Ins`, with exceptions on macOS (Themis, and a build folder once configured to install): [docs/conventions.md](docs/conventions.md#installing-on-build).
 
 ## Module conventions & defaults
 

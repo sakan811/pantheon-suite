@@ -12,6 +12,8 @@ project(Harmonia VERSION 1.0.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+option(HARMONIA_INSTALL_AFTER_BUILD "Copy the plugin into the user plugin folders after building (macOS)" OFF)
+
 # JUCE is not vendored: cmake/Juce.cmake fetches it (and owns the version).
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/Juce.cmake) # JUCE, one version for the repository
 
@@ -39,7 +41,7 @@ juce_add_plugin(Harmonia
     NEEDS_MIDI_OUTPUT FALSE
     VST3_CATEGORIES Fx "Pitch Shift"
     AU_MAIN_TYPE kAudioUnitType_Effect
-    COPY_PLUGIN_AFTER_BUILD TRUE
+    COPY_PLUGIN_AFTER_BUILD ${HARMONIA_INSTALL_AFTER_BUILD}
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "Harmonia needs the microphone to tune your voice in the standalone app.")
 
@@ -72,3 +74,6 @@ target_compile_definitions(HarmoniaDevTool PRIVATE
 target_link_libraries(HarmoniaDevTool
     PRIVATE pantheon_ui juce::juce_audio_utils
     PUBLIC juce::juce_recommended_config_flags)
+
+# The offline DSP checks (no JUCE):  cmake --build build --target HarmoniaTests && build/HarmoniaTests
+add_executable(HarmoniaTests EXCLUDE_FROM_ALL Tests/dsp_test.cpp)

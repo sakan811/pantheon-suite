@@ -8,7 +8,8 @@
 #
 #   <name>   a folder of plugins/ or apps/ (hestia, aegis, orpheus, ...)
 #   what     check (default)  the DSP tests and the editor check, built together and run
-#            tests | ui | snap | host   <Name>Tests, <Name>UiCheck, <Name>Snapshot, <Name>HostCheck (built and run; snap writes docs/screenshot.png)
+#            tests | ui | snap | host   <Name>Tests, <Name>UiCheck, <Name>Snapshot, <Name>HostCheck (built and run; snap writes docs/screenshot.png;
+#                                       Harmonia's editor check is `HarmoniaDevTool selftest`)
 #            vst3 | au | app            the plugin formats and the standalone (built, not run)
 #            all                        everything above that the plugin has
 #            anything else              taken as a CMake target name, built (and run if it is a console tool)
@@ -19,11 +20,11 @@
 # Each target compiles its own copy of JUCE, which is most of a cold build: ccache turns the second and later ones into cache hits.
 # A build folder made by this script does not install into the system plugin folders (except Themis' on macOS: `THEMIS_INSTALL_AFTER_BUILD` defaults to ON there and the script does not change it; the other *_INSTALL_AFTER_BUILD options stay off). A folder that
 # was configured with one of them ON keeps it (the script never changes a cache): building its vst3 or au target then copies the plugin into
-# ~/Library/Audio/Plug-Ins, replacing the copy there. Harmonia and Hephaestus install on every build, whatever the option.
+# ~/Library/Audio/Plug-Ins, replacing the copy there. A folder made before Harmonia and Hephaestus had the option takes its default, OFF.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-[ $# -ge 1 ] || { sed -n '5,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 1 ] || { sed -n '5,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 
 name="$1"; shift
 dir=""
@@ -43,7 +44,13 @@ if [ ! -f "$build/CMakeCache.txt" ]; then
     command -v ccache >/dev/null || echo "note: ccache is not installed; \`brew install ccache\` makes every later build of JUCE a cache hit" >&2
 fi
 
-targets="$(cmake --build "$build" --target help 2>/dev/null || true)"
+# Under Ninja CMake's own `help` leaves out an executable named like its target (themis_tests), so Ninja is asked itself.
+if [ -f "$build/build.ninja" ]; then
+    ninja="$(sed -n 's/^CMAKE_MAKE_PROGRAM:[A-Z]*=//p' "$build/CMakeCache.txt")"
+    targets="$("${ninja:-ninja}" -C "$build" -t targets all 2>/dev/null || true)"
+else
+    targets="$(cmake --build "$build" --target help 2>/dev/null || true)"
+fi
 has() { grep -qE "(^|[ .])$1(:| |$)" <<< "$targets"; }  # Makefiles list "... Name", Ninja lists "Name: phony"
 
 build_list=(); run_list=()
@@ -53,9 +60,9 @@ add() { # add <target> <run?>
 }
 for w in "$@"; do
     case "$w" in
-        check) add "${Name}Tests" run || add "${name}_tests" run || true; add "${Name}UiCheck" run || true ;;
+        check) add "${Name}Tests" run || add "${name}_tests" run || true; add "${Name}UiCheck" run || add "${Name}DevTool" run || true ;;
         tests) add "${Name}Tests" run || add "${name}_tests" run || echo "no tests target for $name" >&2 ;;
-        ui)    add "${Name}UiCheck" run   || echo "no UiCheck for $name" >&2 ;;
+        ui)    add "${Name}UiCheck" run   || add "${Name}DevTool" run || echo "no UiCheck for $name" >&2 ;;
         snap)  add "${Name}Snapshot" run  || echo "no Snapshot for $name" >&2 ;;
         host)  add "${Name}HostCheck" run || echo "no HostCheck for $name" >&2 ;;
         vst3)  add "${Name}_VST3" no      || echo "no VST3 target for $name" >&2 ;;
@@ -78,6 +85,7 @@ for t in ${run_list[@]+"${run_list[@]}"}; do
     echo ">> running $t"
     case "$t" in
         *Snapshot) (cd "$dir" && "$exe" docs/screenshot.png) || status=1 ;;
+        *DevTool)  (cd "$dir" && "$exe" selftest) || status=1 ;;
         *)         (cd "$dir" && "$exe") || status=1 ;;
     esac
 done

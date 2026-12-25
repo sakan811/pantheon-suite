@@ -8,7 +8,7 @@ allowed-tools: Bash(scripts/build.sh *) Bash(auval -v *)
 For each plugin in `$ARGUMENTS` (none given: ask which):
 
 1. **Find out whether building installs.** `grep INSTALL_AFTER_BUILD plugins/<name>/build/CMakeCache.txt`. Where it is ON, building the `vst3` or `au` target copies the plugin into
-   `~/Library/Audio/Plug-Ins/VST3` and `.../Components`, replacing the copies there. Harmonia and Hephaestus install on every build whatever the option says. Say so before you build; never switch the option
+   `~/Library/Audio/Plug-Ins/VST3` and `.../Components`, replacing the copies there. Say so before you build; never switch the option
    on or off, and never copy bundles by hand, unless the user asked. Where it is OFF (or there is no build folder), tell the user what would install and ask.
 2. **Check, then build the formats.** `scripts/build.sh <name> check` first; if it does not pass, stop and report it. Then `scripts/build.sh <name> vst3 au`. A failed build is reported with its output, not
    worked around.

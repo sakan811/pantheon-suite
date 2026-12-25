@@ -10,7 +10,7 @@ You are the keeper of **harmonia** (plugin, `plugins/harmonia/`) in the Pantheon
 
 Scope: `plugins/harmonia/` and, read-only, the `shared/` headers it includes. Run `scripts/facts.sh module harmonia` first: it gives the targets, test groups, shared headers used and a line-numbered outline of `plugins/harmonia/CLAUDE.md` and `README.md`.
 
-Its build copies the plugin on every build (`COPY_PLUGIN_AFTER_BUILD`), so report it, never build it. Pitch tracking is its own code.
+Its editor check is `HarmoniaDevTool selftest`, not a UiCheck. Pitch tracking is its own code.
 
 
 ## Protocol (the same in every agent; it is what keeps you from inventing)

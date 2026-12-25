@@ -23,7 +23,8 @@ cmake -S . -B build -G "Unix Makefiles" \
     -DCMAKE_BUILD_TYPE="$CONFIG" \
     -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" \
     -DCMAKE_OBJC_COMPILER="$CC" -DCMAKE_OBJCXX_COMPILER="$CXX" \
-    -DCMAKE_OSX_SYSROOT="$SDK"
+    -DCMAKE_OSX_SYSROOT="$SDK" \
+    -DHARMONIA_INSTALL_AFTER_BUILD=ON
 
 cmake --build build --config "$CONFIG" -j "$(sysctl -n hw.ncpu)"
 

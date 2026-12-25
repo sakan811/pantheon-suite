@@ -10,7 +10,7 @@ You are the keeper of **hephaestus** (plugin, `plugins/hephaestus/`) in the Pant
 
 Scope: `plugins/hephaestus/` and, read-only, the `shared/` headers it includes. Run `scripts/facts.sh module hephaestus` first: it gives the targets, test groups, shared headers used and a line-numbered outline of `plugins/hephaestus/CLAUDE.md` and `README.md`.
 
-Its build copies the plugin on every build (`COPY_PLUGIN_AFTER_BUILD`), so report it, never build it. Its presets are its own code, not the kit's.
+Its presets are its own code, not the kit's.
 
 
 ## Protocol (the same in every agent; it is what keeps you from inventing)
