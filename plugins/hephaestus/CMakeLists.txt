@@ -65,7 +65,9 @@ target_link_libraries(Hephaestus
 # Headless DSP tests (no plugin, no GUI):  cmake --build build --target HephaestusTests
 # ---------------------------------------------------------------------------------------
 juce_add_console_app(HephaestusTests PRODUCT_NAME "HephaestusTests")
-target_sources(HephaestusTests PRIVATE Tests/Tests.cpp)
+target_sources(HephaestusTests PRIVATE Tests/Tests.cpp
+    Tests/Cases/CleanFill.cpp Tests/Cases/Engine.cpp Tests/Cases/Fill.cpp Tests/Cases/Listening.cpp Tests/Cases/OctaveFill.cpp
+    Tests/Cases/Saturate.cpp)
 target_include_directories(HephaestusTests PRIVATE Source Tests)
 target_link_libraries(HephaestusTests
     PRIVATE
