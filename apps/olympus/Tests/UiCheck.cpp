@@ -6601,7 +6601,33 @@ int main()
         test::check (w->session.tracks.size() == tracksBefore && ! w->session.dirty && w->session.tracks[0]->clips.size() == 1,
                      "a cancelled profiled export leaves the project unchanged");
         w->shouldCancelForTest = nullptr;
+
+        // the Export dialog's rate, stems and saved profiles
         w->settings.exportProfile = "plain";
+        w->settings.exportFormat = "wav";
+        w->settings.exportMono = false;
+        w->settings.exportLufs = 0.0;
+        w->settings.exportRate = 44100;
+        w->settings.exportStems = true;
+        target = root.getChildFile ("rate-and-stems");
+        press (w->exportButton);
+        juce::WavAudioFormat wav;
+        const auto openWav = [&wav] (const juce::File& f) { return std::unique_ptr<juce::AudioFormatReader> (wav.createReaderFor (f.createInputStream().release(), true)); };
+        const auto mix = openWav (target.getChildFile ("mix.wav"));
+        test::check (gErrors.empty() && mix != nullptr && mix->sampleRate == 44100.0 && countFiles (target.getChildFile ("stems")) == 1,
+                     "Export at 44.1 kHz with the stems writes the mix at that rate and the stem in its folder");
+        test::check (w->keepExportProfile ("For the car", 16) && w->settings.exportProfile == "For the car" && ! w->keepExportProfile ("streaming", 16) && ! gErrors.empty(),
+                     "the dialog's choices are kept as a profile, which is then chosen; the name of a profile Olympus has is refused");
+        gErrors.clear();
+        w->settings.exportRate = 0;      // the profile has its own
+        w->settings.exportStems = false;
+        target = root.getChildFile ("by-profile");
+        press (w->exportButton);
+        const auto car = openWav (target.getChildFile ("mix.wav"));
+        test::check (gErrors.empty() && car != nullptr && car->sampleRate == 44100.0 && car->bitsPerSample == 16 && countFiles (target.getChildFile ("stems")) == 1,
+                     "an export by that profile has its bits, its rate and its stems");
+        w->settings.exportProfile = "plain";
+        w->settings.saveShared (tempFolder().getChildFile ("settings.xml"), [] (Settings& st) { st.exportProfiles.clear(); });
     }
 
     std::printf ("[69d] The piano roll stays on its clip: another clip deleted, undone, moved or the clip moved to another track; it closes when its clip is gone\n");

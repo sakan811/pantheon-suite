@@ -73,6 +73,7 @@ public:
             const auto st = Settings::load (file);
             recent = st.recentProjects;
             templateFolder = st.templateFolder;
+            exportProfiles = st.exportProfiles;
         }
     }
 
@@ -225,6 +226,7 @@ private:
     juce::File settingsFile;
     juce::StringArray recent;       // list_recent: the projects opened or saved, newest first
     juce::String templateFolder;    // set_template_folder
+    std::vector<SavedExportProfile> exportProfiles;   // set_export_profile
     std::vector<juce::var> journal;     // get_journal: what changed the session since the project was opened or made
     bool journalTruncated = false;
     juce::File journalFile;             // set_journal_file: every entry is also appended here, one JSON object a line
@@ -547,7 +549,7 @@ private:
                                   || n == "set_plugin_wet" || n == "set_plugin_point" || n == "bypass_plugin"
                                   || n == "load_preset" || n == "set_master" || n == "set_tempo" || n == "set_time_signature"
                                   || n == "set_loop" || n == "set_grid" || n == "set_punch" || n == "set_layering" || n == "set_marker" || n == "set_automation_mode"
-                                  || n == "set_template_folder" || n == "set_journal_file";
+                                  || n == "set_template_folder" || n == "set_export_profile" || n == "set_journal_file";
         return object ({ { "readOnlyHint", isRead },
                          { "destructiveHint", isDestructive },
                          { "idempotentHint", isIdempotent },
@@ -585,19 +587,109 @@ private:
         Settings st;
         st.recentProjects = recent;
         st.templateFolder = templateFolder;
+        st.exportProfiles = exportProfiles;
         if (settingsFile != juce::File()) st.updateShared (settingsFile, change);
         else change (st);
         recent = st.recentProjects;
         templateFolder = st.templateFolder;
+        exportProfiles = st.exportProfiles;
     }
 
-    // Reads the two again before a tool answers from them: the window may have changed them since.
+    juce::var savedProfilesVar() const
+    {
+        juce::Array<juce::var> list;
+        for (const auto& p : exportProfiles)
+            list.add (object ({ { "name", p.name }, { "bits", p.bits }, { "dither", p.dither }, { "normalise", exportmix::normaliseName ((exportmix::Normalise) p.normalise) }, { "target", p.target },
+                                { "ceiling_dbtp", p.ceilingDb }, { "format", p.format }, { "channels", p.mono ? "mono" : "stereo" }, { "sample_rate", p.sampleRate }, { "stems", p.stems } }));
+        return juce::var (list);
+    }
+
+    // The settings of an export that a call names: the profile (one of Olympus' or a saved one), then what overrides it.
+    bool exportSettings (const juce::var& a, exportmix::Options& o, juce::String& error)
+    {
+        if (a.hasProperty ("profile"))
+        {
+            refreshShared();
+            const auto wanted = a["profile"].isString() ? a["profile"].toString() : juce::String();
+            if (exportmix::findProfile (wanted) != nullptr) o.profile = wanted;
+            else if (const auto* saved = findSaved (exportProfiles, wanted)) exportmix::applySaved (*saved, o);
+            else
+            {
+                juce::StringArray own;
+                for (const auto& p : exportProfiles) own.add (p.name);
+                error = "'profile' must be one of: " + exportmix::profileNames() + (own.isEmpty() ? juce::String() : ", or a saved one: " + own.joinIntoString (", ")) + ".";
+                return false;
+            }
+        }
+        if (a.hasProperty ("bits"))
+        {
+            int bits = 0;
+            if (! wholeNumber (a["bits"], bits) || (bits != 16 && bits != 24 && bits != 32))
+            { error = "'bits' must be 16, 24 or 32."; return false; }
+            o.bits = bits;
+        }
+        if (a.hasProperty ("dither"))
+        {
+            if (! a["dither"].isBool()) { error = "'dither' must be true or false."; return false; }
+            o.dither = (bool) a["dither"] ? 1 : 0;
+        }
+        if (a.hasProperty ("format"))
+        {
+            if (! a["format"].isString() || exportmix::detail::extensionOf (a["format"].toString().toLowerCase()).isEmpty())
+            { error = "'format' must be \"wav\" (default), \"flac\" or \"aiff\"."; return false; }
+            o.format = a["format"].toString().toLowerCase();
+        }
+        if (a.hasProperty ("channels"))
+        {
+            const auto ch = a["channels"].isString() ? a["channels"].toString() : juce::String();
+            if (ch == "stereo") o.channels = 2;
+            else if (ch == "mono") o.channels = 1;
+            else { error = "'channels' must be \"stereo\" (as the session, the default) or \"mono\" (left and right averaged)."; return false; }
+        }
+        if (a.hasProperty ("normalise_to"))
+        {
+            const auto& n = a["normalise_to"];
+            const bool hasLufs = n.isObject() && n.hasProperty ("lufs");
+            const bool hasPeak = n.isObject() && n.hasProperty ("true_peak_db");
+            if (hasLufs == hasPeak)
+            { error = "'normalise_to' must be an object with exactly one of 'lufs' (integrated loudness, e.g. -14) or 'true_peak_db' (e.g. -1)."; return false; }
+            double v = 0.0;
+            if (! finiteNumber (n[hasLufs ? "lufs" : "true_peak_db"], v) || v < -60.0 || v > 0.0)
+            { error = "The target in 'normalise_to' must be a number from -60 to 0."; return false; }
+            o.normalise = (int) (hasLufs ? exportmix::Normalise::Loudness : exportmix::Normalise::TruePeak);
+            o.target = v;
+        }
+        if (a.hasProperty ("ceiling_db"))
+        {
+            double v = 0.0;
+            if (! finiteNumber (a["ceiling_db"], v) || v < -60.0 || v > 0.0)
+            { error = "'ceiling_db' must be a number from -60 to 0 (dBTP)."; return false; }
+            o.ceilingSet = true;
+            o.ceilingDb = v;
+        }
+        if (a.hasProperty ("sample_rate"))
+        {
+            int hz = 0;
+            if (! wholeNumber (a["sample_rate"], hz) || hz == 0 || ! isExportRate (hz))
+            { error = "'sample_rate' must be 44100, 48000, 88200, 96000, 176400 or 192000 (leave it out for the session's)."; return false; }
+            o.sampleRate = hz;
+        }
+        if (a.hasProperty ("stems"))
+        {
+            if (! a["stems"].isBool()) { error = "'stems' must be true or false."; return false; }
+            o.stems = (bool) a["stems"];
+        }
+        return true;
+    }
+
+    // Reads the shared ones again before a tool answers from them: the window may have changed them since.
     void refreshShared()
     {
         Settings st;
         if (settingsFile == juce::File() || ! st.refreshShared (settingsFile)) return;
         recent = st.recentProjects;
         templateFolder = st.templateFolder;
+        exportProfiles = st.exportProfiles;
     }
 
     // Where a journal's replay starts: the entry after the last 'event' (a save, an open or a new project), or 0.
@@ -798,17 +890,31 @@ private:
                           { "mix", prop ("boolean", "Also write mix.wav; default true") }, { "bits", prop ("integer", "16, 24 or 32 (float, default)") } }, { "folder" }));
         list.add (tool ("export_mix", "Writes the mix as named, measured files: a profile (float, master_24, cd_16, streaming) sets the bit depth, dither and level target, and each can be overridden. The session is rendered once as float, cut into 'ranges' (one file each, named by the range; without ranges one file, mix.wav), set to 'normalise_to' (integrated loudness in LUFS, never past the true-peak ceiling, or a true peak), quantised (dither only when asked) and written; every file is measured again from disk and its 'analysis' (integrated and short-term loudness, range, true peak, sample peak, clipped samples) comes back with the 'gain_db' applied. Nothing is written unless every file can be: a refusal says why and what would work, and a failure leaves the folder as it was. dry_run lists the files and ranges without rendering.",
                         { { "folder", prop ("string", "Absolute path of the folder (made if needed); a file of the same name is replaced, but one the session uses (a clip, a frozen track, the undo history, the clipboard or a snapshot) is refused and nothing is written") },
-                          { "profile", prop ("string", "float, master_24 (default), cd_16 or streaming") },
+                          { "profile", prop ("string", "float, master_24 (default), cd_16, streaming, or one saved with set_export_profile") },
                           { "bits", prop ("integer", "16, 24 or 32 (float): overrides the profile") },
                           { "format", prop ("string", "\"wav\" (default), \"flac\" or \"aiff\"; FLAC and AIFF hold 16 or 24 bits") },
                           { "channels", prop ("string", "\"stereo\" (default) or \"mono\" (left and right averaged; the file is measured as played on two speakers)") },
                           { "dither", prop ("boolean", "Triangular dither at 16 or 24 bits: overrides the profile; off is byte-identical to no dither") },
                           { "normalise_to", object ({ { "type", "object" }, { "description", "One of {lufs: -14} (integrated loudness, BS.1770-4) or {true_peak_db: -1}; overrides the profile" } }) },
                           { "ceiling_db", prop ("number", "True-peak ceiling in dBTP for a loudness target; default -1. A target that would pass it stops at it and 'limited_by_ceiling' says so") },
+                          { "sample_rate", prop ("integer", "44100, 48000, 88200, 96000, 176400 or 192000 Hz; default the session's") },
+                          { "stems", prop ("boolean", "true: also every audible track as a file in the folder 'stems', the whole length, with the same format, rate and bits, but no master gain and no level target") },
                           { "tail_seconds", prop ("number", "Extra time at the end for tails, 0 to 60; default 0") },
                           { "ranges", object ({ { "type", "array" }, { "description", "[{name?, start_seconds, end_seconds}], at most 64, each a file of its own; times are in the mix, with the tail" },
                                                 { "items", object ({ { "type", "object" } }) } }) },
                           { "dry_run", prop ("boolean", "true: list the files and ranges, render and write nothing") } }, { "folder" }));
+        list.add (tool ("set_export_profile", "Keeps the settings of an export under a name, for export_mix ('profile') and the window's Export dialog; a saved profile of that name is replaced. Everything but the folder, the ranges and the tail is in it. 'delete': true forgets it. It is in the settings file, not in the project, so it is no undo step. Answers with all the saved profiles.",
+                        { { "name", prop ("string", "The profile's name, 1 to 60 characters") },
+                          { "delete", prop ("boolean", "true: forget the profile of that name") },
+                          { "profile", prop ("string", "The profile to start from: float, master_24 (default), cd_16, streaming or a saved one; the rest overrides it") },
+                          { "bits", prop ("integer", "16, 24 or 32 (float)") },
+                          { "format", prop ("string", "\"wav\", \"flac\" or \"aiff\"") },
+                          { "channels", prop ("string", "\"stereo\" or \"mono\"") },
+                          { "dither", prop ("boolean", "Triangular dither at 16 or 24 bits") },
+                          { "normalise_to", object ({ { "type", "object" }, { "description", "One of {lufs: -14} or {true_peak_db: -1}" } }) },
+                          { "ceiling_db", prop ("number", "True-peak ceiling in dBTP for a loudness target") },
+                          { "sample_rate", prop ("integer", "As for export_mix") },
+                          { "stems", prop ("boolean", "As for export_mix") } }, { "name" }));
         list.add (tool ("analyze_audio",
                         "DSP mixing and mastering analysis (BS.1770-4 LUFS, true peak, LRA, crest/PLR, 1/6-oct tonal balance vs target curve, resonance rings, 4-10 kHz harshness, stereo correlation/mono loss, inter-track masking, and plugin recommendations). Analyzes the session mix and stems by default, or a specific 'track' or audio 'file'.",
                         { { "track", trackRef },
@@ -2655,6 +2761,7 @@ private:
             juce::Array<juce::var> profileList;
             for (const auto& p : exportmix::profiles())
                 profileList.add (object ({ { "name", p.name }, { "about", p.about }, { "bits", p.bits }, { "dither", p.dither } }));
+            refreshShared();
             juce::Array<juce::var> ops;
             for (const auto& sp : miditools::opSpecs())
             {
@@ -2672,9 +2779,8 @@ private:
 #endif
             juce::Array<juce::var> missing;
             for (const char* m : { "live playback or recording over MCP (the window plays and records; the server edits and renders)",
-                                   "an export sample rate other than the session's",
                                    "channel pressure and other controller kinds inside a MIDI clip (control changes and pitch bends only)",
-                                   "window controls for most of the newer tools (see the README)" })
+                                   "a plugin window for a clip's effects" })
                 missing.add (juce::String::fromUTF8 (m));
             int trackCount = 0;
             double rate = 0.0;
@@ -2702,7 +2808,7 @@ private:
                                        { "snapshot_name_chars", snapshots::kMaxNameChars },
                                        { "listen_bars", limits::kListenBars }, { "describe_harmony_chords_listed", limits::kChordsListed },
                                        { "describe_sound_seconds", limits::kSoundSeconds } }) },
-                { "export", object ({ { "profiles", profileList }, { "bits", juce::Array<juce::var> { 16, 24, 32 } }, { "file_formats", juce::Array<juce::var> { "wav", "flac", "aiff" } }, { "channel_layouts", juce::Array<juce::var> { "stereo", "mono" } } }) },
+                { "export", object ({ { "profiles", profileList }, { "saved_profiles", savedProfilesVar() }, { "sample_rates", juce::Array<juce::var> { 44100, 48000, 88200, 96000, 176400, 192000 } }, { "stems", true }, { "bits", juce::Array<juce::var> { 16, 24, 32 } }, { "file_formats", juce::Array<juce::var> { "wav", "flac", "aiff" } }, { "channel_layouts", juce::Array<juce::var> { "stereo", "mono" } } }) },
                 { "midi", object ({ { "ops", ops }, { "grids", grids } }) },
                 { "plugin_formats", formats },
                 { "session_now", numbers ({ { "tracks", trackCount }, { "sample_rate_hz", rate } }) },
@@ -2715,58 +2821,7 @@ private:
             { error = "Give 'folder': a non-empty folder path."; return {}; }
             exportmix::Options o;
             o.folder = resolvePath (a["folder"].toString().trim());
-            if (a.hasProperty ("profile"))
-            {
-                if (! a["profile"].isString() || exportmix::findProfile (a["profile"].toString()) == nullptr)
-                { error = "'profile' must be one of: " + exportmix::profileNames() + "."; return {}; }
-                o.profile = a["profile"].toString();
-            }
-            if (a.hasProperty ("bits"))
-            {
-                int bits = 0;
-                if (! wholeNumber (a["bits"], bits) || (bits != 16 && bits != 24 && bits != 32))
-                { error = "'bits' must be 16, 24 or 32."; return {}; }
-                o.bits = bits;
-            }
-            if (a.hasProperty ("dither"))
-            {
-                if (! a["dither"].isBool()) { error = "'dither' must be true or false."; return {}; }
-                o.dither = (bool) a["dither"] ? 1 : 0;
-            }
-            if (a.hasProperty ("format"))
-            {
-                if (! a["format"].isString() || exportmix::detail::extensionOf (a["format"].toString().toLowerCase()).isEmpty())
-                { error = "'format' must be \"wav\" (default), \"flac\" or \"aiff\"."; return {}; }
-                o.format = a["format"].toString().toLowerCase();
-            }
-            if (a.hasProperty ("channels"))
-            {
-                const auto ch = a["channels"].isString() ? a["channels"].toString() : juce::String();
-                if (ch == "stereo") o.channels = 2;
-                else if (ch == "mono") o.channels = 1;
-                else { error = "'channels' must be \"stereo\" (as the session, the default) or \"mono\" (left and right averaged)."; return {}; }
-            }
-            if (a.hasProperty ("normalise_to"))
-            {
-                const auto& n = a["normalise_to"];
-                const bool hasLufs = n.isObject() && n.hasProperty ("lufs");
-                const bool hasPeak = n.isObject() && n.hasProperty ("true_peak_db");
-                if (hasLufs == hasPeak)
-                { error = "'normalise_to' must be an object with exactly one of 'lufs' (integrated loudness, e.g. -14) or 'true_peak_db' (e.g. -1)."; return {}; }
-                double v = 0.0;
-                if (! finiteNumber (n[hasLufs ? "lufs" : "true_peak_db"], v) || v < -60.0 || v > 0.0)
-                { error = "The target in 'normalise_to' must be a number from -60 to 0."; return {}; }
-                o.normalise = (int) (hasLufs ? exportmix::Normalise::Loudness : exportmix::Normalise::TruePeak);
-                o.target = v;
-            }
-            if (a.hasProperty ("ceiling_db"))
-            {
-                double v = 0.0;
-                if (! finiteNumber (a["ceiling_db"], v) || v < -60.0 || v > 0.0)
-                { error = "'ceiling_db' must be a number from -60 to 0 (dBTP)."; return {}; }
-                o.ceilingSet = true;
-                o.ceilingDb = v;
-            }
+            if (! exportSettings (a, o, error)) return {};
             if (a.hasProperty ("tail_seconds"))
             {
                 double tail = 0.0;
@@ -2799,6 +2854,29 @@ private:
             exportmix::Result r;
             if (! exportmix::run (session, o, r, error)) return {};
             return exportmix::toVar (r);
+        }
+
+        if (name == "set_export_profile")
+        {
+            refreshShared();
+            const auto wanted = a["name"].isString() ? a["name"].toString().trim() : juce::String();
+            if (wanted.isEmpty()) { error = "Give 'name': the profile's name."; return {}; }
+            if (a.hasProperty ("delete") && ! a["delete"].isBool()) { error = "'delete' must be true or false."; return {}; }
+            juce::String problem;
+            if ((bool) a["delete"])
+            {
+                if (findSaved (exportProfiles, wanted) == nullptr) { error = "There is no saved profile '" + wanted + "' (get_capabilities lists them; the ones Olympus has cannot be deleted)."; return {}; }
+                changeShared ([&wanted] (Settings& st) { std::erase_if (st.exportProfiles, [&wanted] (const SavedExportProfile& p) { return p.name.equalsIgnoreCase (wanted); }); });
+            }
+            else
+            {
+                exportmix::Options o;
+                SavedExportProfile saved;
+                if (! exportSettings (a, o, error) || ! exportmix::toSaved (wanted, o, saved, error)) return {};
+                changeShared ([&saved, &problem] (Settings& st) { exportmix::keepSaved (st.exportProfiles, saved, problem); });
+                if (problem.isNotEmpty()) { error = problem; return {}; }
+            }
+            return object ({ { "saved_profiles", savedProfilesVar() } });
         }
 
         // groups: an index from 0 as describe() lists them; every value is checked before anything is applied
@@ -4221,7 +4299,7 @@ private:
     static bool batchable (const juce::String& toolName, const juce::var& args)
     {
         static const char* const refused[] = { "import_session", "new_project", "open_project", "new_from_template", "save_project", "render_stems", "export_mix", "export_midi",
-                                               "analyze_audio", "get_engine_stats", "set_clip_effects", "save_snapshot", "restore_snapshot", "delete_snapshot", "set_template_folder", "set_journal_file", "replay_journal", "undo", "redo", "batch" };
+                                               "analyze_audio", "get_engine_stats", "set_clip_effects", "save_snapshot", "restore_snapshot", "delete_snapshot", "set_template_folder", "set_export_profile", "set_journal_file", "replay_journal", "undo", "redo", "batch" };
         for (const char* r : refused)
             if (toolName == r) return false;
         if (listen::Tools::handles (toolName)) return false;   // each renders the song or a plugin: a batch is for edits

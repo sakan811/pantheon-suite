@@ -4,6 +4,8 @@
 #pragma once
 
 #include "Analyze.h"
+#include "ExportProfiles.h"
+#include "Resample.h"
 #include "Session.h"
 
 #include <algorithm>
@@ -77,6 +79,9 @@ struct Options
     int channels = 2;                    // 2 (stereo, as the session) or 1 (mono: left and right averaged)
     struct Range { juce::String name; double startSeconds = 0.0, endSeconds = 0.0; };
     std::vector<Range> ranges;           // none: the whole mix, as mix.wav
+    int sampleRate = 0;                  // 0: the session's, otherwise one of kExportRates
+    bool stems = false;                  // also every audible track's stem, whole, in "stems": no master gain and no level target
+    juce::String savedName;              // the saved profile the choices came from (applySaved), for the answer
     bool dryRun = false;
 };
 
@@ -89,6 +94,7 @@ struct Item
     double gainDb = 0.0;
     bool limitedByCeiling = false;       // the target would have passed the ceiling, so the gain stopped at it
     bool overwrites = false;
+    bool stem = false;                   // a track's stem, in the folder "stems"
     analyze::detail::LoudnessAndPeaks measured;
 };
 
@@ -137,6 +143,7 @@ inline juce::var toVar (const Result& r)
         auto* o = new juce::DynamicObject();
         o->setProperty ("name", it.name);
         o->setProperty ("file", it.file);
+        if (it.stem) o->setProperty ("stem", true);
         o->setProperty ("start_seconds", it.startSeconds);
         o->setProperty ("end_seconds", it.endSeconds);
         o->setProperty ("start_samples", (juce::int64) it.startSample);
@@ -313,9 +320,8 @@ inline bool rangesFor (Session& session, const juce::String& choice, std::vector
     return true;
 }
 
-// Plans and, unless `dryRun`, writes the export. Returns false with a reason that says what would work. `progress` gets 0..1 and returns
-// false to stop; a stop leaves the folder untouched and sets `result.stopped`.
-inline bool run (Session& session, const Options& in, Result& result, juce::String& error, const std::function<bool (float)>& progress = {})
+// The profile with the call's overrides, or false and the reason when they do not go together.
+inline bool settle (const Options& in, Profile& p, juce::String& error)
 {
     const Profile* base = findProfile (in.profile);
     if (base == nullptr)
@@ -323,7 +329,7 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         error = "Unknown profile '" + in.profile + "'. Profiles: " + profileNames() + ".";
         return false;
     }
-    Profile p = *base;
+    p = *base;
     if (in.bits != 0) p.bits = in.bits;
     if (in.dither >= 0) p.dither = in.dither == 1;
     if (in.normalise >= 0)
@@ -372,6 +378,68 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         error = "'ceiling_db' must be between -60 and 0 (dBTP).";
         return false;
     }
+    if (! isExportRate (in.sampleRate))
+    {
+        error = "'sample_rate' must be 44100, 48000, 88200, 96000, 176400 or 192000 (leave it out for the session's).";
+        return false;
+    }
+    return true;
+}
+
+// The choices of a saved profile as an export's options; what the caller sets after it overrides it.
+inline void applySaved (const SavedExportProfile& s, Options& o)
+{
+    o.profile = "float";   // the one that adds nothing of its own
+    o.savedName = s.name;
+    o.bits = s.bits;
+    o.dither = s.dither ? 1 : 0;
+    o.normalise = s.normalise;
+    o.target = s.target;
+    o.ceilingSet = true;
+    o.ceilingDb = s.ceilingDb;
+    o.format = s.format;
+    o.channels = s.mono ? 1 : 2;
+    o.sampleRate = s.sampleRate;
+    o.stems = s.stems;
+}
+
+// The other way: what an export with these options would do, to keep under `name`. False when the options do not go together.
+inline bool toSaved (const juce::String& name, const Options& o, SavedExportProfile& s, juce::String& error)
+{
+    Profile p;
+    if (! settle (o, p, error)) return false;
+    s.name = name.trim();
+    if (s.name.isEmpty() || s.name.length() > kMaxExportProfileName) { error = "A profile's name has 1 to " + juce::String (kMaxExportProfileName) + " characters."; return false; }
+    if (findProfile (s.name.toLowerCase()) != nullptr || s.name.equalsIgnoreCase ("plain")) { error = "'" + s.name + "' is a profile Olympus has already: give another name."; return false; }
+    s.bits = p.bits;
+    s.dither = p.dither;
+    s.normalise = (int) p.normalise;
+    s.target = p.target;
+    s.ceilingDb = p.ceilingDb;
+    s.format = o.format;
+    s.mono = o.channels == 1;
+    s.sampleRate = o.sampleRate;
+    s.stems = o.stems;
+    return true;
+}
+
+// Keeps `s` in the list, over the one of that name. False, with the reason, when the list is full.
+inline bool keepSaved (std::vector<SavedExportProfile>& list, const SavedExportProfile& s, juce::String& error)
+{
+    for (auto& p : list)
+        if (p.name.equalsIgnoreCase (s.name)) { p = s; return true; }
+    if ((int) list.size() >= kMaxExportProfiles) { error = "There are " + juce::String (kMaxExportProfiles) + " saved profiles: delete one first."; return false; }
+    list.push_back (s);
+    return true;
+}
+
+// Plans and, unless `dryRun`, writes the export. Returns false with a reason that says what would work. `progress` gets 0..1 and returns
+// false to stop; a stop leaves the folder untouched and sets `result.stopped`.
+inline bool run (Session& session, const Options& in, Result& result, juce::String& error, const std::function<bool (float)>& progress = {})
+{
+    Profile p;
+    if (! settle (in, p, error))
+        return false;
     if ((int) in.ranges.size() > limits::kExportRanges)
     {
         error = "At most 64 ranges in one export; split the list across two calls.";
@@ -380,6 +448,7 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
 
     double rate = 0.0;
     juce::int64 total = 0;
+    juce::StringArray stemNames;
     {
         const juce::ScopedLock sl (session.lock);
         if (session.tracks.empty()) { error = "There are no tracks."; return false; }
@@ -387,7 +456,16 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         if (rate <= 0.0) { error = "Nothing to export: no audio has been added."; return false; }
         const double tail = std::isfinite (in.tailSeconds) ? juce::jlimit (0.0, limits::kTailSeconds, in.tailSeconds) : 0.0;
         total = session.length() + (juce::int64) std::llround (tail * rate);
+        if (in.stems) stemNames = session.stemNamesLocked();
     }
+    // from here on every position is a sample of the files; the render itself runs at the session's rate
+    const double sessionRate = rate;
+    if (in.sampleRate != 0)
+    {
+        rate = (double) in.sampleRate;
+        total = (juce::int64) std::llround ((double) total * rate / sessionRate);
+    }
+    const bool convertRate = std::abs (rate - sessionRate) >= 0.5;
     if ((double) total > rate * 3600.0 * limits::kExportHours || total >= (juce::int64) std::numeric_limits<int>::max() / 2)
     {
         error = "The mix is longer than two hours (" + juce::String ((double) total / rate / 60.0, 1) + " min), which an export holds in memory at most. "
@@ -399,7 +477,7 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
     // the ranges, checked against the length before anything is rendered
     result = {};
     result.used = p;
-    result.profileName = in.profile;
+    result.profileName = in.savedName.isNotEmpty() ? in.savedName : in.profile;
     result.format = in.format;
     result.channels = in.channels;
     result.sampleRate = rate;
@@ -451,6 +529,21 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         }
         addItem (name, a, b);
     }
+    const auto stemFolder = in.folder.getChildFile ("stems");
+    const size_t firstStem = result.items.size();
+    for (const auto& name : stemNames)
+    {
+        addItem (name, 0, total);
+        auto& it = result.items.back();
+        it.stem = true;
+        it.file = stemFolder.getChildFile (name + "." + in.format).getFullPathName();
+        it.overwrites = juce::File (it.file).existsAsFile();
+    }
+    if (in.stems && stemFolder.existsAsFile())
+    {
+        error = "Cannot make the folder " + stemFolder.getFullPathName() + ": a file has that name.";
+        return false;
+    }
     std::vector<juce::File> targets;
     for (const auto& it : result.items) targets.push_back (juce::File (it.file));
     if (! session.canWriteOver (targets, error))
@@ -465,7 +558,7 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
     ro.folder = work.dir;
     ro.tailSeconds = in.tailSeconds;
     ro.writeMix = true;
-    ro.writeStems = false;
+    ro.writeStems = in.stems;
     ro.bits = 32;
     RenderResult rr;
     const auto renderShare = [&progress] (float f) { return progress ? progress (0.7f * f) : true; };
@@ -481,8 +574,25 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
 
     juce::AudioBuffer<float> mix;
     double fileRate = 0.0;
-    if (! detail::readFloatWav (juce::File (rr.mixFile), mix, fileRate, error))
+    // a rendered file, at the rate the export is written at
+    const auto readRendered = [&] (const juce::File& f, juce::AudioBuffer<float>& into)
+    {
+        if (! detail::readFloatWav (f, into, fileRate, error)) return false;
+        if (convertRate)
+        {
+            into = resample::convert (into, juce::roundToInt (sessionRate), in.sampleRate);
+            into.setSize (into.getNumChannels(), (int) total, true, true, true);   // the length above, whatever a rounding made of it
+            fileRate = rate;
+        }
+        return true;
+    };
+    if (! readRendered (juce::File (rr.mixFile), mix))
         return false;
+    if (in.stems && rr.stems.size() != (size_t) stemNames.size())
+    {
+        error = "The tracks changed while the export was rendered; nothing was written. Try again.";
+        return false;
+    }
     if (mix.getNumSamples() < total)
     {
         error = "The rendered mix is shorter than the session (" + juce::String (mix.getNumSamples()) + " of " + juce::String ((juce::int64) total) + " samples).";
@@ -495,8 +605,18 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         error = "Cannot make the folder " + in.folder.getFullPathName();
         return false;
     }
+    const bool madeStemFolder = in.stems && ! stemFolder.isDirectory();
+    if (in.stems && ! stemFolder.createDirectory().wasOk())
+    {
+        error = "Cannot make the folder " + stemFolder.getFullPathName();
+        return false;
+    }
     std::vector<juce::File> temps;
-    const auto discard = [&temps] { for (auto& t : temps) t.deleteFile(); };
+    const auto discard = [&]
+    {
+        for (auto& t : temps) t.deleteFile();
+        if (madeStemFolder) stemFolder.deleteFile();   // an empty folder only
+    };
     for (size_t i = 0; i < result.items.size(); ++i)
     {
         auto& it = result.items[i];
@@ -509,6 +629,11 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         }
         const int n = (int) (it.endSample - it.startSample);
         juce::AudioBuffer<float> cut (2, n);
+        if (it.stem && ! readRendered (juce::File (rr.stems[i - firstStem].file), mix))   // the mix is written by now: its buffer is the stem's
+        {
+            discard();
+            return false;
+        }
         for (int ch = 0; ch < 2; ++ch)
             cut.copyFrom (ch, 0, mix, ch, (int) it.startSample, n);
 
@@ -524,7 +649,7 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         }
 
         double gainDb = 0.0;
-        if (p.normalise != Normalise::None)
+        if (p.normalise != Normalise::None && ! it.stem)
         {
             const auto before = analyze::detail::computeLoudnessAndPeaks (cut, fileRate, false);
             const double level = p.normalise == Normalise::Loudness ? before.integratedLufs : before.truePeakDb;
@@ -558,7 +683,7 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
 
         if (p.dither)
             detail::quantiseWithDither (cut, p.bits, 0x9E3779B9u + (juce::uint32) i);
-        const auto tmp = in.folder.getChildFile ("." + it.name + ".part." + in.format);
+        const auto tmp = juce::File (it.file).getSiblingFile ("." + it.name + ".part." + in.format);
         temps.push_back (tmp);
         if (! detail::writeAudio (tmp, cut, fileRate, p.bits, in.format, error))
         {

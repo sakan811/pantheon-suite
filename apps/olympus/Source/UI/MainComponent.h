@@ -12,6 +12,7 @@
 #include "PluginPicker.h"
 #include "../AutoWrite.h"
 #include "../Edit.h"
+#include "../Export.h"
 #include "../Record.h"
 #include "LevelMeter.h"
 #include "Session.h"
@@ -373,6 +374,8 @@ public:
     // PLUGINS > Run tracks in parallel: a setting of the app, not of the project.
     void setParallelTracks (bool on);
     void copyChain (int from, int to);
+    // The Export dialog's "Keep these choices as a profile".
+    bool keepExportProfile (const juce::String& name, int bits);
     // A plugin's insert point, before or after the track's fader.
     void choosePoint (int track, int slotIndex, bool postFader);
     void clearRecentProjects();
@@ -625,6 +628,7 @@ private:
     // The Export button with a profile, a format or mono chosen: exportmix::run in a progress job, the measured numbers in the note.
     // `range` is the Export dialog's choice: "whole", or "loop" and "markers" (one file per section, Export.h rangesFor).
     void runProfiledExport (const juce::File& folder, int bits, const juce::String& range);
+    exportmix::Options exportChoices (int bits) const;
     // The LUFS button: the whole mix rendered offline as float into a temporary folder and measured there, then the folder is deleted. Nothing
     // in the project changes (no undo step, not dirty); a cancel is quiet.
     void measureLoudness();
