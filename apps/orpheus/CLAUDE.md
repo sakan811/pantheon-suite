@@ -22,8 +22,11 @@ Source/Dsp/          no JUCE; everything here is covered by Tests/Tests.cpp
   Edits.h             snap / split / merge on a list of notes
   Plan.h              notes -> numbers per frame (planned pitch, formant, gain, "needs resynthesis"): the only thing the renderer reads of the notes
   Missed.h            the second, laxer look for a note the detector missed, and laying what it finds over the contour
+  NoteShape.h         how a note was sung as numbers: vibrato, drift, scoop, fall, wobble, level (read only)
   Psola.h             findMarks (once per file), render (the stretches an edit touches), matchLoudness, applyGain
 Source/Session.h     the recording and everything done to it: audio, contour, marks, notes, key, plan, output, undo, "unsaved" (dirty), project XML, fingerprint, WAV export, output peak, the voice ranges
+Source/Listen.h      the session in words and numbers for an agent: describe, noteVar, curve, measureOutput (tracks the output again), picture
+Source/Mcp.h, Mcp/   the MCP server over one Session: Server.cpp (protocol), ToolList.cpp (what the agent is told), Tools.cpp (what the tools do); McpMain.cpp is `OrpheusMcp`
 Source/Playback.h    the audio-thread reader of the session (corrected / original, loop, reference tone)
 Source/UI/           OrpheusUi.h (words, note text, verdict colours), PitchRoll.h (the display and its mouse), MainComponent.{h,cpp} (window, panels, keys, files, analysis thread), Recent.h (the list of recent files), Navigator.h (the navigator bar under the display)
 ../../shared/ui/     ValueKnob.h (the knob for a value that is not a plugin parameter, added for this app)
@@ -47,6 +50,7 @@ Tests/               TestSignals.h (the synthetic singer), UiCheck.cpp (main and
 - "Unsaved" is a comparison, not a flag
 - A note is held to two octaves of its sung pitch
 - Tuning is not believed without evidence
+- The MCP server refuses before it changes
 
 ## DRY: where each thing lives (change it there only)
 

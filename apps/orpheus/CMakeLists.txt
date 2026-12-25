@@ -48,6 +48,21 @@ target_link_libraries(Orpheus
         juce::juce_recommended_warning_flags)
 
 # ---------------------------------------------------------------------------------------
+# The MCP server: the same session without a window, for an agent (stdin and stdout):  cmake --build build --target OrpheusMcp
+# ---------------------------------------------------------------------------------------
+set(ORPHEUS_MCP_SOURCES Source/Mcp/Server.cpp Source/Mcp/ToolList.cpp Source/Mcp/Tools.cpp)
+juce_add_console_app(OrpheusMcp PRODUCT_NAME "OrpheusMcp")
+target_sources(OrpheusMcp PRIVATE Source/McpMain.cpp ${ORPHEUS_MCP_SOURCES})
+target_compile_definitions(OrpheusMcp PRIVATE ${PANTHEON_JUCE_DEFINITIONS})
+target_link_libraries(OrpheusMcp
+    PRIVATE
+        juce::juce_audio_utils
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags)
+
+# ---------------------------------------------------------------------------------------
 # Headless tests of the signal processing (no GUI, no audio device):  cmake --build build --target OrpheusTests
 # ---------------------------------------------------------------------------------------
 juce_add_console_app(OrpheusTests PRODUCT_NAME "OrpheusTests")
@@ -67,7 +82,7 @@ set_target_properties(OrpheusTests PROPERTIES EXCLUDE_FROM_ALL TRUE OSX_ARCHITEC
 # ---------------------------------------------------------------------------------------
 juce_add_console_app(OrpheusUiCheck PRODUCT_NAME "OrpheusUiCheck")
 target_sources(OrpheusUiCheck PRIVATE Tests/UiCheck.cpp
-    Tests/Window/Editing.cpp Tests/Window/Files.cpp Tests/Window/Session.cpp Source/UI/MainComponent.cpp)
+    Tests/Window/Editing.cpp Tests/Window/Files.cpp Tests/Window/Session.cpp Tests/Window/Server.cpp Source/UI/MainComponent.cpp ${ORPHEUS_MCP_SOURCES})
 target_include_directories(OrpheusUiCheck PRIVATE Source Tests)
 target_compile_definitions(OrpheusUiCheck PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 ${PANTHEON_JUCE_DEFINITIONS})
 target_link_libraries(OrpheusUiCheck

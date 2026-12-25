@@ -10,6 +10,7 @@
 #include "Check.h"
 #include "Dsp/Edits.h"
 #include "Dsp/Missed.h"
+#include "Dsp/NoteShape.h"
 #include "Dsp/PitchAnalysis.h"
 #include "Dsp/Plan.h"
 #include "Dsp/Psola.h"
@@ -19,6 +20,7 @@
 #include <chrono>
 #include <cstring>
 #include <cstdio>
+#include <functional>
 
 using namespace orpheus;
 
@@ -717,6 +719,46 @@ int main()
             invented += span.end > span.start ? 1 : 0;
         }
         test::check (invented == 0, test::fmt ("no note is found in plain noise (%d of 20)", invented));
+    }
+
+    std::printf ("\n[12] how a note was sung, as numbers (NoteShape.h)\n");
+    {
+        // a contour written by hand, so every answer is known: 1.4 s around C4 at 5 ms a frame
+        const auto noteOf = [] (const std::function<double (double)>& cents, double level = -20.0)
+        {
+            Contour c;
+            c.midi.assign (280, 60.0f);
+            c.confidence.assign (280, 0.9f);
+            c.levelDb.assign (280, (float) level);
+            c.voiced.assign (280, 1);
+            for (int f = 0; f < 280; ++f)
+                c.midi[(size_t) f] = (float) (60.0 + 0.01 * cents (f * 0.005));
+            return shapeOf (c, makeNote (c, 0, 280));
+        };
+        const auto still = noteOf ([] (double) { return 0.0; }, -23.0);
+        test::check (still.vibratoHz <= 0.0 && std::fabs (still.driftCents) < 0.1 && still.wobbleCents < 0.1 && still.settleMs < 0.1 && std::fabs (still.levelDb + 23.0) < 0.01 && std::fabs (still.confidence - 0.9) < 0.001,
+                     "a still note has no vibrato, drift or wobble, and its own level and confidence");
+        const auto sung = noteOf ([] (double t) { return 40.0 * std::sin (2.0 * M_PI * 5.6 * t); });
+        test::check (std::fabs (sung.vibratoHz - 5.6) < 0.11 && std::fabs (sung.vibratoCents - 40.0) < 1.0 && sung.wobbleCents < 3.0,
+                     test::fmt ("a vibrato of 5.6 Hz and 40 cents is read as %.1f Hz and %.1f cents (%.1f left over)", sung.vibratoHz, sung.vibratoCents, sung.wobbleCents));
+        const auto slow = noteOf ([] (double t) { return 40.0 * std::sin (2.0 * M_PI * 0.7 * t); });
+        const auto line = noteOf ([] (double t) { return 50.0 * (t - 0.7); });
+        test::check (slow.vibratoHz <= 0.0 && line.vibratoHz <= 0.0, "a slow wander and a slide are not called vibrato");
+        test::check (std::fabs (line.driftCents - 50.0 * (1.395 - 2 * 0.2)) < 1.0, test::fmt ("a slide of 50 cents a second over the 1 s in the middle is a drift of %.1f cents", line.driftCents));
+        std::mt19937 random (3);
+        std::normal_distribution<double> noise (0.0, 12.0);
+        const auto shaky = noteOf ([&] (double) { return noise (random); });
+        test::check (shaky.vibratoHz <= 0.0 && std::fabs (shaky.wobbleCents - 12.0) < 1.5, test::fmt ("an irregular shake of 12 cents rms is wobble (%.1f), not vibrato", shaky.wobbleCents));
+        const auto scoop = noteOf ([] (double t) { return t < 0.1 ? -150.0 + 1500.0 * t : t > 1.3 ? -1000.0 * (t - 1.3) : 0.0; });
+        test::check (scoop.startCents < -120.0 && std::fabs (scoop.settleMs - 80.0) < 6.0 && scoop.endCents < -70.0,
+                     test::fmt ("a scoop from 150 cents below that takes 100 ms starts at %.0f and settles after %.0f ms; the fall ends at %.0f", scoop.startCents, scoop.settleMs, scoop.endCents));
+
+        const auto v = test::sing ({ { 0.2, 1.6, 64.0, 5.6, 42.0 } }, 2.0); // and through the tracker, from audio
+        const auto c = PitchAnalyzer::analyse (v.audio.data(), (int) v.audio.size(), v.rate);
+        const auto spans = Segmenter::segment (c, {});
+        const auto heard = spans.empty() ? NoteShape {} : shapeOf (c, makeNote (c, spans[0].start, spans[0].end));
+        test::check (spans.size() == 1 && std::fabs (heard.vibratoHz - 5.6) < 0.15 && std::fabs (heard.vibratoCents - 42.0) < 3.0,
+                     test::fmt ("a sung vibrato of 5.6 Hz and 42 cents is read from the audio as %.1f Hz and %.1f cents", heard.vibratoHz, heard.vibratoCents));
     }
 
     return test::finish ("OrpheusTests");

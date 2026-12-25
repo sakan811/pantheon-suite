@@ -140,6 +140,9 @@ public:
         const int channels = (int) std::min<unsigned> (reader->numChannels, 2), n = (int) reader->lengthInSamples;
         audio.setSize (channels, n);
         reader->read (&audio, 0, n, 0, true, channels > 1);
+        for (int ch = 0; ch < channels; ++ch) // a float file can hold NaN or infinity, which would spoil every number after it
+            for (auto* x = audio.getWritePointer (ch), *end = x + n; x != end; ++x)
+                if (! std::isfinite (*x)) *x = 0.0f;
         rate = reader->sampleRate;
         return true;
     }
@@ -317,6 +320,13 @@ public:
             recordUndo (*before);
     }
 
+    // The same for a change made in one go: one that changed nothing leaves no step and keeps redo.
+    void recordIfChanged (const EditState& before)
+    {
+        if (! (state() == before))
+            recordUndo (before);
+    }
+
     // Puts `before` on the undo stack (and clears redo): for a change that is made in steps, where the state before it is taken first.
     void recordUndo (const EditState& before)
     {
@@ -466,7 +476,8 @@ public:
     // notes before that one, so pressing it again replaces the result rather than pulling the already-corrected notes further.
     void correct (float amount, const std::vector<size_t>& which = {})
     {
-        pushUndo();
+        endHold();
+        const auto before = state();
         if (which.empty())
         {
             auto c = std::make_shared<CorrectAll>();
@@ -477,12 +488,14 @@ public:
             notes = c->result;
             correction = std::move (c);
             changedAll();
+            recordIfChanged (before);
             return;
         }
         correction.reset();
         for (const auto i : which)
             edit::snap (notes[i], key, amount);
         changedAll();
+        recordIfChanged (before);
     }
 
     // AMOUNT moved while the last Correct all is live: it is applied again from the notes before it. Each call is one change of the notes; the
@@ -507,7 +520,8 @@ public:
 
     void resetNotes (const std::vector<size_t>& which = {})
     {
-        pushUndo();
+        endHold();
+        const auto before = state();
         if (which.empty())
             for (auto& n : notes)
                 n.reset();
@@ -515,6 +529,7 @@ public:
             for (const auto i : which)
                 notes[i].reset();
         changedAll();
+        recordIfChanged (before);
     }
 
     // The frame range in which two note lists differ (both lists' notes), or false if they are equal.

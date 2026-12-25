@@ -63,3 +63,7 @@ split and merge, and `applyXml`; `Psola::stretch` refuses a period ratio over `k
 
 **Tuning is not believed without evidence.** `detectTuning` returns a strength; below `kTuningStrengthNeeded` the key detection ignores it and the DETECT A4 button refuses and says
 so. Notes that are each off in their own way give a "reference" that is only rounding noise.
+
+**The MCP server refuses before it changes.** `McpServer::call` checks a call against the tool's own schema (a name it does not know is refused: a misspelt argument that is ignored looks like an edit that did
+nothing), each tool checks its values, and only then is the session touched, as one undo step. A file is opened in a `Session` of its own that takes the place of the open one when it is complete.
+`measureOutput` tracks `output` again and never reads the plan as if it were the result. Only protocol goes to stdout. The protocol code is small and Orpheus' own: Olympus has another, because an app does not depend on an app.
