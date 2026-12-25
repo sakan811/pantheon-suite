@@ -27,7 +27,7 @@ scripts/facts.sh repo && scripts/facts.sh suite   # every rule a script can chec
 | commit, push, PR, merge | only when asked: skill `ship`; from task to merge: `dev-pipeline` |
 | what is missing or unchecked | [docs/STATUS.md](docs/STATUS.md) |
 
-Invoke a matching skill before you start, unprompted. Skills live in [.claude/skills/](.claude/skills); [AGENTS.md](AGENTS.md) is a link to this file, for other tools.
+Invoke a matching skill before you start, unprompted. Skills live in [.claude/skills/](.claude/skills), and a new one gets a line above and a `description` that starts with the request it answers; [AGENTS.md](AGENTS.md) is a link to this file, for other tools.
 
 ## Rules that always hold
 

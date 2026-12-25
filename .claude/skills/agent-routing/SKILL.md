@@ -21,7 +21,7 @@ The agents are in three tiers by scope, plus workers. An agent never calls anoth
 
 ## Model
 
-Each agent file sets its model (policy: `docs/agents.md`, `## Models`). Override it per call when the task calls for more or less than the default: `opus` for a hunt across threads, a design question or an audit the default got wrong; `haiku` for a mechanical read.
+Each agent file sets its model (policy: `docs/agents.md`, `## Models`). Give `module-owner` `opus` for Olympus and Themis. Override it per call when the task calls for more or less than the default: `opus` for a hunt across threads, a design question or an audit the default got wrong; `haiku` for a mechanical read.
 
 ## Check what comes back (agents can be wrong)
 

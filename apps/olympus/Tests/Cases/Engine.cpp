@@ -1040,6 +1040,11 @@ void engineResetChecks()
     dir.deleteRecursively();
 }
 
+// [91] Parallel tracks (P2 slice 5): the scheduler's output is the serial loop's bytes. A project of eight tracks with buses, pre- and post-fader
+// sends, a sidechain, latent plugins and a plugin that shares state (serial-only) is run in blocks of 37, 512 and 1000 frames, serially and with
+// the workers, and the outputs compare bit for bit; the same with the setting switched on and off between blocks, and renderStems' mix.wav.
+// The workers really run on more than one thread (the thread probe), a serial-only plugin runs on the caller, and the pool's construction
+// and destruction cycles hold. The setting round-trips through settings.xml and get_engine_stats takes and restores it.
 void parallelTrackChecks()
 {
     std::printf ("[91] Parallel tracks: serial and parallel processBlock and renderStems give the same bytes (many tracks, buses, sends, sidechain, latency, a serial-only plugin); the workers run on more than one thread; the serial-only plugin on the caller; the workers that do not start are dropped; the pool's cycles; the setting and the tool's argument\n");

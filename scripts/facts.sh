@@ -48,7 +48,7 @@ cmd_repo()
     for m in $(modules); do
         missing=""
         for f in README.md CLAUDE.md CMakeLists.txt Source Tests docs; do
-            # Themis alone splits core/ + plugin/ and tests/ (root CLAUDE.md, start-here map)
+            # Themis alone splits core/ + plugin/ and tests/ (root CLAUDE.md, Layout)
             [ "$m" = "plugins/themis" ] && case "$f" in Source) f=core;; Tests) f=tests;; esac
             [ -e "$m/$f" ] || missing="$missing $f"
         done
@@ -193,10 +193,10 @@ cmd_module()
     [ "$m" = "plugins/themis" ] && { srcd="$m/core $m/plugin"; testd="$m/tests"; }
     echo "source: $(git ls-files $srcd | wc -l | tr -d ' ') files, $(git ls-files $srcd | xargs cat 2>/dev/null | wc -l | tr -d ' ') lines; tests: $(git ls-files $testd | wc -l | tr -d ' ') files"
     local last
-    last=$(grep -hoE '(// \[[0-9]{1,3}\]|printf \("\[[0-9]{1,3}\])' "$m"/Tests/*.cpp "$m"/tests/*.cpp 2>/dev/null | grep -oE '[0-9]+' | sort -n | tail -1)
+    last=$(grep -hoE '(// \[[0-9]{1,3}\]|"(\\n)?\[[0-9]{1,3}\])' $(git ls-files "$testd" | grep -E '\.(h|cpp)$') 2>/dev/null | grep -oE '[0-9]+' | sort -n | tail -1)
     echo "highest test group number: ${last:-none found}"
     echo "docs: $(ls "$m"/docs 2>/dev/null | tr '\n' ' ')"
-    echo "shared used:$(for h in $(git ls-files shared | grep -E '\.h$'); do grep -rqF "$(basename "$h")" $srcd 2>/dev/null && printf ' %s' "${h#shared/}"; done)"
+    echo "shared used:$(for h in $(git ls-files shared | grep -E '\.h$'); do grep -rqF "${h#shared/*/include/}" $srcd 2>/dev/null && printf ' %s' "${h#shared/}"; done)"
     echo "recent: $(git log -3 --format='%h %s' -- "$m" | tr '\n' '|')"
     echo "-- $m/CLAUDE.md outline (line: heading) - read only the range you need"
     grep -nE '^#{1,3} ' "$m/CLAUDE.md" | head -30

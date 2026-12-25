@@ -5,6 +5,7 @@
 - **Latency compensation is per route**, not per path through sends, buses and sidechains.
 - **The loop's wrap and the end of the audio are not ramped**, so a click there is possible.
 - **The master's live loudness** counts 100 ms blocks, not the overlapped 400 ms of the offline measure, and gets nothing from a block played by the snapshot fallback (`processBlockFromSnapshot`).
+- **Objects the audio thread has seen are freed under the lock**, with no deferred deletion; no fault from it is known.
 
 ## Not planned
 
@@ -24,5 +25,5 @@ By hand on a Mac, with a real device: the list is in [STATUS.md](../../../docs/S
 - **Sound:** nothing has been listened to: clips, the loop's wrap, the metronome, stretching, export dither, monitoring.
 - **Devices:** no check opens an audio or MIDI device. Recording, its placement and latency, the microphone prompt, a device that stops or changes, and a stalled disk (about six seconds of buffer, then the lost samples are counted and shown) have run only against a fake device.
 - **Parallel tracks** give the same bytes as serial ([91]) and are off by default; no speed-up has been measured on a device.
-- **Third-party plugins:** the tests use `test::GainPlugin`. Hermes alone has been hosted by hand, on Linux; no correction plugin has run in the monitor chain.
+- **Third-party plugins:** the tests use `test::GainPlugin`. Hermes alone has been hosted by hand, on Linux, and the real-plugin check (`OLYMPUS_PLUGIN_DIR`) has not been run on the clip engine; no correction plugin has run in the monitor chain.
 - **The window:** drags, menus, other sizes, native dialogs, the autosave timer and automation passes with a playing transport.

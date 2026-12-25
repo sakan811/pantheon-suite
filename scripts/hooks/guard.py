@@ -79,7 +79,7 @@ def main():
     if not path.startswith(root + os.sep):
         return
     rel = os.path.relpath(path, root)
-    if rel.startswith(".agents/plugins/pantheon/agents/") or re.match(r"\.claude/agents/(m|repo|suite)-", rel):
+    if rel.startswith(".agents/plugins/pantheon/agents/") or re.match(r"\.claude/agents/(module|repo|suite)-", rel):
         stop(rel + " is generated: edit scripts/agents/ (or, for a worker's mirror, .claude/agents/), then run scripts/agents.sh gen.")
     if branch == "main" and subprocess.run(["git", "-C", root, "check-ignore", "-q", rel]).returncode != 0:
         stop("Never edit on main (CLAUDE.md, Branches): `git switch -c <topic>` from an up-to-date main first.")

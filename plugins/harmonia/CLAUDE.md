@@ -9,7 +9,7 @@ in places that are listed below as such: do not "fix" them in passing.
 Build, test and snapshot commands live in [README.md](README.md) (`## Build & develop`); shared defaults and `scripts/build.sh` live in [../../CLAUDE.md](../../CLAUDE.md) (`## Building and checking`, `## Module conventions & defaults`).
 
 - Harmonia has its own scripts (`scripts/build_tests.sh` for the JUCE-free offline DSP tools `dsp_test`, `tune_wav`, `pitch_track`, `stress_corrector` in `build-tools/`, and `scripts/build.sh` which builds, installs with `HARMONIA_INSTALL_AFTER_BUILD=ON`, and ad-hoc signs). `scripts/build.sh harmonia` at the repo root runs `HarmoniaTests` (`dsp_test`) and `HarmoniaDevTool selftest`.
-- `HarmoniaDevTool` runs headless checks (`selftest`, `snapshot docs/screenshot.png`, `process`). There is no CI workflow and no `UiCheck`: the self-test is the editor check.
+- `HarmoniaDevTool` runs headless checks (`selftest`, `snapshot docs/screenshot.png`, `process`). There is no `UiCheck`: the self-test is the editor check, in CI too.
 
 ## Layout
 

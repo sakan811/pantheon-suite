@@ -784,6 +784,10 @@ void monitoringChecks()
     }
 }
 
+// [76] Loop recording (F8): loopPasses gives the spec's passes (and with a latency, the shifted ones), a short pass is dropped; finishRecording
+// puts each pass as a layered clip of one take group (the last pass on top), and each pass reads the file where the formula says; the top pass
+// plays; compTake comps a range of a take and promoteTake puts a take on top, both one undo step each; the XML round trip of the take fields and
+// the TAKES flag; a MIDI loop take's notes in arrival order, one held across the wrap; MCP comp_take and promote_take with their refusals
 void loopRecordingChecks()
 {
     std::printf ("[76] Loop recording (F8): loopPasses gives the passes of the spec (and the latency's shift), a short pass is dropped; finishRecording makes one clip per pass in one take group, the last pass on top, each pass reading the file where it should; the top pass plays; compTake and promoteTake with their undo; the XML round trip of takeGroup, takeIndex, comp and showTakes; a MIDI loop take in arrival order, a note held across the wrap; MCP comp_take and promote_take with their refusals\n");

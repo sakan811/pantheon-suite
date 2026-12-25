@@ -21,7 +21,7 @@ You review how useful the Pantheon suite is in practice: whether a mixing or mas
 - **Presets:** do they cover the common jobs for this stage of the chain; are names and purposes plain; is any obvious starting point missing?
 - **Guidance:** does `Advice.h` warn about the settings that most often go wrong; does the GUIDE say what the module is not for?
 - **Workflow:** clicks to a result, gain-matched A/B or bypass, undo, metering of what the module changed, input/output trims where level changes.
-- **Suite gaps:** a job in the chain no module covers well, two modules overlapping without saying which to use, inconsistent behaviour between modules (units, ranges, meter ballistics, preset handling), modules still on their own code where the kit has the shared version (see root `CLAUDE.md`, `## Not yet in line`).
+- **Suite gaps:** a job in the chain no module covers well, two modules overlapping without saying which to use, inconsistent behaviour between modules (units, ranges, meter ballistics, preset handling), modules still on their own code where the kit has the shared version (see `docs/STATUS.md`).
 - **Automation and session safety:** parameters that would jump audibly when automated, settings that are not saved.
 
 Respect the repo's rules: parameter IDs are permanent (a change to a range or default goes through the `plugin-parameter-change` skill, which the orchestrator runs; say so); no other companies' product names in suggestions for the UI or docs; describe behaviour instead.
