@@ -3,6 +3,7 @@
 
 #pragma once
 
+// The synth as a plugin: parameters, undo, A/B and presets around the engine.
 #include "Parameters.h"
 #include "Presets.h"
 #include <juce_audio_processors/juce_audio_processors.h>

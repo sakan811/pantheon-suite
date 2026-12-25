@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The Pantheon authors
 
+// The processor's wiring: parameter texts, state, presets, latency and the call into the engine.
+
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 

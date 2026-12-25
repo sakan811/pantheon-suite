@@ -3,6 +3,7 @@
 
 #pragma once
 
+// Mixing and mastering analysis of a buffer: loudness, true peak, dynamics, tonal balance, resonances, harshness, stereo and masking, with recommendations.
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
 #include <juce_dsp/juce_dsp.h>
