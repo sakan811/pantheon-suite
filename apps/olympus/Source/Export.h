@@ -466,7 +466,14 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         total = (juce::int64) std::llround ((double) total * rate / sessionRate);
     }
     const bool convertRate = std::abs (rate - sessionRate) >= 0.5;
-    if ((double) total > rate * 3600.0 * limits::kExportHours || total >= (juce::int64) std::numeric_limits<int>::max() / 2)
+    const double mostSamples = (double) (std::numeric_limits<int>::max() / 2);
+    if ((double) total <= rate * 3600.0 * limits::kExportHours && (double) total >= mostSamples)
+    {
+        error = "The mix is too long for " + juce::String (rate / 1000.0, 1) + " kHz (" + juce::String ((double) total / rate / 60.0, 1) + " min): an export holds at most "
+                + juce::String ((int) (mostSamples / rate / 60.0)) + " min at that rate. Choose a lower sample rate, or split the session.";
+        return false;
+    }
+    if ((double) total > rate * 3600.0 * limits::kExportHours)
     {
         error = "The mix is longer than two hours (" + juce::String ((double) total / rate / 60.0, 1) + " min), which an export holds in memory at most. "
                 "Split the session into parts under two hours, or use render_stems, which writes the whole mix to disk without holding it.";
@@ -574,20 +581,28 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
 
     juce::AudioBuffer<float> mix;
     double fileRate = 0.0;
-    // a rendered file, at the rate the export is written at
+    // a rendered file, at the rate the export is written at; converting a long one takes a while, so it asks whether to go on
+    float share = 0.7f;
+    bool stopped = false;
     const auto readRendered = [&] (const juce::File& f, juce::AudioBuffer<float>& into)
     {
         if (! detail::readFloatWav (f, into, fileRate, error)) return false;
         if (convertRate)
         {
-            into = resample::convert (into, juce::roundToInt (sessionRate), in.sampleRate);
+            into = resample::convert (into, juce::roundToInt (sessionRate), in.sampleRate, [&] { stopped = progress && ! progress (share); return ! stopped; });
+            if (stopped) return false;
             into.setSize (into.getNumChannels(), (int) total, true, true, true);   // the length above, whatever a rounding made of it
             fileRate = rate;
         }
         return true;
     };
     if (! readRendered (juce::File (rr.mixFile), mix))
-        return false;
+    {
+        if (! stopped) return false;
+        result.stopped = true;
+        result.items.clear();
+        return true;
+    }
     if (in.stems && rr.stems.size() != (size_t) stemNames.size())
     {
         error = "The tracks changed while the export was rendered; nothing was written. Try again.";
@@ -620,7 +635,8 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
     for (size_t i = 0; i < result.items.size(); ++i)
     {
         auto& it = result.items[i];
-        if (progress && ! progress (0.7f + 0.3f * (float) i / (float) result.items.size()))
+        share = 0.7f + 0.3f * (float) i / (float) result.items.size();
+        if (progress && ! progress (share))
         {
             discard();
             result.stopped = true;
@@ -632,7 +648,10 @@ inline bool run (Session& session, const Options& in, Result& result, juce::Stri
         if (it.stem && ! readRendered (juce::File (rr.stems[i - firstStem].file), mix))   // the mix is written by now: its buffer is the stem's
         {
             discard();
-            return false;
+            if (! stopped) return false;
+            result.stopped = true;
+            result.items.clear();
+            return true;
         }
         for (int ch = 0; ch < 2; ++ch)
             cut.copyFrom (ch, 0, mix, ch, (int) it.startSample, n);
