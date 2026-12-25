@@ -41,6 +41,12 @@ inline void exportRateChecks()
         test::check (left < -100.0, test::fmt ("%.0f Hz does not fold into a 44.1 kHz file (%.0f dB)", hz, left));
     }
 
+    {
+        int asked = 0;
+        const auto out = olympus::resample::convert (sine (1000.0, 48000, 48000), 48000, 96000, [&asked] { return ++asked < 3; });
+        test::check (asked == 3 && out.getNumSamples() == 0, "a conversion that is told to stop does so within a few thousand samples");
+    }
+
     const auto root = tempFolder().getChildFile ("export-rate");
     root.deleteRecursively();
     root.createDirectory();
@@ -98,6 +104,25 @@ inline void exportRateChecks()
     root.getChildFile ("blocked").createDirectory();
     root.getChildFile ("blocked").getChildFile ("stems").replaceWithText ("mine");
     test::check ((bool) toolCall (server, "export_mix", args (root.getChildFile ("blocked"), ",\"stems\":true"))["isError"] && fileCount (root.getChildFile ("blocked")) == 1, "a file called stems is refused, and stays alone");
+
+    // 3b. a cancel while a file is converted leaves the folder as it was; a length that only the rate makes too long is told so
+    {
+        olympus::exportmix::Options o;
+        olympus::exportmix::Result out;
+        o.folder = root.getChildFile ("cancelled");
+        o.sampleRate = 192000;
+        int atShare = 0;
+        const bool ok = olympus::exportmix::run (s, o, out, err, [&atShare] (float p) { return p < 0.7f || ++atShare < 3; });
+        test::check (ok && out.stopped && out.items.empty() && atShare == 3 && fileCount (o.folder) == 0, "a cancel while the mix is converted stops it there and writes nothing");
+        Session longOne;
+        longOne.sampleRate = 48000.0;
+        olympus::Editor longEd (longOne);
+        longEd.addMidiClip (longOne.addMidiTrack ("Long"), 0, (juce::int64) (longOne.sampleRate * 60.0 * 100.0), "L", err);
+        o.dryRun = true;
+        test::check (! olympus::exportmix::run (longOne, o, out, err) && err.contains ("192.0 kHz") && err.contains ("93 min") && ! err.contains ("two hours"), "100 minutes at 192 kHz: " + err);
+        o.sampleRate = 96000;
+        test::check (olympus::exportmix::run (longOne, o, out, err), "and at 96 kHz they are planned: " + err);
+    }
 
     // 4. saved profiles: kept in the settings file, read by another server, overridden by the call, deleted
     const auto kept = toolJson (toolCall (server, "set_export_profile", "{\"name\":\"Radio\",\"profile\":\"cd_16\",\"sample_rate\":44100,\"stems\":true,\"normalise_to\":{\"lufs\":-23}}"));

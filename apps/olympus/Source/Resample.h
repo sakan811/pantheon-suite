@@ -6,6 +6,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include <cmath>
+#include <functional>
 #include <numeric>
 #include <vector>
 
@@ -27,7 +28,8 @@ inline double besselI0 (double x)
 
 // A windowed sinc (Kaiser, about 118 dB down) of 96 periods of the lower rate to each side: flat to 0.46 of that rate, shut at 0.5. It is
 // centred, so the sound stays where it was. The rates are whole numbers, so output sample n is exactly at n * from / to.
-inline juce::AudioBuffer<float> convert (const juce::AudioBuffer<float>& in, int from, int to)
+// `goOn` is asked every few thousand samples; false stops the conversion, which then returns an empty buffer.
+inline juce::AudioBuffer<float> convert (const juce::AudioBuffer<float>& in, int from, int to, const std::function<bool()>& goOn = {})
 {
     constexpr double kPeriods = 96.0, kBeta = 12.27, kCutoff = 0.48;
     const juce::int64 length = in.getNumSamples();
@@ -69,6 +71,7 @@ inline juce::AudioBuffer<float> convert (const juce::AudioBuffer<float>& in, int
     juce::AudioBuffer<float> out (in.getNumChannels(), (int) outLength);
     for (juce::int64 n = 0; n < outLength; ++n)
     {
+        if (goOn && (n & 8191) == 0 && ! goOn()) return {};
         const juce::int64 at = n * down, base = at / up, phase = at % up;
         if (! table) fill ((double) phase / (double) up, taps.data());
         const float* t = table ? all.data() + (size_t) phase * taps.size() : taps.data();
