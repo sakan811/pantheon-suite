@@ -127,6 +127,11 @@ struct ArrangeSnapshot
         juce::uint32 colour = 0;   // ARGB, 0 = automatic
         int group = -1;
         bool polarity = false;
+        bool soloIsolate = false, soloSafe = false, mutePreSends = true, frozen = false;
+        float width = 1.0f;
+        juce::StringArray playlists;     // their names (one for a track with none of its own)
+        int activePlaylist = 0;
+        juce::StringArray chain;         // the plugins of the track, in order
         float gainDb = 0.0f, pan = 0.0f;
         bool mute = false, solo = false;
         bool armed = false;
@@ -1079,6 +1084,14 @@ std::shared_ptr<const ArrangeSnapshot> ArrangeView::snapshotPtr (bool takePeaks)
             v.colour = t->colour;
             v.group = t->group;
             v.polarity = t->polarity;
+            v.soloIsolate = t->soloIsolate;
+            v.soloSafe = t->soloSafe;
+            v.mutePreSends = t->mutePreSends;
+            v.frozen = t->frozen;
+            v.width = t->width;
+            v.playlists = t->playlistNames();
+            v.activePlaylist = t->playingPlaylist();
+            for (const auto& slot : t->chain) v.chain.add (slot->plugin);
             v.gainDb = t->gainDb;
             v.pan = t->pan;
             v.mute = t->mute;
@@ -3756,6 +3769,29 @@ juce::PopupMenu ArrangeView::clipMenuItems (const Clip& c) const
     menu.addItem (15, "Lower to bottom");
     menu.addItem (16, "Lock to beats", true, c.beatLocked);
     menu.addSeparator();
+    const bool hasAudio = c.audio != nullptr;
+    juce::PopupMenu stretch;
+    stretch.addItem (clipStretch, "Length " + juce::String (c.stretch * 100.0, 1) + "%...", hasAudio);
+    stretch.addItem (clipPitch, "Pitch " + juce::String (c.pitch, 2) + " st...", hasAudio);
+    stretch.addItem (clipFastStretch, "Fast (lower quality)", hasAudio && c.isStretched(), c.stretchFast);
+    stretch.addItem (clipUnstretch, "Back to the original", hasAudio && c.isStretched());
+    menu.addSubMenu ("Stretch and pitch", stretch);
+    juce::PopupMenu effects;
+    for (size_t i = 0; i < c.fx.size(); ++i)
+        effects.addItem ((int) clipEffectRemoveFirst + (int) i, "Remove " + juce::String ((int) i + 1) + ": " + c.fx[i].plugin);
+    if (! c.fx.empty()) effects.addSeparator();
+    effects.addItem (clipEffectAdd, "Add a plugin...", hasAudio);
+    effects.addItem (clipEffectsFromTrack, "Use the track's plugins and settings", hasAudio);
+    effects.addItem (clipEffectsRestore, "Back to the original", ! c.fx.empty());
+    menu.addSubMenu (c.fx.empty() ? juce::String ("Effects") : "Effects (" + juce::String ((int) c.fx.size()) + ")", effects);
+    menu.addItem (clipStripSilence, "Strip silence...", hasAudio);
+    juce::PopupMenu ripple;
+    ripple.addItem (clipRippleDelete, "Delete, and close the gap on this track");
+    ripple.addItem (clipRippleDeleteAll, "Delete, and close the gap on all tracks");
+    ripple.addItem (clipRippleMove, "Move to the playhead with what follows on this track");
+    ripple.addItem (clipRippleMoveAll, "Move to the playhead with what follows on all tracks");
+    menu.addSubMenu ("Ripple", ripple);
+    menu.addSeparator();
     menu.addItem (9, "Fade in (0.5 s)");
     menu.addItem (10, "Fade out (0.5 s)");
     menu.addItem (11, "Clear fades");
@@ -4076,6 +4112,7 @@ void ArrangeView::clipAction (ClipRef ref, int action)
             if (onRescanMissingAudio) onRescanMissingAudio();
             return;
         default:
+            clipToolAction (ref, c, action);
             return;
     }
     edited();
@@ -4198,12 +4235,21 @@ void ArrangeView::rulerAction (const RulerSpot& spot, int action)
     edited();
 }
 
+juce::PopupMenu ArrangeView::markerMenuItems (const Marker& m) const
+{
+    juce::PopupMenu menu;
+    menu.addItem (markerRename, "Rename...");
+    menu.addItem (markerLock, "Lock to beats", true, m.beatLocked);
+    menu.addItem (markerDelete, "Delete");
+    return menu;
+}
+
 void ArrangeView::markerMenu (int index)
 {
     if (dialogFlag() || refusedByRender()) return;
-    juce::PopupMenu menu;
-    menu.addItem (1, "Rename...");
-    menu.addItem (2, "Delete");
+    const auto s = snapshot();
+    if (! juce::isPositiveAndBelow (index, (int) s.markers.size())) return;
+    auto menu = markerMenuItems (s.markers[(size_t) index]);
     dialogFlag() = true;
     juce::Component::SafePointer<ArrangeView> safe (this);
     menu.showMenuAsync ({}, [safe, index] (int result)
@@ -4220,7 +4266,13 @@ void ArrangeView::markerAction (int index, int action)
     const auto s = snapshot();
     if (! juce::isPositiveAndBelow (index, (int) s.markers.size())) return;
     juce::String error;
-    if (action == 2)
+    if (action == markerLock)
+    {
+        if (! editor.setMarkerLock (index, ! s.markers[(size_t) index].beatLocked, error)) report (error);
+        edited();
+        return;
+    }
+    if (action == markerDelete)
     {
         if (! editor.removeMarker (index, error)) report (error);
         edited();
@@ -4242,7 +4294,6 @@ void ArrangeView::markerAction (int index, int action)
     });
 }
 
-// A small text box in a modal window; the answer goes to `onOk` when it is OK.
 void ArrangeView::askText (const juce::String& title, const juce::String& prompt, const juce::String& initial, std::function<void (const juce::String&)> onOk)
 {
     if (dialogFlag()) return;
@@ -4335,6 +4386,9 @@ void ArrangeView::autoTargetMenu (int track)
                     addItem ("plugin:" + juce::String (pp.slot) + ":" + juce::String (pp.param), pp.name);
         }
     }
+    constexpr int kDeleteLane = 1000000;   // past any parameter's number
+    menu.addSeparator();
+    menu.addItem (kDeleteLane, "Delete this automation", std::any_of (t.automation.begin(), t.automation.end(), [&t] (const AutomationLane& lane) { return lane.targetId == t.activeAutoTarget; }));
 
     if (dialogFlag()) return;
     dialogFlag() = true;
@@ -4343,7 +4397,9 @@ void ArrangeView::autoTargetMenu (int track)
     {
         if (safe == nullptr) return;
         safe->dialogFlag() = false;
-        if (result > 0 && result <= (int) menuTargets.size() && ! safe->refusedByRender())
+        if (result == kDeleteLane)
+            safe->deleteShownAutomationLane (track);
+        else if (result > 0 && result <= (int) menuTargets.size() && ! safe->refusedByRender())
         {
             juce::String error;
             if (! safe->editor.setTrackActiveAutoTarget (track, menuTargets[(size_t) (result - 1)], error))
@@ -4351,6 +4407,16 @@ void ArrangeView::autoTargetMenu (int track)
             safe->edited();
         }
     });
+}
+
+void ArrangeView::deleteShownAutomationLane (int track)
+{
+    if (refusedByRender()) return;
+    const auto s = snapshot();
+    if (! juce::isPositiveAndBelow (track, (int) s.tracks.size())) return;
+    juce::String error;
+    if (! editor.deleteAutomationLane (track, s.tracks[(size_t) track].activeAutoTarget, error)) report (error);
+    edited();
 }
 
 void ArrangeView::autoPointMenu (int track, const juce::String& targetId, int pointIndex)
@@ -4508,7 +4574,275 @@ juce::PopupMenu ArrangeView::trackNameMenuItems (int track) const
     menu.addSubMenu ("Colour", colourMenu);
     menu.addItem (menuPolarity, juce::String (juce::CharPointer_UTF8 ("Polarity (\xC3\x98)")), true, t.polarity);
     menu.addSubMenu ("Group", groupMenu);
+    menu.addSeparator();
+    menu.addItem (menuSoloIsolate, "Solo isolate (another track's solo does not silence it)", true, t.soloIsolate);
+    menu.addItem (menuSoloSafe, "Solo safe (its solo cannot be changed)", true, t.soloSafe);
+    menu.addItem (menuMutePreSends, "Mute silences the pre-fader sends too", true, t.mutePreSends);
+    juce::PopupMenu widthMenu;
+    bool named = false;
+    for (int i = 0; i < juce::numElementsInArray (kWidths); ++i)
+    {
+        const float w = kWidths[i];
+        const bool ticked = std::abs (t.width - w) < 0.005f;
+        named = named || ticked;
+        widthMenu.addItem ((int) menuWidthFirst + i, w == 0.0f ? juce::String ("Mono") : w < 0.0f ? juce::String ("Left and right swapped") : juce::String (juce::roundToInt (w * 100.0f)) + "%", true, ticked);
+    }
+    widthMenu.addItem (menuWidthOther, named ? juce::String ("Other...") : "Other (" + juce::String (juce::roundToInt (t.width * 100.0f)) + "%)...", true, ! named);
+    menu.addSubMenu ("Stereo width", widthMenu);
+    if (t.kind != TrackKind::Bus)
+    {
+        menu.addSubMenu ("Playlist: " + t.playlists[t.activePlaylist], playlistMenuItems (s, track));
+        juce::PopupMenu conform;
+        for (int i = 0; i < juce::numElementsInArray (kGrids); ++i)
+            conform.addItem ((int) menuConformFirst + i, juce::String ("To the nearest ") + gridName (kGrids[i]));
+        menu.addSubMenu ("Conform the audio to the tempo", conform, ! t.isMidi && ! t.frozen && ! t.clips.empty());
+    }
+    juce::PopupMenu copyTo;
+    for (int i = 0; i < (int) s.tracks.size(); ++i)
+        if (i != track)
+            copyTo.addItem ((int) menuCopyChainFirst + i, "Track " + juce::String (i + 1) + ": " + s.tracks[(size_t) i].name, ! s.tracks[(size_t) i].frozen);
+    menu.addSubMenu ("Copy the plugins to", copyTo, ! t.chain.isEmpty() && s.tracks.size() > 1);
     return menu;
+}
+
+juce::PopupMenu ArrangeView::playlistMenuItems (const ArrangeSnapshot& s, int track) const
+{
+    const auto& t = s.tracks[(size_t) track];
+    juce::PopupMenu menu, remove;
+    for (int i = 0; i < t.playlists.size(); ++i)
+    {
+        menu.addItem ((int) menuPlaylistFirst + i, t.playlists[i], ! t.frozen, i == t.activePlaylist);
+        if (i != t.activePlaylist) remove.addItem ((int) menuPlaylistDeleteFirst + i, t.playlists[i]);
+    }
+    menu.addSeparator();
+    menu.addItem (menuPlaylistNew, "New, empty", ! t.frozen);
+    menu.addItem (menuPlaylistCopy, "New, with these clips", ! t.frozen);
+    menu.addItem (menuPlaylistRename, "Rename this one...");
+    menu.addSubMenu ("Delete", remove, t.playlists.size() > 1);
+    return menu;
+}
+
+// The entries of the track's menu under its groups. False: `id` is not one of them.
+bool ArrangeView::trackToolAction (const ArrangeSnapshot& s, int track, int id)
+{
+    const auto& t = s.tracks[(size_t) track];
+    juce::Component::SafePointer<ArrangeView> safe (this);
+    juce::String error;
+    const auto done = [this, &error] (bool ok)
+    {
+        if (! ok) report (error);
+        edited();
+        return true;
+    };
+    if (id == menuSoloIsolate)  return done (editor.setTrackSoloIsolate (track, ! t.soloIsolate, error));
+    if (id == menuSoloSafe)     return done (editor.setTrackSoloSafe (track, ! t.soloSafe, error));
+    if (id == menuMutePreSends) return done (editor.setTrackMutePreSends (track, ! t.mutePreSends, error));
+    if (id >= menuWidthFirst && id < menuWidthFirst + juce::numElementsInArray (kWidths))
+        return done (editor.setTrackWidth (track, kWidths[id - menuWidthFirst], error));
+    if (id == menuWidthOther)
+    {
+        askText ("Stereo width", "Per cent, from -100 (left and right swapped) over 0 (mono) to 100", juce::String (juce::roundToInt (t.width * 100.0f)), [safe, track, name = t.name] (const juce::String& text)
+        {
+            if (safe == nullptr || safe->refusedByRender()) return;
+            const auto now = safe->snapshot();
+            if (! juce::isPositiveAndBelow (track, (int) now.tracks.size()) || now.tracks[(size_t) track].name != name) return;
+            const auto typed = text.trim().trimCharactersAtEnd ("% ");
+            juce::String e;
+            if (! typed.containsAnyOf ("0123456789") || ! typed.containsOnly ("0123456789.-+")) e = "Type a number of per cent.";
+            else safe->editor.setTrackWidth (track, typed.getFloatValue() / 100.0f, e);
+            safe->report (e);
+            safe->edited();
+        });
+        return true;
+    }
+    if (id == menuPlaylistNew || id == menuPlaylistCopy || (id >= menuPlaylistFirst && id < menuPlaylistFirst + t.playlists.size()))
+    {
+        // the track's clips are others now: a selection by number would name clips that were not chosen
+        const bool ok = id >= menuPlaylistFirst ? editor.switchPlaylist (track, t.playlists[id - menuPlaylistFirst], error)
+                                                : editor.newPlaylist (track, {}, id == menuPlaylistCopy, error);
+        if (ok) clearSelection();
+        return done (ok);
+    }
+    if (id >= menuPlaylistDeleteFirst && id < menuPlaylistDeleteFirst + t.playlists.size())
+        return done (editor.deletePlaylist (track, t.playlists[id - menuPlaylistDeleteFirst], error));
+    if (id == menuPlaylistRename)
+    {
+        const auto name = t.playlists[t.activePlaylist];
+        askText ("Rename playlist", "The new name", name, [safe, track, name] (const juce::String& text)
+        {
+            if (safe == nullptr || safe->refusedByRender()) return;
+            juce::String e;
+            if (! safe->editor.renamePlaylist (track, name, text, e)) safe->report (e);
+            safe->edited();
+        });
+        return true;
+    }
+    if (id >= menuConformFirst && id < menuConformFirst + juce::numElementsInArray (kGrids))
+    {
+        std::vector<Editor::ConformClip> plans;
+        const bool ok = editor.conformToTempo (track, kGrids[id - menuConformFirst], 0.5, false, plans, error);
+        size_t skipped = 0;
+        for (const auto& p : plans) skipped += p.skipped.size();
+        if (ok && skipped > 0) report (juce::String ((int) skipped) + (skipped == 1 ? " hit was" : " hits were") + " left where it was: too far from a grid line to stretch cleanly. A finer grid may reach it.");
+        return done (ok);
+    }
+    if (id >= menuCopyChainFirst && id < menuCopyChainFirst + (int) s.tracks.size())
+    {
+        if (onCopyChain) onCopyChain (track, id - menuCopyChainFirst);
+        return true;
+    }
+    return false;
+}
+
+// Asks for a number about one clip and applies it to that clip, unless another clip has its place by then.
+void ArrangeView::askClipNumber (ClipRef ref, const Clip& c, const juce::String& title, const juce::String& prompt, const juce::String& initial, double lowest, double highest,
+                                 std::function<bool (double, juce::String&)> apply)
+{
+    juce::Component::SafePointer<ArrangeView> safe (this);
+    askText (title, prompt, initial, [=, start = c.start, length = c.length, offset = c.offset, name = c.name, call = std::move (apply)] (const juce::String& text)
+    {
+        const auto run = [=]
+        {
+            if (safe == nullptr || safe->refusedByRender()) return;
+            const auto now = safe->snapshot();
+            if (! juce::isPositiveAndBelow (ref.track, (int) now.tracks.size()) || ! juce::isPositiveAndBelow (ref.clip, (int) now.tracks[(size_t) ref.track].clips.size())) return;
+            const auto& cur = now.tracks[(size_t) ref.track].clips[(size_t) ref.clip];
+            if (cur.start != start || cur.length != length || cur.offset != offset || cur.name != name) return;
+            const auto typed = text.trim();
+            const double value = typed.getDoubleValue();
+            juce::String e;
+            if (! typed.containsAnyOf ("0123456789") || ! typed.containsOnly ("0123456789.-+") || value < lowest || value > highest)
+                e = "Type a number from " + juce::String (lowest) + " to " + juce::String (highest) + ".";
+            else
+                call (value, e);
+            if (safe == nullptr) return;
+            safe->report (e);
+            safe->edited();
+        };
+        // a render may pump messages while it waits: on the next message, when the box this came from is gone
+        if (safe != nullptr && safe->headlessDialogs) run();
+        else juce::MessageManager::callAsync (run);
+    });
+}
+
+bool ArrangeView::setClipEffects (ClipRef ref, const std::vector<Editor::ClipEffectSpec>& specs)
+{
+    Editor::ClipEffectsResult result;
+    juce::String error;
+    const bool ok = editor.setClipEffects (ref.track, ref.clip, specs, editor.clipEffectsFolder(), false, result, error);
+    if (! ok) report (error);
+    edited();
+    return ok;
+}
+
+void ArrangeView::addClipEffect (ClipRef ref, const juce::String& plugin)
+{
+    if (refusedByRender()) return;
+    const auto s = snapshot();
+    if (! ref.valid() || ref.track >= (int) s.tracks.size() || ref.clip >= (int) s.tracks[(size_t) ref.track].clips.size()) return;
+    std::vector<Editor::ClipEffectSpec> specs;
+    for (const auto& fx : s.tracks[(size_t) ref.track].clips[(size_t) ref.clip].fx) specs.push_back ({ fx.plugin, fx.state });
+    specs.push_back ({ plugin, {} });
+    setClipEffects (ref, specs);
+}
+
+void ArrangeView::clipToolAction (ClipRef ref, const Clip& c, int action)
+{
+    juce::String error;
+    const auto stretch = [this, ref] (const Editor::StretchRequest& req, juce::String& e)
+    {
+        Editor::StretchOutcome out;
+        return editor.stretchClipBy (ref.track, ref.clip, req, false, out, e);
+    };
+    const auto everyTrack = [this]
+    {
+        std::vector<int> list;
+        const auto s = snapshot();
+        for (int i = 0; i < (int) s.tracks.size(); ++i)
+            if (s.tracks[(size_t) i].kind != TrackKind::Bus) list.push_back (i);
+        return list;
+    };
+    if (action >= clipEffectRemoveFirst)
+    {
+        const auto at = (size_t) (action - clipEffectRemoveFirst);
+        if (at >= c.fx.size()) return;
+        std::vector<Editor::ClipEffectSpec> specs;
+        for (size_t i = 0; i < c.fx.size(); ++i)
+            if (i != at) specs.push_back ({ c.fx[i].plugin, c.fx[i].state });
+        setClipEffects (ref, specs);
+        return;
+    }
+    switch (action)
+    {
+        case clipStretch:
+            askClipNumber (ref, c, "Stretch", "The length in per cent of the file's, from 25 to 400", juce::String (c.stretch * 100.0, 1), 25.0, 400.0, [stretch] (double v, juce::String& e)
+            {
+                Editor::StretchRequest req;
+                req.ratio = v / 100.0;
+                return stretch (req, e);
+            });
+            return;
+        case clipPitch:
+            askClipNumber (ref, c, "Pitch", "Semitones, from -24 to 24; the length stays", juce::String (c.pitch, 2), -24.0, 24.0, [stretch] (double v, juce::String& e)
+            {
+                Editor::StretchRequest req;
+                req.pitch = v;
+                return stretch (req, e);
+            });
+            return;
+        case clipFastStretch:
+        case clipUnstretch:
+        {
+            Editor::StretchRequest req;
+            if (action == clipFastStretch) req.fast = ! c.stretchFast;
+            else { req.ratio = 1.0; req.pitch = 0.0; req.fast = false; }
+            if (! stretch (req, error)) report (error);
+            break;
+        }
+        case clipStripSilence:
+            askClipNumber (ref, c, "Strip silence", "Quieter than this many dB is silence, from -120 to 0", "-50", -120.0, 0.0, [this, ref] (double v, juce::String& e)
+            {
+                Editor::SilenceParams p;
+                p.thresholdDb = v;
+                Editor::SilenceResult result;
+                if (! editor.stripSilence (ref.track, ref.clip, p, false, result, e)) return false;
+                if (result.nothingToCut) e = "Nothing in the clip is quieter than that for long enough: it is as it was.";
+                else clearSelection();   // the clip is several now
+                return true;
+            });
+            return;
+        case clipRippleDelete:
+        case clipRippleDeleteAll:
+        {
+            std::vector<Editor::RippleMove> moves;
+            if (editor.rippleDeleteClip (ref.track, ref.clip, action == clipRippleDeleteAll ? everyTrack() : std::vector<int>(), false, moves, error)) clearSelection();
+            else report (error);
+            break;
+        }
+        case clipRippleMove:
+        case clipRippleMoveAll:
+        {
+            std::vector<Editor::RippleMove> moves;
+            if (! editor.rippleMoveClip (ref.track, ref.clip, (juce::int64) std::llround (playhead), action == clipRippleMoveAll ? everyTrack() : std::vector<int>(), false, moves, error)) report (error);
+            break;
+        }
+        case clipEffectAdd:
+            if (onAddClipEffect) onAddClipEffect (ref);
+            return;
+        case clipEffectsFromTrack:
+        {
+            std::vector<Editor::ClipEffectSpec> specs;
+            if (! editor.chainAsClipEffects (ref.track, specs, error)) { report (error); return; }
+            setClipEffects (ref, specs);
+            return;
+        }
+        case clipEffectsRestore:
+            setClipEffects (ref, {});
+            return;
+        default:
+            return;
+    }
+    edited();
 }
 
 void ArrangeView::trackNameMenu (int track)
@@ -4546,6 +4880,7 @@ void ArrangeView::trackMenuAction (int track, int id)
         if (onDuplicateTrack) onDuplicateTrack (track);
         return;
     }
+    if (trackToolAction (s, track, id)) return;
     if (id == menuGroupNew)
     {
         juce::Component::SafePointer<ArrangeView> safe (this);

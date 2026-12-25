@@ -56,6 +56,11 @@ public:
     Editor (const Editor&) = delete;
     Editor& operator= (const Editor&) = delete;
     std::function<void()> onBeforeStructureChange;
+    // How a slow render of a clip (its stretch, its effects) is run. The window sets one that runs the job on a worker and keeps answering
+    // while it waits; with none the job runs here. The job touches no session data and is over when the runner returns; the edit that uses it
+    // is made after, on the calling thread, and refuses a clip that changed meanwhile.
+    std::function<void (const std::function<void()>&)> runSlow;
+    void slowly (const std::function<void()>& job) const { if (runSlow) runSlow (job); else job(); }
 
     // ---- tracks and chains (structural undo) ---------------------------------------------------------------------------------
     int addEmptyTrack (juce::String trackName)
@@ -1015,7 +1020,7 @@ public:
         if (! identity && rendered == nullptr)
         {
             // the render runs without the lock; the cache entry is taken under it
-            rendered = renderStretched (*source, newMap, params.pitch, params.fast, rate);
+            slowly ([&] { rendered = renderStretched (*source, newMap, params.pitch, params.fast, rate); });
             const juce::ScopedLock sl (session.lock);
             session.rememberStretched (source, rate, params.ratio, params.pitch, params.fast, params.warp, rendered);
         }
@@ -1076,6 +1081,35 @@ public:
         juce::File file;                  // the rendered WAV written by this call (empty for a dry run and for a restore)
         juce::File original;              // the file the chain is rendered from
     };
+
+    // Where a clip's renders go: beside the project file, or the Music folder while the project is unsaved (tests never use that one).
+    juce::File clipEffectsFolder() const
+    {
+        const juce::ScopedLock sl (session.lock);
+        const auto projName = juce::File::createLegalFileName (session.name.isNotEmpty() ? session.name : "Untitled");
+        return session.projectFile != juce::File()
+                   ? session.projectFile.getParentDirectory().getChildFile (projName + " Effects")
+                   : juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Olympus Effects");
+    }
+
+    // The track's plugins with their settings as a chain for a clip. A bypassed one is left out: it is not heard on the track either. A wet
+    // amount under 100% is refused, since a clip's chain has none.
+    bool chainAsClipEffects (int track, std::vector<ClipEffectSpec>& specs, juce::String& error) const
+    {
+        specs.clear();
+        const Session::StatePrefetch states (session);   // the plugins' states, read before the lock is taken
+        const juce::ScopedLock sl (session.lock);
+        if (! isTrack (track)) { error = "No track " + juce::String (track); return false; }
+        const auto& t = *session.tracks[(size_t) track];
+        for (const auto& slot : t.chain)
+        {
+            if (slot->bypass) continue;
+            if (slot->wet < 1.0f) { error = "'" + slot->plugin + "' is mixed at " + juce::String (juce::roundToInt (slot->wet * 100.0f)) + "%: a clip's effects are always 100% wet. Set it to 100% first."; return false; }
+            specs.push_back ({ slot->plugin, session.stateOf (*slot) });
+        }
+        if (specs.empty()) { error = "Track '" + t.name + "' has no plugin that is on."; return false; }
+        return true;
+    }
 
     // Renders a chain onto a clip. The clip's ORIGINAL file (never its last render) goes through fresh private instances in order, in
     // blocks of kBlockSize, with the chain's latency taken off the front, so the output is exactly as long as the original; the render
@@ -1196,38 +1230,41 @@ public:
             juce::AudioBuffer<float> work (2, kBlockSize);
             juce::MidiBuffer midi;
             const juce::int64 total = length + latency;
-            for (juce::int64 pos = 0; pos < total; pos += kBlockSize)
+            slowly ([&]
             {
-                for (int ch = 0; ch < 2; ++ch)
+                for (juce::int64 pos = 0; pos < total; pos += kBlockSize)
                 {
-                    float* d = work.getWritePointer (ch);
-                    const float* src = originalAudio->getReadPointer (juce::jmin (ch, originalAudio->getNumChannels() - 1));
-                    for (int i = 0; i < kBlockSize; ++i)
-                    {
-                        const juce::int64 t = pos + i;
-                        const float x = t < length ? src[t] : 0.0f;
-                        d[i] = std::isfinite (x) ? x : 0.0f;
-                    }
-                }
-                for (auto& s : slots)
-                {
-                    s->instance->processBlock (work, midi);
-                    midi.clear();
                     for (int ch = 0; ch < 2; ++ch)
                     {
                         float* d = work.getWritePointer (ch);
+                        const float* src = originalAudio->getReadPointer (juce::jmin (ch, originalAudio->getNumChannels() - 1));
                         for (int i = 0; i < kBlockSize; ++i)
-                            if (! std::isfinite (d[i])) d[i] = 0.0f;
+                        {
+                            const juce::int64 t = pos + i;
+                            const float x = t < length ? src[t] : 0.0f;
+                            d[i] = std::isfinite (x) ? x : 0.0f;
+                        }
+                    }
+                    for (auto& s : slots)
+                    {
+                        s->instance->processBlock (work, midi);
+                        midi.clear();
+                        for (int ch = 0; ch < 2; ++ch)
+                        {
+                            float* d = work.getWritePointer (ch);
+                            for (int i = 0; i < kBlockSize; ++i)
+                                if (! std::isfinite (d[i])) d[i] = 0.0f;
+                        }
+                    }
+                    for (int i = 0; i < kBlockSize; ++i)
+                    {
+                        const juce::int64 o = pos + i - latency;
+                        if (o >= 0 && o < length)
+                            for (int ch = 0; ch < 2; ++ch)
+                                out->setSample (ch, (int) o, work.getSample (ch, i));
                     }
                 }
-                for (int i = 0; i < kBlockSize; ++i)
-                {
-                    const juce::int64 o = pos + i - latency;
-                    if (o >= 0 && o < length)
-                        for (int ch = 0; ch < 2; ++ch)
-                            out->setSample (ch, (int) o, work.getSample (ch, i));
-                }
-            }
+            });
             releaseAll();
             effectsAudio = out;
         }
@@ -1290,7 +1327,7 @@ public:
             }
             if (stretchedAudio == nullptr)
             {
-                stretchedAudio = renderStretched (*playAudio, map, stretchParams.pitch, stretchParams.fast, rate);
+                slowly ([&] { stretchedAudio = renderStretched (*playAudio, map, stretchParams.pitch, stretchParams.fast, rate); });
                 const juce::ScopedLock sl (session.lock);
                 session.rememberStretched (playAudio, rate, stretchParams.ratio, stretchParams.pitch, stretchParams.fast, stretchParams.warp, stretchedAudio);
             }
@@ -3953,7 +3990,7 @@ public:
     }
 
     // The entry that plays (0 for a track with none of its own).
-    static int playingPlaylistIndex (const Track& t) { return t.playlists.empty() ? 0 : t.activePlaylist; }
+    static int playingPlaylistIndex (const Track& t) { return t.playingPlaylist(); }
 
     // The playing clips go into the playing entry and the target's clips come out into the track. The entries keep their order.
     static void swapPlaylistLocked (Track& t, int target)

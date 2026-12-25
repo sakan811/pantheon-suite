@@ -809,6 +809,12 @@ void PianoRollView::runToolsAction (int actionId)
                 report (error);
             edited();
             break;
+        case 14:
+        case 15:   // a stroke is a 1/16 of a beat from note to note
+            if (! editor.strumMidiNotes (editRef().track, editRef().clip, selectedNotes, 1.0 / 16.0, actionId == 14, error))
+                report (error);
+            edited();
+            break;
         case 13:
             showGhostNotes = ! showGhostNotes;
             repaint();
@@ -834,6 +840,8 @@ void PianoRollView::showToolsMenu (juce::Component* target, juce::Point<int> loc
     menu.addItem (3, "Legato (Trim & Extend)");
     menu.addItem (10, "Remove Overlaps");
     menu.addItem (4, "Humanize");
+    menu.addItem (14, "Strum Down (Low Note First)");
+    menu.addItem (15, "Strum Up (High Note First)");
     menu.addSeparator();
     menu.addItem (5, "Transpose +1 Oct");
     menu.addItem (6, "Transpose -1 Oct");

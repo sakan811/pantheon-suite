@@ -64,6 +64,12 @@ public:
     const std::vector<ClipRef>& selectedList() const { return selectedClips; }
     void clearSelection();
     void selectAll();
+    // Region effects: the chain of a clip with `plugin` (its default settings) at the end, rendered from the clip's original audio.
+    void addClipEffect (ClipRef ref, const juce::String& plugin);
+    // Removes the automation lane the track shows (its points go with it); a track that has no such lane is told so.
+    void deleteShownAutomationLane (int track);
+    // A small text box in a modal window; the answer goes to `onOk` when it is OK.
+    void askText (const juce::String& title, const juce::String& prompt, const juce::String& initial, std::function<void (const juce::String&)> onOk);
     void trackMoved (int from, int to);   // the window moved a track: the selection stays on the clips it was on
 
     // The automation writer (AutoWrite.h), set by the window: a fader or pan drag tells it the control is held, and the lanes' lamps read it.
@@ -91,8 +97,39 @@ public:
         menuGroupMute = 1206,
         menuGroupSolo = 1207,
         menuGroupArm = 1208,
-        menuGroupFirst = 2000       // + the group index
+        menuSoloIsolate = 1300,
+        menuSoloSafe = 1301,
+        menuMutePreSends = 1302,
+        menuWidthFirst = 1310,      // + the entry of kWidths
+        menuWidthOther = 1319,
+        menuPlaylistNew = 1320,     // empty; Copy starts from the playing clips
+        menuPlaylistCopy = 1321,
+        menuPlaylistRename = 1322,  // the one that plays
+        menuConformFirst = 1330,    // + the entry of kGrids
+        menuGroupFirst = 2000,      // + the group index
+        menuPlaylistFirst = 3000,   // + the playlist's index
+        menuPlaylistDeleteFirst = 4000,
+        menuCopyChainFirst = 5000   // + the track the chain goes to
     };
+    static constexpr float kWidths[] = { 1.0f, 0.75f, 0.5f, 0.25f, 0.0f, -1.0f };
+    // The clip menu's entries over 16, which clipAction applies (12 and 13 are the missing audio's).
+    enum ClipMenuItem
+    {
+        clipStretch = 17,
+        clipPitch,
+        clipFastStretch,
+        clipUnstretch,
+        clipStripSilence,
+        clipRippleDelete,           // this track only
+        clipRippleDeleteAll,        // every track that has clips
+        clipRippleMove,             // to the playhead
+        clipRippleMoveAll,
+        clipEffectsFromTrack,       // the track's plugins with their settings
+        clipEffectAdd,
+        clipEffectsRestore,
+        clipEffectRemoveFirst = 100 // + the effect's place
+    };
+    enum MarkerMenuItem { markerRename = 1, markerDelete, markerLock };
     void trackNameMenu (int track);
     void trackMenuAction (int track, int id);
     juce::PopupMenu trackNameMenuItems (int track) const;   // what the menu shows (the checks read it; trackNameMenu opens it)
@@ -103,6 +140,8 @@ public:
     std::function<void (int)> onTrackMenu;                                     // the FX button of a track, or right-click on its header
     std::function<void (int)> onRemoveTrack;                                   // the X of a track: the window removes it (closes its plugin windows first)
     std::function<void (int from, int to)> onMoveTrack;                        // a header dropped elsewhere, or Move up and Move down: the window moves the track
+    std::function<void (int from, int to)> onCopyChain;                        // Copy plugins to: the window gives `to` the chain of `from`
+    std::function<void (ClipRef)> onAddClipEffect;                             // Effects > Add: the window shows its plugin picker and calls addClipEffect
     std::function<void (int)> onDuplicateTrack;                                // Duplicate track: the window copies it
     std::function<void (MidiClipRef)> onOpenMidiClip;                          // double-click or menu "Edit in Piano Roll" on a MIDI clip
     std::function<void (const juce::String&)> reportError;                     // an edit the Editor refused, with its reason
@@ -182,6 +221,7 @@ public:
     void openMidiClipActionForTest (MidiClipRef ref, int action) { midiClipAction (ref, action); }
     juce::PopupMenu clipMenuForTest (ClipRef ref) const;   // what a right-click on the clip shows (audio or MIDI), not opened
     void openLaneActionForTest (int track, juce::int64 at, int action) { laneAction (track, at, action); }
+    juce::PopupMenu markerMenuItems (const Marker& m) const;
     void openMarkerActionForTest (int index, int action) { markerAction (index, action); }
     double scrollSamplesForTest() const { return scrollSamples; }
     int markerAtForTest (juce::Point<int> p) const;
@@ -364,7 +404,12 @@ private:
     void markerMenu (int index);
     void markerAction (int index, int action);
     void nudgeSelected (int dx, int dy, bool bar);
-    void askText (const juce::String& title, const juce::String& prompt, const juce::String& initial, std::function<void (const juce::String&)> onOk);
+    juce::PopupMenu playlistMenuItems (const ArrangeSnapshot& s, int track) const;
+    bool trackToolAction (const ArrangeSnapshot& s, int track, int id);
+    void clipToolAction (ClipRef ref, const Clip& c, int action);
+    void askClipNumber (ClipRef ref, const Clip& c, const juce::String& title, const juce::String& prompt, const juce::String& initial, double lowest, double highest,
+                        std::function<bool (double, juce::String&)> apply);
+    bool setClipEffects (ClipRef ref, const std::vector<Editor::ClipEffectSpec>& specs);
     void beginGesture (const juce::String& label) { gesture = std::make_unique<Gesture> (editor, label); }
     void endGesture() { gesture.reset(); }
     bool& dialogFlag() { return dialogOpen != nullptr ? *dialogOpen : localDialogOpen; }

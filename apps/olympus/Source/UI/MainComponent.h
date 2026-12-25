@@ -365,6 +365,16 @@ public:
     // A choice in a plugin's Wet / Dry menu (track -1: the monitor chain, -2: the master). One undo step, but for the monitor chain, which is not the project's.
     void chooseWet (int track, int slotIndex, float wet);
     void showLibraryMenu();
+    // Mixer scenes (the Lib menu): each one is an undo step. Saving over a scene asks (askReplace); a recall says what it left as it was.
+    bool saveSceneNamed (const juce::String& name);
+    bool recallSceneNamed (const juce::String& name);
+    void renameSceneAsked (const juce::String& name);
+    bool deleteSceneNamed (const juce::String& name);
+    // PLUGINS > Run tracks in parallel: a setting of the app, not of the project.
+    void setParallelTracks (bool on);
+    void copyChain (int from, int to);
+    // A plugin's insert point, before or after the track's fader.
+    void choosePoint (int track, int slotIndex, bool postFader);
     void clearRecentProjects();
     // Starts a new project from `file` (a saved project used as a template): it has no file, so Save asks for one and the template is never overwritten.
     bool newFromTemplate (const juce::File& file);
@@ -636,6 +646,10 @@ private:
     void showMixerSlotMenu (int track, int slot, juce::Rectangle<int> anchor);
     void toggleMixer();
     void addWetDryMenu (juce::PopupMenu& menu, int track, int slotIndex, float currentWet);
+    void addPointItem (juce::PopupMenu& menu, int track, int slotIndex, bool postFader);
+    void addScenesMenu (juce::PopupMenu& menu);
+    // Runs `job` on a worker; after 100 ms the window shows `text` and keeps answering, with edits held (closingTake), until it is done.
+    void runBehindOverlay (const std::function<void()>& job, const juce::String& text);
     void addSidechainMenu (juce::PopupMenu& menu, int track, int slotIndex, int currentSource);
     void markDirty();
     void showSignature (int numerator, int denominator);

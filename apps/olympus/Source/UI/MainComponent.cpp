@@ -826,6 +826,7 @@ MainComponent::MainComponent (Options options) : opts (options)
 
     // the arrangement reports what the user did; the window owns the transport, the files, the menus and the plugin windows
     arrange.dialogOpen = &dialogOpen;
+    editor.runSlow = [this] (const std::function<void()>& job) { runBehindOverlay (job, "Rendering the clip"); };
     editor.onBeforeStructureChange = [this] { closeTrackEditors(); arrange.clearSelection(); };
     arrange.onSeek = [this] (juce::int64 s) { seek (s); };
     arrange.automation = &automation;   // the fader and pan drags tell the writer when the control is held
@@ -834,6 +835,19 @@ MainComponent::MainComponent (Options options) : opts (options)
     arrange.onTrackMenu = [this] (int track) { showTrackMenu (track); };
     arrange.onRemoveTrack = [this] (int track) { removeTrack (track); };
     arrange.onMoveTrack = [this] (int from, int to) { moveTrack (from, to); };
+    arrange.onCopyChain = [this] (int from, int to) { copyChain (from, to); };
+    arrange.onAddClipEffect = [this] (ClipRef ref)
+    {
+        const auto pos = getMouseXYRelative();
+        const auto anchor = getLocalBounds().contains (pos) ? juce::Rectangle<int> (pos.x, pos.y, 1, 1) : juce::Rectangle<int> (arrange.getX() + 120, arrange.getY() + 40, 1, 1);
+        const auto openedAt = session.revision.load (std::memory_order_acquire);
+        openPluginPicker (anchor, [safe = juce::Component::SafePointer<MainComponent> (this), ref, openedAt] (const juce::String& plugin)
+        {
+            if (safe == nullptr) return;
+            if (safe->session.revision.load (std::memory_order_acquire) != openedAt) { safe->showError ("The project changed while the list was open: choose the clip again."); return; }
+            safe->arrange.addClipEffect (ref, plugin);
+        });
+    };
     arrange.onDuplicateTrack = [this] (int track) { duplicateTrack (track); };
     arrange.onFilesDropped = [this] (const juce::StringArray& files, int track, juce::int64 at)
     {
@@ -1374,6 +1388,9 @@ juce::PopupMenu MainComponent::buildLibraryMenu()
     menu.addItem (importDawprojectId, "Import DAWproject session...");
 
     menu.addSeparator();
+    addScenesMenu (menu);
+
+    menu.addSeparator();
     menu.addSectionHeader ("Snapshots of this project");
     menu.addItem (saveSnapshotId, "Save a snapshot...");
     const auto& store = snapshotList();
@@ -1396,6 +1413,102 @@ juce::PopupMenu MainComponent::buildLibraryMenu()
     menu.addSubMenu ("Restore a snapshot", restore, store.size() > 0);
     menu.addSubMenu ("Delete a snapshot", remove, store.size() > 0);
     return menu;
+}
+
+void MainComponent::addScenesMenu (juce::PopupMenu& menu)
+{
+    const auto safe = juce::Component::SafePointer<MainComponent> (this);
+    juce::StringArray names;
+    if (const juce::ScopedTryLock sl (session.lock); sl.isLocked())
+        for (const auto& scene : session.scenes) names.add (scene->name);
+    menu.addSectionHeader ("Mixer scenes");
+    menu.addItem ("Save the mix as a scene...", [safe]
+    {
+        if (safe == nullptr || safe->refuseWhileBusy()) return;
+        juce::String offered;
+        {
+            const juce::ScopedLock sl (safe->session.lock);
+            for (int n = 1; offered.isEmpty() || safe->session.findSceneLocked (offered) >= 0; ++n) offered = "Scene " + juce::String (n);
+        }
+        safe->arrange.askText ("Save the mix as a scene", "The faders, pans, mutes, sends and bypasses as they are now, under the name", offered, [safe] (const juce::String& name)
+        {
+            // on the next message, when this box is gone: the save may ask a question of its own
+            juce::MessageManager::callAsync ([safe, name] { if (safe != nullptr) safe->saveSceneNamed (name); });
+        });
+    });
+    juce::PopupMenu recall, rename, remove;
+    for (const auto& name : names)
+    {
+        recall.addItem (name, [safe, name] { if (safe != nullptr) safe->recallSceneNamed (name); });
+        rename.addItem (name, [safe, name] { if (safe != nullptr) safe->renameSceneAsked (name); });
+        remove.addItem (name, [safe, name] { if (safe != nullptr) safe->deleteSceneNamed (name); });
+    }
+    menu.addSubMenu ("Recall a scene", recall, ! names.isEmpty());
+    menu.addSubMenu ("Rename a scene", rename, ! names.isEmpty());
+    menu.addSubMenu ("Delete a scene", remove, ! names.isEmpty());
+}
+
+bool MainComponent::saveSceneNamed (const juce::String& name)
+{
+    if (refuseWhileBusy()) return false;
+    juce::String existing, error;
+    {
+        const juce::ScopedLock sl (session.lock);
+        if (const int at = session.findSceneLocked (name.trim()); at >= 0) existing = session.scenes[(size_t) at]->name;
+    }
+    if (existing.isNotEmpty())
+    {
+        const DialogBusy busy (dialogOpen);
+        if (! askReplace || ! askReplace ("There is already a scene called '" + existing + "'. Replace it with the mix as it is now?")) return false;
+    }
+    const bool ok = editor.saveScene (name, existing.isNotEmpty(), error);
+    if (! ok) showError (error);
+    updateTitle();
+    requestRefresh();
+    return ok;
+}
+
+bool MainComponent::recallSceneNamed (const juce::String& name)
+{
+    if (refuseWhileBusy()) return false;
+    automation.forgetTracks();   // an open automation pass ends as its own undo step, before the recall's
+    Editor::SceneRecall out;
+    juce::String error;
+    const bool ok = editor.recallScene (name, false, out, error);
+    if (! ok) showError (error);
+    else if (notify && (! out.skipped.empty() || ! out.automation.isEmpty()))
+    {
+        juce::StringArray lines;
+        for (const auto& s : out.skipped) lines.add (s.where + ", " + s.item + ": " + s.reason);
+        if (! out.automation.isEmpty()) lines.add ("Automation plays over: " + out.automation.joinIntoString (", "));
+        notify ("The scene '" + name + "' is recalled, but for:\n" + lines.joinIntoString ("\n"));
+    }
+    updateTitle();
+    requestRefresh();
+    return ok;
+}
+
+void MainComponent::renameSceneAsked (const juce::String& name)
+{
+    if (refuseWhileBusy()) return;
+    arrange.askText ("Rename scene", "The new name", name, [safe = juce::Component::SafePointer<MainComponent> (this), name] (const juce::String& text)
+    {
+        if (safe == nullptr) return;
+        juce::String error;
+        if (! safe->editor.renameScene (name, text, error)) safe->showError (error);
+        safe->requestRefresh();
+    });
+}
+
+bool MainComponent::deleteSceneNamed (const juce::String& name)
+{
+    if (refuseWhileBusy()) return false;
+    juce::String error;
+    const bool ok = editor.deleteScene (name, error);
+    if (! ok) showError (error);
+    updateTitle();
+    requestRefresh();
+    return ok;
 }
 
 // The list is in the settings file, which the MCP server reads again before it answers list_recent.
@@ -2094,6 +2207,30 @@ void MainComponent::toggleRecord()
     updateTransport();
 }
 
+void MainComponent::runBehindOverlay (const std::function<void()>& job, const juce::String& text)
+{
+    struct Released
+    {
+        MainComponent& m;
+        ~Released()
+        {
+            m.closingTake = false;
+            m.loadingOverlay.setVisible (false);
+            m.diag.loading.store (false);
+            m.diag.heartbeatMs.store (juce::Time::getMillisecondCounterHiRes());   // the window answered: the watchdog's clock starts now
+        }
+    } released { *this };
+    runPumpedIfSlow (job, 100, [this, &text]
+    {
+        closingTake = true;
+        juce::PopupMenu::dismissAllActiveMenus();   // the overlay cannot cover a menu, and its action would edit the session
+        diag.loading.store (true);   // the freeze watchdog does not sample this wait (as for a load, Diagnostics.h)
+        loadingOverlay.text = text;
+        loadingOverlay.toFront (false);
+        loadingOverlay.setVisible (true);
+    });
+}
+
 // Ends the takes, waits for their files to be written, and places them: one undo step, the first clip selected and the view on it. A take
 // that stopped with the device is kept as it is; `problem` is shown after.
 void MainComponent::stopRecording (const juce::String& problem)
@@ -2109,29 +2246,7 @@ void MainComponent::stopRecording (const juce::String& problem)
     // Closing the files flushes the writers' FIFOs, which on a slow disk takes seconds: it runs on a worker, and if it is still running after
     // 100 ms the window shows that it is writing and keeps answering (closingTake holds the actions a project load holds). The takes are placed
     // after it returns, as before, so the caller sees a synchronous stop.
-    const auto takes = recorder.stop ([this] (const std::function<void()>& job)
-    {
-        struct Released
-        {
-            MainComponent& m;
-            ~Released()
-            {
-                m.closingTake = false;
-                m.loadingOverlay.setVisible (false);
-                m.diag.loading.store (false);
-                m.diag.heartbeatMs.store (juce::Time::getMillisecondCounterHiRes());   // the window answered: the watchdog's clock starts now
-            }
-        } released { *this };
-        runPumpedIfSlow (job, 100, [this]
-        {
-            closingTake = true;
-            juce::PopupMenu::dismissAllActiveMenus();   // the overlay cannot cover a menu, and its action would edit the session
-            diag.loading.store (true);   // the freeze watchdog does not sample a close (as for a load, Diagnostics.h)
-            loadingOverlay.text = "Writing the take";
-            loadingOverlay.toFront (false);
-            loadingOverlay.setVisible (true);
-        });
-    });
+    const auto takes = recorder.stop ([this] (const std::function<void()>& job) { runBehindOverlay (job, "Writing the take"); });
     source.loopRecording.store (false);   // the take is over: the transport's wrap is its loop again, which is off while not recording
     session.recording = false;
     // the MIDI take's events are read here, on the message thread (MidiRecorder::stop, above, waited for a push in flight)
@@ -3657,6 +3772,7 @@ void MainComponent::showPluginsMenu()
         safe->settings.saveShared (safe->opts.settingsFile);
         safe->requestRefresh();
     });
+    menu.addItem ("Run tracks in parallel", true, settings.parallelTracks, [safe] { if (safe != nullptr) safe->setParallelTracks (! safe->settings.parallelTracks); });
     menu.addItem ("Look in a folder...", [safe] { if (safe != nullptr) safe->chooseFolder(); });
     menu.addItem ("Rescan plugins", [safe] { if (safe != nullptr) { safe->scanPlugins (true); safe->requestRefresh(); } });
     if (! session.catalog.blacklisted().isEmpty())
@@ -3677,6 +3793,50 @@ void MainComponent::showPluginsMenu()
             });
     }
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&pluginsButton));
+}
+
+void MainComponent::setParallelTracks (bool on)
+{
+    if (refusedByRender()) return;   // the switch takes the session's lock, which a render holds
+    settings.saveShared (opts.settingsFile, [on] (Settings& s) { s.parallelTracks = on; });
+    session.setParallelTracks (on);
+    requestRefresh();
+}
+
+void MainComponent::copyChain (int from, int to)
+{
+    if (refusedByRender()) return;
+    if (recorder.isRecording())
+    {
+        showError ("Stop the recording before you copy a track's plugins.");
+        return;
+    }
+    closeTrackEditors();
+    juce::String error;
+    juce::StringArray dropped;
+    if (! editor.copyChain (from, { to }, error, &dropped)) showError (error);
+    else if (! dropped.isEmpty()) showError (dropped.joinIntoString ("\n"));
+    updateTitle();
+    requestRefresh();
+}
+
+void MainComponent::choosePoint (int track, int slotIndex, bool postFader)
+{
+    if (refusedByRender()) return;
+    juce::String error;
+    if (! editor.setPluginPoint (track, slotIndex, postFader, error)) showError (error);
+    updateTitle();
+    requestRefresh();
+}
+
+// Only a track has an insert point: the master's and the monitor's chains have no fader inside them.
+void MainComponent::addPointItem (juce::PopupMenu& menu, int track, int slotIndex, bool postFader)
+{
+    if (track < 0) return;
+    menu.addItem ("After the fader", true, postFader, [safe = juce::Component::SafePointer<MainComponent> (this), track, slotIndex, postFader]
+    {
+        if (safe != nullptr) safe->choosePoint (track, slotIndex, ! postFader);
+    });
 }
 
 void MainComponent::markDirty()
@@ -3856,7 +4016,10 @@ void MainComponent::showTrackMenu (int track)
                 safe->requestRefresh();
             });
             if (! frozen)
+            {
                 addWetDryMenu (sub, track, s, wet);
+                addPointItem (sub, track, s, chain[(size_t) s]->postFader);
+            }
             if (! frozen && hasSidechain)
                 addSidechainMenu (sub, track, s, scTrack);
             sub.addItem ("Move earlier", ! frozen && s > 0, false, [safe, track, s]
@@ -3884,7 +4047,7 @@ void MainComponent::showTrackMenu (int track)
                 if (! safe->editor.removePlugin (track, s, error)) safe->showError (error);
                 safe->requestRefresh();
             });
-            menu.addSubMenu (chain[(size_t) s]->plugin + (missing ? "  (not installed)" : bypassed ? "  (bypassed)" : "") + slotWetSuffix (wet), sub);
+            menu.addSubMenu (chain[(size_t) s]->plugin + (missing ? "  (not installed)" : bypassed ? "  (bypassed)" : "") + slotWetSuffix (wet) + (chain[(size_t) s]->postFader ? "  (after the fader)" : ""), sub);
         }
         menu.addSeparator();
         menu.addItem ("Add plugin...", ! frozen, false, [safe, track] { if (safe != nullptr) safe->showAddPluginMenu (track); });
@@ -4313,7 +4476,10 @@ void MainComponent::showMixerSlotMenu (int track, int slot, juce::Rectangle<int>
             safe->requestRefresh();
         });
         if (! frozen)
+        {
             addWetDryMenu (menu, track, slot, wet);
+            addPointItem (menu, track, slot, s->postFader);
+        }
         if (! frozen && track >= 0 && ! missing && s->instance->getTotalNumInputChannels() > 2)
             addSidechainMenu (menu, track, slot, s->sidechainTrack);
         menu.addItem ("Move earlier", ! frozen && slot > 0, false, [safe, track, slot]

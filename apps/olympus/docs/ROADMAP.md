@@ -46,7 +46,7 @@ Olympus embeds no script language: its scripting surface is **the MCP server**, 
 
 ### Time-stretch and pitch
 
-- A person's listening on real material; rendering off the message thread (a long clip makes the server and the window wait); a window control; real-time stretch, only once the engine stats say it holds.
+- A person's listening on real material; real-time stretch, only once the engine stats say it holds.
 
 ### Export
 
@@ -64,10 +64,6 @@ Olympus embeds no script language: its scripting surface is **the MCP server**, 
 ### Interchange
 
 - More foreign formats, and plugins and other automation from a foreign session (DAWproject and REAPER are read; the DAWproject reader is checked only against files built in its shape).
-
-### Window controls missing for shipped tools
-
-Playlists, ripple, region effects, scenes, solo-isolate and solo-safe, insert points, mute points, stereo width, stretch, and parallel tracks are MCP-only. So are deleting an automation lane, a marker's lock to beats, copying a plugin chain, strip silence, conforming a clip to the tempo, and strumming.
 
 ### Not adopted, on purpose
 
