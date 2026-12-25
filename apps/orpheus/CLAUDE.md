@@ -27,7 +27,7 @@ Source/Session.h     the recording and everything done to it: audio, contour, ma
 Source/Playback.h    the audio-thread reader of the session (corrected / original, loop, reference tone)
 Source/UI/           OrpheusUi.h (words, note text, verdict colours), PitchRoll.h (the display and its mouse), MainComponent.{h,cpp} (window, panels, keys, files, analysis thread), Recent.h (the list of recent files), Navigator.h (the navigator bar under the display)
 ../../shared/ui/     ValueKnob.h (the knob for a value that is not a plugin parameter, added for this app)
-Tests/               TestSignals.h (the synthetic singer)
+Tests/               TestSignals.h (the synthetic singer), UiCheck.cpp (main and the table of sections, `OrpheusUiCheck 3` runs one), Window/ (the sections, one file per topic)
 ```
 
 ## Rules that keep it correct (index; full text in [docs/RULES.md](docs/RULES.md): search it for the title before editing the code it names)

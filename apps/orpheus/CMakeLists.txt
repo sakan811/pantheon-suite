@@ -66,7 +66,8 @@ set_target_properties(OrpheusTests PROPERTIES EXCLUDE_FROM_ALL TRUE OSX_ARCHITEC
 #   cmake --build build --target OrpheusUiCheck
 # ---------------------------------------------------------------------------------------
 juce_add_console_app(OrpheusUiCheck PRODUCT_NAME "OrpheusUiCheck")
-target_sources(OrpheusUiCheck PRIVATE Tests/UiCheck.cpp Source/UI/MainComponent.cpp)
+target_sources(OrpheusUiCheck PRIVATE Tests/UiCheck.cpp
+    Tests/Window/Editing.cpp Tests/Window/Files.cpp Tests/Window/Session.cpp Source/UI/MainComponent.cpp)
 target_include_directories(OrpheusUiCheck PRIVATE Source Tests)
 target_compile_definitions(OrpheusUiCheck PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 ${PANTHEON_JUCE_DEFINITIONS})
 target_link_libraries(OrpheusUiCheck
