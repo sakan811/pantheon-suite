@@ -7,7 +7,6 @@
 #include "DSP/ReferenceMatch.h"
 
 #include <pantheon/dsp/BandLink.h>
-#include <pantheon/ui/Presets.h>
 #include <pantheon/ui/Undo.h>
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -221,65 +220,6 @@ inline EngineParams readParams (juce::AudioProcessorValueTreeState& s)
         b.dyn.autoTimes = v (ids.autoTimes) > 0.5f;
     }
     return e;
-}
-
-// ---- presets ----------------------------------------------------------------------------------
-using PresetValues = std::vector<std::pair<juce::String, float>>;
-
-struct Preset
-{
-    const char* name;
-    PresetValues values; // everything not listed falls back to default
-};
-
-inline PresetValues bandValues (int band, BandType type, float freqHz, float gainDb, float q, Placement place = Placement::stereo, int slope = 1)
-{
-    const auto& ids = bandIds (band);
-    return { { ids.on, 1 }, { ids.type, (float) (int) type }, { ids.place, (float) (int) place }, { ids.freq, freqHz },
-             { ids.gain, gainDb }, { ids.q, q }, { ids.slope, (float) slope } };
-}
-
-// Makes a band dynamic: it engages while its own level is above (or below) `thresholdDb`.
-inline PresetValues dynamicValues (int band, DynMode mode, float thresholdDb, float ratio, float rangeDb, float attackMs, float releaseMs)
-{
-    const auto& ids = bandIds (band);
-    return { { ids.dyn, 1 }, { ids.dynMode, (float) (int) mode }, { ids.threshold, thresholdDb }, { ids.ratio, ratio },
-             { ids.range, rangeDb }, { ids.attack, attackMs }, { ids.release, releaseMs } };
-}
-
-inline PresetValues join (std::initializer_list<PresetValues> parts)
-{
-    PresetValues all;
-    for (auto& part : parts)
-        all.insert (all.end(), part.begin(), part.end());
-    return all;
-}
-
-inline const std::vector<Preset>& presets()
-{
-    using namespace id;
-    using T = BandType;
-    using P = Placement;
-    static const std::vector<Preset> list
-    {
-        { "Init", {} },
-        { "Master Air",       join ({ bandValues (0, T::lowCut, 28, 0, 1, P::stereo, 1), bandValues (1, T::highShelf, 11000, 1.8f, 0.7f),
-                                      bandValues (2, T::bell, 300, -0.8f, 0.9f) }) },
-        { "Mono Bass, Wide Air", join ({ bandValues (0, T::lowCut, 160, 0, 1, P::side, 1), bandValues (1, T::highShelf, 7000, 2.5f, 0.7f, P::side),
-                                         bandValues (2, T::bell, 2800, -1.0f, 1.2f, P::mid) }) },
-        { "Mud Duck",         join ({ bandValues (0, T::bell, 260, 0, 1.2f),
-                                      dynamicValues (0, DynMode::above, -24, 3, -4, 15, 180) }) },
-        { "De-Esser",         join ({ bandValues (0, T::bell, 7200, 0, 3.0f),
-                                      dynamicValues (0, DynMode::above, -30, 5, -7, 1, 70) }) },
-        { "Open the Top",     join ({ bandValues (0, T::highShelf, 6000, 0, 0.7f),
-                                      dynamicValues (0, DynMode::below, -36, 3, 4, 10, 200) }) },
-        { "Tilt",             join ({ bandValues (0, T::lowShelf, 200, 1.2f, 0.6f), bandValues (1, T::highShelf, 3000, -1.2f, 0.6f) }) },
-        { "Warm Tube Lift",   join ({ { { mode, 1 }, { style, 1 }, { drive, 10 } },
-                                      bandValues (0, T::lowShelf, 90, 3.0f, 0.7f), bandValues (1, T::bell, 2500, 2.0f, 0.8f) }) },
-        { "Console Presence", join ({ { { mode, 1 }, { style, 2 }, { drive, 14 } },
-                                      bandValues (0, T::bell, 3200, 3.5f, 0.7f), bandValues (1, T::highShelf, 10000, 2.0f, 0.7f) }) },
-    };
-    return list;
 }
 
 // Sets a parameter from the UI/host thread the way a user gesture would, so hosts record automation.
@@ -528,16 +468,5 @@ inline void addExistingCurve (juce::AudioProcessorValueTreeState& s, double samp
     for (auto& v : shape)
         if (v > kNoLevelDb + 1.0f)
             v -= (float) (anchor / std::max (n, 1));
-}
-
-inline void applyPreset (juce::AudioProcessorValueTreeState& s, int index)
-{
-    const auto& list = presets();
-    if (! juce::isPositiveAndBelow (index, (int) list.size()))
-        return;
-
-    ui::beginUndoStep (s, "Preset");
-
-    ui::writeSettings (s, list[(size_t) index].values, isGlobalParameter);
 }
 } // namespace iris
