@@ -22,3 +22,10 @@ FetchContent_Declare(JUCE
     GIT_TAG        ${PANTHEON_JUCE_TAG}
     GIT_SHALLOW    ON)
 FetchContent_MakeAvailable(JUCE)
+
+# Link-time optimisation is most of a plugin's link. `scripts/build.sh --fast` turns it off for work on one machine; a target
+# that wants it links this one JUCE target, so emptying that is enough.
+option(PANTHEON_LTO "Link-time optimisation of the plugins and apps" ON)
+if(NOT PANTHEON_LTO)
+    set_target_properties(juce_recommended_lto_flags PROPERTIES INTERFACE_COMPILE_OPTIONS "" INTERFACE_LINK_LIBRARIES "")
+endif()
