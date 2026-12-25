@@ -49,6 +49,7 @@ def definitions(text):
     for m in re.finditer(r"[{};()]", text):
         c = m.group(0)
         if c in "()": parens += 1 if c == "(" else -1; continue
+        if parens > 0 and c != ";": continue   # a `{}` default argument, or a lambda handed to a call
         if c == "}":
             if scopes: scopes.pop()
             if None not in scopes: start = m.end(); parens = 0
