@@ -12,7 +12,7 @@ inputs:
     required: true
   what:
     description: What scripts/build.sh is asked for.
-    default: check vst3
+    default: check vst3 mcp
 
 runs:
   using: composite

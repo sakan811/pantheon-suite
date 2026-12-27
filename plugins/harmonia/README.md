@@ -129,6 +129,7 @@ Source-only (**VST3 + AU + Standalone**, macOS universal `arm64 + x86_64`). See 
 ```sh
 # From repository root:
 scripts/build.sh harmonia             # build and run DSP + UI checks
+scripts/build.sh harmonia mcp         # HarmoniaMcp, the MCP server for an agent, and its self-test
 scripts/showcase.sh harmonia          # regenerate docs/showcase.gif
 
 # From plugins/harmonia/:

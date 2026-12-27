@@ -113,3 +113,9 @@ target_link_libraries(AetherUiCheck
         juce::juce_recommended_config_flags)
 set_target_properties(AetherUiCheck PROPERTIES EXCLUDE_FROM_ALL TRUE OSX_ARCHITECTURES "${CMAKE_HOST_SYSTEM_PROCESSOR}")
 
+# ---------------------------------------------------------------------------------------
+# The MCP server: the plugin's own processor without a host, for an agent (stdin and stdout). It checks itself with --selftest.
+#   cmake --build build --target AetherMcp
+# ---------------------------------------------------------------------------------------
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/mcp ${CMAKE_BINARY_DIR}/shared/mcp)
+pantheon_add_plugin_mcp(Aether Source/McpMain.cpp)

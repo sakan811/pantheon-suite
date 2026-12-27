@@ -12,7 +12,7 @@
 #                                       Harmonia's editor check is `HarmoniaDevTool selftest`, Themis' is ThemisSmoke; host
 #                                       loads the built VST3, so ask for vst3 with it)
 #            vst3 | au | app            the plugin formats and the standalone (built, not run)
-#            mcp                        the app's MCP server (built, not run)
+#            mcp                        the MCP server: a plugin's is built and checks itself (--selftest), an app's is built (its checks test it)
 #            bin                        vst3, au, app and mcp, those that the module has
 #            all                        check, host, vst3, au and app, those that the plugin has
 #            tests=<group> | ui=<group>  only that group of the check program (olympus ui=42, olympus tests=engine); refused when the
@@ -107,7 +107,7 @@ add_group() { # add_group <what> <group> <target>...: the first of the targets t
         has "$t" || continue
         file="$(main_of "$t")"
         # argv[1] compared with a literal is a command of the program's own (`selftest`, `--frames`), not a group
-        if [ -z "$file" ] || ! { grep -q '"--group"' "$dir/$file" || sed -E 's/argv *\[1\] *\)* *[!=]= *"//g' "$dir/$file" | grep -qE 'argv *\[1\]'; }; then
+        if [ -z "$file" ] || ! { grep -q '"--group"' "$dir/$file" || sed -E 's/argv *\[1\] *\)* *[!=]= *"//g' "$dir/$file" | grep -E 'argv *\[1\]' >/dev/null; }; then   # not -q: it stops reading, and pipefail takes sed's broken pipe for "none"
             echo "$t takes no group (main in ${dir#"$root/"}/${file:-CMakeLists.txt} reads none): run it whole, with \`check\`" >&2; exit 2
         fi
         add "$t" run "$group"; return 0
@@ -127,7 +127,7 @@ for w in "$@"; do
         vst3)  add "${Name}_VST3" no      || echo "no VST3 target for $name" >&2 ;;
         au)    add "${Name}_AU" no        || echo "no AU target for $name" >&2 ;;
         app)   add "${Name}_Standalone" no || add "$Name" no || echo "no standalone for $name" >&2 ;;
-        mcp)   add "${Name}Mcp" no        || echo "no MCP server for $name" >&2 ;;
+        mcp)   add "${Name}Mcp" "$([ "${dir#"$root/plugins/"}" != "$dir" ] && echo run || echo no)" || echo "no MCP server for $name" >&2 ;;
         bin)   for t in _VST3 _AU Mcp; do add "$Name$t" no || true; done
                add "${Name}_Standalone" no || add "$Name" no || true ;;
         all)   add "${Name}Tests" run || add "${name}_tests" run || true
@@ -230,6 +230,7 @@ for t in ${run_list[@]+"${run_list[@]}"}; do
             [ -n "$vst3" ] || { echo "$t loads the built VST3: build it too (scripts/build.sh $name vst3 host)" >&2; status=1; continue; }
             run_check "$t" "$exe" "$vst3" || status=1 ;;
         *DevTool)  run_check "$t" "$exe" selftest || status=1 ;;
+        *Mcp)      run_check "$t" "$exe" --selftest || status=1 ;;
         *)         run_check "$t" "$exe" ${group_args[@]+"${group_args[@]}"} || status=1 ;;
     esac
 done

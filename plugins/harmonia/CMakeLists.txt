@@ -77,3 +77,10 @@ target_link_libraries(HarmoniaDevTool
 
 # The offline DSP checks (no JUCE):  cmake --build build --target HarmoniaTests && build/HarmoniaTests
 add_executable(HarmoniaTests EXCLUDE_FROM_ALL Tests/dsp_test.cpp)
+
+# ---------------------------------------------------------------------------------------
+# The MCP server: the plugin's own processor without a host, for an agent (stdin and stdout). It checks itself with --selftest.
+#   cmake --build build --target HarmoniaMcp
+# ---------------------------------------------------------------------------------------
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/mcp ${CMAKE_BINARY_DIR}/shared/mcp)
+pantheon_add_plugin_mcp(Harmonia Source/McpMain.cpp)

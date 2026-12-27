@@ -144,6 +144,7 @@ See [root Build & develop](../../README.md#build--develop) for shared prerequisi
 # Recommended from repository root:
 scripts/build.sh iris                 # configure, build & run IrisTests + IrisUiCheck
 scripts/build.sh iris all             # also builds vst3 | au | app | host | snap
+scripts/build.sh iris mcp             # IrisMcp, the MCP server for an agent, and its self-test
 scripts/showcase.sh iris              # regenerate docs/showcase.gif
 
 # Manual CMake from plugins/iris/:

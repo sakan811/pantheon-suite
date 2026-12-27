@@ -56,7 +56,7 @@ jobs:
   linux-plugin-compile:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.relevant == 'true') }}
-    # Builds the VST3, and the plugin layer as the headless smoke test, which it runs. `main` requires a check by this name.
+    # Builds the VST3, and the plugin layer as the headless smoke test and as the MCP server, whose checks it runs. `main` requires a check by this name.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -72,8 +72,8 @@ jobs:
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           -DTHEMIS_BUILD_TESTS=OFF -DTHEMIS_BUILD_SMOKE=ON -DTHEMIS_INSTALL_AFTER_BUILD=OFF
-      - name: Build the smoke test and the VST3
-        run: cmake --build build --target ThemisSmoke Themis_VST3 -j "$(nproc)"
+      - name: Build the smoke test, the VST3 and the MCP server
+        run: cmake --build build --target ThemisSmoke Themis_VST3 ThemisMcp -j "$(nproc)"
       # ThemisSmoke returns non-zero when any of its checks fails, which fails the job. Its PNGs go to a temporary folder
       # and are not uploaded: CI does not publish anything. Xvfb gives the editor a display on a runner without one.
       - name: Smoke test (headless processor and editor)
@@ -81,3 +81,5 @@ jobs:
           mkdir -p "$RUNNER_TEMP/smoke"
           xvfb-run -a build/ThemisSmoke_artefacts/Release/ThemisSmoke \
             "$RUNNER_TEMP/smoke/screenshot.png" "$RUNNER_TEMP/smoke/graphs.png" "$RUNNER_TEMP/smoke/hold.png"
+      - name: The MCP server's self-test
+        run: build/ThemisMcp_artefacts/Release/ThemisMcp --selftest

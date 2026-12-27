@@ -31,7 +31,7 @@ jobs:
       - id: diff
         uses: ./.github/actions/relevant
         with:
-          changed: '^apps/orpheus/|^shared/ui/|^\.github/workflows/orpheus\.yml$'
+          changed: '^apps/orpheus/|^shared/|^\.github/workflows/orpheus\.yml$'
 
   linux:
     # A name of its own: with one name for every module, GitHub takes the first to report for all of them.

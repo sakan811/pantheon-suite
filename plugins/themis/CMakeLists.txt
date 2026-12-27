@@ -101,6 +101,10 @@ if(THEMIS_BUILD_PLUGIN)
             juce::juce_recommended_lto_flags
             juce::juce_recommended_warning_flags)
 
+    # The MCP server: the plugin's own processor without a host, for an agent (stdin and stdout). It checks itself with --selftest.
+    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/mcp ${CMAKE_BINARY_DIR}/shared/mcp)
+    pantheon_add_plugin_mcp(Themis plugin/Source/McpMain.cpp)
+
     if(THEMIS_BUILD_SMOKE)
         juce_add_console_app(ThemisSmoke PRODUCT_NAME "ThemisSmoke")
         target_sources(ThemisSmoke PRIVATE

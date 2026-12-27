@@ -141,6 +141,7 @@ Source-only (**VST3 + AU + Standalone**, macOS universal `arm64 + x86_64`). See 
 ```bash
 # Recommended from repository root:
 scripts/build.sh hephaestus           # configure, build & run HephaestusTests + HephaestusUiCheck
+scripts/build.sh hephaestus mcp       # HephaestusMcp, the MCP server for an agent, and its self-test
 scripts/showcase.sh hephaestus        # regenerate docs/showcase.gif
 
 # Manual CMake from plugins/hephaestus/:

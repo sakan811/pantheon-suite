@@ -162,14 +162,19 @@ cmd_suite()
         bad=$(grep -rnE 'add_subdirectory\s*\([^)]*(plugins|apps)/' "$m/CMakeLists.txt" | head -2)
         [ -z "$bad" ] || say FAIL cross-module-cmake "$m: $bad"
     done
+    bad=$(for m in plugins/*/; do grep -q 'pantheon_add_plugin_mcp(' "$m/CMakeLists.txt" || echo "$m"; done | tr '\n' ' ')
+    if [ -z "$bad" ]; then say ok plugin-mcp "every plugin has its MCP server"; else say FAIL plugin-mcp "no pantheon_add_plugin_mcp in: $bad"; fi
     say ok dependency "checked: shared/ -> plugins|apps includes, module -> module includes and add_subdirectory"
 
-    # who uses each shared header (by file name, in its Source and Tests; Themis' are core, plugin and tests)
+    # who uses each shared header (by file name, itself or through another shared header, in its Source and Tests; Themis' are core, plugin and tests)
     echo "-- shared users (header: modules)"
     for f in $(git ls-files shared | grep -E '\.h$'); do
         local h users=""
         h=$(basename "$f")
-        for m in $(modules); do grep -rqF "$h" "$m/Source" "$m/Tests" "$m/core" "$m/plugin" "$m/tests" 2>/dev/null && users="$users $(basename "$m")"; done
+        # and the shared headers that include it, and theirs: a plugin that includes PluginMain.h uses StemCheck.h too
+        local names="$h" more
+        while more=$(printf '%s\n%s\n' "$names" "$(git ls-files shared | grep '\.h$' | xargs grep -lE "#include.*[\"/]($(echo "$names" | paste -sd'|' - | sed 's/\./\\./g'))[\">]" 2>/dev/null | xargs -r -n1 basename)" | sed '/^$/d' | sort -u); [ "$more" != "$names" ]; do names="$more"; done
+        for m in $(modules); do grep -rqF "$names" "$m/Source" "$m/Tests" "$m/core" "$m/plugin" "$m/tests" 2>/dev/null && users="$users $(basename "$m")"; done
         echo "${f#shared/}:${users:- (none)}"
     done
 
@@ -193,7 +198,7 @@ cmd_module()
     for b in plugins apps; do [ -f "$b/$name/CMakeLists.txt" ] && m="$b/$name"; done
     [ -n "$m" ] || { echo "no plugin or app called '$name'" >&2; exit 2; }
     echo "module: $m ($(echo "$m" | cut -d/ -f1 | sed 's/s$//'))"
-    echo "build: scripts/build.sh $name [check|tests|ui|tests=<group>|ui=<group>|snap|app|vst3|au|all]"
+    echo "build: scripts/build.sh $name [check|tests|ui|tests=<group>|ui=<group>|snap|app|vst3|au|mcp|all]"
     echo "targets: $(grep -hoE '(add_executable|juce_add_[a-z_]+)\s*\(\s*[A-Za-z0-9_]+' "$m/CMakeLists.txt" | sed -E 's/.*\(\s*//' | sort -u | tr '\n' ' ')"
     local srcd="$m/Source" testd="$m/Tests"
     [ "$m" = "plugins/themis" ] && { srcd="$m/core $m/plugin"; testd="$m/tests"; }

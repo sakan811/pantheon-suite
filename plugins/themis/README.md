@@ -116,6 +116,7 @@ See [root Build & develop](../../README.md#build--develop) for shared prerequisi
 ```bash
 scripts/build.sh themis ThemisSmoke     # build & run smoke check
 scripts/build.sh themis vst3 au         # build VST3 + AU
+scripts/build.sh themis mcp             # ThemisMcp, the MCP server for an agent, and its self-test
 scripts/showcase.sh themis              # regenerate docs/showcase.gif
 ```
 

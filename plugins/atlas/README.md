@@ -130,6 +130,7 @@ See [root Build & develop](../../README.md#build--develop) for shared prerequisi
 # Fast build & check from repository root
 ./scripts/build.sh atlas            # build & run AtlasTests + AtlasUiCheck
 ./scripts/build.sh atlas all        # tests, ui, snap, vst3, au, app
+./scripts/build.sh atlas mcp        # AtlasMcp, the MCP server for an agent, and its self-test
 ./scripts/showcase.sh atlas         # regenerate docs/showcase.gif
 ```
 
