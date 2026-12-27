@@ -11,6 +11,10 @@
 // The main of every <Name>Mcp program. A plugin's Source/McpMain.cpp gives it the plugin's own words and calls it.
 //   <Name>Mcp              speaks MCP on stdin and stdout until stdin ends
 //   <Name>Mcp --selftest   checks the server on this plugin's real processor (scripts/build.sh <name> mcp)
+#if JUCE_MAC
+namespace juce { extern void initialiseNSApplication(); } // in juce_events; its own main for an application calls it, a console program's does not
+#endif
+
 namespace pmcp
 {
 inline int pluginMain (int argc, char** argv, Extras extras)
@@ -21,6 +25,9 @@ inline int pluginMain (int argc, char** argv, Extras extras)
         std::fprintf (stderr, "usage: %s [--selftest]   (without: MCP on stdin and stdout)\n", argv[0]);
         return 2;
     }
+   #if JUCE_MAC
+    juce::initialiseNSApplication(); // without it the message loop below returns at once, and the worker waits for it for ever
+   #endif
     juce::ScopedJuceInitialiser_GUI gui;
     int status = 0;
     std::thread worker ([&]

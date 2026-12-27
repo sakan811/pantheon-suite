@@ -22,4 +22,5 @@ An agent cannot hear, and it fills what it does not know with what sounds likely
 - **A value set is read back.** `set_parameters` answers with what the plugin shows afterwards, and with every other parameter that moved.
 - **A check is tested both ways.** [Tests/CheckTests.h](Tests/CheckTests.h) puts one fault into a clean sound or tune: that finding and no other has to come, and none from the clean one. `OlympusTests` [136] runs it.
 - **Threads:** the protocol and the renders run on a worker; everything that touches the processor's parameters goes through `onMessageThread`. A render uses a fresh copy of the plugin, never the one that holds the settings.
+- **macOS needs `initialiseNSApplication()` before the message loop** (`PluginMain.h`): a console program has no application object, so the loop returned at once and every server hung as it started.
 - stdout belongs to the protocol: print nothing else there.
