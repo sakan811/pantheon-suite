@@ -117,7 +117,7 @@ inline void mixThroughTheServer()
     ed.addTrack (pad, "Pad", err);
     McpServer server (s);
     toolCall (server, "add_track", "{\"kind\":\"midi\",\"name\":\"Keys\"}");
-    toolCall (server, "add_midi_clip", "{\"track\":2,\"beats\":0,\"length_beats\":16}");
+    toolCall (server, "add_midi_clip", "{\"track\":2,\"start_beats\":0,\"length_beats\":16}");
     juce::String notes;
     for (int b = 0; b < 16; ++b) for (const int p : { 60, 64 }) notes << (notes.isEmpty() ? "" : ",") << "{\"start_beats\":" << b << ",\"duration_beats\":0.5,\"pitch\":" << p << "}";
     toolCall (server, "add_notes", "{\"track\":2,\"clip\":0,\"notes\":[" + notes + "]}");

@@ -19,6 +19,7 @@ Build, test and snapshot commands live in [README.md](README.md) (`## Build & de
 Source/Session.h, Session/   the session: what it holds (SessionTypes.h), one .cpp per topic (Playback, Render, ProjectRead, ...)
 Source/Edit.h, Edit/         Editor: every timeline edit and its undo, one .cpp per topic
 Source/Mcp.h, Mcp/           the MCP server; a tool's schema is in ToolList.cpp, what it does in the .cpp of its topic
+                             (Checks.cpp: check_stems, check_midi and the evidence, on shared/mcp)
 Source/UI/                   the window (MainComponent*.cpp), the arrangement (Arrange*.cpp), the piano roll (PianoRoll*.cpp), mixer
 Source/Analyze.h, Analyze/   the mixing and mastering analysis, one header per topic
 Source/*.h                   one job each: scan, tempo, transport, recording, export, imports

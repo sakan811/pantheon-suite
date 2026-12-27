@@ -920,13 +920,20 @@ juce::var McpServer::callHistory (const juce::String& name, const juce::var& a, 
                 return fail (where + "has no 'tool'.", "Each call is {\"tool\":\"<name>\",\"arguments\":{...}}.");
             const auto toolName = c["tool"].toString();
             bool known = false;
+            juce::String unknown; // an argument the tool does not have
             if (const auto* list = toolList.getArray())
                 for (const auto& t : *list)
-                    known = known || t["name"].toString() == toolName;
+                    if (t["name"].toString() == toolName)
+                    {
+                        known = true;
+                        if (c["arguments"].getDynamicObject() != nullptr) unknown = pmcp::unknownArgument (t["inputSchema"], c["arguments"]);
+                    }
             if (! known)
                 return fail (where + "names '" + toolName + "', which is not a tool.", "Use a name from get_capabilities (tools).");
             if (c.hasProperty ("arguments") && ! c["arguments"].isVoid() && c["arguments"].getDynamicObject() == nullptr) // an array also answers isObject()
                 return fail (where + "(" + toolName + ") has 'arguments' that are not an object.", "Give the arguments as an object, or leave them out.");
+            if (unknown.isNotEmpty())
+                return fail (where + "(" + toolName + "): " + unknown, "Use only the arguments tools/list gives for " + toolName + ".");
             // (call() knows no dry_run for a tool that has none of its own: it would run for real)
             if (const auto inner = c["arguments"]["dry_run"]; inner.isBool() && (bool) inner && ! hasOwnDryRun (toolName) && ! readOnlyTool (toolName))
                 return fail (where + "(" + toolName + ") asks for a 'dry_run' of its own.", "Give 'dry_run' to the batch: it runs every call and puts everything back.");

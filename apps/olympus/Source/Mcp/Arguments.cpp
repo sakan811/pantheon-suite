@@ -42,7 +42,8 @@ bool McpServer::parsePoint (const juce::var& v, bool& post, juce::String& error)
 bool McpServer::batchable (const juce::String& toolName, const juce::var& args)
 {
     static const char* const refused[] = { "import_session", "new_project", "open_project", "new_from_template", "save_project", "render_stems", "export_mix", "export_midi",
-                                           "analyze_audio", "get_engine_stats", "set_clip_effects", "save_snapshot", "restore_snapshot", "delete_snapshot", "set_template_folder", "set_export_profile", "set_journal_file", "replay_journal", "undo", "redo", "batch" };
+                                           "analyze_audio", "get_engine_stats", "set_clip_effects", "save_snapshot", "restore_snapshot", "delete_snapshot", "set_template_folder", "set_export_profile", "set_journal_file", "replay_journal", "undo", "redo", "batch",
+                                           "check_stems", "check_claims", "list_evidence" };
     for (const char* r : refused)
         if (toolName == r) return false;
     if (listen::Tools::handles (toolName)) return false;   // each renders the song or a plugin: a batch is for edits

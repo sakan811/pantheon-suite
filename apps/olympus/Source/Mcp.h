@@ -18,6 +18,7 @@
 #include "Tempo.h"
 #include "UI/Diagnostics.h"
 
+#include <pantheon/mcp/Harness.h>
 #include <pantheon/ui/PresetFiles.h>
 
 #include <algorithm>
@@ -223,6 +224,19 @@ private:
 
     // Snapshots, the journal, batches and what this build can do.
     juce::var callHistory (const juce::String& name, const juce::var& a, juce::String& error, bool& handled);
+
+    // The checks for anomalies in stems and notes, and the claims an agent wants to make (Checks.cpp).
+    juce::var callChecks (const juce::String& name, const juce::var& a, juce::String& error, bool& handled);
+    juce::var checkMidi (const juce::var& a, juce::String& error);
+    juce::var checkStems (const juce::var& a, juce::String& error);
+    static void addCheckTools (juce::Array<juce::var>& list);
+
+    // Keeps an answer as evidence and gives its number; empty for the tools that ask about evidence. A call that may have changed the song makes the
+    // answers before it stale.
+    juce::String evidenceFor (const juce::String& name, const juce::var& a, const juce::var& answer);
+    juce::String stateText() const { return "change " + juce::String (changes) + "\nkept " + juce::String (kept); }
+    pmcp::Harness harness;
+    int changes = 0, kept = 0; // the song; and what is kept beside it (project file, journal, saved settings): evidenceFor
 
     // The mix down, groups and scenes.
     juce::var callMix (const juce::String& name, const juce::var& a, juce::String& error, bool& handled);

@@ -380,6 +380,10 @@ public:
     bool importMidiFile (const juce::File& file, juce::int64 atSample, int intoTrack, bool useFileTempo, juce::String& error,
                          std::vector<int>* newTracks = nullptr);
 
+    // Appends a clip's notes in absolute beats (`absolute`: the clip's start is added, the clip's own beats are from its start),
+    // cut at the clip's end. Called under the lock.
+    static void appendClipNotes (const TempoMap& map, const MidiClip& mc, bool absolute, std::vector<MidiNote>& out, std::vector<MidiController>* controllersOut = nullptr);
+
     // Writes the MIDI clips to a .mid file. Not an edit: no undo step. track < 0: every MIDI track's unmuted clips, at their
     // absolute beats. track >= 0, clip < 0: that track's unmuted clips. Both >= 0: that clip alone, from beat 0, cut at its end.
     bool exportMidi (const juce::File& file, int track, int clip, juce::String& error);
@@ -1012,10 +1016,6 @@ private:
     void storeClipboardClipsLocked (const std::vector<ClipRef>& uniqueRefs);
 
     void eraseClipsLocked (std::vector<ClipRef> uniqueRefs);
-
-    // Appends a clip's notes in absolute beats (`absolute`: the clip's start is added, the clip's own beats are from its start),
-    // cut at the clip's end. Called under the lock.
-    static void appendClipNotes (const TempoMap& map, const MidiClip& mc, bool absolute, std::vector<MidiNote>& out, std::vector<MidiController>* controllersOut = nullptr);
 
     // No other clip of the track is above clip `clip` (it is on top), or below it (it is at the bottom), by Session::isUpperOf. Under the lock.
     bool isOnTopLocked (int track, int clip) const;

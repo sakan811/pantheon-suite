@@ -1,6 +1,6 @@
 # Olympus: the MCP server
 
-`OlympusMcp` speaks JSON-RPC 2.0 over stdio and has `113` tools over the same session as the window. How to build and register it is in the [README](../README.md#build--develop).
+`OlympusMcp` speaks JSON-RPC 2.0 over stdio and has `117` tools over the same session as the window. How to build and register it is in the [README](../README.md#build--develop).
 
 A tool that belongs to one capability (playlists, scenes, export, ...) is described with it in [REFERENCE.md](REFERENCE.md). `Tests [n]` is a group of `OlympusTests`.
 
@@ -31,6 +31,7 @@ A tool that belongs to one capability (playlists, scenes, export, ...) is descri
 - **MIDI:** `import_midi`/`export_midi`, and `describe_midi`/`transform_notes`/`add_notes`/`add_controllers`/`step_sequence` (read and edit a clip's notes and controllers).
 - **Output:** `render_stems`, `export_mix` (named, measured files), `set_export_profile`, `analyze_audio`.
 - **Listening:** the ten tools of [Listening for an agent that cannot hear](#listening-for-an-agent-that-cannot-hear).
+- **Anomalies and claims:** `check_stems`, `check_midi`, `check_claims`, `list_evidence` ([below](#anomalies-and-claims)).
 - **About the server:** `get_capabilities` (limits and what is not available); `get_engine_stats` measures the engine offline and reads the window's `engine.json`.
 
 ### Capabilities
@@ -188,3 +189,17 @@ A tool that belongs to one capability (playlists, scenes, export, ...) is descri
   - `mix_stems` (argument `folder`), `master_mix` (`target_lufs`, default -14), `arrange_song` (`goal`)
   - `design_sound` (`sound`) and `check_session`
 - A test checks that each prompt names only tools that exist. Tests `[111]`.
+
+## Anomalies and claims
+
+The checks are [shared/mcp](../../../shared/mcp/CLAUDE.md)'s, the same in every plugin's server. Tests [136].
+
+- **`check_stems`** renders the session's tracks (each through its chain and fader) or reads audio files, and finds: samples that are not numbers, silence, a very low level, over full scale, tops cut flat, DC, clicks, dropouts, a start or end cut off inside a sound, 50 or 60 Hz hum, and a dead, inverted, copied or much louder channel. Between stems it finds copies, inverted copies, copies up to 50 ms late, and rates and lengths that differ.
+- A bus is left out unless it is named, because it is its tracks again. `not_checked` lists what was left out: buses, and tracks that are muted or silenced by a solo.
+- **`check_midi`** reads the MIDI tracks as they play (muted clips left out) or a `.mid` file, and finds: hung notes, doubles, overlaps, notes with no or almost no length, ghost notes, notes far off in pitch, velocity or time, notes outside the key or range you give, a sustain pedal or pitch bend left on, odd tempos and long gaps.
+- In the session's own tracks two things are not looked for, and the answer says so: samples that are not numbers (the render makes them silence) and an end cut off inside a sound (the render stops with the last clip). Export the stems and give them as `files` to check their ends. More than 64 tracks, or a session over 30 minutes, is refused before anything is rendered.
+- Each finding has a kind, a severity, how many, where, and `suspected`: true when the same numbers can be meant. `looked_for` and `not_looked_for` say what "nothing found" is worth.
+- **Evidence:** every answer ends with a number (`E7`). `check_claims` compares a sentence with the answer it rests on: `confirmed`, `contradicted` (with the real value), `stale` (the session or the file has changed since) or `unsupported` (no such evidence or value, or the sentence names another number). `list_evidence` lists what there is and what still holds. The last 500 answers are kept in memory, fewer when they are very long; the list shortens long arguments.
+- A dry run gets no evidence number: it says what would be. Rendering, exporting and saving leave measurements standing, but an answer about an export goes stale when its file is written again, and one of `project_info`, `get_capabilities`, `get_journal` or `list_templates` with every save, setting or refused edit; every other call that is not a read makes it stale.
+- `check_claims` compares numbers and texts. It cannot tell whether a sentence without evidence is true, and it does not see a claim the agent never hands over.
+- **An argument a tool does not have is refused**, also inside a `batch`, with the nearest real one: ignored in silence, it would look like an edit that was made.

@@ -18,6 +18,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/Juce.cmake) # JUCE, one version 
 # The interface kit and DSP shared with the plugins and the other app.
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui ${CMAKE_BINARY_DIR}/shared/ui)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/dsp ${CMAKE_BINARY_DIR}/shared/dsp)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/mcp ${CMAKE_BINARY_DIR}/shared/mcp)
 
 # Olympus hosts the suite's plugins: it loads built VST3 bundles at run time, and links none of them.
 # Every Olympus target needs the plugin-hosting switches; the rest are the repository's own (cmake/Juce.cmake).
@@ -95,6 +96,7 @@ target_sources(OlympusCore PRIVATE
     Source/Edit/Tracks.cpp
     Source/Edit/Undo.cpp
     Source/Mcp/Arguments.cpp
+    Source/Mcp/Checks.cpp
     Source/Mcp/Clips.cpp
     Source/Mcp/Mix.cpp
     Source/Mcp/Plugins.cpp
@@ -128,6 +130,7 @@ target_link_libraries(OlympusCore
     PUBLIC
         pantheon_ui
         pantheon_dsp
+        pantheon_mcp
         ${OLYMPUS_LIBRARIES}
         juce::juce_recommended_config_flags
     PRIVATE

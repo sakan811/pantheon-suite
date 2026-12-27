@@ -66,18 +66,28 @@ juce::var McpServer::handle (const juce::var& request)
         juce::String error;
         const auto callArgs = args.getDynamicObject() != nullptr ? args : object ({});
         juce::var out;
-        if (callArgs.hasProperty ("dry_run") && callArgs["dry_run"].isBool() && (bool) callArgs["dry_run"] && ! hasOwnDryRun (name) && ! readOnlyTool (name))
+        const bool dryRun = callArgs["dry_run"].isBool() && (bool) callArgs["dry_run"];
+        // an argument that is ignored in silence would look like a setting that was made (dry_run has its own answer below)
+        const auto listed = tools();
+        const auto named = callArgs.clone();
+        if (dryRun) named.getDynamicObject()->removeProperty ("dry_run");
+        for (const auto& t : *listed.getArray())
+            if (t["name"].toString() == name) error = pmcp::unknownArgument (t["inputSchema"], named);
+        if (error.isEmpty() && dryRun && ! hasOwnDryRun (name) && ! readOnlyTool (name))
         {
             if (! batchable (name, callArgs))
                 error = name + " has no dry_run: it writes files, opens or saves a project, or moves the history, so it cannot be tried and put back.";
             else
                 out = genericDryRun (name, callArgs, error);
         }
-        else
+        else if (error.isEmpty())
             out = call (name, callArgs, error);
         const bool failed = error.isNotEmpty();
-        if (! (callArgs.hasProperty ("dry_run") && callArgs["dry_run"].isBool() && (bool) callArgs["dry_run"]))
+        if (! dryRun)
+        {
             journalRecord (name, callArgs, failed, error);
+            if (! readOnlyTool (name)) ++kept; // also when it was refused: the journal has it
+        }
         // A picture travels as an image of its own, not as text: a client shows it to the model instead of making it read base64.
         juce::String picture;
         if (! failed && out.isObject() && out.hasProperty (listen::Tools::kImageProperty))
@@ -85,13 +95,16 @@ juce::var McpServer::handle (const juce::var& request)
             picture = out[listen::Tools::kImageProperty].toString();
             out.getDynamicObject()->removeProperty (listen::Tools::kImageProperty);
         }
+        const auto evidence = failed || dryRun ? juce::String() : evidenceFor (name, callArgs, out); // a dry run says what would be, which is no evidence of what is
         // measured numbers are rounded already; written with fifteen decimals, 18.9 would read 18.899999999999999
-        const bool measured = name == "analyze_audio" || listen::Tools::handles (name);
+        const bool measured = name == "analyze_audio" || listen::Tools::handles (name) || name == "check_stems" || name == "check_midi" || pmcp::Harness::handles (name);
         const auto text = failed ? error : juce::JSON::toString (out, true, measured ? 3 : 15);
         juce::Array<juce::var> content;
         content.add (object ({ { "type", "text" }, { "text", text } }));
         if (picture.isNotEmpty())
             content.add (object ({ { "type", "image" }, { "data", picture }, { "mimeType", "image/png" } }));
+        if (evidence.isNotEmpty())
+            content.add (object ({ { "type", "text" }, { "text", pmcp::Harness::label (evidence) } }));
         auto result = object ({ { "content", content }, { "isError", failed } });
         // A refusal that carries its reason and fix (tempo tools) also says them as fields an agent can read.
         if (failed && out.isObject() && out.hasProperty ("why"))
@@ -196,8 +209,9 @@ const std::vector<McpServer::Prompt>& McpServer::promptList()
           "Shape a sound towards: {arg}. Put the words into numbers first: attack, whether it holds, brightness over time, harmonics, noise, movement, width. Put an instrument on a MIDI track (add_track, set_instrument), try list_presets for a near start, and call describe_sound at the notes and velocities the part will play. "
           "Change one or two parameters, call describe_sound again and keep the change only if its numbers moved the right way. Then add effects and check each with measure_plugin. Tell the user what you changed and why, and ask them to listen: you cannot." },
         { "check_session", "Look over the session for problems before a render.", nullptr, nullptr, nullptr,
-          "Read olympus://project and olympus://capabilities. Call plugin_notes and list the tracks that are muted, missing audio, or have a chain with a bypassed plugin. "
-          "Call analyze_audio on the session mix for loudness, true peak, phase and tonal balance, and report what you find with the numbers, without changing anything." } };
+          "Call project_info, get_capabilities and plugin_notes, and list the tracks that are muted, missing audio, or have a chain with a bypassed plugin. "
+          "Call check_stems and check_midi for faults in the tracks and the notes, and analyze_audio on the session mix for loudness, true peak, phase and tonal balance. Change nothing. "
+          "Give every number you are about to report to check_claims, and report what it confirms; a finding marked suspected is a lead, not a fault." } };
     return list;
 }
 
@@ -218,7 +232,7 @@ juce::File McpServer::resolvePath (const juce::String& p)
 
 juce::String McpServer::instructions()
 {
-    return "Olympus is a session host for the Pantheon plugin suite. Typical use: new_project, add_track for each stem (a WAV or other audio file), "
+    return juce::String ("Olympus is a session host for the Pantheon plugin suite. Typical use: new_project, add_track for each stem (a WAV or other audio file), "
            "set_chain or add_plugin to put plugins on a stem, set_parameter / load_preset to set them (get_plugin_state / set_plugin_state keep and restore a whole plugin state; plugin_notes gives the GUIDE and the session's notes), save_project (the user opens the .olympus file "
            "in the Olympus window to edit further), render_stems to write one WAV per stem. The timeline: add_clip places a file on a track at a "
            "position (seconds or beats), add_midi_clip makes an empty MIDI clip, split_clip / move_clip / trim_clip / duplicate_clip / delete_clip / set_clip edit clips (its gain line, its layer), set_layering "
@@ -230,7 +244,9 @@ juce::String McpServer::instructions()
            "(loudness, true peak, tonal balance, resonance, harshness, phase/mono compatibility, and inter-track masking). "
            "You do not need to hear to work here: describe_arrangement says how the song moves, describe_harmony its key and chords, describe_sound what one note sounds like, measure_plugin what a plugin does to sound, "
            "describe_mix how loud each track is against the rest, how much of it is heard and what covers it, describe_chain what each plugin does to the song as it plays (its gain reduction, where and in which band), measure_over_time the numbers bar by bar with the moments that matter, "
-           "describe_rhythm the timing, swing and patterns of the parts, compare_audio what a change did with loudness matched, and view_audio draws a spectrogram. Listen this way before and after a change, and ask the user to judge by ear what numbers cannot settle.";
+           "describe_rhythm the timing, swing and patterns of the parts, compare_audio what a change did with loudness matched, and view_audio draws a spectrogram. Listen this way before and after a change, and ask the user to judge by ear what numbers cannot settle. "
+           "check_stems finds faults in the tracks or in audio files (clipping, clicks, dropouts, dead or inverted channels, copies), check_midi in the notes (hung, doubled, out of key, off the grid): run them before a mix, and again on what you rendered.")
+           + pmcp::Harness::instructions();
 }
 
 juce::var McpServer::tool (const char* name, const char* description, std::initializer_list<Pair> properties, std::initializer_list<const char*> required)
@@ -603,7 +619,7 @@ void McpServer::journalRecord (const juce::String& toolName, const juce::var& ar
 
 bool McpServer::readOnlyTool (const juce::String& n)
 {
-    static const char* const reads[] = { "project_info", "plugin_notes", "diff_scenes", "convert_time", "describe_midi", "detect_transients", "analyze_audio" };
+    static const char* const reads[] = { "project_info", "plugin_notes", "diff_scenes", "convert_time", "describe_midi", "detect_transients", "analyze_audio", "check_stems", "check_midi", "check_claims" };
     if (listen::Tools::handles (n)) return true;
     if (n.startsWith ("list_") || n.startsWith ("get_"))
         return true;
@@ -649,7 +665,7 @@ juce::var McpServer::genericDryRun (const juce::String& toolName, const juce::va
 juce::var McpServer::call (const juce::String& name, const juce::var& a, juce::String& error)
 {
     static constexpr CallPart kParts[] = { &McpServer::callProject, &McpServer::callMidi, &McpServer::callTimeline, &McpServer::callEngine,
-                                           &McpServer::callHistory, &McpServer::callMix, &McpServer::callOnTrack };
+                                           &McpServer::callHistory, &McpServer::callChecks, &McpServer::callMix, &McpServer::callOnTrack };
     for (const auto part : kParts)
     {
         bool handled = true;
