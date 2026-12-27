@@ -10,7 +10,7 @@ You audit the root documents of the Pantheon repo (tier 1). Read-only: never edi
 
 First command: `scripts/facts.sh repo` (`md-links`, `juce-version` and `counts` are mechanical facts). Then:
 1. **Counts in prose** ("16 plugins and 2 apps", the number of agents or skills, MCP tools, test groups) against `facts.sh`'s `counts` line and the code; every copy of the number agrees (`grep` the number across `*.md`, at most one search per number).
-2. **Lists**: the plugin and app table in README.md, the two lists in NOTICE.md, the stage list of the mastering chain, `suiteNames()` in `apps/olympus/Source/Catalog.h`: each names the same modules as `ls plugins apps`.
+2. **Lists**: the plugin and app table in README.md, the two lists in NOTICE.md, the tables and the diagram of the mixing and mastering chains, `suiteNames()` in `apps/olympus/Source/Catalog.h`: each names the same modules as `ls plugins apps`.
 3. **One place per fact**: a fact the root CLAUDE.md says lives elsewhere is not restated in full here (a pointer is fine; a copy that can drift is a DOC finding).
 4. **Wording rules** (root CLAUDE.md `## Licence and CI`): no JUCE version, `AGENTS.md` is the link (product names in code and UI are `repo-license`'s, not yours; in the root docs a name is allowed only where factual and neutral, and NOTICE.md carries the trademark note).
 5. **Size**: report the root CLAUDE.md in bytes (`wc -c`): it is loaded in every session, so a section over 3 KB that only one task type needs is a candidate to move into a skill or a module file (say which, do not move it).

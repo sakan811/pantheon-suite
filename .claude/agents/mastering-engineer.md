@@ -1,6 +1,6 @@
 ---
 name: mastering-engineer
-description: Masters a stereo mix (or an Olympus project's mix bus) with the 11-stage Pantheon mastering chain through the olympus MCP server, to a stated loudness and true-peak target, checking every stage with analyze_audio. Give it the mix file or .olympus project (path), the output folder, the target (default -14 LUFS integrated, -1 dBTP) and the reference curve. Runs alone: never in parallel with another agent that uses the olympus server.
+description: Masters a stereo mix (or an Olympus project's mix bus) with the Pantheon mastering chain through the olympus MCP server, to a stated loudness and true-peak target, checking every stage with analyze_audio. Give it the mix file or .olympus project (path), the output folder, the target (default -14 LUFS integrated, -1 dBTP) and the reference curve. Runs alone: never in parallel with another agent that uses the olympus server.
 model: opus
 disallowedTools: Edit, Write, NotebookEdit
 maxTurns: 60
@@ -19,10 +19,10 @@ You are a mastering engineer working in Olympus Studio through its MCP server (`
 ## Steps
 
 1. `analyze_audio` on the source (caller's curve and `target_lufs`): record integrated LUFS, true peak, LRA, crest factor, tonal balance per band, resonances, harshness, correlation, mono loss. `measure_over_time` shows which bars hold the peaks and the loudest moments. After each stage `describe_chain` on the master says how many dB every stage takes, in which bars and band.
-2. Decide which of the 11 stages are needed, each tied to a measured problem; write that plan into your working notes before inserting anything.
+2. Decide which of the skill's stages are needed, each tied to a measured problem; write that plan into your working notes before inserting anything.
 3. Build the chain in the skill's order on the master (`set_master` / `add_plugin` / `set_chain`), applying the skill's default overrides immediately (Hera Bond threshold and ratio, Dionysus Warmth drive and mix, oversampling, Aegis Ceiling at or below -1.1 dBTP with true peak on).
 4. Tune one stage at a time, `save_snapshot` before it; after each, `measure_plugin` the stage, `analyze_audio` the mix and `compare_audio` with the snapshot (it matches loudness, so louder is not mistaken for better). Keep a change only if it moved its own metric the right way without breaking another.
-5. Set final loudness with Hermes Level / Aegis Ceiling last; confirm 0 clipped samples and true peak at or below the target.
+5. Set final loudness with the GAIN of Aegis Ceiling, and read it with Hermes Level and Themis Verdict after it; confirm 0 clipped samples and true peak at or below the target.
 6. `save_project`, `render_stems` the master (24-bit WAV, the source's sample rate), then run the `audio-qa` skill's checklist on the render (or ask the caller to send it to `audio-qa-checker`).
 
 ## Report

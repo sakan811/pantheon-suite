@@ -1,6 +1,6 @@
 ---
 name: olympus-mix-master
-description: Mix or master stems and tracks using the olympus MCP server and the 11-stage Pantheon mastering chain. Use when asked to mix, master, or remaster audio in Olympus.
+description: Mix or master stems and tracks using the olympus MCP server, the Pantheon mixing chain (every track and its sends) and the mastering chain. Use when asked to mix, master, or remaster audio in Olympus.
 ---
 
 Mix and master stems or stereo mixes in Olympus through the `olympus` MCP server and the Pantheon suite, verifying every change with objective audio analysis.
@@ -9,9 +9,34 @@ Mix and master stems or stereo mixes in Olympus through the `olympus` MCP server
 
 `olympus` is a single-session MCP server holding one active project in memory. Subagents calling `new_project`, `open_project`, or any `set_*` / `add_*` / `remove_*` / `move_*` / `render_stems` / `save_project` tool must run **sequentially** (never concurrently), or they will overwrite each other's session state. Read-only design, `.olympus` inspection, and `audio-qa` agents using stateless `olympus:analyze_audio(file=...)` may run in parallel.
 
-## 11-Stage Pantheon Mastering Chain
+## Pantheon Mixing Chain
 
-Follow the canonical signal-flow order defined in [README.md](../../../README.md#theme):
+On each track, in the order of [README.md](../../../README.md#mix-and-master-with-the-suite). Insert a stage only for a problem a tool measured:
+
+1. `Harmonia Pitch` — pitch, on one solo voice only and first, before anything that colours it. Set key and scale, block notes the song never uses. Never on chords, stacks or a full mix. For single wrong notes tune the file in Orpheus before the mix instead, not both
+2. `Hermes Level` — trim, so that the stages after it get a sane level; leave `LISTEN` on `Stereo` and `REF` off
+3. `Apollo Curve` — corrective EQ (HPF, one or two cuts where `describe_mix` says `mostly_at`)
+4. `Iris Prism` — a resonance that comes and goes
+5. `Nemesis Hush` — sibilance, on voices and bright percussion
+6. `Hera Bond` — level that moves too much, `<= 3 dB` of gain reduction, same overrides as below
+7. `Dionysus Warmth` — harmonics on a part that is thin or dull, same overrides as below
+8. `Hestia Space` — room between stems, last. On every stem that shares a band with another (one instance alone does nothing, unless the other track feeds its sidechain): same `MIX` on all, a `ROLE` for each, `IMPORTANCE` up on the lead. Keep `CARVE` under `9 dB` and `RELEASE` at `200 ms` or more
+
+Around the inserts:
+
+- The source can be anything, and the chain after it is the same:
+  - A recording or audio file (`add_track`, `add_clip`): `check_stems` first. A solo voice starts at step 1, everything else at step 2.
+  - Any installed instrument, the suite's or another maker's (`list_plugins`, then `set_instrument` on a MIDI track): `check_midi` on its part and `describe_sound` on its sound, turn off its built-in reverb, delay and limiter where the sends and the master do that job, and start at step 2, since many come out hot.
+  - Keep the instruments and effects the user already chose. Another maker's effect may take a step's place: leave it there, `measure_plugin` it, and do not add ours for the same job. Its parameter names and defaults are its own, so read them before setting any.
+- Source: `Selene Poly` is the suite's own instrument for a MIDI track that has none; its sound is settled first (`olympus-arrange-sound` skill).
+- Send: `Echo Repeat` (delay), on a bus at `MIX 100 %`, `SYNC` on, `DUCK` on a voice.
+- Send: `Aether Hall` (reverb), on a bus at `MIX 100 %`, `LOW CUT 150-300 Hz`, `PRE-DELAY 20-40 ms` on a voice.
+
+Set faders and pans before the chain, `Hestia Space` after all other inserts, sends last. Echo and reverb never go on the master.
+
+## Pantheon Mastering Chain
+
+Follow the canonical signal-flow order defined in [README.md](../../../README.md#mix-and-master-with-the-suite):
 
 1. `Apollo Curve` — corrective EQ (HPF, surgical notches, gentle tonal tilt)
 2. `Iris Prism` — dynamic EQ (tame transient resonances without dulling)
@@ -21,13 +46,16 @@ Follow the canonical signal-flow order defined in [README.md](../../../README.md
 6. `Dionysus Warmth` — saturation (subtle harmonic density)
 7. `Hephaestus Forge` — harmonic balance (fill upper harmonics / missing fundamentals)
 8. `Castor Pair` — stereo width & mono bass (tighten low end, shape side width)
-9. `Aegis Ceiling` — true-peak limiter (catch inter-sample peaks and set ceiling)
-10. `Hermes Level` — loudness & metering (trim, mono/side checks, BS.1770 metering)
-11. `Themis Verdict` — final mastering check (tonal balance, translation, Master Plan)
+9. `Aegis Ceiling` — true-peak limiter, the last stage that changes the sound: set the loudness with its `GAIN`, never with a trim after it
 
-Only insert the stages the source material actually needs; bypass or omit stages whose problem is absent.
+Then two that only measure, after the limiter:
 
-Space is not a stage of this chain: `Echo Repeat` (delay) and `Aether Hall` (reverb) go on buses fed by sends, at `MIX 100 %`, while mixing and never on the master; settings are in the `olympus-arrange-sound` skill.
+- Check: `Hermes Level` — loudness, true peak, mono and side checks (`TRIM` at `0 dB`)
+- Check: `Themis Verdict` — tonal balance, translation, Master Plan
+
+Insert stages 1 to 8 only where the source material needs them; bypass or omit a stage whose problem is absent. `Aegis Ceiling` and the two checks are always there.
+
+The plugins of the mixing chain that are not listed here (`Harmonia Pitch`, `Hestia Space`, `Selene Poly`, `Echo Repeat`, `Aether Hall`) never go on the master.
 
 ## Workflow Steps
 

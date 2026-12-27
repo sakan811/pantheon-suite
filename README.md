@@ -1,28 +1,12 @@
 # Pantheon Suite
 
-A monorepo of 16 mastering and music plugins plus 2 standalone apps named after Greek gods, built with [JUCE](https://juce.com) under AGPL-3.0-or-later.
+A monorepo of 16 plugins (15 effects and 1 instrument) for mixing, mastering and making music, plus 2 standalone apps named after Greek gods, built with [JUCE](https://juce.com) under AGPL-3.0-or-later.
 
 **Format:** Source-only C++ monorepo (VST3 · AU · Standalone; macOS & Linux; CI runs the tests on Linux — no binaries ship)
 
 ## Theme
 
 **Name origin:** *Pantheon* — the temple of all the gods, where each tool takes a Greek figure matching its role (Apollo for tone, Nemesis for sibilance, Hera for glue, Themis for judgment, Orpheus for voice, Olympus where they play together); *Suite* — a connected set of mastering, mixing, and creation tools that chain in sequence and hand off measurements via `pdsp::link`.
-
-```mermaid
-flowchart LR
-    A["1. Apollo Curve<br/>Corrective EQ"] --> B["2. Iris Prism<br/>Dynamic EQ"]
-    B --> C["3. Nemesis Hush<br/>De-esser"]
-    C --> D["4. Atlas Span<br/>Multiband Dynamics"]
-    D --> E["5. Hera Bond<br/>Glue Compressor"]
-    E --> F["6. Dionysus Warmth<br/>Saturation"]
-    F --> G["7. Hephaestus Forge<br/>Harmonic Balance"]
-    G --> H["8. Castor Pair<br/>Stereo Width & Mono Bass"]
-    H --> I["9. Aegis Ceiling<br/>True-Peak Limiter"]
-    I --> J["10. Hermes Level<br/>Loudness & Metering"]
-    J --> K["11. Themis Verdict<br/>Final Mastering Check"]
-```
-
-Alongside the 11-stage mastering chain sit **Hestia Space** (inter-stem spacer), **Harmonia Pitch** (live vocal pitch correction), **Selene Poly** (16-voice synth), **Echo Repeat** (delay), **Aether Hall** (reverb), **Orpheus Pitch Editor**, and **Olympus Studio**.
 
 ### Core philosophy
 
@@ -31,28 +15,139 @@ Alongside the 11-stage mastering chain sit **Hestia Space** (inter-stem spacer),
 - **Analog look, digital brain.** Studio-hardware interface drawn entirely from code by the shared kit ([shared/ui](shared/ui)); no image, font or sound files ship, while [shared/dsp](shared/dsp) shares biquads, FFT analyzer, and `8×` true-peak math.
 - **Free, public, source only.** The repository holds the code, not a download, under the AGPL-3.0-or-later (see [NOTICE](NOTICE.md)).
 
+## Mix and master with the suite
+
+One path from the tracks to the finished master. The tracks can be anything: a recording, an audio file or a sample, or any instrument plugin, ours or from another maker. The plugins are ordinary VST3 and AU effects, so both chains work in any DAW that hosts them. One limit: the Hestia instances see each other only in a DAW that runs its plugins in one process; elsewhere use its sidechain. Work from left to right, and insert a plugin only when you hear or measure the problem in its row: most songs need about half of them.
+
+```mermaid
+flowchart LR
+    subgraph track["1 · Mix: on each track"]
+        direction TB
+        V1["A solo voice, recorded"] --> M1
+        R["Any other recording or audio file"] --> M2
+        V["Any instrument plugin"] --> M2
+        S["Source · Selene Poly<br/>The suite's own instrument"] --> M2
+        M1["M1 · Harmonia Pitch<br/>Tune"] --> M2["M2 · Hermes Level<br/>Trim"] --> M3["M3 · Apollo Curve<br/>Shape"] --> M4["M4 · Iris Prism<br/>Tame"]
+        M4 --> M5["M5 · Nemesis Hush<br/>De-ess"] --> M6["M6 · Hera Bond<br/>Compress"] --> M7["M7 · Dionysus Warmth<br/>Colour"] --> M8["M8 · Hestia Space<br/>Make room"]
+    end
+    subgraph sends["2 · Mix: on send buses"]
+        direction TB
+        X["Send · Echo Repeat<br/>Delay"]
+        Y["Send · Aether Hall<br/>Reverb"]
+    end
+    subgraph master["3 · Master: on the stereo mix"]
+        direction TB
+        A["1 · Apollo Curve<br/>Shape"] --> B["2 · Iris Prism<br/>Tame"] --> C["3 · Nemesis Hush<br/>De-ess"] --> D["4 · Atlas Span<br/>Even out the bands"] --> E["5 · Hera Bond<br/>Glue"]
+        E --> F["6 · Dionysus Warmth<br/>Colour"] --> G["7 · Hephaestus Forge<br/>Add harmonics"] --> H["8 · Castor Pair<br/>Width"] --> I["9 · Aegis Ceiling<br/>Loudness and peaks"]
+    end
+    subgraph check["4 · Check: after the limiter"]
+        direction TB
+        J["Check · Hermes Level<br/>Read the loudness"] --> K["Check · Themis Verdict<br/>Get the verdict"]
+    end
+    track --> sends --> master --> check
+    track --> master
+```
+
+### Mixing chain
+
+Get each track ready first, by what it is:
+
+- **A recording or an audio file:** repair or replace a clipped, noisy or out-of-time take before mixing it. A solo voice starts at M1, everything else at M2.
+- **An instrument plugin, from any maker:** settle its sound first, and turn off its built-in reverb, delay and limiter where the sends and the master will do that job. It starts at M2, which matters most here: many instruments come out very loud.
+- **A plugin you prefer for a step:** put it in that step's place. The order is what matters, not the maker. Hestia alone needs itself on each stem it should make room for, or that track in its sidechain.
+
+Set faders and pans next. Then, on each track, in this order:
+
+| Step | Plugin | Insert it when | Start with |
+|---|---|---|---|
+| Source | Selene Poly | A part has no recording or other instrument, and needs a synth, a guitar, a bass or strings | The nearest preset, on a MIDI track |
+| M1 | Harmonia Pitch | One solo voice is out of tune (never chords or stacks) | Key and scale set, notes the song never uses blocked |
+| M2 | Hermes Level | A track is too hot or too quiet for what follows | `TRIM`, with `LISTEN` on `Stereo` |
+| M3 | Apollo Curve | There is rumble or a muddy or boxy range | A high-pass, then one or two cuts |
+| M4 | Iris Prism | A resonance comes and goes | One dynamic band on it |
+| M5 | Nemesis Hush | "S" sounds or cymbals sting | Split-band, checked with the listen switch |
+| M6 | Hera Bond | The level jumps about | Up to `3 dB` of reduction |
+| M7 | Dionysus Warmth | A part is thin or dull | Drive up to `4 dB`, mix up to `35 %` |
+| M8 | Hestia Space | Two parts cover each other | On both, same `MIX`, a `ROLE` for each, `CARVE` under `9 dB` |
+| Send | Echo Repeat | A part needs depth or movement | On a bus: `MIX 100 %`, `SYNC` on |
+| Send | Aether Hall | The parts do not share a room | On a bus: `MIX 100 %`, `LOW CUT 150–300 Hz` |
+
+Leave the mix at or below `-3 dBTP`, with no limiter on it. To tune a vocal note by note instead of live, use Orpheus before the mix and leave Harmonia out.
+
+### Mastering chain
+
+On the stereo mix, in this order. Harmonia, Hestia, Selene, Echo and Aether belong to the mix and never go here:
+
+| Step | Plugin | Insert it when | Start with |
+|---|---|---|---|
+| 1 | Apollo Curve | The whole mix is too dark, bright or boomy | Wide, small moves |
+| 2 | Iris Prism | A range is harsh only at times | One dynamic band |
+| 3 | Nemesis Hush | "S" sounds still sting in the full mix | Less than on a track |
+| 4 | Atlas Span | One range pumps or sticks out | Only the bands that need it |
+| 5 | Hera Bond | The mix does not hold together | A raised threshold, `2–3 dB` of reduction |
+| 6 | Dionysus Warmth | The mix is clean but flat | Drive up to `4 dB`, mix up to `35 %`, `2×` oversampling |
+| 7 | Hephaestus Forge | Bass vanishes on small speakers, or the top is dull | One fill band, `4×` oversampling |
+| 8 | Castor Pair | The low end is wide, or the image narrow | Mono bass, then the sides |
+| 9 | Aegis Ceiling | Always, last of all that changes the sound | Ceiling `-1.1 dBTP`, `True Peak` on, then `GAIN` for loudness |
+| Check | Hermes Level | Always: loudness and true peak | `-14 LUFS` for streaming |
+| Check | Themis Verdict | Always: what is still wrong, most important first | Follow the Master Plan, `COPY` it into the plugin it names |
+
+In Olympus an agent can apply both chains for you: the prompts `mix_stems` and `master_mix` of its [MCP server](#for-an-agent-mcp) follow these orders.
+
 ## See it
 
-### Plugins
+### Effects
+
+**Tone**
 
 | Plugin | What it is | Showcase |
 |---|---|---|
-| [Aegis Ceiling](plugins/aegis/README.md) | True-peak limiter: input gain, dBTP ceiling, release, look-ahead, and `8×` inter-sample peak reading. | [docs/showcase.gif](plugins/aegis/docs/showcase.gif) |
-| [Aether Hall](plugins/aether/README.md) | Reverb: room, chamber, hall, and plate with a calibrated decay per band, early reflections, pre-delay, and ducking. | [docs/showcase.gif](plugins/aether/docs/showcase.gif) |
 | [Apollo Curve](plugins/apollo/README.md) | 8-band parametric EQ (bell, shelves, notch, `12–48 dB/oct`), stereo/mid/side, minimum or linear phase. | [docs/showcase.gif](plugins/apollo/docs/showcase.gif) |
-| [Atlas Span](plugins/atlas/README.md) | 6-band music compressor: stereo, L/R, or M/S per band, solo/delta/gain-match, zero-latency or linear-phase, oversampling. | [docs/showcase.gif](plugins/atlas/docs/showcase.gif) |
-| [Castor Pair](plugins/castor/README.md) | Stereo imager: 6-band side width, mid/side level, mono bass, goniometer, and correlation meter. | [docs/showcase.gif](plugins/castor/docs/showcase.gif) |
-| [Dionysus Warmth](plugins/dionysus/README.md) | Saturator: tape, tube, transformer, diode, fold, and clip curves, bias, tone, parallel mix, auto gain, up to `8×` OS. | [docs/showcase.gif](plugins/dionysus/docs/showcase.gif) |
-| [Echo Repeat](plugins/echo/README.md) | Delay: tempo sync, ping-pong, filters and drive inside the loop, modulation, ducking, and a display of where each echo falls. | [docs/showcase.gif](plugins/echo/docs/showcase.gif) |
-| [Harmonia Pitch](plugins/harmonia/README.md) | Natural-sounding live pitch correction for solo vocals. | [docs/showcase.gif](plugins/harmonia/docs/showcase.gif) |
-| [Hephaestus Forge](plugins/hephaestus/README.md) | Mastering harmonic forge: fills in upper harmonics and missing bass fundamentals for tonal balance. | [docs/showcase.gif](plugins/hephaestus/docs/showcase.gif) |
-| [Hera Bond](plugins/hera/README.md) | Glue compressor: peak/RMS detector, soft knee, auto release/makeup, parallel mix, stereo link, sidechain HPF. | [docs/showcase.gif](plugins/hera/docs/showcase.gif) |
-| [Hermes Level](plugins/hermes/README.md) | Gain staging & metering: trim, polarity, mono/L/R/side checks, BS.1770 loudness, `8×` true peak, level-matched A/B. | [docs/showcase.gif](plugins/hermes/docs/showcase.gif) |
-| [Hestia Space](plugins/hestia/README.md) | Inter-stem spacer: instances on shared mixes duck conflicting bands for higher-priority stems with depth control and sidechain. | [docs/showcase.gif](plugins/hestia/docs/showcase.gif) |
 | [Iris Prism](plugins/iris/README.md) | Dynamic EQ: L/R/M/S bands, clean/saturated mode, delta/gain-match, region solos, and reference matching. | [docs/showcase.gif](plugins/iris/docs/showcase.gif) |
 | [Nemesis Hush](plugins/nemesis/README.md) | De-esser: band detector, split-band or wideband, absolute or relative detection, and listen switch. | [docs/showcase.gif](plugins/nemesis/docs/showcase.gif) |
-| [Selene Poly](plugins/selene/README.md) | 16-voice City Pop analog-style synth: dual oscillators with sub and FM, plucked and bowed strings by physical model (guitars, basses, violin to double bass), ZDF filter, dual ADSR, LFO, BBD chorus, tape echo. | [docs/showcase.gif](plugins/selene/docs/showcase.gif) |
+
+**Dynamics and level**
+
+| Plugin | What it is | Showcase |
+|---|---|---|
+| [Hera Bond](plugins/hera/README.md) | Glue compressor: peak/RMS detector, soft knee, auto release/makeup, parallel mix, stereo link, sidechain HPF. | [docs/showcase.gif](plugins/hera/docs/showcase.gif) |
+| [Atlas Span](plugins/atlas/README.md) | 6-band music compressor: stereo, L/R, or M/S per band, solo/delta/gain-match, zero-latency or linear-phase, oversampling. | [docs/showcase.gif](plugins/atlas/docs/showcase.gif) |
+| [Aegis Ceiling](plugins/aegis/README.md) | True-peak limiter: input gain, dBTP ceiling, release, look-ahead, and `8×` inter-sample peak reading. | [docs/showcase.gif](plugins/aegis/docs/showcase.gif) |
+| [Hermes Level](plugins/hermes/README.md) | Gain staging & metering: trim, polarity, mono/L/R/side checks, BS.1770 loudness, `8×` true peak, level-matched A/B. | [docs/showcase.gif](plugins/hermes/docs/showcase.gif) |
+
+**Colour**
+
+| Plugin | What it is | Showcase |
+|---|---|---|
+| [Dionysus Warmth](plugins/dionysus/README.md) | Saturator: tape, tube, transformer, diode, fold, and clip curves, bias, tone, parallel mix, auto gain, up to `8×` OS. | [docs/showcase.gif](plugins/dionysus/docs/showcase.gif) |
+| [Hephaestus Forge](plugins/hephaestus/README.md) | Mastering harmonic forge: fills in upper harmonics and missing bass fundamentals for tonal balance. | [docs/showcase.gif](plugins/hephaestus/docs/showcase.gif) |
+
+**Space and width**
+
+| Plugin | What it is | Showcase |
+|---|---|---|
+| [Castor Pair](plugins/castor/README.md) | Stereo imager: 6-band side width, mid/side level, mono bass, goniometer, and correlation meter. | [docs/showcase.gif](plugins/castor/docs/showcase.gif) |
+| [Hestia Space](plugins/hestia/README.md) | Inter-stem spacer: instances on shared mixes duck conflicting bands for higher-priority stems with depth control and sidechain. | [docs/showcase.gif](plugins/hestia/docs/showcase.gif) |
+| [Echo Repeat](plugins/echo/README.md) | Delay: tempo sync, ping-pong, filters and drive inside the loop, modulation, ducking, and a display of where each echo falls. | [docs/showcase.gif](plugins/echo/docs/showcase.gif) |
+| [Aether Hall](plugins/aether/README.md) | Reverb: room, chamber, hall, and plate with a calibrated decay per band, early reflections, pre-delay, and ducking. | [docs/showcase.gif](plugins/aether/docs/showcase.gif) |
+
+**Pitch**
+
+| Plugin | What it is | Showcase |
+|---|---|---|
+| [Harmonia Pitch](plugins/harmonia/README.md) | Natural-sounding live pitch correction for solo vocals. | [docs/showcase.gif](plugins/harmonia/docs/showcase.gif) |
+
+**Checking**
+
+| Plugin | What it is | Showcase |
+|---|---|---|
 | [Themis Verdict](plugins/themis/README.md) | Mastering check suite: tonal balance, translation, phase, clipping, loudness, and prioritised Master Plan. | [docs/showcase.gif](plugins/themis/docs/showcase.gif) |
+
+### Instruments
+
+| Plugin | What it is | Showcase |
+|---|---|---|
+| [Selene Poly](plugins/selene/README.md) | 16-voice City Pop analog-style synth: dual oscillators with sub and FM, plucked and bowed strings by physical model (guitars, basses, violin to double bass), ZDF filter, dual ADSR, LFO, BBD chorus, tape echo. | [docs/showcase.gif](plugins/selene/docs/showcase.gif) |
 
 ### Standalone Apps
 

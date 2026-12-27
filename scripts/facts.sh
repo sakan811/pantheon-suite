@@ -145,6 +145,10 @@ if missing: print(" ".join(missing))
     claude_bytes=$(wc -c < CLAUDE.md | tr -d ' ')
     if [ "$claude_bytes" -le 8000 ]; then say ok claude-md-size "CLAUDE.md is $claude_bytes bytes (<= 8000)"; else say FAIL claude-md-size "CLAUDE.md is $claude_bytes bytes (> 8000): every session loads it, so move detail to docs/"; fi
 
+    # the two chains: README.md owns the order; what an agent reads must say the same, and no plugin may be without a place
+    bad=$(python3 -I scripts/chains.py 2>&1)
+    if [ -z "$bad" ]; then say ok chains "every plugin has its place, the same in README.md, docs/MODULES.md, the skill and Olympus' prompts"; else say FAIL chains "$bad"; fi
+
     # every agent `route` can name is one that exists
     bad=$(sed -n '/^cmd_route/,/^}/p' scripts/facts.sh | grep -oE '"(repo|suite)-[a-z]+"' | tr -d '"' | sort -u | while read -r a; do [ -f ".claude/agents/$a.md" ] || echo "$a"; done | tr '\n' ' ')
     if [ -z "$bad" ]; then say ok route-agents "route names agents that exist"; else say FAIL route-agents "no such agent: $bad"; fi
