@@ -166,12 +166,12 @@ juce::String McpServer::evidenceFor (const juce::String& name, const juce::var& 
     static constexpr const char* writes[] = { "render_stems", "export_mix", "export_midi" };
     static constexpr const char* keeps[] = { "save_project", "set_journal_file", "set_export_profile", "set_template_folder" };
     // these also tell of the project file, the journal and the saved settings, which are the second line of the state
-    static constexpr const char* books[] = { "project_info", "get_capabilities", "get_journal", "list_templates" };
+    static constexpr const char* books[] = { "project_info", "get_capabilities", "get_journal", "list_templates", "list_recent" };
     const auto among = [&name] (const auto& names) { return std::any_of (std::begin (names), std::end (names), [&name] (const char* n) { return name == n; }); };
     if (! readOnlyTool (name) && ! among (writes) && ! among (keeps))
         ++changes;
     const bool filesOnly = (given (a, "file") || given (a, "files")) && ! given (a, "track") && ! given (a, "snapshot") && readOnlyTool (name);
-    const auto state = filesOnly ? juce::String() : among (books) ? stateText() : stateText().upToFirstOccurrenceOf ("\n", false, false);
+    const auto state = filesOnly ? juce::String() : among (books) || among (keeps) ? stateText() : stateText().upToFirstOccurrenceOf ("\n", false, false);
     return harness.record (name, a, answer, state, among (writes));
 }
 
