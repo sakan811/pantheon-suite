@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 Orpheus Pitch Editor: a JUCE standalone app (macOS) that edits the pitch of a solo vocal offline, note by note. It reads a recording, finds the
-notes, lets the user move them, and rebuilds the audio with pitch-synchronous overlap-add. See [README.md](README.md) for what it does and what has been measured, and [../../CLAUDE.md](../../CLAUDE.md) (`## Layout and dependency direction`) for the app dependency rule; it uses `shared/ui` and none of `shared/dsp`.
+notes, lets the user move them, and rebuilds the audio with pitch-synchronous overlap-add. See [README.md](README.md) for what it does and what has been measured, and [../../CLAUDE.md](../../CLAUDE.md) (`## Layout and dependency direction`) for the app dependency rule; it uses `shared/ui`, `shared/mcp` for its server, and none of `shared/dsp` in its own signal processing.
 
 ## Build and verify
 
@@ -26,7 +26,7 @@ Source/Dsp/          no JUCE; everything here is covered by Tests/Tests.cpp
   Psola.h             findMarks (once per file), render (the stretches an edit touches), matchLoudness, applyGain
 Source/Session.h     the recording and everything done to it: audio, contour, marks, notes, key, plan, output, undo, "unsaved" (dirty), project XML, fingerprint, WAV export, output peak, the voice ranges
 Source/Listen.h      the session in words and numbers for an agent: describe, noteVar, curve, measureOutput (tracks the output again), picture
-Source/Mcp.h, Mcp/   the MCP server over one Session: Server.cpp (protocol), ToolList.cpp (what the agent is told), Tools.cpp (what the tools do); McpMain.cpp is `OrpheusMcp`
+Source/Mcp.h, Mcp/   the MCP server over one Session: Server.cpp (puts them behind `shared/mcp`'s protocol and harness), ToolList.cpp (what the agent is told), Tools.cpp (what the tools do); McpMain.cpp is `OrpheusMcp`
 Source/Playback.h    the audio-thread reader of the session (corrected / original, loop, reference tone)
 Source/UI/           OrpheusUi.h (words, note text, verdict colours), PitchRoll.h (the display and its mouse), MainComponent.{h,cpp} (window, panels, keys, files, analysis thread), Recent.h (the list of recent files), Navigator.h (the navigator bar under the display)
 ../../shared/ui/     ValueKnob.h (the knob for a value that is not a plugin parameter, added for this app)

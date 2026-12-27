@@ -15,8 +15,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # JUCE is not vendored: cmake/Juce.cmake fetches it (and owns the version).
 include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/Juce.cmake) # JUCE, one version for the repository
 
-# The interface kit shared with the plugins. (Orpheus needs none of shared/dsp: its signal processing is its own, in Source/Dsp.)
+# The interface kit shared with the plugins, and what the MCP servers share. (Orpheus' own signal processing, in Source/Dsp, uses none of shared/dsp.)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/ui ${CMAKE_BINARY_DIR}/shared/ui)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/mcp ${CMAKE_BINARY_DIR}/shared/mcp)
 
 # ---------------------------------------------------------------------------------------
 # The app (standalone, not a plugin)
@@ -56,6 +57,7 @@ target_sources(OrpheusMcp PRIVATE Source/McpMain.cpp ${ORPHEUS_MCP_SOURCES})
 target_compile_definitions(OrpheusMcp PRIVATE ${PANTHEON_JUCE_DEFINITIONS})
 target_link_libraries(OrpheusMcp
     PRIVATE
+        pantheon_mcp
         juce::juce_audio_utils
     PUBLIC
         juce::juce_recommended_config_flags
@@ -87,6 +89,7 @@ target_include_directories(OrpheusUiCheck PRIVATE Source Tests)
 target_compile_definitions(OrpheusUiCheck PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1 ${PANTHEON_JUCE_DEFINITIONS})
 target_link_libraries(OrpheusUiCheck
     PRIVATE
+        pantheon_mcp
         pantheon_ui
         juce::juce_audio_utils
     PUBLIC
