@@ -422,7 +422,6 @@ private:
 
         if (! instrument) rate = in.rate;
         if (in.channels.size() == 1) in.channels.push_back (in.channels[0]); // a mono file goes into both sides, as on a track
-        const auto wasWrong = instrument ? std::vector<Finding>() : checkStem (in); // also takes out what is not a number, which no plugin should get
 
         std::unique_ptr<juce::AudioProcessor> copy;
         Clock clock;
@@ -456,6 +455,7 @@ private:
         const size_t length = (instrument ? (size_t) std::ceil (events.getEndTime() * rate) : in.size()) + (size_t) (tail * rate);
         const size_t given = in.size();
         for (auto& c : in.channels) c.resize (length, 0.0f); // measured over the same length as the result, or the tail alone would change the level
+        const auto wasWrong = instrument ? std::vector<Finding>() : checkStem (in); // with the tail too: a sound cut off is a click there. Also takes out what is not a number, which no plugin should get
         onMessageThread ([&] { copy->releaseResources(); copy->prepareToPlay (rate, block); copy->reset(); });
         settle();
 

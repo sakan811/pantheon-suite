@@ -236,6 +236,16 @@ private:
             const auto m = call ("render", object ({ { key, mono.getFullPathName() } }));
             check (! m.isVoid() && ! juce::JSON::toString (m["new_findings"]).contains ("dual_mono") && m["looked_for"].size() > 5, "a mono file is not given a fault for being mono");
         }
+        if (! synth)
+        {
+            const auto cut = folder.getChildFile ("cut.wav");
+            Audio half = in;
+            for (auto& c : half.channels) { c.resize (48000); c.back() = 0.3f; }
+            write (half, cut);
+            const auto c = call ("render", object ({ { key, cut.getFullPathName() }, { "tail_seconds", 1.0 } }));
+            // a plugin that changes the sound may well add a click of its own, an echo of this one say
+            check (! c.isVoid() && (! (bool) c["sound_unchanged"] || c["new_findings"].size() == 0), (bool) c["sound_unchanged"] ? "a file cut off mid-sound that comes out as it was has no new fault" : "a file cut off mid-sound renders (the sound is changed, so its faults are not compared)");
+        }
         const auto some = call ("list_parameters")["parameters"][0]["id"].toString();
         onMessageThread ([&] { auto* p = parameterOf (some); p->setValueNotifyingHost (p->getValue() > 0.5f ? 0.0f : 1.0f); });
         const auto back = call ("reset_parameters", object ({ { "ids", juce::Array<juce::var> { some } } }));

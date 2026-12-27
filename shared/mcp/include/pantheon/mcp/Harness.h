@@ -30,7 +30,7 @@ public:
                                                                { "path", prop ("string", "Where in that answer the value is: after.lufs, files[0].findings.size, parameters[2].value. '.size' is the length of a list") },
                                                                { "op", prop ("string", "=, !=, <, <=, >, >= or contains (default =)") },
                                                                { "value", object ({ { "description", "What the sentence says it is: a number, a text, true or false" } }) },
-                                                               { "tolerance", prop ("number", "For = and !=: how far off still counts (default 0.05, and 0 for whole numbers; at most 0.5, or 1 % of a large value)") } }) },
+                                                               { "tolerance", prop ("number", "For = and !=: how far off still counts (default 0.05, and 0 for whole numbers; at most 5 % of the value up to 0.5, or 1 % of a large one)") } }) },
                                      { "required", juce::Array<juce::var> { "claim", "evidence", "path", "value" } } });
         list.add (tool ("check_claims", juce::String::fromUTF8 ("Compares what you are about to tell the user with what this server really answered. Call it before every report that has a number, a setting or a \"no problem found\" in it. "
                                         "Each claim is confirmed, contradicted (with the real value), stale (the settings or the file have changed since that answer: measure again) or unsupported (no such evidence, or the sentence names another number than the value). "
@@ -226,6 +226,7 @@ private:
 
         const auto value = c["value"];
         bool holds = false;
+        juce::String within;
         if (op == "contains")
         {
             if (const auto* list = actual->getArray())
@@ -244,8 +245,9 @@ private:
             const auto said = numbersIn (claim);
             if (! said.empty() && std::none_of (said.begin(), said.end(), [v] (const Said& s) { return std::fabs (std::fabs (s.number) - std::fabs (v)) <= 1e-6 + 0.005 * std::fabs (v) && (s.number >= 0.0 || v < 0.0) && ! (s.plus && v < 0.0); }))
                 return because ("unsupported", "The sentence does not name the value it was checked with (" + value.toString() + "). Put that number in it, or check the one it names.");
-            if (const double most = std::max (0.5, 0.01 * std::fabs (a)); (op == "=" || op == "==" || op == "!=") && tolerance > most)
+            if (const double most = std::max ({ kTolerance, std::min (0.5, 0.05 * std::fabs (a)), 0.01 * std::fabs (a) }); (op == "=" || op == "==" || op == "!=") && tolerance > most)
                 return because ("unsupported", "A 'tolerance' of " + c["tolerance"].toString() + " would confirm almost anything: at most " + juce::String (most, 2) + " here.");
+            if ((op == "=" || op == "==" || op == "!=") && tolerance > 0.0) within = " (within " + juce::String (tolerance) + ")";
             const double slack = 1e-9 + tolerance;
             if (op == "=" || op == "==") holds = std::fabs (a - v) <= slack;
             else if (op == "!=") holds = std::fabs (a - v) > slack;
@@ -266,7 +268,7 @@ private:
         else
             return because ("unsupported", "'" + op + "' needs a number on both sides.");
         put (out, "verdict", holds ? "confirmed" : "contradicted");
-        put (out, "compared", path + " " + op + " " + value.toString().substring (0, 100)); // the sentence may say this and no more: no program reads its words
+        put (out, "compared", path + " " + op + " " + value.toString().substring (0, 100) + within); // the sentence may say this and no more: no program reads its words
         return out;
     }
 

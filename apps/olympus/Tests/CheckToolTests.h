@@ -116,7 +116,15 @@ inline void onTheSession()
     test::check (listedNow (ofExport)["why"].toString().contains ("changed"), "and goes stale when its file is written again: " + listedNow (ofExport)["why"].toString());
 
     const auto info = evidenceOf (toolCall (server, "project_info", "{}")), capable = evidenceOf (toolCall (server, "get_capabilities", "{}")), measured = evidenceOf (toolCall (server, "analyze_audio", "{\"file\":null}"));
-    toolCall (server, "save_project", juce::JSON::toString (pmcp::object ({ { "file", tempFolder().getChildFile ("check.olympus").getFullPathName() } }), true));
+    const auto recent = evidenceOf (toolCall (server, "list_recent", "{}"));
+    const auto project = tempFolder().getChildFile ("check.olympus");
+    const auto saved = toolCall (server, "save_project", juce::JSON::toString (pmcp::object ({ { "path", project.getFullPathName() }, { "overwrite", true } }), true));
+    test::check (! (bool) saved["isError"] && project.existsAsFile() && ! (bool) listedNow (recent)["holds"], "the project is saved, and list_recent is stale with it: " + toolText (saved).substring (0, 100));
+    const auto setFolder = [&] (const juce::File& f) { return evidenceOf (toolCall (server, "set_template_folder", juce::JSON::toString (pmcp::object ({ { "path", f.getFullPathName() } }), true))); };
+    const auto folderA = setFolder (tempFolder());
+    test::check ((bool) listedNow (folderA)["holds"], "a setting just made holds");
+    setFolder (out);
+    test::check (! (bool) listedNow (folderA)["holds"], "and is stale once it is made again");
     test::check (! (bool) listedNow (info)["holds"] && ! (bool) listedNow (capable)["holds"] && (bool) listedNow (measured)["holds"], "a save makes project_info stale and leaves a measurement standing");
     const auto journal = evidenceOf (toolCall (server, "get_journal", "{}"));
     toolCall (server, "set_track", "{\"track\":99,\"gain_db\":-3}");
@@ -136,6 +144,12 @@ inline void onTheSession()
     };
     test::check (verdict ("It is at -14 LUFS", "lufs", "=", -14.0, 100.0)["verdict"].toString() == "unsupported", "a tolerance that would confirm anything confirms nothing");
     test::check (verdict ("It peaks at +15 dBFS", "peak", "=", -15.0, 0.5)["verdict"].toString() == "unsupported" && verdict ("It peaks 15 dB under full scale", "peak", "=", -15.0, 0.5)["verdict"].toString() == "confirmed", "a plus is not a minus");
+    test::check (verdict ("It is at -16 LUFS", "lufs", "=", -16.0, 0.5)["compared"].toString().contains ("within 0.5"), "how far off was let through is said");
+    const auto small01 = strict.record ("x", pmcp::object ({}), pmcp::object ({ { "correlation", 0.45 } }), {});
+    auto wide = claim ("The correlation is 0.9", small01, "correlation", 0.9);
+    pmcp::put (wide, "tolerance", 0.5);
+    juce::String no;
+    test::check (strict.call ("check_claims", pmcp::object ({ { "claims", juce::Array<juce::var> { wide } } }), {}, no)["claims"][0]["verdict"].toString() == "unsupported", "half of a scale from 0 to 1 is no tolerance");
     test::check (verdict ("It is under -14 LUFS", "lufs", "<", -14.0, 0.0)["compared"].toString() == "lufs < -14.0", "a verdict says what was compared: " + verdict ("It is under -14 LUFS", "lufs", "<", -14.0, 0.0)["compared"].toString());
 
     pmcp::Harness small;
