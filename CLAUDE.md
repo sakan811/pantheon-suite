@@ -46,6 +46,7 @@ Invoke a matching skill before you start, unprompted. Skills live in [.claude/sk
 ```
 shared/ui/       the interface kit (JUCE GUI, header-only)       plugins/<name>/  one self-contained plugin each
 shared/dsp/      DSP more than one module uses (namespace pdsp)  apps/<name>/     Orpheus (pitch editor), Olympus (studio)
+shared/mcp/      the MCP servers' shared part (namespace pmcp): every module has `<Name>Mcp`; `scripts/mcp.sh` registers them
 ```
 
 - `plugins/*` and `apps/*` depend on `shared/*`, never the reverse, and never on each other; code two of them need moves to `shared/`, which knows nothing about any plugin. Themis alone splits `core/`, `plugin/` and `tests/`.

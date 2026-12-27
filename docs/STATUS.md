@@ -3,6 +3,9 @@
 The only place that says what is left for the suite (Olympus' own gaps: [NOT_DONE.md](../apps/olympus/docs/NOT_DONE.md)). Delete an item when it is done.
 
 - **CI is Linux only, by choice.** It runs every module's checks and builds each plugin's VST3, both apps and their MCP server programs ([checks](../.github/actions/checks/action.yml); Themis has [build.yml](../.github/workflows/build.yml)). A fault that only macOS or the AU shows is found by hand: `scripts/build.sh <name> au app`, then `auval`. Last done for Atlas, Hestia, Aegis, Apollo, Hera, Castor, Nemesis, Dionysus and Hermes on 2026-11-13 (`auval -v` passes). Echo and Aether have never been built as an AU or listened to.
+- **The anomaly checks were tuned on made sounds only.** `check_stems` and `check_midi` ([shared/mcp](../shared/mcp/CLAUDE.md)) find single faults put into clean synthetic stems and tunes and nothing in the clean ones. How often they are wrong on real recordings is not known: run them on real songs, and move the limits in `StemCheck.h` and `MidiCheck.h` with a test for each case.
+- **The plugins' MCP servers have run on Linux only.** On a Mac: `scripts/build.sh --fast suite mcp`.
+- **The loudness filter (BS.1770 K-weighting) exists four times:** `shared/mcp` (`StemCheck.h`), Olympus (`Analyze/Helpers.h`), Hermes (`DSP/Loudness.h`) and Themis (`core/include/themis/Loudness.h`). Move it to `shared/dsp` when one of them changes there.
 - **Iris and Themis have their own spectrum history.** Atlas alone uses `ui::Spectrogram` and `pdsp::IssueFinder`; Iris keeps its `ResonanceFinder`, Themis its spectrogram on its `BandGrid`. Move them when either needs a change there.
 - **Shared DSP is extracted when a second plugin needs the same code**, not before: Themis' band grid, target curves and `TonalAnalyzer`, Harmonia's real-time pitch tracking and Orpheus' offline one have one user each.
 
