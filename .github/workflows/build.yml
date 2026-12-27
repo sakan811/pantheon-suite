@@ -72,8 +72,8 @@ jobs:
         run: >
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           -DTHEMIS_BUILD_TESTS=OFF -DTHEMIS_BUILD_SMOKE=ON -DTHEMIS_INSTALL_AFTER_BUILD=OFF
-      - name: Build the smoke test, the VST3 and the MCP server
-        run: cmake --build build --target ThemisSmoke Themis_VST3 ThemisMcp -j "$(nproc)"
+      - name: Build the smoke test, the VST3, its host check and the MCP server
+        run: cmake --build build --target ThemisSmoke Themis_VST3 ThemisHostCheck ThemisMcp -j "$(nproc)"
       # ThemisSmoke returns non-zero when any of its checks fails, which fails the job. Its PNGs go to a temporary folder
       # and are not uploaded: CI does not publish anything. Xvfb gives the editor a display on a runner without one.
       - name: Smoke test (headless processor and editor)
@@ -81,5 +81,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/smoke"
           xvfb-run -a build/ThemisSmoke_artefacts/Release/ThemisSmoke \
             "$RUNNER_TEMP/smoke/screenshot.png" "$RUNNER_TEMP/smoke/graphs.png" "$RUNNER_TEMP/smoke/hold.png"
+      - name: The built VST3 in a host
+        run: xvfb-run -a build/ThemisHostCheck_artefacts/Release/ThemisHostCheck "build/Themis_artefacts/Release/VST3/Themis Verdict.vst3"
       - name: The MCP server's self-test
         run: build/ThemisMcp_artefacts/Release/ThemisMcp --selftest
