@@ -105,6 +105,9 @@ if(THEMIS_BUILD_PLUGIN)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/mcp ${CMAKE_BINARY_DIR}/shared/mcp)
     pantheon_add_plugin_mcp(Themis plugin/Source/McpMain.cpp)
 
+    # Host check: loads the built VST3 like a DAW would (shared/ui/Tests/HostCheck.cpp): scripts/build.sh themis vst3 host
+    pantheon_add_host_check(Themis PASS_THROUGH)
+
     if(THEMIS_BUILD_SMOKE)
         juce_add_console_app(ThemisSmoke PRODUCT_NAME "ThemisSmoke")
         target_sources(ThemisSmoke PRIVATE

@@ -150,6 +150,27 @@ if missing: print(" ".join(missing))
     if [ -z "$bad" ]; then say ok route-agents "route names agents that exist"; else say FAIL route-agents "no such agent: $bad"; fi
 }
 
+# What a module lacks of the harness, one `module:part` a line. A function, since the bash of macOS cannot read a `case` inside $( ).
+harness_gaps()
+{
+    local m n N t
+    for m in $(modules); do
+        n=$(basename "$m"); N="$(printf '%s' "$n" | cut -c1 | tr '[:lower:]' '[:upper:]')$(printf '%s' "$n" | cut -c2-)"
+        grep -qE "(juce_add_console_app|add_executable) *\\((${N}Tests|${n}_tests)[ )]" "$m/CMakeLists.txt" || echo "$n:tests"
+        grep -qE "juce_add_console_app *\\(${N}(UiCheck|DevTool|Smoke)[ )]" "$m/CMakeLists.txt" || echo "$n:ui"
+        case "$m" in
+            plugins/*)
+                grep -qE "pantheon_add_host_check *\\(${N}[ )]|juce_add_console_app *\\(${N}HostCheck[ )]" "$m/CMakeLists.txt" || echo "$n:host"
+                if [ "$n" = themis ]; then   # its workflow builds by itself, so it names each program
+                    for t in ThemisSmoke Themis_VST3 ThemisHostCheck ThemisMcp; do grep -q "$t" .github/workflows/build.yml || echo "$n:ci-$t"; done
+                elif grep -qE '^ +what:' ".github/workflows/$n.yml"; then
+                    echo "$n:ci-what"        # a list of its own leaves out what is added to the default later
+                fi ;;
+            *)  grep -qE "juce_add_console_app *\\(${N}Mcp[ )]" "$m/CMakeLists.txt" || echo "$n:mcp" ;;
+        esac
+    done
+}
+
 cmd_suite()
 {
     local m f bad
@@ -164,6 +185,10 @@ cmd_suite()
     done
     bad=$(for m in plugins/*/; do grep -q 'pantheon_add_plugin_mcp(' "$m/CMakeLists.txt" || echo "$m"; done | tr '\n' ' ')
     if [ -z "$bad" ]; then say ok plugin-mcp "every plugin has its MCP server"; else say FAIL plugin-mcp "no pantheon_add_plugin_mcp in: $bad"; fi
+    # what holds a module up: DSP tests, an editor check, the built plugin in a host, its server; and CI that runs them all
+    bad=$(harness_gaps | tr '\n' ' ')
+    grep -q 'default: check vst3 host mcp' .github/actions/checks/action.yml || bad="$bad checks/action.yml:default"
+    if [ -z "$bad" ]; then say ok harness "every module has tests, an editor check, a host check (plugins) and an MCP server, and CI runs them"; else say FAIL harness "missing: $bad"; fi
     say ok dependency "checked: shared/ -> plugins|apps includes, module -> module includes and add_subdirectory"
 
     # who uses each shared header (by file name, itself or through another shared header, in its Source and Tests; Themis' are core, plugin and tests)

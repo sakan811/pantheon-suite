@@ -28,6 +28,7 @@ Rules for the interface kit `shared/ui` (target `pantheon_ui`, JUCE GUI only, he
   - [UserPresets.h](include/pantheon/ui/UserPresets.h): `ui::UserPresets`, the user's own presets, one file each; `Programs` has one.
     - `PresetBox` is the box of all sixteen and is told what to ask with `askName`, `askYes` and `report`, so a check needs no dialog.
     - The checks of presets, undo and A/B every plugin runs are in [Tests/PresetChecks.h](Tests/PresetChecks.h), whose `PresetSandbox` keeps them out of the user's folder: make one first in `main`.
+    - [Tests/HostCheck.cpp](Tests/HostCheck.cpp) loads a built VST3 as a host does; `pantheon_add_host_check(<Name>)` in [CMakeLists.txt](CMakeLists.txt) makes `<Name>HostCheck` of it for a plugin with no longer one of its own.
   - [PresetFiles.h](include/pantheon/ui/PresetFiles.h): where the user's presets are, how a file is named and read; it needs no plugin, so Olympus' server reads them too.
   - [Undo.h](include/pantheon/ui/Undo.h): UNDO / REDO and Cmd+Z for the parameters, from a `juce::UndoManager` the processor owns and hands to its APVTS; opt-in, a plugin without one is untouched.
     - `ui::UndoButtons` and `ui::beginUndoStep` first write down the changes the APVTS still holds back; `ui::writeParameter`.

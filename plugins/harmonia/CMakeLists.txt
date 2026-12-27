@@ -84,3 +84,6 @@ add_executable(HarmoniaTests EXCLUDE_FROM_ALL Tests/dsp_test.cpp)
 # ---------------------------------------------------------------------------------------
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/mcp ${CMAKE_BINARY_DIR}/shared/mcp)
 pantheon_add_plugin_mcp(Harmonia Source/McpMain.cpp)
+
+# Host check: loads the built VST3 like a DAW would (shared/ui/Tests/HostCheck.cpp): scripts/build.sh harmonia vst3 host
+pantheon_add_host_check(Harmonia)

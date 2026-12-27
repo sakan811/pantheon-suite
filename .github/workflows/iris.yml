@@ -48,4 +48,3 @@ jobs:
       - uses: ./.github/actions/checks
         with:
           module: iris
-          what: check vst3 host

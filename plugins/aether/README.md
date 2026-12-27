@@ -106,7 +106,7 @@ in ──┬──────────────────────�
 - **HIGH X is gentle:** the change from **DECAY** to the treble's decay is a slope around `4 kHz`, not a step.
 - **A plate has no early reflections**, so **EARLY** does nothing there.
 - **SIZE** while playing slides the pitch of the tail for a moment.
-- **Platform verification:** no listening test has been done, and it has been built on Linux only. See [CI & platform status](../../docs/STATUS.md).
+- **Platform verification:** no listening test has been done. It builds on Linux and macOS, and its VST3 passes the host check on macOS; its AU has not been through `auval`. See [CI & platform status](../../docs/STATUS.md).
 
 ## Build & develop
 

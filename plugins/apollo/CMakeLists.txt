@@ -119,3 +119,6 @@ set_target_properties(ApolloUiCheck PROPERTIES EXCLUDE_FROM_ALL TRUE OSX_ARCHITE
 # ---------------------------------------------------------------------------------------
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../shared/mcp ${CMAKE_BINARY_DIR}/shared/mcp)
 pantheon_add_plugin_mcp(Apollo Source/McpMain.cpp)
+
+# Host check: loads the built VST3 like a DAW would (shared/ui/Tests/HostCheck.cpp): scripts/build.sh apollo vst3 host
+pantheon_add_host_check(Apollo)
