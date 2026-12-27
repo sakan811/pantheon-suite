@@ -27,8 +27,8 @@
 # lines under their group heading and the summary. The rest is in logs/ of the build folder: build.log and one <Program>.log for each program.
 #
 # What makes it quick: one `cmake --build` for all the targets asked for (so the cores are shared between them, not used
-# one target after another); every core; configure only when the build folder has no CMakeCache.txt (CMake re-configures by itself when a
-# CMakeLists changes); Ninja for a new build folder, and ccache for every compile, when they are installed (`brew install ninja ccache`).
+# one target after another); every core; configure from nothing only when the build folder has no CMakeCache.txt, and again only when a CMakeLists
+# changed (a Makefile folder: every time); Ninja for a new build folder, and ccache for every compile, when they are installed (`brew install ninja ccache`).
 # Each target compiles its own copy of JUCE, which is most of a cold build: ccache turns the second and later ones into cache hits.
 # A build folder made by this script does not install into the system plugin folders (except Themis' on macOS: `THEMIS_INSTALL_AFTER_BUILD` defaults to ON there and the script does not change it; the other *_INSTALL_AFTER_BUILD options stay off). A folder that
 # was configured with one of them ON keeps it (the script never changes a cache): building its vst3 or au target then copies the plugin into
@@ -78,9 +78,18 @@ if [ ! -f "$build/CMakeCache.txt" ]; then
     command -v ccache >/dev/null || echo "note: ccache is not installed; \`brew install ccache\` makes every later build of JUCE a cache hit" >&2
 fi
 
-# Under Ninja CMake's own `help` leaves out an executable named like its target (themis_tests), so Ninja is asked itself.
+# A CMakeLists.txt that changed since the last build may name new targets. CMake would find them only during the build, after the list below was
+# read, and `bin` leaves out what is not in the list: so the build files are brought up to date first.
 if [ -f "$build/build.ninja" ]; then
     ninja="$(sed -n 's/^CMAKE_MAKE_PROGRAM:[A-Z]*=//p' "$build/CMakeCache.txt")"
+    refresh=("${ninja:-ninja}" -C "$build" build.ninja)
+else
+    refresh=(cmake "$build")
+fi
+refreshed="$("${refresh[@]}" 2>&1)" || { printf '%s\n' "$refreshed" | tail -n 30; echo "configuring $name FAILED" >&2; exit 1; }
+
+# Under Ninja CMake's own `help` leaves out an executable named like its target (themis_tests), so Ninja is asked itself.
+if [ -f "$build/build.ninja" ]; then
     targets="$("${ninja:-ninja}" -C "$build" -t targets all 2>/dev/null || true)"
 else
     targets="$(cmake --build "$build" --target help 2>/dev/null || true)"
