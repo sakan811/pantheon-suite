@@ -224,7 +224,7 @@ inline void throughTheServer()
     const auto song = save ("song", make (8.0, [] (double t) { return 0.2 * std::exp (-std::fmod (t, 0.5) * 30.0) * std::sin (kTau * 300.0 * t); }));
     const auto path = song.getFullPathName();
     toolCall (server, "add_track", "{\"kind\":\"midi\",\"name\":\"Keys\"}");
-    toolCall (server, "add_midi_clip", "{\"track\":1,\"beats\":0,\"length_beats\":16}");
+    toolCall (server, "add_midi_clip", "{\"track\":1,\"start_beats\":0,\"length_beats\":16}");
     juce::String notes;
     const int chords[4][3] = { { 57, 60, 64 }, { 53, 57, 60 }, { 48, 52, 55 }, { 55, 59, 62 } };
     for (int bar = 0; bar < 4; ++bar)
@@ -246,7 +246,7 @@ inline void throughTheServer()
     test::check (toolJson (toolCall (server, "describe_harmony", "{\"track\":1}"))["read_from"].toString().startsWith ("the sound"), "'track' reads that track by its sound, though there are notes");
     test::check ((bool) toolCall (server, "describe_harmony", "{\"track\":1,\"tracks\":[1]}")["isError"], "'track' and 'tracks' together are refused");
     toolCall (server, "add_track", "{\"kind\":\"midi\",\"name\":\"Other\"}");
-    toolCall (server, "add_midi_clip", "{\"track\":2,\"beats\":0,\"length_beats\":16}");
+    toolCall (server, "add_midi_clip", "{\"track\":2,\"start_beats\":0,\"length_beats\":16}");
     toolCall (server, "add_notes", "{\"track\":2,\"clip\":0,\"notes\":[{\"start_beats\":0,\"duration_beats\":16,\"pitch\":61}]}");
     test::check (toolJson (toolCall (server, "describe_harmony", "{}"))["outside_the_key"].size() == 2, "a second part with a C# is read");
     toolCall (server, "set_track", "{\"track\":2,\"mute\":true}");
@@ -283,7 +283,7 @@ inline void throughTheServer()
 
     const auto view = toolCall (server, "view_audio", "{\"file\":\"" + path + "\",\"start_seconds\":1,\"length_seconds\":2}");
     juce::MemoryOutputStream png;
-    const bool decoded = view["content"].size() == 2 && view["content"][1]["type"].toString() == "image" && view["content"][1]["mimeType"].toString() == "image/png" && juce::Base64::convertFromBase64 (png, view["content"][1]["data"].toString());
+    const bool decoded = view["content"].size() == 3 && view["content"][1]["type"].toString() == "image" && view["content"][1]["mimeType"].toString() == "image/png" && juce::Base64::convertFromBase64 (png, view["content"][1]["data"].toString());
     const auto image = decoded ? juce::ImageFileFormat::loadFrom (png.getData(), png.getDataSize()) : juce::Image();
     test::check (image.getWidth() == 1100 && image.getHeight() == 640 && ! view["content"][0]["text"].toString().contains ("png_base64"), "view_audio answers with a PNG as an image, not in the text");
     // the tone is at 300 Hz: that row is brighter than the row at 5 kHz, just after an attack
@@ -340,7 +340,7 @@ inline void throughTheServer()
 
 inline void listenChecks()
 {
-    std::printf ("[128] listening tools: sections, chords, a note, a plugin and a comparison against signals with known answers; nothing in the session changes; 113 tools\n");
+    std::printf ("[128] listening tools: sections, chords, a note, a plugin and a comparison against signals with known answers; nothing in the session changes; 117 tools\n");
     listencheck::arrangementOfBars();
     listencheck::chordsAndKeys();
     listencheck::oneSound();

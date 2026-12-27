@@ -443,6 +443,7 @@ juce::var McpServer::baseTools()
                       { "from_seconds", prop ("number", "Where the measure starts, in seconds from the start: 0 or later (default 0)") },
                       { "block_frames", prop ("integer", "Frames per block, from 16 to 8192 (default 512)") },
                       { "parallel", prop ("boolean", "Whether the tracks run on helper threads for this measure only (default: the setting in Settings.h)") } }));
+    addCheckTools (list);
     return list;
 }
 } // namespace olympus
