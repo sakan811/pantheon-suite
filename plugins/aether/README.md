@@ -115,6 +115,7 @@ See [root Build & develop](../../README.md#build--develop) for shared prerequisi
 ```bash
 # Recommended from repository root:
 scripts/build.sh aether                 # configure, build & run AetherTests + AetherUiCheck
+scripts/build.sh aether mcp             # AetherMcp, the MCP server for an agent, and its self-test
 scripts/showcase.sh aether              # regenerate docs/showcase.gif
 
 # Manual CMake from plugins/aether/:

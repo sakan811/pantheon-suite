@@ -114,6 +114,7 @@ See [root Build & develop](../../README.md#build--develop) for shared prerequisi
 ```bash
 # Recommended from repository root:
 scripts/build.sh echo                 # configure, build & run EchoTests + EchoUiCheck
+scripts/build.sh echo mcp             # EchoMcp, the MCP server for an agent, and its self-test
 scripts/showcase.sh echo              # regenerate docs/showcase.gif
 
 # Manual CMake from plugins/echo/:

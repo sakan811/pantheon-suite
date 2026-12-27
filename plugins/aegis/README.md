@@ -123,6 +123,7 @@ See [root Build & develop](../../README.md#build--develop) for shared prerequisi
 # Fast build & check from repository root
 ./scripts/build.sh aegis            # build & run AegisTests + AegisUiCheck
 ./scripts/build.sh aegis all        # tests, ui, snap, vst3, au, app
+./scripts/build.sh aegis mcp        # AegisMcp, the MCP server for an agent, and its self-test
 ./scripts/showcase.sh aegis         # regenerate docs/showcase.gif
 ```
 

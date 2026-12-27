@@ -129,6 +129,7 @@ See [root Build & develop](../../README.md#build--develop) for shared prerequisi
 ```bash
 # Recommended from repository root:
 scripts/build.sh hestia               # configure, build & run HestiaTests + HestiaUiCheck
+scripts/build.sh hestia mcp           # HestiaMcp, the MCP server for an agent, and its self-test
 scripts/showcase.sh hestia            # regenerate docs/showcase.gif
 
 # Manual CMake from plugins/hestia/:

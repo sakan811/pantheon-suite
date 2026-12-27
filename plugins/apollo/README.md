@@ -124,6 +124,7 @@ See [root Build & develop](../../README.md#build--develop) for shared prerequisi
 # Fast build & check from repository root
 ./scripts/build.sh apollo           # build & run ApolloTests + ApolloUiCheck
 ./scripts/build.sh apollo all       # tests, ui, snap, vst3, au, app
+./scripts/build.sh apollo mcp       # ApolloMcp, the MCP server for an agent, and its self-test
 ./scripts/showcase.sh apollo        # regenerate docs/showcase.gif
 ```
 

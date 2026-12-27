@@ -133,6 +133,7 @@ See [root Build & develop](../../README.md#build--develop) for shared prerequisi
 # Fast build & check from repository root
 ./scripts/build.sh dionysus         # build & run DionysusTests + DionysusUiCheck
 ./scripts/build.sh dionysus all     # tests, ui, snap, vst3, au, app
+./scripts/build.sh dionysus mcp     # DionysusMcp, the MCP server for an agent, and its self-test
 ./scripts/showcase.sh dionysus      # regenerate docs/showcase.gif
 ```
 

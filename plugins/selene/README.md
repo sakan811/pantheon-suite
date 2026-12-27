@@ -123,6 +123,7 @@ See [root Build & develop](../../README.md#build--develop) for shared prerequisi
 ```bash
 scripts/build.sh selene             # builds & runs SeleneTests + SeleneUiCheck
 scripts/build.sh selene all         # tests | ui | snap | vst3 | au | app | all
+scripts/build.sh selene mcp         # SeleneMcp, the MCP server for an agent, and its self-test
 scripts/showcase.sh selene          # regenerate docs/showcase.gif
 ```
 

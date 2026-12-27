@@ -120,6 +120,7 @@ See [root Build & develop](../../README.md#build--develop) for shared prerequisi
 ```bash
 # Recommended from repository root:
 scripts/build.sh nemesis              # configure, build & run NemesisTests + NemesisUiCheck
+scripts/build.sh nemesis mcp          # NemesisMcp, the MCP server for an agent, and its self-test
 scripts/showcase.sh nemesis           # regenerate docs/showcase.gif
 
 # Manual CMake from plugins/nemesis/:

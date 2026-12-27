@@ -127,6 +127,7 @@ See [root Build & develop](../../README.md#build--develop) for shared prerequisi
 ```bash
 # Recommended from repository root:
 scripts/build.sh hera                 # configure, build & run HeraTests + HeraUiCheck
+scripts/build.sh hera mcp             # HeraMcp, the MCP server for an agent, and its self-test
 scripts/showcase.sh hera              # regenerate docs/showcase.gif
 
 # Manual CMake from plugins/hera/:
