@@ -13,7 +13,7 @@ Make plugin `$ARGUMENTS`. The seven newest plugins were all made this way; the r
    namespace, the targets (`<Name>`, `<Name>Tests`, `<Name>UiCheck`, `<Name>Snapshot`), the parameter ids and the words. Read the copied plugin's CLAUDE.md first: it says why each piece is there.
 3. **What the plugin has** (each one a file or a section of the base plugin): `Source/DSP/Engine.h` with no JUCE in it; `Parameters.h` (the single source of truth, every `ParameterID` version 1);
    `Presets.h` using `shared/ui/.../Presets.h`; `Advice.h` (notes under the controls and a GUIDE that says what it is for and what it is not for); `PluginProcessor.*`; `PluginEditor.*` and `UI/<Name>Ui.h`
-   (only its words and colours: every pixel is `shared/ui`); `createEditor()` returns a `ui::ScaledEditor<Editor>`; `Tests/Tests.cpp` (DSP), `UiCheck.cpp`, `Snapshot.cpp`, `Check.h`.
+   (only its words and colours: every pixel is `shared/ui`); `createEditor()` returns a `ui::ScaledEditor<Editor>`; `Tests/Tests.cpp` (DSP), `UiCheck.cpp`, `Snapshot.cpp`, `Check.h`; `Source/McpMain.cpp` and `pantheon_add_plugin_mcp` in `CMakeLists.txt` (the MCP server, `scripts/build.sh <name> mcp`).
 4. **Rules that are easy to forget.** Every source file starts with the two SPDX lines (copy them). The JUCE switches come from `PANTHEON_JUCE_DEFINITIONS`, not retyped, and docs never name the JUCE
    version. `<NAME>_INSTALL_AFTER_BUILD` is an option that defaults to OFF. No other company's product is named in the UI or in source comments. The engine allocates nothing in `process()`, replaces NaN and
    infinity by 0, and is bit-exact when it does nothing. Every number in the README is measured by a test.

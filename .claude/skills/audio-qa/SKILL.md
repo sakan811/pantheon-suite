@@ -39,7 +39,11 @@ Never call `olympus:new_project` or `olympus:open_project` from parallel subagen
    - No start/end DC clicks, abrupt pops, or premature tail truncation
    - `100 ms` and `1 s` windowed crest factor and `p10-p90` RMS spread compared against the source (confirm transient punch and macro-dynamics are preserved)
 
-4. **Report `PASS` or `FAIL`:**
+   `olympus:check_stems(files=[...])` answers most of this in one call (clipping, clicks, dropouts, DC, cut-off ends, hum, dead or inverted channels) and is stateless; use the Python inspection for what its `not_looked_for` names.
+
+4. **Hold the report to the evidence:** pass every number you are about to report to `olympus:check_claims` with the evidence number of its answer. Report only what is confirmed; a `suspected` finding is a lead, not a fault.
+
+5. **Report `PASS` or `FAIL`:**
    Output a concise `PASS` or `FAIL` verdict containing:
    - Exact observed numbers for every check (source vs. rendered)
    - Any failing thresholds or `.olympus` configuration flags

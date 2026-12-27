@@ -32,6 +32,7 @@ Space is not a stage of this chain: `Echo Repeat` (delay) and `Aether Hall` (rev
 ## Workflow Steps
 
 1. **Analyze source & set targets:**
+   Run `olympus:check_stems` on the stems (all in one call) and `olympus:check_midi` on MIDI parts first: a clipped take, a dead or inverted channel or a stem exported twice is repaired or replaced, not mixed around. `suspected` findings are leads: ask or look before you act on one.
    Select a reference curve (`modern_pop`, `electronic`, `rock`, `acoustic`, or `flat`) and run `olympus:analyze_audio(file=..., target=<curve>, target_lufs=-14)` on the source stems or mix. Record baseline numbers and set concrete targets:
    - Tonal balance `ok` across all 6 bands (Sub, Bass, Low-Mid, Midrange, Upper-Mid, High)
    - `resonance_rings: []` and `harshness.detected: false`
