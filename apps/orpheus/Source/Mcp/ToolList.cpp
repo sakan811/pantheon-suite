@@ -5,6 +5,8 @@
 
 #include "../Mcp.h"
 
+#include <pantheon/mcp/FileChecks.h>
+
 namespace orpheus
 {
 using listen::object;
@@ -30,6 +32,7 @@ juce::String McpServer::instructions()
            "often with an amount below 1 so it stays a singer; set_notes for single notes; then measure_output, which tracks the corrected audio again and says how far each note really is from the plan. "
            "Leave notes alone that are in tune, slides and blue notes that are meant, and vibrato. Notes are numbered from 0 in time order, and the numbers move when a note is split, merged, added or removed. "
            "Every edit is one step for undo, a note that is not edited stays the recording bit for bit, and the recording's file is never written. "
+           "check_stems finds what is wrong with a file as audio (clipping, clicks, dropouts, hum): run it on a take before tuning. "
            "Numbers do not tell whether a tuned voice still sounds natural: say what you changed and ask the user to listen.";
 }
 
@@ -75,6 +78,8 @@ juce::var McpServer::tools()
     list.add (tool ("undo", "Takes the last edit back."));
     list.add (tool ("redo", "Does the undone edit again."));
     list.add (tool ("measure_output", "Tracks the corrected audio again, as if it were a new recording, and compares every note with its plan: error in cents, how far off the scale it is now, level change, vibrato that is left, and the peak. Do this before exporting."));
+    list.add (pmcp::tool ("check_stems", juce::String (pmcp::checkStemsAbout()) + " Without 'files' the corrected audio of the open recording is checked, as export_wav would write it. Check the recording itself (its file) before you tune it.",
+                          { { "files", pmcp::listOf ("string", "Paths of audio files, 1 to 64, mono or stereo, up to 30 minutes each") } }));
     return list;
 }
 } // namespace orpheus

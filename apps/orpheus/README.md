@@ -68,13 +68,14 @@ See [Quick launch](../../README.md#quick-launch) to build and run Orpheus (optio
 
 ## For an agent (MCP)
 
-`OrpheusMcp` is the same editor without a window, for an AI agent that cannot hear. It speaks MCP (JSON-RPC on stdin and stdout) and has `19` tools:
+`OrpheusMcp` is the same editor without a window, for an AI agent that cannot hear. It speaks MCP (JSON-RPC on stdin and stdout) and has `22` tools:
 
 | Job | Tools | What the agent gets |
 |---|---|---|
 | **Read the take** | `describe_vocal` · `list_notes` · `get_pitch_curve` · `view_pitch` | The take in words and numbers; per note the pitch, cents off the scale, vibrato rate and depth, drift, scoop, fall, level; the pitch line in rows; the piano roll as a picture |
 | **Tune it** | `set_key` · `correct_notes` · `set_notes` · `reset_notes` · `split_note` · `merge_notes` · `add_missed_note` · `remove_added_notes` · `undo` · `redo` | The notes it changed, as they are now (`set_key`: the take read again; `remove_added_notes`, `undo` and `redo`: what was done) |
 | **Check it** | `measure_output` | The corrected audio tracked again as if it were a new recording: how far each note is from its plan and from the scale, level change, peak |
+| **Hold it to the facts** | `check_stems` · `check_claims` · `list_evidence` | Faults of a take or of the corrected audio (clipping, clicks, dropouts, hum); and whether what the agent is about to tell you is what was measured |
 | **Files** | `open_audio` · `open_project` · `save_project` · `export_wav` | Projects the window opens too; the recording is never written over |
 
 With `bpm`, `list_notes` also gives beats and MIDI numbers as `add_notes` of [Olympus' server](../olympus/docs/MCP.md) takes them, so a sung line can become a part.

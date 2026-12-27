@@ -5,6 +5,8 @@
 
 #include "../Mcp.h"
 
+#include <pantheon/mcp/FileChecks.h>
+
 #include <filesystem>
 #include <numeric>
 
@@ -447,6 +449,21 @@ juce::var McpServer::viewPitch (const Arguments& a, juce::String& error)
     return object ({ { "start_seconds", listen::r2 (from) }, { "length_seconds", listen::r2 (length) }, { kImageProperty, juce::Base64::toBase64 (png.getData(), png.getDataSize()) } });
 }
 
+juce::var McpServer::checkStems (juce::String& error)
+{
+    return pmcp::checkStems ({ { "the corrected audio", [this] (pmcp::Audio& out)
+    {
+        for (int c = 0; c < open->output.getNumChannels(); ++c)
+            out.channels.emplace_back (open->output.getReadPointer (c), open->output.getReadPointer (c) + open->output.getNumSamples());
+        for (auto& channel : out.channels) // as Session::exportWav's file has it: 24 bits, cut off at full scale
+            for (auto& v : channel) v = juce::jlimit (-1.0f, 1.0f, v);
+        out.rate = open->sampleRate;
+        out.bits = 24;
+        out.isFloat = false;
+        return juce::String();
+    } } }, error);
+}
+
 juce::var McpServer::call (const juce::String& name, const juce::var& given, juce::String& error)
 {
     error.clear();
@@ -465,11 +482,13 @@ juce::var McpServer::call (const juce::String& name, const juce::var& given, juc
         return {};
     if (name == "open_audio") return openAudio (a, error);
     if (name == "open_project") return openProject (a, error);
+    if (name == "check_stems" && given.hasProperty ("files")) return pmcp::checkStemFiles (given, error);
     if (! open->isAnalysed())
     {
         error = "No recording is open. Use open_audio or open_project first.";
         return {};
     }
+    if (name == "check_stems") return checkStems (error);
     if (name == "save_project") return saveProject (a, error);
     if (name == "export_wav") return exportWav (a, error);
     if (name == "describe_vocal") return listen::describe (*open);

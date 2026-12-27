@@ -78,10 +78,11 @@ void section5()
         test::check (lines.size() == 2 && lines[0].contains ("-32700") && lines[1].contains ("\"result\""), "one line in, one line out; a line that is no JSON is answered as a parse error");
     }
     const auto tools = c.request ("tools/list")["result"]["tools"];
-    test::check (tools.size() == 19, test::fmt ("tools/list: %d tools", (int) tools.size()));
+    test::check (tools.size() == 22, test::fmt ("tools/list: %d tools", (int) tools.size()));
     bool allKnown = true;
     for (const auto& t : *tools.getArray())
     {
+        if (t["name"].toString() == "list_evidence") continue; // it answers at any time: there is none yet
         const auto r = c.raw (t["name"].toString(), listen::object ({}));
         allKnown = allKnown && (bool) r["isError"] && (r["content"][0]["text"].toString().contains ("is needed") || r["content"][0]["text"].toString().contains ("No recording is open"));
     }
@@ -116,6 +117,46 @@ void section5()
     const auto image = juce::ImageFileFormat::loadFrom (png.getData(), png.getDataSize());
     test::check (view["content"][1]["type"].toString() == "image" && image.getWidth() == 1200 && ! view["content"][0]["text"].toString().contains ("base64"), "view_pitch is a picture of its own beside the text");
     if (const auto keep = juce::SystemStats::getEnvironmentVariable ("ORPHEUS_MCP_PNG", {}); keep.isNotEmpty()) juce::File (keep).replaceWithData (png.getData(), png.getDataSize());
+
+    // ---- the harness: a claim rests on an answer, and an edit makes the answer stale; and the check of the audio
+    {
+        const auto evidenceOf = [] (const juce::var& r) { return r["content"][r["content"].size() - 1]["text"].toString().fromFirstOccurrenceOf ("evidence: ", false, false).upToFirstOccurrenceOf (" ", false, false); };
+        const auto id = evidenceOf (c.raw ("describe_vocal", listen::object ({})));
+        const auto verdict = [&] (const char* sentence, const juce::var& value)
+        {
+            juce::Array<juce::var> claims { listen::object ({ { "claim", sentence }, { "evidence", id }, { "path", "notes" }, { "value", value } }) };
+            return c.ok ("check_claims", { { "claims", claims } })["claims"][0]["verdict"].toString();
+        };
+        test::check (id.startsWith ("E") && verdict ("The take has 9 notes", 9) == "confirmed" && verdict ("The take has 11 notes", 11) == "contradicted", "a true sentence about the take is confirmed and a wrong one contradicted (" + id.toStdString() + ")");
+        const auto clean = c.ok ("check_stems");
+        test::check ((int) clean["errors"] == 0 && (int) clean["warnings"] == 0, "the corrected audio of a clean take has no fault: " + juce::JSON::toString (clean["stems"][0]["findings"], true).toStdString());
+        auto cut = voice.audio;
+        const float half = 0.5f * *std::max_element (cut.begin(), cut.end());
+        for (auto& v : cut) v = juce::jlimit (-half, half, v);
+        for (size_t i = 40000; i < 40480; ++i) cut[i] = 0.0f;
+        const auto faulty = folder.getChildFile ("faulty.wav");
+        writeWav (faulty, cut, voice.rate);
+        const auto found = juce::JSON::toString (c.ok ("check_stems", { { "files", juce::Array<juce::var> { faulty.getFullPathName() } } })["stems"][0]["findings"], true);
+        test::check ((found.contains ("clipping") || found.contains ("flat_waveform")) && found.contains ("dropout"), "a take cut flat and broken off for 10 ms is found out: " + found.toStdString());
+        c.ok ("correct_notes", { { "off_by_cents", 20 } });
+        test::check (verdict ("The take has 9 notes", 9) == "stale", "after an edit the answer is stale, even when it would still be right");
+        c.ok ("undo");
+
+        // the same recording opened again: the edit number is the same, so only the count of openings tells them apart
+        Client again;
+        again.ok ("open_audio", { { "file", take.getFullPathName() } });
+        const auto ofTake = evidenceOf (again.raw ("describe_vocal", listen::object ({})));
+        const auto ofFile = evidenceOf (again.raw ("check_stems", listen::object ({ { "files", juce::Array<juce::var> { take.getFullPathName() } } })));
+        again.server.session().output.applyGain (8.0f);
+        const auto loud = again.ok ("check_stems")["stems"][0];
+        const auto loudly = juce::JSON::toString (loud["findings"], true);
+        test::check ((int) loud["format"]["bits"] == 24 && ! (bool) loud["format"]["float"] && ! loudly.contains ("over_full_scale") && (loudly.contains ("clipping") || loudly.contains ("flat_waveform")),
+                     "corrected audio over full scale is checked as export_wav writes it, cut off: " + loudly.toStdString());
+        again.ok ("open_audio", { { "file", take.getFullPathName() } });
+        const auto claim = [] (const juce::String& evidence, const char* path, int value) { return listen::object ({ { "claim", "it holds" }, { "evidence", evidence }, { "path", path }, { "value", value } }); };
+        const auto held = again.ok ("check_claims", { { "claims", juce::Array<juce::var> { claim (ofTake, "notes", 9), claim (ofFile, "stems.size", 1) } } })["claims"];
+        test::check (held[0]["verdict"].toString() == "stale" && held[1]["verdict"].toString() == "confirmed", "opening a recording makes answers about the one before stale, and leaves a check of a file standing");
+    }
 
     // ---- edits, and the result measured again
     auto& s = c.server.session();
