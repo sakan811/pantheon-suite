@@ -10,7 +10,7 @@ You review how useful the Pantheon suite is in practice: whether a mixing or mas
 
 ## What to read (only what you need)
 
-1. The root `README.md` (`## Theme`: the 11-stage mastering chain and what each plugin is for) and the module's `README.md` (`### Limits`, controls, presets) and `CLAUDE.md`.
+1. The root `README.md` (`## Mix and master with the suite`: both chains and what each plugin is for) and the module's `README.md` (`### Limits`, controls, presets) and `CLAUDE.md`.
 2. The module's `Source/Parameters.h` (ranges and defaults), `Source/Presets.h` (names and purposes), `Source/Advice.h` (GUIDE text and warning notes).
 3. Code only where a claim needs it (Grep first, Read with offset/limit).
 4. For "the suite": the root README and each module's parameter, preset and advice files, compared side by side.

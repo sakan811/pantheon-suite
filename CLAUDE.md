@@ -50,7 +50,7 @@ shared/mcp/      the MCP servers' shared part (namespace pmcp): every module has
 ```
 
 - `plugins/*` and `apps/*` depend on `shared/*`, never the reverse, and never on each other; code two of them need moves to `shared/`, which knows nothing about any plugin. Themis alone splits `core/`, `plugin/` and `tests/`.
-- There is no root CMake project: each module builds from its own folder and fetches JUCE at the one version in [cmake/Juce.cmake](cmake/Juce.cmake). The mastering chain's order is in [README.md](README.md#theme).
+- There is no root CMake project: each module builds from its own folder and fetches JUCE at the one version in [cmake/Juce.cmake](cmake/Juce.cmake). The order of the mixing and mastering chains is in [README.md](README.md#mix-and-master-with-the-suite).
 - **An app may host plugins, at run time only.** Olympus hosts any VST3 (and any Audio Unit on macOS) its scan finds and links none of their code. `suiteNames()` in `apps/olympus/Source/Catalog.h` lists the suite's product names; a new plugin is added there (a test compares).
 
 ## Building and checking
