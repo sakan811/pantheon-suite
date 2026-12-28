@@ -9,7 +9,7 @@ See `README.md` for what it does and what has been measured; this file is what y
 
 Build, test and snapshot commands live in [README.md](README.md) (`## Build & develop`); shared defaults and `scripts/build.sh` live in [../../CLAUDE.md](../../CLAUDE.md) (`## Building and checking`, `## Module conventions & defaults`).
 
-- `Tests.cpp` has no JUCE in it (`Source/DSP` + `shared/dsp/Biquad.h`) and supports standalone `g++` DSP tests (including `-O3 -march=native` and `-ffast-math`, where tests [4], [5], [10], [13] pin FMA-sensitive zero cuts).
+- `Tests.cpp` has no JUCE in it (`Source/DSP` + `pantheon/dsp/Biquad.h`) and supports standalone `g++` DSP tests (including `-O3 -march=native` and `-ffast-math`, where tests [4], [5], [10], [13] pin FMA-sensitive zero cuts).
 
 ## Layout
 

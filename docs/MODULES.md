@@ -1,6 +1,6 @@
 # Module map: the bigger picture
 
-One page for an agent that needs to know what exists and how it fits before opening one module. Roles are the first sentence of the root README's tables (edit them there; `scripts/facts.sh repo` checks this page lists every module). Then go down: the module's `CLAUDE.md` (index, short) → its `docs/` file (full text) → `Source/`.
+One page for an agent that needs to know what exists and how it fits before opening one module. Roles are the first sentence of the root README's tables (edit them there; `scripts/facts.sh repo` checks that this page lists every module and repeats each role word for word). Then go down: the module's `CLAUDE.md` (index, short) → its `docs/` file (full text) → `Source/`.
 
 ## How the modules connect
 
@@ -31,7 +31,7 @@ One page for an agent that needs to know what exists and how it fits before open
 | [Iris Prism](../plugins/iris/README.md) | plugin | 4 | 2 | Dynamic EQ: L/R/M/S bands, clean/saturated mode, delta/gain-match, region solos, and reference matching | [CLAUDE.md](../plugins/iris/CLAUDE.md) | [RULES.md](../plugins/iris/docs/RULES.md) |
 | [Nemesis Hush](../plugins/nemesis/README.md) | plugin | 5 | 3 | De-esser: band detector, split-band or wideband, absolute or relative detection, and listen switch | [CLAUDE.md](../plugins/nemesis/CLAUDE.md) | [RULES.md](../plugins/nemesis/docs/RULES.md) |
 | [Olympus Studio](../apps/olympus/README.md) | app | - | - | Multitrack studio: VST3/AU chains, MIDI keyboards and files, groups and VCAs, layered takes with comping, live automation, punch and loop recording, stem render, and a 117-tool MCP server with which an agent that cannot hear can read, measure, and compare the sound | [CLAUDE.md](../apps/olympus/CLAUDE.md) | [INVARIANTS.md](../apps/olympus/docs/INVARIANTS.md), [RULES.md](../apps/olympus/docs/RULES.md), [NOT_DONE.md](../apps/olympus/docs/NOT_DONE.md) |
-| [Orpheus Pitch Editor](../apps/orpheus/README.md) | app | - | - | Offline pitch editor for solo vocals: Viterbi pitch roll, per-note PSOLA resynthesis, 24-bit WAV export, and a 22-tool MCP server that reads a vocal note by note to an agent | [CLAUDE.md](../apps/orpheus/CLAUDE.md) | [RULES.md](../apps/orpheus/docs/RULES.md) |
+| [Orpheus Pitch Editor](../apps/orpheus/README.md) | app | - | - | Offline pitch editor for solo vocals: Viterbi pitch roll, per-note PSOLA resynthesis, 24-bit WAV export, and a 22-tool MCP server that reads a vocal note by note for an agent that cannot hear | [CLAUDE.md](../apps/orpheus/CLAUDE.md) | [RULES.md](../apps/orpheus/docs/RULES.md) |
 | [Selene Poly](../plugins/selene/README.md) | plugin | source | - | 16-voice City Pop analog-style synth: dual oscillators with sub and FM, plucked and bowed strings by physical model (guitars, basses, violin to double bass), ZDF filter, dual ADSR, LFO, BBD chorus, tape echo | [CLAUDE.md](../plugins/selene/CLAUDE.md) | all in CLAUDE.md |
 | [Themis Verdict](../plugins/themis/README.md) | plugin | - | check | Mastering check suite: tonal balance, translation, phase, clipping, loudness, and prioritised Master Plan | [CLAUDE.md](../plugins/themis/CLAUDE.md) | [ARCHITECTURE.md](../plugins/themis/docs/ARCHITECTURE.md) |
 

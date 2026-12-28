@@ -8,7 +8,7 @@ The agents are in three tiers by scope, plus workers. An agent never calls anoth
 | Tier | Agents (read-only) | Scope |
 |---|---|---|
 | 1 repo | `repo-structure`, `repo-ci`, `repo-docs`, `repo-license`, `repo-agents` | the repository itself: layout, `.github`, root docs, licences, the agent files |
-| 2 suite | `suite-shared`, `suite-consistency` (and the reviewers `visual-reviewer`, `usability-reviewer`) | `shared/` and how the 18 modules compare |
+| 2 suite | `suite-shared`, `suite-consistency` (and the reviewers `visual-reviewer`, `usability-reviewer`) | `shared/` and how the modules compare |
 | 3 module | `module-owner`: one agent for every plugin and app, told in its brief which one | one folder, its own CLAUDE.md |
 | workers | `builder`, `fixer` (edit); `commit-writer`, `pr-writer` (git, GitHub); `mix-engineer`, `mastering-engineer`, `audio-qa-checker` | one briefed job |
 

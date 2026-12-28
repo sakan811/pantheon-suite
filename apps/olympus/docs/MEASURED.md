@@ -2,7 +2,7 @@
 
 One claim per line; `[n]` is the group (`OlympusTests`) or section (`OlympusUiCheck`) that proves it. `OlympusTests <part of a group's name>` and `OlympusUiCheck <section number>` run one.
 
-## OlympusTests (133 test groups + `TempoTests.h`)
+## OlympusTests (the numbered groups + `TempoTests.h`)
 
 ### Tracks, clips and mixing
 
