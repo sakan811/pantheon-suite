@@ -12,7 +12,8 @@
 #                                       Harmonia's editor check is `HarmoniaDevTool selftest`, Themis' is ThemisSmoke; host
 #                                       loads the built VST3, so ask for vst3 with it)
 #            vst3 | au | app            the plugin formats and the standalone (built, not run)
-#            mcp                        the MCP server: a plugin's is built and checks itself (--selftest), an app's is built (its checks test it)
+#            mcp                        the MCP server: a plugin's is built and checks itself (--selftest), an app's is built (its checks test it); then
+#                                       scripts/claims.py compares the documents with what the server answers
 #            bin                        vst3, au, app and mcp, those that the module has
 #            all                        check, host, vst3, au and app, those that the plugin has
 #            tests=<group> | ui=<group>  only that group of the check program (olympus ui=42, olympus tests=engine); refused when the
@@ -41,7 +42,7 @@ fast=""
 args=()
 for a in "$@"; do case "$a" in -v) verbose=1 ;; --fast) fast=1 ;; *) args+=("$a") ;; esac; done
 set -- ${args[@]+"${args[@]}"}
-[ $# -ge 1 ] || { sed -n '5,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 1 ] || { sed -n '5,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 
 name="$1"; shift
 if [ "$name" = suite ]; then
@@ -243,4 +244,11 @@ for t in ${run_list[@]+"${run_list[@]}"}; do
         *)         run_check "$t" "$exe" ${group_args[@]+"${group_args[@]}"} || status=1 ;;
     esac
 done
+
+# A server that was built says what the module really has: the documents' counts and the lists of scripts/claims.py are compared with it.
+if [[ " ${build_list[*]} " == *" ${Name}Mcp "* ]]; then
+    exe="$(find "$build" -type f -perm -u+x -name "${Name}Mcp" -not -path '*/CMakeFiles/*' 2>/dev/null | head -1)"
+    [ -n "$exe" ] || { echo "built ${Name}Mcp but did not find the executable" >&2; exit 1; }
+    python3 -I "$root/scripts/claims.py" live "$name" "$exe" || status=1
+fi
 exit $status

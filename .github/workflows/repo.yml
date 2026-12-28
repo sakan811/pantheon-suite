@@ -33,3 +33,5 @@ jobs:
           ! grep '^FAIL' facts.log
       - name: The hooks do what they say
         run: scripts/hooks/test.sh
+      - name: The check of the documents finds each kind of fault
+        run: python3 -I scripts/test_claims.py

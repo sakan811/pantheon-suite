@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Rules for the whole repository. A module's own rules are in `plugins/<name>/CLAUDE.md` or `apps/<name>/CLAUDE.md` (read when you work there). Every fact lives in one place; the others link to it. Every session loads this file, so it holds only what every task needs.
+Rules for the whole repository. A module's own rules are in `plugins/<name>/CLAUDE.md` or `apps/<name>/CLAUDE.md` (read when you work there). Every fact lives in one place, the code first; the others link to it, and `scripts/claims.py` compares what prose repeats ([rule](docs/conventions.md#facts-in-prose)). Every session loads this file, so it holds only what every task needs.
 
 ## Find your way: ask the scripts before opening files
 

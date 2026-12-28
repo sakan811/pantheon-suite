@@ -30,7 +30,7 @@ runs:
         if [ "$EVENT" = pull_request ] || [ "$EVENT" = push ]; then
           if [ -n "$BASE" ] && [ "$BASE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null \
              && files=$(git diff --name-only "$BASE" "$GITHUB_SHA"); then
-            grep -Eq "$PATHS|^cmake/|^scripts/build\.sh$|^\.github/actions/" <<< "$files" || relevant=false
+            grep -Eq "$PATHS|^cmake/|^scripts/(build\.sh|claims\.py)$|^\.github/actions/" <<< "$files" || relevant=false
           fi
         fi
         echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
