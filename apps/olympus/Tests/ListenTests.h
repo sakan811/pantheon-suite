@@ -340,7 +340,7 @@ inline void throughTheServer()
 
 inline void listenChecks()
 {
-    std::printf ("[128] listening tools: sections, chords, a note, a plugin and a comparison against signals with known answers; nothing in the session changes; 117 tools\n");
+    std::printf ("[128] listening tools: sections, chords, a note, a plugin and a comparison against signals with known answers; nothing in the session changes\n");
     listencheck::arrangementOfBars();
     listencheck::chordsAndKeys();
     listencheck::oneSound();

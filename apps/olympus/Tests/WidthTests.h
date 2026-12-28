@@ -286,7 +286,7 @@ inline void widthChecks()
         test::check (t.load (file, err) && t.scenes.size() == 1 && t.scenes[0]->strips[0].width == 0.5f, "the scene's width is in the file: " + err);
     }
 
-    // 12. MCP: describe reports the width; the server still lists 117 tools
+    // 12. MCP: describe reports the width; the server still lists all its tools
     {
         Session s;
         insertcheck::prepare (s);
@@ -299,6 +299,6 @@ inline void widthChecks()
         juce::var req;
         juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":103,\"method\":\"tools/list\"}", req);
         const auto tools = server.handle (req)["result"]["tools"];
-        test::check (tools.getArray() != nullptr && tools.getArray()->size() == 117, "the server still lists 117 tools");
+        test::check (tools.getArray() != nullptr && tools.getArray()->size() == test::kToolCount, "the server still lists all its tools");
     }
 }

@@ -1063,11 +1063,10 @@ void busSendSidechainChecks()
         const auto wavPathA = dcA.getFullPathName().replace ("\\", "\\\\");
         const auto wavPathB = dcB.getFullPathName().replace ("\\", "\\\\");
 
-        // Tool count is 61
         juce::var listReq;
         juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", listReq);
         const auto tools = server.handle (listReq)["result"]["tools"];
-        test::check (tools.size() == 117, test::fmt ("MCP tool count is 117 (got %d)", (int) tools.size()));
+        test::check (tools.size() == test::kToolCount, test::fmt ("MCP tool count is %d (got %d)", test::kToolCount, (int) tools.size()));
 
         test::check (! failed (call ("add_track", "{\"file\":\"" + wavPathA + "\",\"name\":\"Pad\"}")), "MCP add_track audio");
         test::check (! failed (call ("add_track", "{\"file\":\"" + wavPathB + "\",\"name\":\"Kick\"}")), "MCP add_track kick");
