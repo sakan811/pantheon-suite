@@ -12,6 +12,9 @@ namespace test
 {
 inline int failures = 0;
 
+// How many tools the MCP server has. The tests compare with this one number, and scripts/claims.py the documents with the server.
+inline constexpr int kToolCount = 117;
+
 inline void check (bool ok, const std::string& what)
 {
     std::printf ("  [%s] %s\n", ok ? "PASS" : "FAIL", what.c_str());
