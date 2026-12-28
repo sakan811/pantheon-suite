@@ -149,6 +149,10 @@ if missing: print(" ".join(missing))
     bad=$(python3 -I scripts/chains.py 2>&1)
     if [ -z "$bad" ]; then say ok chains "every plugin has its place, the same in README.md, docs/MODULES.md, the skill and Olympus' prompts"; else say FAIL chains "$bad"; fi
 
+    # numbers and names in prose against the code
+    bad=$(python3 -I scripts/claims.py 2>&1)
+    if [ -z "$bad" ]; then say ok claims "the counts, roles, names, files and headings the documents give are the code's"; else say FAIL claims "$(echo "$bad" | head -12 | tr '\n' ';')"; fi
+
     # every agent `route` can name is one that exists
     bad=$(sed -n '/^cmd_route/,/^}/p' scripts/facts.sh | grep -oE '"(repo|suite)-[a-z]+"' | tr -d '"' | sort -u | while read -r a; do [ -f ".claude/agents/$a.md" ] || echo "$a"; done | tr '\n' ' ')
     if [ -z "$bad" ]; then say ok route-agents "route names agents that exist"; else say FAIL route-agents "no such agent: $bad"; fi

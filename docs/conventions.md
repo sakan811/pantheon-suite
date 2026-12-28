@@ -12,6 +12,15 @@ What the root [CLAUDE.md](../CLAUDE.md) states in one line, for when a task touc
   screenshot cannot show it.
 - A new plugin or app starts with its screenshot in the README (the `new-plugin` skill's step 6).
 
+## Facts in prose
+
+The code owns every number and name; a document repeats one only where a script compares it. [scripts/claims.py](../scripts/claims.py) does that from the source in `scripts/facts.sh repo`, and against the running program each time `scripts/build.sh` builds an MCP server.
+
+- **A numeral before tools, presets, parameters, plugins, effects, instruments, apps or modules is the total** and must equal the code's (only the running plugin knows its parameters, so their number stands in the module's own documents alone). A part of them is written as a word ("two presets"). A module's document counts its own; to count another's, link to that module before the number. When the reader does not need the number, leave it out.
+- **A name in backticks exists:** a function, a constant, a file (by the path its `#include` uses, `pantheon/dsp/BandLink.h`), a test group, a heading behind a link. Only what looks like code is looked up (`suiteNames`, `load_preset`, `ui::PresetBox`, `presets()`), not a single plain word. Write a name whole: a shortened one (`add/remove_plugin`) is skipped, not checked. Mathematics that reads like a call, such as erf (x), stands without backticks.
+- **Every tool of an app's server is named** in its `docs/MCP.md`, or in its README when it has none. A README that names at least half of the factory presets names every one, `Init` and `Default` aside. [MODULES.md](MODULES.md) repeats the root README's role of each module.
+- Not checked by it: whether a sentence is true, and measured numbers. A README claim about sound or speed is backed by a test of the module.
+
 ## Installing on build
 
 A build folder made by `scripts/build.sh` does not install into `~/Library/Audio/Plug-Ins`, except:
@@ -27,7 +36,7 @@ The defaults of all the plugins and apps; a module's `CLAUDE.md` says only what 
 - **Standalone DSP tests:** Modules with JUCE-free `Source/DSP` compile `Tests/Tests.cpp` directly with `g++ -std=c++20 -O2 -I../../shared/dsp/include -ISource -ITests Tests/Tests.cpp` (also test with `-O3 -march=native` and `-O3 -ffast-math` separately).
 - **Real-time & NaN/Inf:** `Engine::process` allocates and locks nothing and replaces non-finite (`NaN`/`Inf`) samples with `0` on input; latency changes are reported on the message thread via `handleAsyncUpdate`.
 - **UI test gotchas:** `JUCE_MODAL_LOOPS_PERMITTED=1` is required for `runDispatchLoopUntil`; `Button::triggerClick()` is asynchronous (dispatch the message loop or use `press()`).
-- **UI & wiring defaults:** Editors use `shared/ui` (`ui::ScaledEditor<...>` / `ui::innerOf<...>`, `ui::Choice` & `ui::Toggle` bound to one parameter for good, `setSize()` called **last** in constructor). `Source/Presets.h` uses `shared/ui/Presets.h` (`ui::Preset`, `ui::Programs`, `ui::PresetBox`; `Undo` before `apvts`, `AbCompare` after `apvts`, active `abSlot` saved, slots unsaved). `Source/Advice.h` owns `adviceFor()` & `guideText()` (`ui::kMaxNoteChars`), restating README `### Limits`. `<NAME>_PLUGIN_NAME` in `CMakeLists.txt` matches `UI/<Name>Ui.h` (`UiCheck` pins it).
+- **UI & wiring defaults:** Editors use `shared/ui` (`ui::ScaledEditor<...>` / `ui::innerOf<...>`, `ui::Choice` & `ui::Toggle` bound to one parameter for good, `setSize()` called **last** in constructor). `Source/Presets.h` uses `pantheon/ui/Presets.h` (`ui::Preset`, `ui::Programs`, `ui::PresetBox`; `Undo` before `apvts`, `AbCompare` after `apvts`, active `abSlot` saved, slots unsaved). `Source/Advice.h` owns `adviceFor()` & `guideText()` (`ui::kMaxNoteChars`), restating README `### Limits`. `<NAME>_PLUGIN_NAME` in `CMakeLists.txt` matches `UI/<Name>Ui.h` (`UiCheck` pins it).
 - **Parameters & bypass:** Parameter IDs (`<name>::id`) are permanent (never rename or remove; bump `ParameterID` version for additions). Latency-reporting plugins use `pdsp::BypassDelay` in `processBlockBypassed` (except Harmonia).
 - **Code & commit conventions:** Allman braces, space before call parentheses, `juce::` qualified in headers; comments explain *why*; README claims backed by a test; commit by topic and end commit messages with `Co-Authored-By`.
 
