@@ -8,7 +8,8 @@ A tool that belongs to one capability (playlists, scenes, export, ...) is descri
 
 ### All tools by topic
 
-- **Project, tracks, clips, tempo, markers, loop, master:** create, read, change and delete.
+- **Project, tracks, clips, tempo, markers, loop, master:** create, read, change and delete. Among them `add_track`/`remove_track`, `add_clip`/`split_clip`, `set_tempo`/`set_time_signature`, `remove_marker`, `set_loop` and `set_master`.
+- **Plugins there are:** `list_plugins` (`query`: a name, a maker or a kind).
 - **Tempo:** `get_tempo_map`/`set_tempo_map` (points with ramps, meters, `dry_run`) and `convert_time` (bar, beats, ticks, samples, seconds).
 - **Stretch:** `stretch_clip` (a ratio, a length or from one bpm to another, plus pitch; `dry_run`), `detect_transients`.
 - **Silence and grid:** `strip_silence` (lists the regions it keeps; `dry_run`), `conform_to_tempo` (puts a track's transients on the grid; `dry_run`).
@@ -21,9 +22,9 @@ A tool that belongs to one capability (playlists, scenes, export, ...) is descri
 - **History:** `undo`/`redo`, `batch`, `get_journal`/`set_journal_file`/`replay_journal`.
 - **Snapshots:** `save_snapshot`/`list_snapshots`/`restore_snapshot`/`delete_snapshot`.
 - **Projects:** `list_recent`/`set_template_folder`/`list_templates`/`new_from_template`, `import_session`.
-- **Plugin chains:** `add/remove/move/bypass/set_plugin_wet/set_plugin_point/set_chain/copy_chain` (`≤ 64` plugins/chain, `≤ 128` target tracks), `route_sidechain`.
-- **Plugin settings:** `list/set_parameter` (text readback verified), `get/set_plugin_state` (base64), `plugin_notes`.
-- **Presets:** `list/load_preset` (the factory presets, and those the user saved in a plugin of this suite).
+- **Plugin chains:** `add_plugin`/`remove_plugin`/`move_plugin`/`bypass_plugin`/`set_plugin_wet`/`set_plugin_point`/`set_chain`/`copy_chain` (`≤ 64` plugins/chain, `≤ 128` target tracks), `route_sidechain`.
+- **Plugin settings:** `list_parameters`/`set_parameter` (text readback verified), `get_plugin_state`/`set_plugin_state` (base64), `plugin_notes`.
+- **Presets:** `list_presets`/`load_preset` (the factory presets, and those the user saved in a plugin of this suite).
 - **Monitor chain:** `get_monitor_chain` reads the saved chain; only the window changes it.
 - **Clips:** `set_clip` gain line (`gain_envelope`), layer and beat/sample `lock`, `add_marker` `lock`, `set_layering`, `set_automation_mode`.
 - **Clip effects:** `set_clip_effects` (a plugin chain rendered onto a clip).

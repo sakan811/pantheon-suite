@@ -54,7 +54,7 @@ Tests/               HostCheck.cpp (loads the VST3), TestSignals.h
 - per-band parameter ids -> `bandIds()`; adding / removing a band and switching its mode -> `addBand`, `removeBand`, `setBandMode`
   (the spectrum menu, the double-click menu and the band panel buttons all call these; Delete / Backspace in the spectrum calls
   `SpectrumView::keyPressed`, and removing a soloed band ends the solo there, `removeBandAndSolo`); CLEAR ALL -> `clearBands` (one undo step, none when no band is on; the editor ends the solo); bands pasted from another plugin
-  (`pdsp::link`, `shared/dsp/BandLink.h`) -> `pasteBands` (fill bands only)
+  (`pdsp::link`, `pantheon/dsp/BandLink.h`) -> `pasteBands` (fill bands only)
 - what a fill band's ABOVE read-out shows -> `FundamentalEngine::currentReachDb()` (the same energies the adaptive fill compares), published per band as `Engine::bandReachDb`
 - where a band really sits (minimum width, the 2 kHz fill limit), where its harmonics land (the zone the display shades) and which harmonics
   fit below Nyquist -> `effectiveRange()` / `harmonicSpan()` / `highestHarmonic()` / `harmonicReach()` (the adaptive measurement region) in `Band.h`
