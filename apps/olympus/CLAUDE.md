@@ -9,7 +9,7 @@ Build, test and snapshot commands live in [README.md](README.md) (`## Build & de
 - `OlympusMcp` is the MCP server target; `OLYMPUS_PLUGIN_DIR=$PWD/plugins/hermes/build scripts/build.sh olympus tests` runs the real plugin hosting check (run it by hand after touching `Catalog.h`).
 - `OlympusTests` and `OlympusUiCheck` need no built plugin and no audio device: plugins are `test::GainPlugin` (`Tests/TestPlugin.h`, a gain with two presets and an optional latency).
 - `UiCheck` runs headless with no display: it replaces `makeEditorWindow` so no native window is opened (a native window under a bare X server aborts the process).
-- There is no listening test. Real-time playback, the audio device and the plugin editors in their own windows are checked by a person on the Mac; say so in the commit.
+- There is no listening test: how it sounds is checked by a person. What a program can try on a real machine is in [scripts/proofs/](../../scripts/proofs) (each file's header says what), run by hand or by `scripts/todo.py prove`: `olympus-device` plays on the real output devices (`Tests/DeviceProbe.cpp`), `suite-daw` works the plugins' own windows as a DAW shows them (`Tests/DawProbe.mm`), `olympus-au-preset` and `olympus-ducking` use the server. Say in the commit which of them ran.
 
 ## Layout
 

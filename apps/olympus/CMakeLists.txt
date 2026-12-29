@@ -241,6 +241,35 @@ target_link_libraries(OlympusPlaybackProbe
 set_target_properties(OlympusPlaybackProbe PROPERTIES EXCLUDE_FROM_ALL TRUE OSX_ARCHITECTURES "${CMAKE_HOST_SYSTEM_PROCESSOR}")
 
 # ---------------------------------------------------------------------------------------
+# Device probe: plays a project through the machine's real output devices, muted, while parallel tracks and the device are switched, and says
+# whether the sound broke and whether parallel is faster. scripts/proofs/olympus-device.py runs it.
+#   cmake --build build --target OlympusDeviceProbe
+# ---------------------------------------------------------------------------------------
+juce_add_console_app(OlympusDeviceProbe PRODUCT_NAME "OlympusDeviceProbe")
+target_sources(OlympusDeviceProbe PRIVATE Tests/DeviceProbe.cpp)
+target_include_directories(OlympusDeviceProbe PRIVATE Tests)
+target_link_libraries(OlympusDeviceProbe
+    PRIVATE OlympusCore
+    PUBLIC
+        juce::juce_recommended_config_flags)
+set_target_properties(OlympusDeviceProbe PROPERTIES EXCLUDE_FROM_ALL TRUE OSX_ARCHITECTURES "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+
+# ---------------------------------------------------------------------------------------
+# DAW probe (macOS): loads one built plugin of the suite, AU or VST3, as a DAW does and works its window. It is a host of its own, without
+# Olympus' code; scripts/proofs/suite-daw.py runs it.
+#   cmake --build build --target OlympusDawProbe
+# ---------------------------------------------------------------------------------------
+if(APPLE)
+    juce_add_console_app(OlympusDawProbe PRODUCT_NAME "OlympusDawProbe")
+    target_sources(OlympusDawProbe PRIVATE Tests/DawProbe.mm)
+    target_compile_definitions(OlympusDawProbe PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=1 JUCE_MODAL_LOOPS_PERMITTED=1 ${PANTHEON_JUCE_DEFINITIONS})
+    target_link_libraries(OlympusDawProbe
+        PRIVATE juce::juce_audio_formats juce::juce_audio_processors juce::juce_gui_basics "-framework AudioToolbox" "-framework CoreAudioKit" "-framework Vision"
+        PUBLIC juce::juce_recommended_config_flags)
+    set_target_properties(OlympusDawProbe PROPERTIES EXCLUDE_FROM_ALL TRUE OSX_ARCHITECTURES "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+endif()
+
+# ---------------------------------------------------------------------------------------
 # Snapshot: renders the real window to a PNG over four synthetic stems, for design review and the README.
 #   cmake --build build --target OlympusSnapshot
 # ---------------------------------------------------------------------------------------

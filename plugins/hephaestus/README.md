@@ -123,7 +123,7 @@ in ──► gain ─┬─ dry (delayed by latency) ─────────
 | **Spectrum analyzer** / **CPU** | Bin-centred `-6.02 dBFS` → **-6.02 dB**, `4 kHz` @ `4.5 dB/oct` → **+2.98 dB**, off-bin `-7.44 dB`, left-only `-3 dB`; 6-band mix on Apple M4: **2 %** (no OS) → **15 %** (`8x`); 6 Octave bands on Linux: **9 %** |
 | **`HephaestusUiCheck` & `HephaestusHostCheck`** | Advice/presets, mouse add/select/drag/limits, Duplicate, user presets, UNDO/REDO/Cmd+Z, A/B, CLEAR ALL, REMOVE/solo, paste, bypassed latency; VST3 across 5 rates × 5 block sizes, latency `0/49/61/65`, legacy migration, `auval` pass |
 
-**Not yet verified:** Inside FL Studio itself (*pluginval* blocked by sandbox); manual mouse interaction in a DAW; Windows and Linux builds.
+**Not yet verified:** Inside a commercial DAW, and mouse work there; Windows and Linux builds. (*pluginval* passes for the VST3 at strictness 5 on a Mac.)
 
 ### Limits
 

@@ -42,7 +42,7 @@ struct Settings
     juce::String exportRange = "whole";
     // The count-in before a take (F5): 0, 1 or 2 bars of clicks before the take starts. A preference of the machine, saved beside the render's.
     int countInBars = 0;
-    // Tracks rendered on helper threads (Session::setParallelTracks): off by default, never tried on a real device. The output is the same bytes.
+    // Tracks rendered on helper threads (Session::setParallelTracks): off by default; tried on real devices by scripts/proofs/olympus-device.py. The output is the same bytes.
     bool parallelTracks = false;
     // Plugins that are installed but not licensed (exact catalog names, e.g. "Pro-R 2"). They load, yet may not process audio, so the
     // session description marks them `licensed: false` and `usable: false`, and the model must not rely on them.
