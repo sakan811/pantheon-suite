@@ -248,7 +248,7 @@ juce::String McpServer::instructions()
            "turns layered clips and crossfades on or off, set_tempo, set_time_signature, "
            "add_marker / set_marker / remove_marker, get_automation / set_automation, set_loop and set_master set the rest. save_scene, recall_scene and diff_scenes keep and compare mixes. Tracks, clips, markers and plugin slots are numbered from 0; a track may also "
            "be named, a plugin may be given by the start of its name ('hermes'). Call list_plugins first: only plugins that are installed can be used. "
-           "An installed plugin may hold only some of its maker's sounds (models, kits, libraries, amps), and no plugin tells which: list_library says what the user has, has not and has not said. Never suggest or name a sound as theirs from what you know of the product; ask about an unknown one, and keep the answer with set_library. "
+           "An installed plugin may hold only some of its maker's sounds (models, kits, libraries, amps), and no plugin tells which: list_library says what the user has, has not and has not said. Never suggest or name a sound as theirs from what you know of the product; ask about an unknown one, and keep the answer with set_library; for a few plugins detect_library can look first. "
            "Parameter values are 0..1, or text as the plugin shows it ('-3.0 dB'). Nothing is played: this server only edits and renders. "
            "Use analyze_audio for DSP mixing and mastering analysis of the session mix/stems, a single track, or an audio file "
            "(loudness, true peak, tonal balance, resonance, harshness, phase/mono compatibility, and inter-track masking). "
@@ -645,7 +645,7 @@ void McpServer::journalRecord (const juce::String& toolName, const juce::var& ar
 
 bool McpServer::readOnlyTool (const juce::String& n)
 {
-    static const char* const reads[] = { "project_info", "plugin_notes", "diff_scenes", "convert_time", "describe_midi", "detect_transients", "analyze_audio", "check_stems", "check_midi", "check_claims" };
+    static const char* const reads[] = { "project_info", "plugin_notes", "diff_scenes", "convert_time", "describe_midi", "detect_transients", "analyze_audio", "check_stems", "check_midi", "check_claims", "detect_library" };
     if (listen::Tools::handles (n)) return true;
     if (n.startsWith ("list_") || n.startsWith ("get_"))
         return true;

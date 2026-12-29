@@ -15,6 +15,7 @@
 #include "SessionImport.h"
 #include "Settings.h"
 #include "Snapshots.h"
+#include "SoundDetect.h"
 #include "Tempo.h"
 #include "UI/Diagnostics.h"
 
@@ -61,6 +62,8 @@ public:
     // The settings file the recent list and the template folder are kept in (Settings.h). Empty (the default): they live for this run only, and
     // nothing is written; the server's own main sets the real one, a test sets its own.
     void setSettingsFile (const juce::File& file);
+    // How detect_library looks (the tests give their own ways).
+    void setDetectWays (std::vector<detect::Way> ways) { detectWays = std::move (ways); }
 
     // One incoming message; the reply, or a void var for a notification (which has none).
     juce::var handle (const juce::var& request);
@@ -74,6 +77,7 @@ private:
     Editor& editor; // every timeline edit goes through it (the lock, the undo steps); the server never edits the timeline any other way
     juce::File windowReport;
     juce::File settingsFile;
+    std::vector<detect::Way> detectWays = detect::knownWays();
     juce::StringArray recent;       // list_recent: the projects opened or saved, newest first
     juce::String templateFolder;    // set_template_folder
     std::vector<SavedExportProfile> exportProfiles;   // set_export_profile
@@ -218,6 +222,7 @@ private:
     juce::var callLibrary (const juce::String& name, const juce::var& a, juce::String& error, bool& handled);
     juce::var listLibrary (const juce::var& a, juce::String& error) const;
     juce::var setLibrary (const juce::var& a, juce::String& error);
+    juce::var detectLibrary (const juce::var& a, juce::String& error);
     juce::var libraryJson (const juce::String& plugin) const;
     static void addLibraryTools (juce::Array<juce::var>& list);
 

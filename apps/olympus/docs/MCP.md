@@ -1,6 +1,6 @@
 # Olympus: the MCP server
 
-`OlympusMcp` speaks JSON-RPC 2.0 over stdio and has `119` tools over the same session as the window. How to build and register it is in the [README](../README.md#build--develop).
+`OlympusMcp` speaks JSON-RPC 2.0 over stdio and has `120` tools over the same session as the window. How to build and register it is in the [README](../README.md#build--develop).
 
 A tool that belongs to one capability (playlists, scenes, export, ...) is described with it in [REFERENCE.md](REFERENCE.md). `Tests [n]` is a group of `OlympusTests`.
 
@@ -25,7 +25,7 @@ A tool that belongs to one capability (playlists, scenes, export, ...) is descri
 - **Plugin chains:** `add_plugin`/`remove_plugin`/`move_plugin`/`bypass_plugin`/`set_plugin_wet`/`set_plugin_point`/`set_chain`/`copy_chain` (`≤ 64` plugins/chain, `≤ 128` target tracks), `route_sidechain`.
 - **Plugin settings:** `list_parameters`/`set_parameter` (text readback verified), `get_plugin_state`/`set_plugin_state` (base64), `plugin_notes`.
 - **Presets:** `list_presets`/`load_preset` (the factory presets, and those the user saved in a plugin of this suite).
-- **What the user has:** `list_library`/`set_library` ([below](#what-the-user-has-of-a-plugin)).
+- **What the user has:** `list_library`/`set_library`/`detect_library` ([below](#what-the-user-has-of-a-plugin)).
 - **Monitor chain:** `get_monitor_chain` reads the saved chain; only the window changes it.
 - **Clips:** `set_clip` gain line (`gain_envelope`), layer and beat/sample `lock`, `add_marker` `lock`, `set_layering`, `set_automation_mode`.
 - **Clip effects:** `set_clip_effects` (a plugin chain rendered onto a clip).
@@ -194,13 +194,16 @@ A tool that belongs to one capability (playlists, scenes, export, ...) is descri
 
 ## What the user has of a plugin
 
-An installed plugin may hold only some of its maker's sounds: a small edition of a bass or drum instrument has some of the models, a sample player only the libraries that were bought. No plugin tells a host which, so an agent that knows the product would count on sounds that are not there. Olympus keeps what the user said, in `settings.xml`, for every later session. Tests [137].
+An installed plugin may hold only some of its maker's sounds: a small edition of a bass or drum instrument has some of the models, a sample player only the libraries that were bought. Hardly any plugin tells a host which, so an agent that knows the product would count on sounds that are not there. Olympus keeps what the user said, in `settings.xml`, for every later session. Tests [137].
 
 - **`list_library`** answers for each plugin with the sounds the user has (`have`), has not (`missing`), and whether that is all they have (`complete`). With `plugin` and `sounds`, each sound is `have`, `missing` or `unknown`; a name that is only close to a known one is `unknown`, with `close_to`. `not_told` lists the instruments, sample players and amp modellers nobody has described: the agent is told to ask.
 - **`set_library`** keeps what the user said (`have`, `missing`, `complete`, `note`, `forget`, `clear`, and `licensed` for the plugin itself). It adds to what is there. It is a setting of the machine: no undo step, not in a batch, no `dry_run`.
+- **`detect_library`** looks on this machine, for the few plugins where that can be seen (`detectable` in `list_library`). It is a finding (`source` is `detected`), shown beside what the user said (`user_has_not_said`, `differs_from_user`), `unsure` holds the sounds the plugin gave no clear answer for, `folder_not_found` the registered libraries whose folder is not there, and it keeps nothing: the agent shows it, and `set_library` keeps what the user confirms. Tests [138].
+  - One bass instrument is asked: a fresh copy gets each sound's name in its state, and goes back to another sound when the user has no licence for it. A made-up name is asked for too; if that is kept, or the state is laid out differently, the tool says nothing can be said.
+  - For one sample player, on macOS, the libraries its maker's installer registered are read, and whether their folders are there (`folder_not_found`). Such a library is registered, which is no proof of a licence, and one that is not found is not called missing.
 - **Where it shows:** `list_plugins` (`unlicensed`, `partly_owned`, `not_told`), `set_instrument` and every plugin in `project_info` (`sounds_owned`), `list_presets` (`not_owned`, and `not_sure` for names that hold none of a `complete` list).
 - **What is refused:** `load_preset` and `measure_plugin` with a preset whose name holds the name of a missing sound, and `set_parameter` when the switch then shows a missing sound. Nothing is changed, and the refusal says how to correct the list. So a missing "Rock" also stops a preset called "Rock Ballad", until "Rock Ballad" is in `have`. An unknown sound is not refused. Under `complete`, a preset that names none of the user's sounds is loaded with a `warning`: its name may just say something else.
-- **What it cannot see:** it is what the user said, not a scan of their disk. A sound chosen in the plugin's own window, or inside a `set_plugin_state`, is not checked, a preset whose name does not say which sound it plays passes, and a switch is held to the `missing` list only, not to `complete`.
+- **What it cannot see:** it is what the user said; `detect_library` sees only a few plugins, and never fills it in. A sound chosen in the plugin's own window, or inside a `set_plugin_state`, is not checked, a preset whose name does not say which sound it plays passes, and a switch is held to the `missing` list only, not to `complete`.
 - The window has the same list: **PLUGINS > Sounds I have**. An answer given before a change in the window is stale. Window check [84].
 
 ## Anomalies and claims
