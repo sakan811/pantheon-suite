@@ -152,6 +152,45 @@ inline void onTheSession()
     test::check (strict.call ("check_claims", pmcp::object ({ { "claims", juce::Array<juce::var> { wide } } }), {}, no)["claims"][0]["verdict"].toString() == "unsupported", "half of a scale from 0 to 1 is no tolerance");
     test::check (verdict ("It is under -14 LUFS", "lufs", "<", -14.0, 0.0)["compared"].toString() == "lufs < -14.0", "a verdict says what was compared: " + verdict ("It is under -14 LUFS", "lufs", "<", -14.0, 0.0)["compared"].toString());
 
+    // a sentence says no more than its claims checked, and carries the doubts of the answer it rests on
+    {
+        pmcp::Harness h;
+        const auto finding = pmcp::object ({ { "kind", "clicks" }, { "suspected", true }, { "count", 4 } });
+        const auto mix = h.record ("x", pmcp::object ({ { "note", 60 } }), pmcp::object ({ { "lufs", -14.0 }, { "peak", -1.0 }, { "hz", 8000 }, { "bands", juce::Array<juce::var> { 1.0, 3.0 } },
+                                                                                        { "stems", juce::Array<juce::var> { pmcp::object ({ { "findings", juce::Array<juce::var> { finding } } }), pmcp::object ({ { "findings", juce::Array<juce::var>() } }) } }, { "not_looked_for", "wrong notes" } }), {});
+        const auto ask = [&] (std::initializer_list<juce::var> list) { juce::String none; return h.call ("check_claims", pmcp::object ({ { "claims", juce::Array<juce::var> (list) } }), {}, none); };
+        const auto both = "The mix is at -14 LUFS and peaks at -3 dBTP";
+        auto r = ask ({ claim (both, mix, "lufs", -14.0) });
+        test::check (r["claims"][0]["verdict"].toString() == "confirmed" && r["claims"][0]["numbers_not_checked"].size() == 1 && juce::exactlyEqual ((double) r["claims"][0]["numbers_not_checked"][0], -3.0) && ! (bool) r["all_confirmed"] && r["then"].toString().contains ("claim of its own"),
+                     "a second number that nobody checked is named, and the call is not all confirmed");
+        r = ask ({ claim (both, mix, "lufs", -14.0), claim (both, mix, "peak", -3.0) });
+        test::check (r["claims"][1]["verdict"].toString() == "contradicted" && r["claims"][0]["numbers_not_checked"].size() == 1, "a claim of its own finds it wrong, and a contradicted value vouches for nothing");
+        r = ask ({ claim ("The mix is at -14 LUFS and peaks at -1 dBTP", mix, "lufs", -14.0), claim ("It peaks at -1 dBTP", mix, "peak", -1.0) });
+        test::check ((bool) r["all_confirmed"] && ! r["claims"][0].hasProperty ("numbers_not_checked"), "two numbers with two claims are all confirmed");
+        r = ask ({ claim ("Band 2 is up 3 dB at note 60 (C4)", mix, "bands[1]", 3.0) });
+        test::check ((bool) r["all_confirmed"], "the place in a list, what the measurement was asked for and a note's name are no loose numbers: " + juce::JSON::toString (r, true));
+        r = ask ({ claim ("It is measured at 8 kHz", mix, "hz", 8000) });
+        test::check ((bool) r["all_confirmed"], "8 kHz is 8000 Hz");
+        r = ask ({ claim ("There are 4 clicks", mix, "stems[0].findings[0].count", 4), claim ("The second stem has 0 faults", mix, "stems[1].findings.size", 0), claim ("It is at -14 LUFS", mix, "lufs", -14.0) });
+        test::check ((bool) r["claims"][0]["suspected"] && ! r["claims"][1].hasProperty ("suspected") && r["claims"][1]["not_looked_for"].toString() == "wrong notes" && ! r["claims"][2].hasProperty ("not_looked_for"),
+                     "a suspected finding stays suspected, and 'no faults' comes with what was not looked for");
+
+        const auto named = h.record ("check", pmcp::object ({ { "files", juce::Array<juce::var> { "/s/kick_12.wav" } } }), pmcp::object ({ { "stems", juce::Array<juce::var> { pmcp::object ({ { "name", "Synth 2" }, { "count", 4 }, { "pan", 0.3 }, { "cutoff", "8.00 kHz" } }) } }, { "errors", 0 }, { "not_looked_for", "wrong notes" } }), {});
+        const auto loose = [&] (const char* sentence, const char* where, const juce::var& value) { return ask ({ claim (sentence, named, where, value) })["claims"][0]["numbers_not_checked"].size(); };
+        test::check (loose ("It has 4 clicks and 1 dropout", "stems[0].count", 4) == 1 && loose ("Stem 1 has 4 clicks", "stems[0].count", 4) == 0, "a place in a list vouches for a place, not for a count");
+        test::check (loose ("It has 4 clicks and 12 dropouts", "stems[0].count", 4) == 1 && loose ("kick_12.wav has 4 clicks", "stems[0].count", 4) == 0, "nor do the digits of a file's name");
+        test::check (loose ("Synth 2 is panned to 0.3", "stems[0].pan", 0.3) == 0 && loose ("Synth 2 is panned to 0.3 and 2 dB down", "stems[0].pan", 0.3) == 1, "a track's name is no figure, the same digit elsewhere is");
+        test::check (loose ("The cutoff is 8000 Hz", "stems[0].cutoff", "8.00 kHz") == 0, "8000 Hz is what the text 8.00 kHz says");
+        r = ask ({ claim ("No errors were found: 0", named, "errors", 0) });
+        test::check (r["claims"][0]["not_looked_for"].toString() == "wrong notes", "'no errors' comes with it too");
+        const auto setTo = h.record ("set_level", pmcp::object ({ { "db", -3 } }), pmcp::object ({ { "db", -2.5 } }), {});
+        test::check (ask ({ claim ("It was set to -3 and is at -2.5 dB", setTo, "db", -2.5) })["claims"][0]["numbers_not_checked"].size() == 1, "what a setting was asked for is not what it became");
+        auto isNot = claim ("The peak is not -3 dBTP", mix, "peak", -3.0);
+        pmcp::put (isNot, "op", "!=");
+        r = ask ({ isNot, claim (both, mix, "lufs", -14.0) });
+        test::check (! r["claims"][0].hasProperty ("numbers_not_checked") && r["claims"][1]["numbers_not_checked"].size() == 1, "what a value is not vouches for its own sentence alone");
+    }
+
     pmcp::Harness small;
     const auto longId = small.record ("x", pmcp::object ({ { "state", juce::String::repeatedString ("A", 5000) } }), pmcp::object ({ { "ok", true } }), {});
     juce::String none;
