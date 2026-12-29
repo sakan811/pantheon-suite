@@ -65,7 +65,7 @@ One claim per line; `[n]` is the group (`OlympusTests`) or section (`OlympusUiCh
 
 ### The MCP server
 
-- `119` MCP tools (`get_engine_stats` and `analyze_audio` among them).
+- `120` MCP tools (`get_engine_stats` and `analyze_audio` among them).
 - [107] Capabilities: the tools, profiles and MIDI ops are the server's own and each reported limit is the number its tool refuses past (`measure_over_time_rows`: the number it widens its steps to keep).
 - [127] What the server makes it can change and delete: MIDI clips, notes, controllers, automation lanes, markers, scenes, instruments, copies and missing files.
 - [136] Anomalies and claims: single faults put into clean stems and notes, each found alone and at its place; claims confirmed, contradicted, stale and unsupported, a second number that nobody checked, and a suspected finding that stays suspected.
@@ -75,6 +75,7 @@ One claim per line; `[n]` is the group (`OlympusTests`) or section (`OlympusUiCh
 - [135] `describe_chain` against plugins whose work the test made: a gain, a dip in one bar, a cut of the highs alone, a 4:1 compressor, ducking under a side-chain.
 - [131] The server's grid, arm and input, monitor chain and user presets.
 - [137] The user's sounds: `have`, `missing` or `unknown`, kept across sessions, shown with each plugin, and a missing one refused with nothing changed.
+- [138] Detected sounds: a plugin that refuses what the user has no licence for is seen through, one that takes a made-up name is not believed, registered libraries are read, and nothing is kept.
 
 ## OlympusUiCheck (75 UI/lifecycle groups)
 

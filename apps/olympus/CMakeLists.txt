@@ -99,6 +99,7 @@ target_sources(OlympusCore PRIVATE
     Source/Mcp/Checks.cpp
     Source/Mcp/Clips.cpp
     Source/Mcp/Library.cpp
+    Source/SoundDetect.cpp
     Source/Mcp/Mix.cpp
     Source/Mcp/Plugins.cpp
     Source/Mcp/Project.cpp

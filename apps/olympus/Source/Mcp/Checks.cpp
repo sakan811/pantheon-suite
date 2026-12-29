@@ -176,7 +176,7 @@ juce::String McpServer::evidenceFor (const juce::String& name, const juce::var& 
     static constexpr const char* writes[] = { "render_stems", "export_mix", "export_midi" };
     static constexpr const char* keeps[] = { "save_project", "set_journal_file", "set_export_profile", "set_template_folder", "set_library" };
     // these also tell of the project file, the journal, the saved settings and what the user has, which are the second line of the state
-    static constexpr const char* books[] = { "project_info", "get_capabilities", "get_journal", "list_templates", "list_recent", "list_library", "list_plugins", "list_presets" };
+    static constexpr const char* books[] = { "project_info", "get_capabilities", "get_journal", "list_templates", "list_recent", "list_library", "detect_library", "list_plugins", "list_presets" };
     const auto among = [&name] (const auto& names) { return std::any_of (std::begin (names), std::end (names), [&name] (const char* n) { return name == n; }); };
     if (! readOnlyTool (name) && ! among (writes) && ! among (keeps))
         ++changes;
