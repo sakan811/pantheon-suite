@@ -185,6 +185,13 @@ inline void onTheSession()
         test::check (r["claims"][0]["not_looked_for"].toString() == "wrong notes", "'no errors' comes with it too");
         const auto setTo = h.record ("set_level", pmcp::object ({ { "db", -3 } }), pmcp::object ({ { "db", -2.5 } }), {});
         test::check (ask ({ claim ("It was set to -3 and is at -2.5 dB", setTo, "db", -2.5) })["claims"][0]["numbers_not_checked"].size() == 1, "what a setting was asked for is not what it became");
+        const auto asked = h.record ("measure", pmcp::object ({ { "track", "Synth 2" }, { "gain", -3 } }), pmcp::object ({ { "lufs", -14.0 } }), {});
+        const auto flagged = [&] (const char* sentence) { return ask ({ claim (sentence, asked, "lufs", -14.0) })["claims"][0]["numbers_not_checked"].size(); };
+        test::check (flagged ("Synth 2 is at -14 LUFS") == 0 && flagged ("It is at -14 LUFS with 2 dropouts") == 1 && flagged ("It was moved to -3 dB and is at -14 LUFS") == 1, "what a call was asked for is no measurement, whatever the tool is called");
+        const auto two = h.record ("levels", pmcp::object ({}), pmcp::object ({ { "tracks", juce::Array<juce::var> { pmcp::object ({ { "name", "808 Kick" }, { "lufs", -14.0 } }), pmcp::object ({ { "name", "Synth 3" }, { "lufs", -16.0 } }) } } }), {});
+        const auto levels = "808 Kick is at -14 LUFS and Synth 3 at -16 LUFS";
+        test::check ((bool) ask ({ claim (levels, two, "tracks[0].lufs", -14.0), claim (levels, two, "tracks[1].lufs", -16.0) })["all_confirmed"], "one sentence on two tracks, each with its claim, is confirmed with both names");
+        test::check (ask ({ claim ("It is Synth 3", two, "tracks[1].name", "Synth 3"), claim ("It is at -14 LUFS with 3 clicks", two, "tracks[0].lufs", -14.0) })["claims"][1]["numbers_not_checked"].size() == 1, "a confirmed name vouches for no figure");
         auto isNot = claim ("The peak is not -3 dBTP", mix, "peak", -3.0);
         pmcp::put (isNot, "op", "!=");
         r = ask ({ isNot, claim (both, mix, "lufs", -14.0) });

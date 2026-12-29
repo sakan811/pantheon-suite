@@ -211,40 +211,44 @@ private:
     {
         auto out = sentence;
         const auto text = v.toString().replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false).trim();
-        if (v.isString() && text.length() < 200 && text.containsAnyOf ("0123456789") && juce::CharacterFunctions::isLetter (text[0]))
+        if (v.isString() && text.length() < 200 && text.containsAnyOf ("0123456789") && text.toLowerCase().containsAnyOf ("abcdefghijklmnopqrstuvwxyz"))
             for (const auto& n : { text, text.upToLastOccurrenceOf (".", false, false) })
                 if (n.containsAnyOf ("0123456789"))
                     for (int at = out.indexOfIgnoreCase (n); at >= 0; at = out.indexOfIgnoreCase (at + 1, n))
-                        if (! juce::CharacterFunctions::isDigit (out[at + n.length()])) out = out.substring (0, at) + "_" + out.substring (at + n.length());
+                        if (! juce::CharacterFunctions::isLetterOrDigit (out[at + n.length()]) && (at == 0 || ! juce::CharacterFunctions::isLetterOrDigit (out[at - 1]))) out = out.substring (0, at) + "_" + out.substring (at + n.length());
         return out;
     }
 
     // The numbers of a confirmed sentence that nothing in this call stands behind. "-14 LUFS with peaks at -3 dBTP", checked for the -14 alone, would pass off
-    // the -3 as checked too. Let through: `confirmed`, what a measurement was asked for (what a setting was asked for is not what it became), names of the things
-    // the value belongs to, and a place ("stem 2") that is the one looked at, counted from 0 or 1.
-    juce::Array<juce::var> notChecked (const juce::var& claim, const std::vector<double>& confirmed) const
+    // the -3 as checked too. Let through: `known` (the confirmed values), the names of the things the values belong to, and a place ("stem 2") that was looked
+    // at, counted from 0 or 1. What a call was asked for is no measurement: it vouches for names and places only. `same`: the confirmed claims with this sentence.
+    juce::Array<juce::var> notChecked (const std::vector<juce::var>& same, const std::vector<double>& known) const
     {
-        auto known = confirmed;
+        static constexpr const char* names[] = { "name", "stem", "stems", "plugin", "track", "tracks", "file", "files", "clip", "slot", "preset" };
         std::vector<double> places;
-        auto sentence = claim["claim"].toString();
-        const auto path = claim["path"].toString().trim(), id = claim["evidence"].toString().trim().toUpperCase();
-        for (const auto& e : entries)
-            if (e.id == id)
+        auto sentence = same.front()["claim"].toString();
+        const auto leaveOut = [&sentence] (const juce::var& o)
+        {
+            for (const char* key : names)
+                if (const auto* list = o[key].getArray()) for (const auto& item : *list) sentence = withoutName (sentence, item);
+                else sentence = withoutName (sentence, o[key]);
+        };
+        for (const auto& claim : same)
+        {
+            const auto path = claim["path"].toString().trim(), id = claim["evidence"].toString().trim().toUpperCase();
+            for (int i = path.indexOfChar ('['); i >= 0; i = path.indexOfChar (i + 1, '['))
+                places.push_back ((double) path.substring (i + 1).getIntValue());
+            for (const auto& e : entries)
             {
+                if (e.id != id) continue;
                 numbersOf (e.args, places);
-                if (! e.tool.startsWith ("set_") && ! e.tool.startsWith ("add_")) known.insert (known.end(), places.begin(), places.end());
-                if (auto* o = e.args.getDynamicObject()) for (const auto& p : o->getProperties())
-                {
-                    if (const auto* list = p.value.getArray()) for (const auto& item : *list) sentence = withoutName (sentence, item);
-                    else sentence = withoutName (sentence, p.value);
-                }
-                for (int end = path.length(); end >= 0; --end)
-                    if (end == 0 || end == path.length() || path[end] == '.' || path[end] == '[')
-                        if (const auto part = end == 0 ? std::optional<juce::var> (e.answer) : at (e.answer, path.substring (0, end)); part && part->getDynamicObject() != nullptr)
-                            for (const char* key : { "name", "stem", "plugin", "track", "file", "preset" }) sentence = withoutName (sentence, (*part)[key]);
+                leaveOut (e.args);
+                leaveOut (e.answer);
+                for (int end = path.length(); end > 0; --end)
+                    if (end == path.length() || path[end] == '.' || path[end] == '[')
+                        if (const auto part = at (e.answer, path.substring (0, end)); part && part->getDynamicObject() != nullptr) leaveOut (*part);
             }
-        for (int i = path.indexOfChar ('['); i >= 0; i = path.indexOfChar (i + 1, '['))
-            places.push_back ((double) path.substring (i + 1).getIntValue());
+        }
         juce::Array<juce::var> out;
         for (const auto& s : numbersIn (sentence))
         {
@@ -294,13 +298,20 @@ private:
         {
             if (! isConfirmed (i)) continue;
             std::vector<double> values;
+            std::vector<juce::var> same;
             for (int k = 0; k < out.size(); ++k)
             {
                 // "not -3" and "under -14" say nothing for another sentence that gives -3 or -14 as the value
                 const auto op = claims[k].hasProperty ("op") ? claims[k]["op"].toString().trim() : juce::String ("=");
-                if (isConfirmed (k) && (op == "=" || op == "==" || op == "contains" || claims[k]["claim"] == claims[i]["claim"])) numbersOf (claims[k]["value"], values);
+                if (! isConfirmed (k)) continue;
+                const bool sameSentence = claims[k]["claim"] == claims[i]["claim"];
+                if (sameSentence) same.push_back (claims[k]);
+                // a text is a figure when it begins like one ("8.00 kHz"), not when it is a name ("Synth 2")
+                const auto value = claims[k]["value"];
+                const bool figure = ! value.isString() || ! juce::CharacterFunctions::isLetter (value.toString().trim()[0]);
+                if (figure && (op == "=" || op == "==" || op == "contains" || sameSentence)) numbersOf (value, values);
             }
-            if (const auto left = notChecked (claims[i], values); ! left.isEmpty())
+            if (const auto left = notChecked (same, values); ! left.isEmpty())
             {
                 put (out[i], "numbers_not_checked", left);
                 loose = true;
