@@ -61,6 +61,35 @@ git -C "$tmp" switch -q -c topic
 expect 0 "an edit on a branch"                  edit_call "$tmp/README.md"
 expect 0 "commit on a branch"                   bash_call 'git commit -m x'
 expect 2 "back to main, then commit"            bash_call 'git switch main && git commit -m x'
+# a switch that may fail: the commit after it is on main then, unless it only runs when the switch worked. `topic` exists, `new` does not
+git -C "$tmp" switch -q main
+expect 2 "a branch that exists made again, then commit" bash_call 'git switch -c topic; git commit -m x'
+expect 2 "... with checkout -b, on two lines"   bash_call $'git checkout -b topic\ngit commit -m x'
+expect 2 "... a push instead"                   bash_call 'git switch -c topic; git push'
+expect 0 "... which names its branch"           bash_call 'git switch topic; git push -u origin topic'
+expect 0 "... or gone to when it exists"        bash_call 'git switch -c topic || git switch topic && git commit -m x'
+expect 0 "a branch reset with -C"               bash_call 'git switch -C topic && git commit -m x'
+expect 2 "a switch, then a commit in any case"  bash_call 'git switch topic; git commit -m x'
+expect 2 "... with a new branch"                bash_call $'git switch -c new\ngit commit -m x'
+expect 2 "... after more of the chain"          bash_call 'git switch -c new && git add -A; git commit -m x'
+expect 2 "... with its failure swallowed"       bash_call 'git switch -c new || true && git commit -m x'
+expect 2 "... or lost in a pipe"                bash_call 'set -e; git switch -c new 2>&1 | tail -1; git commit -m x'
+expect 0 "a commit at the end of the chain"     bash_call 'git switch -c new && git add -A && git commit -m x && git push -u origin new'
+expect 0 "a switch that ends the command"       bash_call 'git switch -c new || exit 1; git commit -m x'
+expect 0 "... after a word about it"            bash_call 'git switch -c new || { echo no; exit 1; }; git commit -m x'
+expect 0 "... or under set -e"                  bash_call $'set -euo pipefail\ngit switch -q -c new\ngit add -A; git commit -m x'
+expect 2 "... which a chain does not end"       bash_call 'set -e; git switch -c new && git add -A; git commit -m x'
+expect 0 "... or under set -o errexit"          bash_call 'set -o errexit; git switch -c new; git commit -m x'
+expect 2 "a switch in the background"           bash_call 'git switch -c new & git commit -m x'
+expect 0 "a commit where the switch worked"     bash_call 'if git switch -c new; then git add -A; git commit -m x; fi'
+expect 2 "... where it did not"                 bash_call 'if git switch -c new; then echo; else git commit -m x; fi'
+expect 2 "... and after both"                   bash_call 'if git switch -c new; then echo; fi; git commit -m x'
+for how in 'if true; then git' '! git' '/usr/bin/git' 'env git' 'command git' 'git --no-pager'; do
+    expect 2 "a commit on main as: $how"        bash_call "$how commit -m x"
+done
+expect 0 "a program that ends in git"           bash_call 'mygit commit -m x'
+expect 0 "a second switch settles the first"    bash_call 'git switch topic; git switch -c new && git commit -m x'
+git -C "$tmp" switch -q topic
 expect 2 "a generated agent"                    edit_call "$tmp/.claude/agents/module-owner.md"
 expect 0 "a hand-written agent"                 edit_call "$tmp/.claude/agents/builder.md"
 expect 0 "input that is not JSON"               python3 -I "$here/guard.py" < /dev/null

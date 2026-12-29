@@ -57,7 +57,7 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 
 ## orpheus
 
-- [ ] **dc49** hand: Open the app as built by `scripts/build.sh orpheus app`: it was last built on a Mac at `03ae0c2`.
+- [x] **dc49** hand: Open the app as built by `scripts/build.sh orpheus app`: it was last built on a Mac at `03ae0c2`. Done: the user opened the app built at 28fe13f on a Mac, and it opens normally
 - [x] **96e5** check: Turn a note knob by drag, mouse wheel, double-click and typing: one UNDO for each, and a plain click adds none. Proof: `orpheus ui=3` Done: `orpheus ui=3` passes at 582b29e with uncommitted changes (darwin): OrpheusUiCheck PASSED (0 failures) (log: apps/orpheus/build-fast/logs/OrpheusUiCheck.log)
 - [x] **4af2** check: Press UNDO on the keyboard in the middle of a drag of a note. Proof: `orpheus ui=3` Done: `orpheus ui=3` passes at 582b29e with uncommitted changes (darwin): OrpheusUiCheck PASSED (0 failures) (log: apps/orpheus/build-fast/logs/OrpheusUiCheck.log)
 - [ ] **a40c** hand: Listen to TRANSITION and to large shifts on a real singer: both are checked by measurement only.
@@ -77,5 +77,5 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 ## repo
 
 - [ ] **e2a3** hand: Decide whether the VST3 and Audio Unit SDK code that JUCE uses for hosting can be used this way under this repository's licence, then say so in [NOTICE.md](../NOTICE.md).
-- [ ] **c2e5** fix: `scripts/hooks/guard.py` takes a branch switch in a command as done even when it fails, so `git switch -c <a branch that exists>; git commit` is let through on main. Proved by a case in `scripts/hooks/test.sh`.
+- [x] **c2e5** fix: `scripts/hooks/guard.py` takes a branch switch in a command as done even when it fails, so `git switch -c <a branch that exists>; git commit` is let through on main. Proved by a case in `scripts/hooks/test.sh`. Done: scripts/hooks/test.sh: 9 cases of a switch that may fail were let through before and are refused now, and the usual safe forms still pass
 - [x] **69df** work: An item can name its proof, and `scripts/todo.py prove` runs it and ticks the item only when it passes: seen in `scripts/test_todo.py`, and by proving the open items a program can. Done: scripts/test_todo.py passes, and `prove` ticked 0b8a, 3276, dc2d, 6cd1, 96e5, 4af2, 932a and a4af
