@@ -48,7 +48,7 @@ bundled: this repository does not contain, download or redistribute any third-pa
 plugins stay under their own licences. The scan reads them on the user's machine (see [apps/olympus/README.md](apps/olympus/README.md)).
 
 The VST3 and Audio Unit SDK code that JUCE uses for this hosting is under the licences described above for JUCE's bundled components. Whether
-it can be used this way with this repository's licence has not been reviewed; that review is the open point.
+it can be used this way with this repository's licence has not been reviewed; that review is an item of [docs/TODO.md](docs/TODO.md).
 
 VST is a trademark of Steinberg Media Technologies GmbH, and Audio Units is a trademark of Apple Inc. (see Trademarks below).
 

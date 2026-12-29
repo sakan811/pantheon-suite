@@ -153,6 +153,10 @@ if missing: print(" ".join(missing))
     bad=$(python3 -I scripts/claims.py 2>&1)
     if [ -z "$bad" ]; then say ok claims "the counts, roles, names, files and headings the documents give are the code's"; else say FAIL claims "$(echo "$bad" | head -12 | tr '\n' ';')"; fi
 
+    # one to-do list, and nothing to do written elsewhere
+    bad=$(python3 -I scripts/todo.py check 2>&1)
+    if [ -z "$bad" ]; then say ok todo "what is left to do is in docs/TODO.md alone, and this branch's work has its item"; else say FAIL todo "$(echo "$bad" | head -12 | tr '\n' ';')"; fi
+
     # every agent `route` can name is one that exists
     bad=$(sed -n '/^cmd_route/,/^}/p' scripts/facts.sh | grep -oE '"(repo|suite)-[a-z]+"' | tr -d '"' | sort -u | while read -r a; do [ -f ".claude/agents/$a.md" ] || echo "$a"; done | tr '\n' ' ')
     if [ -z "$bad" ]; then say ok route-agents "route names agents that exist"; else say FAIL route-agents "no such agent: $bad"; fi

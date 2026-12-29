@@ -114,7 +114,7 @@ Audio Inputs ──► [Recorder: 32-bit float WAV] ──(stop: -latency clip)�
 
 - **Measured load is this process, offline, not the device.** `get_engine_stats` plays the session through `processBlock` in this process with no audio device; its load says nothing about the device's buffer, driver or other applications.
   - The window's own figures (`engine.json`) cover its last run: from the first tick that sees a play or record to the stop, counted from the run's start (its counts are baselined, and a new project or an open resets the engine's stats).
-- **What is not done** is in [docs/NOT_DONE.md](docs/NOT_DONE.md), and the rules for new work in [docs/RULES.md](docs/RULES.md); which shipped designs were adopted, built on top or are Olympus' own is in [Credits and design lineage](#credits-and-design-lineage).
+- **What Olympus does not do** is in [docs/LIMITS.md](docs/LIMITS.md), what is left to fix or check in [TODO.md](../../docs/TODO.md), and the rules for new work in [docs/RULES.md](docs/RULES.md); which shipped designs were adopted, built on top or are Olympus' own is in [Credits and design lineage](#credits-and-design-lineage).
 - **Tempo map.** The audio does not follow a tempo change.
   - A point can ramp linearly (in beats) to the next point's bpm, and the map can hold several meters; both are saved (project version 5 or later) and set by `set_tempo_map` or from the ruler's menu, which is pinned by tests `[78]` to `[80]`.
   - A clip, a MIDI clip or a marker is sample-locked by default; `set_clip` (`lock`; on a MIDI track the same `lock` sets its MIDI clip) and `add_marker` (`lock`) lock it to its beat, and a tempo change moves a locked item to that beat in the same undo step (`set_tempo_map` lists the `moves`, dry run too).

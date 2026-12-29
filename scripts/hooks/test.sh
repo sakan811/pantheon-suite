@@ -64,6 +64,17 @@ expect 2 "back to main, then commit"            bash_call 'git switch main && gi
 expect 2 "a generated agent"                    edit_call "$tmp/.claude/agents/module-owner.md"
 expect 0 "a hand-written agent"                 edit_call "$tmp/.claude/agents/builder.md"
 expect 0 "input that is not JSON"               python3 -I "$here/guard.py" < /dev/null
+cp "$here/../todo.py" "$tmp/scripts/"; mkdir -p "$tmp/docs"; echo "# To do" > "$tmp/docs/TODO.md"; git -C "$tmp" add -A
+git -C "$tmp" -c user.name=t -c user.email=t@example.com commit -q -m list; git -C "$tmp" branch -q -f main; echo "x=1" > "$tmp/scripts/a.sh"
+expect 2 "a commit of code without an item"     bash_call 'git add -A && git commit -m x'
+git -C "$tmp" switch -q main
+expect 2 "... on a branch made in that command" bash_call 'git switch -c other && git add -A && git commit -m x'
+git -C "$tmp" switch -q topic
+"$tmp/scripts/todo.py" add repo work "The script a.sh, proved by this test." > /dev/null
+expect 0 "... and with one"                     bash_call 'git add -A && git commit -m x'
+echo "- [ ] later" > "$tmp/notes.md"
+expect 2 "a commit with a list elsewhere"       bash_call 'git add -A && git commit -m x'
+rm "$tmp/notes.md" "$tmp/scripts/a.sh"; git -C "$tmp" checkout -q -- docs/TODO.md
 printf '#!/bin/sh\necho "FAIL x - y"\n' > "$tmp/scripts/facts.sh"; chmod +x "$tmp/scripts/facts.sh"
 expect 2 "a stop with a FAIL"                   stop_call false
 expect 0 "... asks once only"                   stop_call true
