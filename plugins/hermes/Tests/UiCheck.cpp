@@ -142,8 +142,8 @@ int main()
         other.prepareToPlay (44100.0, 512);
         juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
         other.getStateInformation (again);
-        check (other.referenceName().isEmpty() && other.whyNoReference().startsWith (passing.getFileName()) && savedPath (again) == passing.getFullPathName(),
-               "a reference that cannot be read again at a new sample rate is taken off, says so, and keeps its path");
+        check (other.referenceName().isEmpty() && other.whyNoReference() == passing.getFileName() + ": file not found" && savedPath (again) == passing.getFullPathName(),
+               "a reference that cannot be read again at a new sample rate is taken off, says that its file is not there, and keeps its path");
         other.prepareToPlay (48000.0, 512);
 
         // The message of a failed LOAD belongs to the session it was made in.

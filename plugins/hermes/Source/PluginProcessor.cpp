@@ -118,6 +118,8 @@ juce::String HermesProcessor::loadReference (const juce::File& file) { return ma
 // Else it is the user's, for the session loaded when they chose it (`session`, a value of sessionLoads).
 juce::String HermesProcessor::makeReference (const juce::File& file, bool forSession, int session)
 {
+    if (! file.existsAsFile())
+        return "file not found"; // moved away since it was loaded: a change of the sample rate reads it again
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
     if (reader == nullptr)
         return "Not an audio file this plug-in can read (WAV, AIFF, FLAC, OGG, MP3 where the system has it).";
