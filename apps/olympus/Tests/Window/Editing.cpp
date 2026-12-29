@@ -392,8 +392,8 @@ void section35()
 
             // recovery resets lastEditorHash too (if then saved, timer ticks keep it clean)
             w->editor.setGrid (Grid::Half);
-            proj.setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::seconds (60));
             test::check (w->autosaveNow(), "autosave written before recovery");
+            w->autosaveFile().setLastModificationTime (juce::Time::getCurrentTime() + juce::RelativeTime::seconds (30));   // newer than the project, whose own time is left alone
             gRecoverAnswer = true;
             test::check (w->offerRecovery() && w->session.dirty, "offerRecovery loads the autosave");
             gRecoverAnswer = false;
@@ -705,6 +705,21 @@ void section37()
         test::check (std::abs (v->session.tracks[0]->gainDb + 7.0f) < 0.01f && v->session.dirty && until == 0, "external slow recovery: the autosave is opened while the project is changed");
         gReplaceAsked.clear();
         test::check (! v->saveProject() && gReplaceAsked.size() == 1, "external slow recovery: a save then asks first");
+
+        // ... and while the question itself is on the screen
+        auto u = makeWindow (true, dir.getChildFile ("settings-3.xml"));
+        addSlow (*u);
+        test::check (w->autosaveNow(), "external change at the question: an autosave");
+        w->autosaveFile().setLastModificationTime (juce::Time::getCurrentTime() + juce::RelativeTime::seconds (30.0));
+        u->askRecover = [&] (const juce::String&)
+        {
+            proj.setLastModificationTime (juce::Time::getCurrentTime() + juce::RelativeTime::seconds (20.0));
+            return true;
+        };
+        u->openProjectRequested (proj);
+        gReplaceAsked.clear();
+        test::check (std::abs (u->session.tracks[0]->gainDb + 7.0f) < 0.01f && u->session.dirty, "external change at the question: the autosave is opened");
+        test::check (! u->saveProject() && gReplaceAsked.size() == 1, "external change at the question: a save then asks first");
         gErrors.clear();
     }
 }
