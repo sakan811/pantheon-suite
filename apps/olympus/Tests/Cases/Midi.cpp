@@ -632,6 +632,24 @@ void midiFileChecks()
         test::check (cut, "a note crossing a clip's end is cut there (absolute beat 19, 1 beat) and the note after it is dropped");
     }
 
+    // a note of no length, as a score's grace notes are: note-on and note-off at one tick, the off behind the on in the file. It is a very short note,
+    // not one that is held until the next of its pitch, and the next one keeps its own length. A lone note-off before a note-on ends nothing.
+    {
+        const auto file = dir.getChildFile ("grace.mid");
+        const juce::uint8 bytes[] = { 'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 'M', 'T', 'r', 'k', 0, 0, 0, 40,
+                                      0, 0x90, 62, 90, 0, 0x80, 62, 0, 96, 0x90, 62, 80, 96, 0x80, 62, 0,   // D4 with no length at beat 0, D4 for a beat at beat 1
+                                      0, 0x80, 64, 0, 0, 0x90, 64, 70, 96, 0x80, 64, 0,                     // a lone off, then E4 for a beat at beat 2
+                                      0, 0x90, 65, 90, 0, 0x80, 65, 0, 0, 0xff, 0x2f, 0 };      // F4 with no length, last
+        file.replaceWithData (bytes, sizeof (bytes));
+        std::vector<ImportedMidiTrack> tracks;
+        MidiTimeInfo time;
+        const bool read = readMidiFile (file, tracks, time, err) && tracks.size() == 1 && tracks[0].notes.size() == 4;
+        juce::String lengths;
+        if (read)
+            for (const auto& n : tracks[0].notes) lengths << n.pitch << ":" << juce::String (n.durationBeats, 3) << " ";
+        test::check (read && lengths.trim() == "62:0.010 62:1.000 64:1.000 65:0.010", "a note of no length is read as one tick, and the notes after it as they are: " + lengths + err);
+    }
+
     // type 1 with a tempo track first: two MIDI tracks write 3 tracks
     const auto two = dir.getChildFile ("two.mid");
     {

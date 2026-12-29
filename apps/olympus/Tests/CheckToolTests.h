@@ -48,6 +48,14 @@ inline void hungNoteInAFile()
                  "a .mid file is read with its tempo, a note that never ends and a note-off that ends nothing");
     const auto kinds = pmcp::checktests::kindsOf (pmcp::checkMidi (part).findings);
     test::check (kinds == "hung_note stray_note_off", "and both are found: " + kinds);
+    // a score's grace note: the note-off at the note-on's own tick, behind it in the file. It has no length; it does not hang.
+    const juce::uint8 grace[] = { 'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 'M', 'T', 'r', 'k', 0, 0, 0, 20,
+                                  0, 0x90, 62, 90, 0, 0x80, 62, 0, 96, 0x90, 62, 80, 96, 0x80, 62, 0, 0, 0xff, 0x2f, 0 };
+    const auto score = tempFolder().getChildFile ("grace.mid");
+    score.replaceWithData (grace, sizeof (grace));
+    const bool read = pmcp::readMidi (score, part).isEmpty() && part.notes.size() == 2;
+    const auto found = pmcp::checktests::kindsOf (pmcp::checkMidi (part).findings);
+    test::check (read && found == "zero_length" && near (part.notes[1].endBeat - part.notes[1].startBeat, 1.0, 0.001), "a grace note in a file is a note with no length, not one that hangs: " + found);
     test::check (pmcp::readMidi (tempFolder().getChildFile ("none.mid"), part).contains ("no file"), "a file that is not there is named");
 }
 
