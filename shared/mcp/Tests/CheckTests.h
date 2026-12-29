@@ -271,6 +271,24 @@ inline void notes()
     p.notes[40].startBeat += 0.08;
     alone ("one note 40 ms late", p, "off_grid", {}, 20.1);
     p = tune();
+    static constexpr int scale[] = { 60, 62, 64, 65, 67, 69, 71, 72 };
+    for (auto& n : p.notes) { n.startBeat = std::round (2.0 * n.startBeat) / 2.0; n.start = 0.5 * n.startBeat; }
+    for (int i = 0; i < 8; ++i) p.notes.push_back (note (32.0 + i / 16.0, 0.05, scale[i], 80 + i)); // a run in sixty-fourths,
+    for (int i = 0; i < 5; ++i) p.notes.push_back (note (33.0 + i / 5.0, 0.15, scale[i], 80 + i));  // and five in a beat
+    for (auto& n : p.notes) { n.start *= 2.0; n.end *= 2.0; }                                       // at 60 bpm, where they are 63 and 200 ms apart
+    p.tempos = { { 0.0, 0.0, 60.0 } };
+    alone ("notes written in sixty-fourths and in fives at a slow tempo", p, "");
+    p = tune();
+    for (auto& n : p.notes) { n.startBeat = std::round (2.0 * n.startBeat) / 2.0; n.start = 0.5 * n.startBeat; }
+    auto runs = p;
+    for (int i = 0; i < 7; ++i) runs.notes.push_back (note (std::round (96.0 * (32.0 + i / 7.0)) / 96.0, 0.1, scale[i], 80 + i)); // seven in a beat, in coarse ticks,
+    for (int i = 0; i < 4; ++i) runs.notes.push_back (note (33.0 + i / 12.0, 0.06, scale[i], 80 + i));                             // and triplets of sixteenths
+    runs.ticksPerBeat = 96.0;
+    alone ("notes written in sevens and in triplets of sixteenths", runs, "");
+    p.notes[40].startBeat += 1.0 / 12.0;
+    p.notes[40].start += 0.5 / 12.0;
+    alone ("one note alone 1/12 beat late: a slip that hits a fine grid", p, "off_grid", {}, 20.083);
+    p = tune();
     p.notes[41].pitch = 66;
     alone ("an F sharp in C major", p, "out_of_key", c, 20.5);
     MidiOptions range;

@@ -6,6 +6,8 @@
 #include "Session.h"
 #include "Tempo.h"
 
+#include <pantheon/mcp/MidiRead.h>
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -76,9 +78,9 @@ inline bool readMidiFile (const juce::File& file, std::vector<ImportedMidiTrack>
         return false;
     }
 
-    // createMatchingNoteOffs = false: a note with no note-off is ours to end (see below), not JUCE's
+    // a note with no note-off is ours to end (see below)
     juce::MidiFile midi;
-    if (! midi.readFrom (in, false))
+    if (! pmcp::readMidiEvents (in, midi))
     {
         error = file.getFileName() + " is not a Standard MIDI File.";
         return false;

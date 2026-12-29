@@ -5,6 +5,7 @@
 
 #include "Json.h"
 #include "MidiCheck.h"
+#include "MidiRead.h"
 #include "StemCheck.h"
 
 #include <functional>
@@ -175,11 +176,12 @@ inline juce::String readMidi (const juce::File& file, MidiPart& out, juce::MidiM
         return file.getFileName() + " is over 32 MB: not a MIDI file of a song.";
     juce::FileInputStream stream (file);
     juce::MidiFile midi;
-    if (! stream.openedOk() || ! midi.readFrom (stream, false)) // false: do not make up the note-offs that are missing
+    if (! stream.openedOk() || ! readMidiEvents (stream, midi))
         return file.getFileName() + " is not a MIDI file, or it is damaged.";
     const int ppq = midi.getTimeFormat();
     out = {};
     out.beatsKnown = ppq > 0;
+    out.ticksPerBeat = std::max (0, ppq);
     juce::MidiMessageSequence tempos;
     midi.findAllTempoEvents (tempos);
     for (const auto* e : tempos)

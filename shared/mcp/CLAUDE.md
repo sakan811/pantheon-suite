@@ -8,6 +8,7 @@ An agent cannot hear, and it fills what it does not know with what sounds likely
 
 - [StemCheck.h](include/pantheon/mcp/StemCheck.h) and [MidiCheck.h](include/pantheon/mcp/MidiCheck.h): the anomaly checks. Plain C++, no JUCE. [Finding.h](include/pantheon/mcp/Finding.h) is what they answer.
 - [FileChecks.h](include/pantheon/mcp/FileChecks.h): the same checks as the tools `check_stems` and `check_midi`: files in, JSON out.
+- [MidiRead.h](include/pantheon/mcp/MidiRead.h): reads a .mid file and keeps its notes of no length (JUCE puts a tick's note-offs first, so they would hang); Olympus' import uses it too.
 - [Harness.h](include/pantheon/mcp/Harness.h): evidence numbers, `check_claims`, `list_evidence`. [Json.h](include/pantheon/mcp/Json.h): schemas, and the refusal of an argument a tool does not have.
 - [Protocol.h](include/pantheon/mcp/Protocol.h): JSON-RPC, one message per line. Orpheus and the plugins use it; Olympus has its own (resources, prompts, a journal) and uses the harness and the checks.
 - [PluginServer.h](include/pantheon/mcp/PluginServer.h): the 12 tools of a plugin's server, made from the plugin itself: its parameters, presets and GUIDE. `pantheon_add_plugin_mcp` in [CMakeLists.txt](CMakeLists.txt) makes the target `<Name>Mcp`; the plugin's own part is `Source/McpMain.cpp`.

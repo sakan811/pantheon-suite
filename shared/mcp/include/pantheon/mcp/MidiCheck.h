@@ -35,6 +35,7 @@ struct MidiPart
     std::vector<MidiNote> notes;
     std::vector<MidiControl> controls;
     std::vector<MidiTempo> tempos;
+    double ticksPerBeat = 0.0; // of the file; 0: not from one
     int strayOffs = 0;      // note-offs that ended nothing
     bool beatsKnown = true; // false: a file timed in SMPTE frames has no beats, so no grid
 };
@@ -60,7 +61,7 @@ namespace midi
 inline constexpr int kDrums = 10;
 inline constexpr double kShortNote = 0.010, kGhostNote = 0.050, kSameTime = 0.005; // seconds
 inline constexpr int kGhostVelocity = 20, kFewNotes = 12, kCluster = 11;
-inline constexpr double kGridTolerance = 0.020, kOffGrid = 0.035; // seconds
+inline constexpr double kGridTolerance = 0.020, kOffGrid = 0.035, kOnTheTick = 0.0012; // seconds
 inline constexpr double kKeyFit = 0.92;
 
 inline Place placeOf (const MidiNote& n) { return { n.start, n.end, n.startBeat, n.channel, n.pitch, n.track }; }
@@ -137,11 +138,29 @@ inline void checkTiming (const std::map<std::pair<int, int>, Part>& parts, const
         if (fair != all.size() || (double) on < 0.8 * (double) all.size())
             continue;
         r.gridBeats = grid;
+        // Written there, on a grid so fine that a slip falls near it too: one note alone is no proof, a run or a tuplet is. So another note of the
+        // part has to be on the same fine grid beside it, and off the main one.
+        const auto exactly = [&] (const MidiNote& n, double fine)
+        {
+            const double halfTick = m.ticksPerBeat > 0.0 ? 0.55 * secondsPerBeat (n.startBeat) / m.ticksPerBeat : 0.0; // what writing it in ticks moves it
+            return std::fabs (off (n, fine)) <= std::max (kOnTheTick, halfTick);
+        };
+        const auto inARun = [&] (const MidiNote& n)
+        {
+            const auto& part = parts.at ({ n.track, n.channel });
+            for (const double fine : { 1.0 / 16.0, 1.0 / 12.0, 1.0 / 5.0, 1.0 / 7.0 })
+                if (exactly (n, fine))
+                    for (auto it = std::lower_bound (part.begin(), part.end(), n.startBeat - 2.1 * fine, [] (const MidiNote* a, double beat) { return a->startBeat < beat; });
+                         it != part.end() && (*it)->startBeat <= n.startBeat + 2.1 * fine; ++it)
+                        if (std::fabs ((*it)->startBeat - n.startBeat) > 0.5 * fine && exactly (**it, fine) && std::fabs (off (**it, grid)) > kGridTolerance)
+                            return true;
+            return false;
+        };
         Collect c ("off_grid", Severity::warning, true, "Most notes sit on one grid and these do not: a slip, or a push or a triplet that is meant.");
         for (const auto* n : all)
         {
             const double late = off (*n, grid);
-            const bool finer = std::fabs (off (*n, 0.125)) <= 0.008 || std::fabs (off (*n, 1.0 / 6.0)) <= 0.008;
+            const bool finer = std::fabs (off (*n, 0.125)) <= 0.008 || std::fabs (off (*n, 1.0 / 6.0)) <= 0.008 || inARun (*n);
             if (std::fabs (late) > kOffGrid && ! finer)
             {
                 c.add (placeOf (*n));
@@ -356,7 +375,7 @@ inline MidiReport checkMidi (const MidiPart& m, const MidiOptions& o = {})
 inline std::vector<std::string> midiChecks()
 {
     return { "hung notes and stray note-offs", "notes with no length, under 10 ms, or short and very soft", "doubles and overlaps of one pitch", "notes outside the range given", "notes more than 18 semitones from the rest of a part (12 notes or more)",
-             "velocity far from the rest, or all the same", "notes over 35 ms off the grid that at least 80% of the notes sit on", "notes outside the key (given, or guessed when one fits 92% of the notes' time)", "notes far longer than the rest", "more than ten notes at once",
+             "velocity far from the rest, or all the same", "notes over 35 ms off the grid that at least 80% of the notes sit on (not those on a grid of thirty-seconds or triplets, nor runs in sixty-fourths, fives or sevens)", "notes outside the key (given, or guessed when one fits 92% of the notes' time)", "notes far longer than the rest", "more than ten notes at once",
              "a sustain pedal or pitch bend left on", "tempos under 20 or over 400 bpm", "gaps of more than 16 beats" };
 }
 inline const char* midiNotChecked()
