@@ -11,7 +11,7 @@
 // [117] import_session (P9): a DAWproject file (a zip with project.xml and audio) comes into the open project as one undo step: audio tracks with
 // fader, pan and mute, their clips at their places, markers, and the tempo and meter of an empty project; what cannot come over is listed by name;
 // a dry run writes nothing; a file that is no DAWproject, a missing audio file and an unusable folder change nothing. The file is built here in the
-// format's shape: the format has not been checked against a file from another program.
+// format's shape, with what files of another DAW were seen to hold.
 namespace importcheck
 {
 inline juce::File makeProject (const juce::File& dir, const juce::String& xml, const juce::File& audio, const juce::String& entry)
@@ -88,6 +88,32 @@ inline void importSessionChecks()
             keysNamed = keysNamed || x.toString().contains ("'Keys'");
         }
         test::check (nameds && cutoffNamed && ! keysNamed, "it names what it leaves out: the plugins on Vocal and the cutoff automation of Drums, and not the notes of Keys, which come in");
+    }
+
+    // 1b. what another DAW writes and Olympus cannot hold yet is named too: a tempo and a meter that change, and a note clip that loops or starts inside
+    // its notes. A curve that only repeats the file's own tempo and meter, as such a file also has, is no loss.
+    {
+        const auto named = [&] (const juce::String& tempo, const juce::String& clip, const juce::String& folder)
+        {
+            const auto other = xml.replace ("</Lanes><Markers>", "</Lanes>" + tempo + "<Markers>").replace ("<Clip time=\"0\" duration=\"4\">", "<Clip time=\"0\" duration=\"4\"" + clip + ">");
+            const auto made = importcheck::makeProject (root.getChildFile (folder), other, tone, "audio/tone.wav");
+            Session s;
+            olympus::McpServer server (s);
+            const auto r = toolJson (toolCall (server, "import_session", "{\"path\":\"" + path (made) + "\",\"dry_run\":true}"));
+            juce::StringArray all;
+            if (const auto* list = r["skipped"].getArray())
+                for (const auto& x : *list) all.add (x.toString());
+            return all.joinIntoString ("; ");
+        };
+        const auto changes = named ("<TempoAutomation unit=\"bpm\"><Target parameter=\"id0\"/><RealPoint time=\"4\" value=\"90\"/><RealPoint time=\"4\" value=\"45\"/></TempoAutomation>"
+                                    "<TimeSignatureAutomation><Target parameter=\"id1\"/><TimeSignaturePoint time=\"0\" numerator=\"3\" denominator=\"4\"/><TimeSignaturePoint time=\"6\" numerator=\"4\" denominator=\"4\"/></TimeSignatureAutomation>",
+                                    " playStart=\"1\" loopStart=\"0\" loopEnd=\"2\"", "changes");
+        test::check (changes.contains ("tempo changes") && changes.contains ("meter changes"), "a tempo and a meter that change are named in skipped: " + changes);
+        test::check (changes.contains ("the loop of the note clip") && changes.contains ("the start inside the note clip"), "... and so are a note clip's loop and its start inside its notes");
+        const auto same = named ("<TempoAutomation unit=\"bpm\"><RealPoint time=\"0\" value=\"90\"/></TempoAutomation>"
+                                 "<TimeSignatureAutomation><TimeSignaturePoint time=\"0\" numerator=\"3\" denominator=\"4\"/></TimeSignatureAutomation>",
+                                 " playStart=\"0\" loopStart=\"0\" loopEnd=\"4\"", "same");
+        test::check (same.isNotEmpty() && ! same.contains ("changes") && ! same.contains ("note clip"), "a tempo, a meter and a loop that change nothing are not: " + same);
     }
 
     // 2. the import: tracks, faders, clips, markers, tempo, one undo step

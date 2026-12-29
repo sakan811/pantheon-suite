@@ -11,9 +11,10 @@
 #include <vector>
 
 // Reads a session written in the open DAWproject format (a zip holding project.xml and the audio) into what Olympus can carry over: the tempo and
-// the meter, the tracks with their fader, pan and mute, the audio clips and the markers. Everything else (plugins, automation, sends, note clips,
-// warping, track groups) is listed by name in `skipped`, so an import never loses something without saying so. Written from the format's public
-// description, not tested against files from other programs: the tests read files this module's own writer shape makes.
+// the meter, the tracks with their fader, pan and mute, the audio clips and the markers. Everything else (plugins, automation, sends,
+// warping, track groups, tempo and meter changes) is listed by name in `skipped`, so an import never loses something without saying so. Written from
+// the format's public description, and tried by hand on three songs that another DAW wrote (docs/LIMITS.md says what came of it); the tests read
+// files they build.
 namespace olympus::dawproject
 {
 // What an import reads or writes from a zip, by the size the zip's own table declares.
@@ -218,6 +219,9 @@ inline bool parse (const juce::File& file, Parsed& out, juce::String& error)
                                     note.channel = juce::jlimit (1, 16, n->getIntAttribute ("channel", 0) + 1);
                                     nc.notes.push_back (note);
                                 }
+                                const double loop = numberAttr (*c, "loopEnd", 0.0) - numberAttr (*c, "loopStart", 0.0);
+                                if (loop > 0.0 && loop < numberAttr (*c, "duration", 0.0) - 1.0e-3) out.skipped.add ("the loop of the note clip '" + nc.name + "' on '" + tr.name + "' (its notes come in once)");
+                                if (std::abs (numberAttr (*c, "playStart", 0.0)) > 1.0e-3) out.skipped.add ("the start inside the note clip '" + nc.name + "' on '" + tr.name + "' (it comes in from its first beat)");
                                 if (nc.durationBeats <= 0.0) { out.skipped.add ("a note clip on '" + tr.name + "' with no length (left out)"); continue; }
                                 tr.noteClips.push_back (nc);
                                 continue;
@@ -278,6 +282,21 @@ inline bool parse (const juce::File& file, Parsed& out, juce::String& error)
         if (const auto* markers = child (*arr, "Markers"))
             for (const auto* m : markers->getChildWithTagNameIterator ("Marker"))
                 out.markers.push_back ({ numberAttr (*m, "time", 0.0), m->getStringAttribute ("name", "Marker") });
+        // the whole song takes one tempo and one meter: a curve is a loss when it leaves them
+        if (const auto* curve = child (*arr, "TempoAutomation"))
+            for (const auto* p : curve->getChildIterator())
+                if (p->hasAttribute ("value") && std::abs (numberAttr (*p, "value", out.bpm) - out.bpm) > 1.0e-3)
+                {
+                    out.skipped.add (out.bpm > 0.0 ? "tempo changes (only the tempo " + juce::String (out.bpm, 2) + " is carried over)" : juce::String ("tempo changes"));
+                    break;
+                }
+        if (const auto* curve = child (*arr, "TimeSignatureAutomation"))
+            for (const auto* p : curve->getChildWithTagNameIterator ("TimeSignaturePoint"))
+                if (p->getIntAttribute ("numerator", out.numerator) != out.numerator || p->getIntAttribute ("denominator", out.denominator) != out.denominator)
+                {
+                    out.skipped.add (out.numerator > 0 ? "meter changes (only " + juce::String (out.numerator) + "/" + juce::String (out.denominator) + " is carried over)" : juce::String ("meter changes"));
+                    break;
+                }
         if (child (*arr, "Points") != nullptr) out.skipped.add ("automation of the arrangement");
     }
     if (out.tracks.empty())
