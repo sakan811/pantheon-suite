@@ -117,13 +117,14 @@ void MainComponent::applySounds (const juce::String& plugin, const SoundsDialog&
         library::Entry e;
         if (const auto* old = library::find (s.libraries, plugin)) e = *old;
         e.plugin = plugin;
+        const bool complete = answer.complete != before.complete ? answer.complete : e.complete; // before a name is taken out: an empty list drops it
         for (const auto& text : { before.have, before.missing })
             for (const auto& n : library::typed (text))
                 if (library::indexOf (have, n) < 0 && library::indexOf (missing, n) < 0) e.forget (n);
         const auto hadHave = library::typed (before.have), hadMissing = library::typed (before.missing);
         for (const auto& n : have) if (! hadHave.contains (n)) e.put (n, true);
         for (const auto& n : missing) if (! hadMissing.contains (n)) e.put (n, false);
-        if (answer.complete != before.complete) e.complete = answer.complete;
+        e.complete = complete;
         if (e.have.isEmpty()) e.complete = false;
         if (e.have.size() + e.missing.size() > library::kMaxSounds) { problem = "At most " + juce::String (library::kMaxSounds) + " sounds are kept for one plugin."; return; }
         if (library::find (s.libraries, plugin) == nullptr && ! e.empty() && (int) s.libraries.size() >= library::kMaxPlugins) { problem = "Sounds are kept for at most " + juce::String (library::kMaxPlugins) + " plugins."; return; }
