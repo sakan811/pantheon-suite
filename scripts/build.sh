@@ -4,9 +4,9 @@
 #
 # One way to configure, build and check a plugin or app of this repository, as fast as this machine allows.
 #
-#   scripts/build.sh [-v] [--fast] <name> [what...]
+#   scripts/build.sh [-v] [--fast | --universal] <name> [what...]
 #
-#   <name>   a folder of plugins/ or apps/ (hestia, aegis, orpheus, ...), or `suite`: every one of them, three at a time (default: bin)
+#   <name>   a folder of plugins/ or apps/ (hestia, aegis, orpheus, ...), or `suite`: every one of them, up to three at a time (default: bin)
 #   what     check (default)  the DSP tests and the editor check, built together and run
 #            tests | ui | snap | host   <Name>Tests, <Name>UiCheck, <Name>Snapshot, <Name>HostCheck (built and run; snap writes docs/screenshot.png;
 #                                       Harmonia's editor check is `HarmoniaDevTool selftest`, Themis' is ThemisSmoke; host
@@ -21,38 +21,51 @@
 #                                       for more than comparing it with a fixed word
 #            anything else              taken as a CMake target name, built (and run if it is a console tool)
 #   -v       print everything (so does CI, when the variable CI is set)
-#   --fast   for working on this machine: its own processor only (not a universal binary) and no link-time optimisation, in
-#            <module>/build-fast, which never installs. Measure DSP speed and install from the full build.
+#   --fast   without link-time optimisation, in <module>/build-fast, which never installs. Measure DSP speed and install from the full build.
+#   --universal   macOS: for both kinds of Mac (arm64 and x86_64), in <module>/build-universal, which never installs. It compiles everything twice.
+#
+# Without --universal a build is for this machine's processor only. It uses as many compilers at once as the cores and the memory carry.
 #
 # Without -v it prints what fails: the compiler's errors, its warnings about this repository's files, and of each check program the failing
 # lines under their group heading and the summary. The rest is in logs/ of the build folder: build.log and one <Program>.log for each program.
 #
 # What makes it quick: one `cmake --build` for all the targets asked for (so the cores are shared between them, not used
-# one target after another); every core; configure from nothing only when the build folder has no CMakeCache.txt, and again only when a CMakeLists
+# one target after another); configure from nothing only when the build folder has no CMakeCache.txt, and again only when a CMakeLists
 # changed (a Makefile folder: every time); Ninja for a new build folder, and ccache for every compile, when they are installed (`brew install ninja ccache`).
 # Each target compiles its own copy of JUCE, which is most of a cold build: ccache turns the second and later ones into cache hits.
 # A build folder made by this script does not install into the system plugin folders (except Themis' on macOS: `THEMIS_INSTALL_AFTER_BUILD` defaults to ON there and the script does not change it; the other *_INSTALL_AFTER_BUILD options stay off). A folder that
-# was configured with one of them ON keeps it (the script never changes a cache): building its vst3 or au target then copies the plugin into
+# was configured with one of them ON keeps it (of a cache the script changes only the processors, when it was made for others): building its vst3 or au target then copies the plugin into
 # ~/Library/Audio/Plug-Ins, replacing the copy there. A folder made before Harmonia and Hephaestus had the option takes its default, OFF.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 verbose=""; [ -z "${CI:-}" ] || verbose=1
-fast=""
+fast=""; universal=""
 args=()
-for a in "$@"; do case "$a" in -v) verbose=1 ;; --fast) fast=1 ;; *) args+=("$a") ;; esac; done
+for a in "$@"; do case "$a" in -v) verbose=1 ;; --fast) fast=1 ;; --universal) universal=1 ;; *) args+=("$a") ;; esac; done
 set -- ${args[@]+"${args[@]}"}
-[ $# -ge 1 ] || { sed -n '5,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 1 ] || { sed -n '5,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+
+[ -z "$universal" ] || [ "$(uname)" = Darwin ] || { echo "--universal is for a Mac" >&2; exit 2; }
+[ -z "$fast" ] || [ -z "$universal" ] || { echo "--fast or --universal, not both: --fast is for this machine" >&2; exit 2; }
+
+# What the machine carries: a compiler of a JUCE file takes a core and up to 1.5 GB, and one that has to swap is slower than one fewer.
+cores="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
+memory="$(($(sysctl -n hw.memsize 2>/dev/null || awk '/^MemTotal/ { print $2 * 1024 }' /proc/meminfo 2>/dev/null || echo 8589934592) / 1073741824))"
+least() { local n="$1"; [ "$2" -ge "$n" ] || n="$2"; [ "$n" -ge 1 ] || n=1; echo "$n"; }
+jobs="${PANTHEON_JOBS:-$(least "$cores" $((memory * 2 / 3)))}"
 
 name="$1"; shift
 if [ "$name" = suite ]; then
     [ $# -ge 1 ] || set -- bin
-    # Three at a time: linking leaves cores idle that another module's compiler can use. xargs ends with an error if any module failed.
+    # Up to three at a time: linking leaves cores idle that another module's compiler can use. xargs ends with an error if any module failed.
+    at_once="$(least 3 "$(least $((cores / 3)) $((memory / 8)))")"
+    export PANTHEON_JOBS="$(least "$cores" $((memory * 2 / 3 / at_once + 2)))"
     for d in "$root"/apps/*/CMakeLists.txt "$root"/plugins/*/CMakeLists.txt; do basename "$(dirname "$d")"; done \
-        | xargs -P 3 -I{} bash -c 'self="$1"; fast="$2"; verbose="$3"; name="$4"; shift 4; begin=$SECONDS; rc=0
-            out="$("$self" ${fast:+--fast} ${verbose:+-v} "$name" "$@" 2>&1)" || rc=$?
+        | xargs -P "$at_once" -I{} bash -c 'self="$1"; mode="$2"; verbose="$3"; name="$4"; shift 4; begin=$SECONDS; rc=0
+            out="$("$self" ${mode:+"$mode"} ${verbose:+-v} "$name" "$@" 2>&1)" || rc=$?
             printf "%s\n== %s: %s in %ss\n" "$out" "$name" "$([ $rc = 0 ] && echo ok || echo FAILED)" "$((SECONDS - begin))"; exit $((rc != 0))' \
-            _ "$root/scripts/build.sh" "$fast" "$verbose" {} "$@"
+            _ "$root/scripts/build.sh" "${fast:+--fast}${universal:+--universal}" "$verbose" {} "$@"
     exit
 fi
 dir=""
@@ -61,8 +74,9 @@ for base in plugins apps; do [ -f "$root/$base/$name/CMakeLists.txt" ] && dir="$
 Name="$(tr '[:lower:]' '[:upper:]' <<< "${name:0:1}")${name:1}"
 [ $# -ge 1 ] || set -- check
 
-jobs="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
-build="$dir/build${fast:+-fast}"
+build="$dir/build${fast:+-fast}${universal:+-universal}"
+processors=""
+[ "$(uname)" != Darwin ] || processors="$([ -n "$universal" ] && echo "arm64;x86_64" || uname -m)"
 logs="$build/logs"
 
 if [ ! -f "$build/CMakeCache.txt" ]; then
@@ -70,13 +84,16 @@ if [ ! -f "$build/CMakeCache.txt" ]; then
     command -v ninja >/dev/null && args+=(-G Ninja)
     command -v ccache >/dev/null && args+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_OBJCXX_COMPILER_LAUNCHER=ccache)
     [ "$name" != themis ] || args+=(-DTHEMIS_BUILD_SMOKE=ON)   # its editor check, which is off by default
-    if [ -n "$fast" ]; then
-        args+=(-DPANTHEON_LTO=OFF)
+    [ -z "$processors" ] || args+=("-DCMAKE_OSX_ARCHITECTURES=$processors")
+    [ -z "$fast" ] || args+=(-DPANTHEON_LTO=OFF)
+    if [ -n "$fast$universal" ]; then
         [ "$dir" != "$root/plugins/$name" ] || args+=("-D$(tr '[:lower:]' '[:upper:]' <<< "$name")_INSTALL_AFTER_BUILD=OFF")   # apps have none
-        [ "$(uname)" != Darwin ] || args+=("-DCMAKE_OSX_ARCHITECTURES=$(uname -m)")
     fi
     cmake "${args[@]}" >/dev/null
     command -v ccache >/dev/null || echo "note: ccache is not installed; \`brew install ccache\` makes every later build of JUCE a cache hit" >&2
+elif [ -n "$processors" ] && [ "$(sed -n 's/^CMAKE_OSX_ARCHITECTURES:[A-Z]*=//p' "$build/CMakeCache.txt")" != "$processors" ]; then
+    echo "note: ${build#"$root/"} is now for this machine's processor only ($processors), so it is compiled again once" >&2
+    cmake "-DCMAKE_OSX_ARCHITECTURES=$processors" "$build" >/dev/null
 fi
 
 # A CMakeLists.txt that changed since the last build may name new targets. CMake would find them only during the build, after the list below was

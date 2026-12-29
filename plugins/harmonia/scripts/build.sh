@@ -21,6 +21,7 @@ export SDKROOT="$SDK"
 
 cmake -S . -B build -G "Unix Makefiles" \
     -DCMAKE_BUILD_TYPE="$CONFIG" \
+    -DCMAKE_OSX_ARCHITECTURES="$(uname -m)" \
     -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" \
     -DCMAKE_OBJC_COMPILER="$CC" -DCMAKE_OBJCXX_COMPILER="$CXX" \
     -DCMAKE_OSX_SYSROOT="$SDK" \

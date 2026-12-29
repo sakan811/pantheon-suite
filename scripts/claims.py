@@ -182,7 +182,7 @@ def check_names(repo, out):
                     if not exists(p): out.append(where + "there is no file " + p)
                 quoted = re.sub(r"^([\w:]+) ?\([^()]*\)$", r"\1()", quoted)   # a call with arguments: the name is looked up
                 if identifier.fullmatch(quoted) and quoted not in FOREIGN and not all(w in words for w in re.findall(r"\w+", quoted)): out.append(where + "nothing in the code is called " + quoted)
-            for name in re.findall(r"scripts/build\.sh (?:-v |--fast )*([a-z]+)\b", line if fenced else " ".join(re.findall(r"`[^`]+`", line))):
+            for name in re.findall(r"scripts/build\.sh (?:-v |--fast |--universal )*([a-z]+)\b", line if fenced else " ".join(re.findall(r"`[^`]+`", line))):
                 if name not in repo.modules and name != "suite" and module != "harmonia": out.append(where + "build.sh knows no module " + name)
             if module and groups[module]:
                 for run in re.findall(r"[Tt]ests?\s((?:`?\[\d{1,3}\]`?(?:,? and |,? to |, | )?)+)", line):
