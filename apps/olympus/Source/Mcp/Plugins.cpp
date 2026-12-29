@@ -247,6 +247,7 @@ juce::var McpServer::callSlot (const juce::String& name, const juce::var& a, juc
     } pluginStep { editor, (name == "set_plugin_state" || name == "load_preset") ? editor.capturePluginEdit() : nullptr, name == "load_preset" ? "Load preset" : "Set plugin state" };
     const juce::ScopedLock sl (session.lock);
     juce::AudioPluginInstance* instance = nullptr;
+    juce::String pluginName; // as the catalog names it
     if (isInstrumentSlot)
     {
         if (! juce::isPositiveAndBelow (track, (int) session.tracks.size()) || session.tracks[(size_t) track]->instrument == nullptr)
@@ -255,12 +256,14 @@ juce::var McpServer::callSlot (const juce::String& name, const juce::var& a, juc
             return {};
         }
         instance = session.tracks[(size_t) track]->instrument->instance.get();
+        pluginName = session.tracks[(size_t) track]->instrument->plugin;
     }
     else
     {
         const auto& chain = isMaster ? session.masterChain : session.tracks[(size_t) track]->chain;
         if (! juce::isPositiveAndBelow (slot, (int) chain.size())) { error = "No plugin " + juce::String (slot) + (isMaster ? " on the master bus." : " on that track."); return {}; }
         instance = chain[(size_t) slot]->instance.get();
+        pluginName = chain[(size_t) slot]->plugin;
     }
     if (instance == nullptr) { error = "That plugin is not installed on this machine, so it has no settings to read or change."; return {}; }
     if (name == "list_parameters")
@@ -270,7 +273,7 @@ juce::var McpServer::callSlot (const juce::String& name, const juce::var& a, juc
         return parameters (*instance, query, changedOnly);
     }
     if (name == "set_parameter")
-        return setParameter (*instance, a, error);
+        return setParameter (*instance, pluginName, a, error);
     if (name == "get_plugin_state")
     {
         juce::MemoryBlock state;
@@ -286,17 +289,22 @@ juce::var McpServer::callSlot (const juce::String& name, const juce::var& a, juc
     }
     if (name == "list_presets")
     {
-        juce::Array<juce::var> list;
+        juce::Array<juce::var> list, notOwned, unsure;
+        const auto* owned = session.catalog.libraryOf (pluginName);
         for (int i = 0; i < instance->getNumPrograms(); ++i)
+        {
             list.add (object ({ { "index", i }, { "name", instance->getProgramName (i) } }));
-        const auto profile = profiles::profileFor (instance->getName());
+            if (owned != nullptr && owned->missingIn (instance->getProgramName (i)).isNotEmpty()) notOwned.add (instance->getProgramName (i));
+            else if (owned != nullptr && owned->doubtful (instance->getProgramName (i))) unsure.add (instance->getProgramName (i));
+        }
+        const auto profile = session.catalog.profileOf (pluginName);
         juce::Array<juce::var> buses;
         for (int i = 0; i < instance->getBusCount (false); ++i)
             buses.add (object ({ { "output", i }, { "channels", instance->getChannelCountOfBus (false, i) } }));
         juce::Array<juce::var> own;
         if (const auto files = userPresetsOf (*instance))
             for (const auto& presetName : files->names()) own.add (presetName);
-        return object ({ { "current", instance->getCurrentProgram() }, { "presets", list }, { "user_presets", own }, { "kind", profiles::kindName (profile.kind) },
+        return object ({ { "current", instance->getCurrentProgram() }, { "presets", list }, { "user_presets", own }, { "not_owned", notOwned }, { "not_sure", unsure }, { "sounds_owned", session.catalog.librarySummary (pluginName) }, { "kind", profiles::kindName (profile.kind) },
                          { "output_buses", buses }, { "state_bytes_hint", "get_plugin_state gives the full state" },
                          { "how_to_choose_a_sound", list.isEmpty() ? juce::String (profile.note).isEmpty() ? juce::String ("This plugin lists no presets to the host: choose in its own window, then get_plugin_state keeps the result.") : juce::String (profile.note) : juce::String() } });
     }
@@ -323,10 +331,13 @@ juce::var McpServer::callSlot (const juce::String& name, const juce::var& a, juc
             if (const auto idx = parseNonNegativeInt (wantedPreset))
                 found = *idx;
         if (! juce::isPositiveAndBelow (found, instance->getNumPrograms())) { error = "No preset '" + wantedPreset + "' (see list_presets)."; return {}; }
+        if (const auto why = session.catalog.presetProblem (pluginName, instance->getProgramName (found)); why.isNotEmpty()) { error = why; return {}; }
         session.dirty = true;
         instance->setCurrentProgram (found);
         pluginStep.changed = true;
-        return parameters (*instance);
+        auto answer = parameters (*instance);
+        if (const auto warning = session.catalog.presetWarning (pluginName, instance->getProgramName (found)); warning.isNotEmpty()) pmcp::put (answer, "warning", warning);
+        return answer;
     }
     handled = false;
     return {};
@@ -502,7 +513,7 @@ bool McpServer::textAsShown (const juce::String& shownIn, const juce::String& wa
         && askedParts.second.equalsIgnoreCase (saysParts.second);
 }
 
-juce::var McpServer::setParameter (juce::AudioPluginInstance& instance, const juce::var& a, juce::String& error)
+juce::var McpServer::setParameter (juce::AudioPluginInstance& instance, const juce::String& pluginName, const juce::var& a, juce::String& error)
 {
     juce::String which;
     if (! nameOrIndexArg (a["parameter"], which, error, "Give 'parameter' (id, name or number from list_parameters)."))
@@ -547,6 +558,16 @@ juce::var McpServer::setParameter (juce::AudioPluginInstance& instance, const ju
         found->endChangeGesture();
         error = "The plugin does not read '" + wantedText + "' as a value of '" + idOf (*found) + "' (it shows '"
                     + shownNow + "'), so nothing changed. Give 'value' as a number 0..1 (see list_parameters).";
+        return {};
+    }
+    // A switch that chooses a model shows its name: one the user does not have would load as silence or a demo.
+    if (const auto* owned = session.catalog.libraryOf (pluginName); owned != nullptr && ! juce::exactlyEqual (previous, found->getValue()) && library::indexOf (owned->missing, found->getCurrentValueAsText()) >= 0)
+    {
+        const auto shownNow = found->getCurrentValueAsText();
+        found->beginChangeGesture();
+        found->setValueNotifyingHost (previous);
+        found->endChangeGesture();
+        error = "The user does not have '" + shownNow + "' in " + pluginName + ", so nothing changed. list_library says what they have; if they have it after all, set_library with it in 'have'.";
         return {};
     }
     session.dirty = true;

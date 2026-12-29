@@ -416,6 +416,10 @@ public:
     std::function<bool (const juce::String&)> askReload;
     // "There is already a snapshot called ... Replace it?": true to replace.
     std::function<bool (const juce::String&)> askReplace;
+    // PLUGINS > Sounds I have: the fields of one plugin's dialog. The checks answer in its place (false: cancelled); empty: the dialog is shown.
+    struct SoundsDialog { juce::String have, missing; bool complete = false, licensed = true; };
+    std::function<bool (const juce::String& plugin, SoundsDialog&)> chooseSounds;
+    void openSoundsDialog (const juce::String& plugin);
     // A message that is not a problem (the render's result): a box by default.
     std::function<void (const juce::String&)> notify;
     std::function<void (const juce::File&)> reveal;   // the render's folder, shown in the file manager (replaceable: the checks show nothing)
@@ -647,6 +651,8 @@ private:
     void deleteAutosaves();                         // after a save, NEW, or a quit / open that drops the changes
     bool recoverFrom (const juce::File& autosave, const juce::File& project);   // false when the file cannot be read: nothing is changed
     void showPluginsMenu();
+    void applySounds (const juce::String& plugin, const SoundsDialog& before, const SoundsDialog& answer);
+    void takeLibraries();   // what the user has, from the settings file (the MCP server writes it too) into the catalog
     void showMixerSlotMenu (int track, int slot, juce::Rectangle<int> anchor);
     void toggleMixer();
     void addWetDryMenu (juce::PopupMenu& menu, int track, int slotIndex, float currentWet);

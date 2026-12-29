@@ -1,6 +1,6 @@
 # Olympus: the MCP server
 
-`OlympusMcp` speaks JSON-RPC 2.0 over stdio and has `117` tools over the same session as the window. How to build and register it is in the [README](../README.md#build--develop).
+`OlympusMcp` speaks JSON-RPC 2.0 over stdio and has `119` tools over the same session as the window. How to build and register it is in the [README](../README.md#build--develop).
 
 A tool that belongs to one capability (playlists, scenes, export, ...) is described with it in [REFERENCE.md](REFERENCE.md). `Tests [n]` is a group of `OlympusTests`.
 
@@ -25,6 +25,7 @@ A tool that belongs to one capability (playlists, scenes, export, ...) is descri
 - **Plugin chains:** `add_plugin`/`remove_plugin`/`move_plugin`/`bypass_plugin`/`set_plugin_wet`/`set_plugin_point`/`set_chain`/`copy_chain` (`≤ 64` plugins/chain, `≤ 128` target tracks), `route_sidechain`.
 - **Plugin settings:** `list_parameters`/`set_parameter` (text readback verified), `get_plugin_state`/`set_plugin_state` (base64), `plugin_notes`.
 - **Presets:** `list_presets`/`load_preset` (the factory presets, and those the user saved in a plugin of this suite).
+- **What the user has:** `list_library`/`set_library` ([below](#what-the-user-has-of-a-plugin)).
 - **Monitor chain:** `get_monitor_chain` reads the saved chain; only the window changes it.
 - **Clips:** `set_clip` gain line (`gain_envelope`), layer and beat/sample `lock`, `add_marker` `lock`, `set_layering`, `set_automation_mode`.
 - **Clip effects:** `set_clip_effects` (a plugin chain rendered onto a clip).
@@ -181,15 +182,26 @@ A tool that belongs to one capability (playlists, scenes, export, ...) is descri
 ### Resources and prompts
 
 - The server declares MCP `resources` and `prompts`.
-- `resources/list` and `resources/read` serve six JSON documents an agent can fetch without a tool call; an unknown uri is error -32002:
+- `resources/list` and `resources/read` serve seven JSON documents an agent can fetch without a tool call; an unknown uri is error -32002:
   - `olympus://project` (what `project_info` answers), `olympus://capabilities`, `olympus://snapshots`
-  - `olympus://tempo_map`, `olympus://plugins` and `olympus://plugin_notes`
+  - `olympus://tempo_map`, `olympus://plugins`, `olympus://library` and `olympus://plugin_notes`
 - Every tool in `tools/list` carries MCP `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`).
 - `list_parameters` accepts optional `query` and `changed_only` filters (returning `total`, `returned` and each parameter's `default`).
 - `prompts/list` and `prompts/get` serve five ways of working written in this server's tools:
   - `mix_stems` (argument `folder`), `master_mix` (`target_lufs`, default -14), `arrange_song` (`goal`)
   - `design_sound` (`sound`) and `check_session`
 - A test checks that each prompt names only tools that exist. Tests `[111]`.
+
+## What the user has of a plugin
+
+An installed plugin may hold only some of its maker's sounds: a small edition of a bass or drum instrument has some of the models, a sample player only the libraries that were bought. No plugin tells a host which, so an agent that knows the product would count on sounds that are not there. Olympus keeps what the user said, in `settings.xml`, for every later session. Tests [137].
+
+- **`list_library`** answers for each plugin with the sounds the user has (`have`), has not (`missing`), and whether that is all they have (`complete`). With `plugin` and `sounds`, each sound is `have`, `missing` or `unknown`; a name that is only close to a known one is `unknown`, with `close_to`. `not_told` lists the instruments, sample players and amp modellers nobody has described: the agent is told to ask.
+- **`set_library`** keeps what the user said (`have`, `missing`, `complete`, `note`, `forget`, `clear`, and `licensed` for the plugin itself). It adds to what is there. It is a setting of the machine: no undo step, not in a batch, no `dry_run`.
+- **Where it shows:** `list_plugins` (`unlicensed`, `partly_owned`, `not_told`), `set_instrument` and every plugin in `project_info` (`sounds_owned`), `list_presets` (`not_owned`, and `not_sure` for names that hold none of a `complete` list).
+- **What is refused:** `load_preset` and `measure_plugin` with a preset whose name holds the name of a missing sound, and `set_parameter` when the switch then shows a missing sound. Nothing is changed, and the refusal says how to correct the list. So a missing "Rock" also stops a preset called "Rock Ballad", until "Rock Ballad" is in `have`. An unknown sound is not refused. Under `complete`, a preset that names none of the user's sounds is loaded with a `warning`: its name may just say something else.
+- **What it cannot see:** it is what the user said, not a scan of their disk. A sound chosen in the plugin's own window, or inside a `set_plugin_state`, is not checked, a preset whose name does not say which sound it plays passes, and a switch is held to the `missing` list only, not to `complete`.
+- The window has the same list: **PLUGINS > Sounds I have**. An answer given before a change in the window is stale. Window check [84].
 
 ## Anomalies and claims
 
@@ -201,6 +213,7 @@ The checks are [shared/mcp](../../../shared/mcp/CLAUDE.md)'s, the same in every 
 - In the session's own tracks two things are not looked for, and the answer says so: samples that are not numbers (the render makes them silence) and an end cut off inside a sound (the render stops with the last clip). Export the stems and give them as `files` to check their ends. More than 64 tracks, or a session over 30 minutes, is refused before anything is rendered.
 - Each finding has a kind, a severity, how many, where, and `suspected`: true when the same numbers can be meant. `looked_for` and `not_looked_for` say what "nothing found" is worth.
 - **Evidence:** every answer ends with a number (`E7`). `check_claims` compares a sentence with the answer it rests on: `confirmed`, `contradicted` (with the real value), `stale` (the session or the file has changed since) or `unsupported` (no such evidence or value, or the sentence names another number). `list_evidence` lists what there is and what still holds. The last 500 answers are kept in memory, fewer when they are very long; the list shortens long arguments.
-- A dry run gets no evidence number: it says what would be. Rendering, exporting and saving leave measurements standing, but an answer about an export goes stale when its file is written again, and one of `project_info`, `get_capabilities`, `get_journal`, `list_templates` or `list_recent` with every save, setting or refused edit; every other call that is not a read makes it stale.
+- A dry run gets no evidence number: it says what would be. Rendering, exporting and saving leave measurements standing, but an answer about an export goes stale when its file is written again, and one of `project_info`, `get_capabilities`, `get_journal`, `list_templates`, `list_recent`, `list_library`, `list_plugins` or `list_presets` with every save, setting or refused edit; every other call that is not a read makes it stale.
+- **One claim, one value.** A sentence with a second number that no claim of the call checked is not `all_confirmed`: `numbers_not_checked` names it. A verdict on a finding that is only suspected says `suspected`, and one on a list of findings carries the check's `not_looked_for`.
 - `check_claims` compares numbers and texts. It cannot tell whether a sentence without evidence is true, and it does not see a claim the agent never hands over.
 - **An argument a tool does not have is refused**, also inside a `batch`, with the nearest real one: ignored in silence, it would look like an edit that was made.

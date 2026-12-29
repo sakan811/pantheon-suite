@@ -109,6 +109,7 @@ Tests/Cases/, Tests/*Tests.h the session's checks (OlympusTests); Tests/Window/ 
 - An import names what it leaves out, and writes audio before the session
 - Controllers play with the notes and are a plain list
 - The server's MIDI tools call the Editor's operators and add nothing of their own to the notes
+- What the user has of a plugin's sounds is what they said, and the settings file owns it
 - The listening tools change nothing and play fresh copies
 - A plugin is heard in place through `Slot::tap`, which only an offline render sets
 - An export renders the mix once as float and works on the result

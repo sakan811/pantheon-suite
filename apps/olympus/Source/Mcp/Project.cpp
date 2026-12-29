@@ -25,13 +25,21 @@ juce::var McpServer::callProject (const juce::String& name, const juce::var& a, 
                     continue;
                 found.add (object ({ { "plugin", n }, { "maker", d.manufacturerName }, { "format", d.pluginFormatName }, { "instrument", d.isInstrument },
                                      { "kind", profiles::kindName (profile.kind) }, { "family", juce::String (profile.family) },
-                                     { "how_to_choose_a_sound", juce::String (profile.note) } }));
+                                     { "how_to_choose_a_sound", juce::String (profile.note) }, { "licensed", ! session.catalog.isUnlicensed (n) },
+                                     { "sounds_owned", session.catalog.librarySummary (n) } }));
             }
             return object ({ { "matches", found }, { "note", found.isEmpty() ? "No installed plugin matches '" + query + "'. Call list_plugins without 'query', or rescan the plugin folders." : "" } });
         }
         juce::Array<juce::var> names;
-        for (auto& n : session.catalog.names()) names.add (n);
-        return object ({ { "installed", names }, { "note", names.isEmpty() ? "None found: plugins are installed as VST3 bundles (or Audio Units on macOS); see the Olympus README for the folders searched." : "" } });
+        juce::Array<juce::var> unlicensed, partly, notTold;
+        for (auto& n : session.catalog.names())
+        {
+            names.add (n);
+            if (session.catalog.isUnlicensed (n)) unlicensed.add (n);
+            if (session.catalog.libraryOf (n) != nullptr) partly.add (n);
+            else if (session.catalog.soldInParts (n)) notTold.add (n);
+        }
+        return object ({ { "installed", names }, { "unlicensed", unlicensed }, { "partly_owned", partly }, { "not_told", notTold }, { "note", names.isEmpty() ? "None found: plugins are installed as VST3 bundles (or Audio Units on macOS); see the Olympus README for the folders searched." : "" } });
     }
     if (name == "project_info")
         return session.describe();

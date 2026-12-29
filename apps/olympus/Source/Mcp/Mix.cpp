@@ -287,7 +287,9 @@ juce::var McpServer::callTrack (const juce::String& name, const juce::var& a, ju
         int lanesRemoved = 0;
         if (! editor.setTrackInstrument (track, a["plugin"].toString().trim(), error, &lanesRemoved)) return {};
         const juce::ScopedLock sl (session.lock);
-        return object ({ { "track", track }, { "instrument", session.tracks[(size_t) track]->instrument->plugin }, { "automation_lanes_removed", lanesRemoved } });
+        return object ({ { "track", track }, { "instrument", session.tracks[(size_t) track]->instrument->plugin }, { "automation_lanes_removed", lanesRemoved },
+                         { "licensed", ! session.catalog.isUnlicensed (session.tracks[(size_t) track]->instrument->plugin) },
+                         { "sounds_owned", session.catalog.librarySummary (session.tracks[(size_t) track]->instrument->plugin) } });
     }
     if (name == "add_midi_clip")
         return addMidiClip (track, a, error);

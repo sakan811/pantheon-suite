@@ -325,6 +325,44 @@ public:
         return false;
     }
 
+    const juce::StringArray& unlicensed() const { return unlicensedNames; }
+
+    // Which sounds of its plugins the user has (Settings::libraries): what the session's description, the server and the PLUGINS menu say of them.
+    void setLibraries (std::vector<library::Entry> entries) { libraryEntries = std::move (entries); }
+    const std::vector<library::Entry>& libraries() const { return libraryEntries; }
+    const library::Entry* libraryOf (const juce::String& name) const { return library::find (libraryEntries, name); }
+
+    // True for a plugin whose sounds are sold apart from it, so having it does not say which ones the user has: an instrument or an amp modeller that is not
+    // the suite's. Until the user has said, its sounds are unknown.
+    bool soldInParts (const juce::String& name) const
+    {
+        juce::PluginDescription d;
+        if (! describe (name, d) || suiteNames().contains (d.name)) return false;
+        return d.isInstrument || profiles::profileFor (d.name, d.manufacturerName).kind != profiles::Kind::generic;
+    }
+    // One line on what the user has of a plugin's sounds; empty for a plugin where the question does not arise.
+    juce::String librarySummary (const juce::String& name) const
+    {
+        if (const auto* e = libraryOf (name)) return e->summary();
+        return soldInParts (name) ? juce::String ("nobody has said which of its sounds the user has: ask before you name or count on one (list_library)") : juce::String();
+    }
+
+    // Why this preset is not to be loaded: it plays a sound the user does not have. Empty: nothing is known against it.
+    juce::String presetProblem (const juce::String& plugin, const juce::String& preset) const
+    {
+        const auto* e = libraryOf (plugin);
+        const auto lacks = e != nullptr ? e->missingIn (preset) : juce::String();
+        return lacks.isEmpty() ? juce::String()
+                               : "The name of the preset '" + preset + "' says it plays '" + lacks + "', which the user does not have in " + e->plugin + ". Nothing was changed. list_library says what they have; if they have it after all, set_library with it in 'have' (or with the preset's whole name, when it plays something else).";
+    }
+    // What to say of a preset that is let through all the same. Empty: nothing.
+    juce::String presetWarning (const juce::String& plugin, const juce::String& preset) const
+    {
+        const auto* e = libraryOf (plugin);
+        return e != nullptr && e->doubtful (preset) ? "The name '" + preset + "' holds none of the sounds the user has in " + e->plugin + ", and those are all they have: it may stay silent. Check it with describe_sound or ask."
+                                                    : juce::String();
+    }
+
     // The scan's description of the plugin `name` means (its maker, format and category); false if there is none.
     bool describe (const juce::String& name, juce::PluginDescription& out) const
     {
@@ -548,6 +586,7 @@ private:
     juce::KnownPluginList list;
     bool suiteOnlyMode = false;
     juce::StringArray unlicensedNames;
+    std::vector<library::Entry> libraryEntries;
     bool forgetBlacklistOnNextSave = false; // set by clearBlacklist: the next save writes the emptied blacklist instead of merging the file's
     std::vector<Internal> internals;
     juce::Array<juce::PluginDescription> all; // the made-in-code ones, then the scanned ones (see refresh)

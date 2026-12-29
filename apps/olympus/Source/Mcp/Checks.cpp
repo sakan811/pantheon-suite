@@ -159,19 +159,29 @@ juce::var McpServer::callChecks (const juce::String& name, const juce::var& a, j
     return name == "check_stems" ? checkStems (a, error) : checkMidi (a, error);
 }
 
+// Whether an answer says what the user has: project_info does, and so does every edit that answers with the session.
+static bool tellsOfLibrary (const juce::var& v)
+{
+    if (const auto* list = v.getArray()) return std::any_of (list->begin(), list->end(), tellsOfLibrary);
+    auto* o = v.getDynamicObject();
+    if (o == nullptr) return false;
+    if (o->hasProperty ("sounds_owned") || o->hasProperty ("licensed")) return true;
+    return std::any_of (o->getProperties().begin(), o->getProperties().end(), [] (const auto& p) { return tellsOfLibrary (p.value); });
+}
+
 juce::String McpServer::evidenceFor (const juce::String& name, const juce::var& a, const juce::var& answer)
 {
     if (pmcp::Harness::handles (name)) return {};
     // these write a file and leave the song as it was; anything else that is not a read may have changed it
     static constexpr const char* writes[] = { "render_stems", "export_mix", "export_midi" };
-    static constexpr const char* keeps[] = { "save_project", "set_journal_file", "set_export_profile", "set_template_folder" };
-    // these also tell of the project file, the journal and the saved settings, which are the second line of the state
-    static constexpr const char* books[] = { "project_info", "get_capabilities", "get_journal", "list_templates", "list_recent" };
+    static constexpr const char* keeps[] = { "save_project", "set_journal_file", "set_export_profile", "set_template_folder", "set_library" };
+    // these also tell of the project file, the journal, the saved settings and what the user has, which are the second line of the state
+    static constexpr const char* books[] = { "project_info", "get_capabilities", "get_journal", "list_templates", "list_recent", "list_library", "list_plugins", "list_presets" };
     const auto among = [&name] (const auto& names) { return std::any_of (std::begin (names), std::end (names), [&name] (const char* n) { return name == n; }); };
     if (! readOnlyTool (name) && ! among (writes) && ! among (keeps))
         ++changes;
     const bool filesOnly = (given (a, "file") || given (a, "files")) && ! given (a, "track") && ! given (a, "snapshot") && readOnlyTool (name);
-    const auto state = filesOnly ? juce::String() : among (books) || among (keeps) ? stateText() : stateText().upToFirstOccurrenceOf ("\n", false, false);
+    const auto state = filesOnly ? juce::String() : among (books) || among (keeps) || tellsOfLibrary (answer) ? stateText() : stateText().upToFirstOccurrenceOf ("\n", false, false);
     return harness.record (name, a, answer, state, among (writes));
 }
 

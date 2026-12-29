@@ -802,6 +802,7 @@ private:
                 if (at < 0 && (names[i].equalsIgnoreCase (wanted) || wanted == juce::String (i))) at = i;
             }
             if (at < 0) { error = "No preset '" + wanted + "'. It has: " + names.joinIntoString (", ") + "."; return {}; }
+            if (const auto why = session.catalog.presetProblem (specs[0].plugin, names[at]); why.isNotEmpty()) { error = why; return {}; }
             p.setCurrentProgram (at);
             preset = names[at];
         }

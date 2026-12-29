@@ -19,6 +19,7 @@ Olympus:
 - [ ] Record from a real interface and from a MIDI keyboard (the first use shows the microphone prompt): the take lands in place.
 - [ ] A third-party plugin on a track and a correction plugin in the monitor chain: open, edit, save, reopen.
 - [ ] Parallel tracks on, with a real audio device: switch it on and off, and change the device, while playing. No dropout after the switch, no freeze (the worker threads join the device's workgroup on macOS only).
+- [ ] **PLUGINS > Sounds I have**, with a real instrument that is only partly owned: the dialog fits its text, and the server refuses a preset of a missing sound (what names the plugin gives its presets decides that).
 - [ ] Save over another project's file, and over a file the server changed: each asks first.
 - [ ] Render stems into a folder that holds audio the project uses: refused, and nothing is written.
 - [ ] A plugin's Wet / Dry menu, and "New group..." in a track's menu: one UNDO takes each back.

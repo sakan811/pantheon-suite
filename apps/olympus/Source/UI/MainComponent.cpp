@@ -396,6 +396,7 @@ MainComponent::MainComponent (Options options) : opts (options)
     {
         // the last scan is loaded; the folders are read again only when there is none, or when the user asks (PLUGINS > Rescan plugins)
         session.catalog.setUnlicensed (settings.unlicensedPlugins);
+        session.catalog.setLibraries (settings.libraries);
         session.catalog.setSuiteOnly (settings.scanSuiteOnly);
         const bool cached = session.catalog.loadCache (Settings::pluginCacheFile (opts.settingsFile));
         if (! cached)

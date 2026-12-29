@@ -24,6 +24,8 @@ void McpServer::setSettingsFile (const juce::File& file)
         recent = st.recentProjects;
         templateFolder = st.templateFolder;
         exportProfiles = st.exportProfiles;
+        session.catalog.setUnlicensed (st.unlicensedPlugins);
+        session.catalog.setLibraries (st.libraries);
     }
 }
 
@@ -73,6 +75,7 @@ juce::var McpServer::handle (const juce::var& request)
         if (dryRun) named.getDynamicObject()->removeProperty ("dry_run");
         for (const auto& t : *listed.getArray())
             if (t["name"].toString() == name) error = pmcp::unknownArgument (t["inputSchema"], named);
+        refreshShared(); // what the user has may have been changed in the window
         if (error.isEmpty() && dryRun && ! hasOwnDryRun (name) && ! readOnlyTool (name))
         {
             if (! batchable (name, callArgs))
@@ -127,6 +130,7 @@ juce::var McpServer::handle (const juce::var& request)
         {
             if (uri != r.uri) continue;
             juce::String error;
+            refreshShared();
             const auto out = call (r.tool, object ({}), error);
             if (error.isNotEmpty()) return failure (id, -32603, error);
             juce::Array<juce::var> contents;
@@ -187,6 +191,7 @@ const std::vector<McpServer::Resource>& McpServer::resourceList()
         { "olympus://snapshots", "Snapshots", "The named checkpoints of the project (what list_snapshots answers).", "list_snapshots" },
         { "olympus://tempo_map", "The tempo map", "Tempo points and meters with ticks, samples and seconds (what get_tempo_map answers).", "get_tempo_map" },
         { "olympus://plugins", "Installed plugins", "The plugins installed and available to host (what list_plugins answers).", "list_plugins" },
+        { "olympus://library", "The user's sounds", "Which models, kits and libraries of each plugin the user has and has not (what list_library answers).", "list_library" },
         { "olympus://plugin_notes", "Guide and session notes", "What Olympus is for and the warnings/info notes about this session (what plugin_notes answers).", "plugin_notes" } };
     return list;
 }
@@ -207,10 +212,10 @@ const std::vector<McpServer::Prompt>& McpServer::promptList()
           "then export_mix (dry_run first) with normalise_to set to the target, which only makes up the last fraction of a dB and stays under the true-peak ceiling, and read the 'analysis' of each file it answers." },
         { "arrange_song", "Improve the arrangement of the song in this session.", "goal", "What the song should do or be like", "a clear build with one high point",
           "Work on the arrangement of this session towards: {arg}. save_snapshot first. Call describe_arrangement, describe_harmony and describe_rhythm, and view_audio if you can see pictures; tell the user in plain words what the song does now, bar by bar. "
-          "Then change who plays when before adding anything: mute or delete parts to make room, add_midi_clip and add_notes for a part that is missing, automation or level for builds; put markers on the sections. Keep notes in the key and parts out of each other's range unless the user wants otherwise. "
+          "Before you give a part to an instrument, list_library says which sounds of it the user has. Then change who plays when before adding anything: mute or delete parts to make room, add_midi_clip and add_notes for a part that is missing, automation or level for builds; put markers on the sections. Keep notes in the key and parts out of each other's range unless the user wants otherwise. "
           "After each change call describe_arrangement again and check that its 'change' line says what you meant. Compare with the snapshot at the end and list for the user what to listen for, since you cannot hear it." },
         { "design_sound", "Shape an instrument's sound towards a description.", "sound", "The sound wanted, in words", "the sound the user described",
-          "Shape a sound towards: {arg}. Put the words into numbers first: attack, whether it holds, brightness over time, harmonics, noise, movement, width. Put an instrument on a MIDI track (add_track, set_instrument), try list_presets for a near start, and call describe_sound at the notes and velocities the part will play. "
+          "Shape a sound towards: {arg}. Put the words into numbers first: attack, whether it holds, brightness over time, harmonics, noise, movement, width. Call list_library: use only plugins and sounds the user has, and ask about the ones it does not know. Put an instrument on a MIDI track (add_track, set_instrument), try list_presets for a near start, and call describe_sound at the notes and velocities the part will play. "
           "Change one or two parameters, call describe_sound again and keep the change only if its numbers moved the right way. Then add effects and check each with measure_plugin. Tell the user what you changed and why, and ask them to listen: you cannot." },
         { "check_session", "Look over the session for problems before a render.", nullptr, nullptr, nullptr,
           "Call project_info, get_capabilities and plugin_notes, and list the tracks that are muted, missing audio, or have a chain with a bypassed plugin. "
@@ -243,6 +248,7 @@ juce::String McpServer::instructions()
            "turns layered clips and crossfades on or off, set_tempo, set_time_signature, "
            "add_marker / set_marker / remove_marker, get_automation / set_automation, set_loop and set_master set the rest. save_scene, recall_scene and diff_scenes keep and compare mixes. Tracks, clips, markers and plugin slots are numbered from 0; a track may also "
            "be named, a plugin may be given by the start of its name ('hermes'). Call list_plugins first: only plugins that are installed can be used. "
+           "An installed plugin may hold only some of its maker's sounds (models, kits, libraries, amps), and no plugin tells which: list_library says what the user has, has not and has not said. Never suggest or name a sound as theirs from what you know of the product; ask about an unknown one, and keep the answer with set_library. "
            "Parameter values are 0..1, or text as the plugin shows it ('-3.0 dB'). Nothing is played: this server only edits and renders. "
            "Use analyze_audio for DSP mixing and mastering analysis of the session mix/stems, a single track, or an audio file "
            "(loudness, true peak, tonal balance, resonance, harshness, phase/mono compatibility, and inter-track masking). "
@@ -454,7 +460,7 @@ juce::var McpServer::toolAnnotations (const juce::String& n)
                               || n == "set_plugin_wet" || n == "set_plugin_point" || n == "bypass_plugin"
                               || n == "load_preset" || n == "set_master" || n == "set_tempo" || n == "set_time_signature"
                               || n == "set_loop" || n == "set_grid" || n == "set_punch" || n == "set_layering" || n == "set_marker" || n == "set_automation_mode"
-                              || n == "set_template_folder" || n == "set_export_profile" || n == "set_journal_file";
+                              || n == "set_template_folder" || n == "set_library" || n == "set_export_profile" || n == "set_journal_file";
     return object ({ { "readOnlyHint", isRead },
                      { "destructiveHint", isDestructive },
                      { "idempotentHint", isIdempotent },
@@ -490,11 +496,11 @@ void McpServer::changeShared (const std::function<void (Settings&)>& change)
     st.recentProjects = recent;
     st.templateFolder = templateFolder;
     st.exportProfiles = exportProfiles;
+    st.unlicensedPlugins = session.catalog.unlicensed();
+    st.libraries = session.catalog.libraries();
     if (settingsFile != juce::File()) st.updateShared (settingsFile, change);
     else change (st);
-    recent = st.recentProjects;
-    templateFolder = st.templateFolder;
-    exportProfiles = st.exportProfiles;
+    takeShared (st);
 }
 
 juce::var McpServer::savedProfilesVar() const
@@ -587,9 +593,25 @@ void McpServer::refreshShared()
 {
     Settings st;
     if (settingsFile == juce::File() || ! st.refreshShared (settingsFile)) return;
+    takeShared (st);
+}
+
+void McpServer::takeShared (const Settings& st)
+{
     recent = st.recentProjects;
     templateFolder = st.templateFolder;
     exportProfiles = st.exportProfiles;
+    // the window may have changed what the user has: an answer given before that no longer holds
+    const auto text = [this]
+    {
+        juce::XmlElement all ("All");
+        for (const auto& l : session.catalog.libraries()) l.write (all);
+        return all.toString() + session.catalog.unlicensed().joinIntoString ("\n");
+    };
+    const auto before = text();
+    session.catalog.setUnlicensed (st.unlicensedPlugins);
+    session.catalog.setLibraries (st.libraries);
+    if (text() != before) ++kept;
 }
 
 int McpServer::afterLastMarker (const std::vector<juce::var>& entries)
@@ -668,7 +690,7 @@ juce::var McpServer::genericDryRun (const juce::String& toolName, const juce::va
 
 juce::var McpServer::call (const juce::String& name, const juce::var& a, juce::String& error)
 {
-    static constexpr CallPart kParts[] = { &McpServer::callProject, &McpServer::callMidi, &McpServer::callTimeline, &McpServer::callEngine,
+    static constexpr CallPart kParts[] = { &McpServer::callProject, &McpServer::callLibrary, &McpServer::callMidi, &McpServer::callTimeline, &McpServer::callEngine,
                                            &McpServer::callHistory, &McpServer::callChecks, &McpServer::callMix, &McpServer::callOnTrack };
     for (const auto part : kParts)
     {

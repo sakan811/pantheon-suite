@@ -85,6 +85,7 @@ void section80();
 void section81();
 void section82();
 void section83();
+void section84();
 
 int main (int argc, char* argv[])
 {
@@ -168,6 +169,7 @@ int main (int argc, char* argv[])
         { "81", section81 },
         { "82", section82 },
         { "83", section83 },
+        { "84", section84 },
     };
     int ran = 0;
     for (const auto& s : kSections)

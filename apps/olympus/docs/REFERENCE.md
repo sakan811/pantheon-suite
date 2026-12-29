@@ -370,9 +370,16 @@ The MCP server's own tools and rules are in [MCP.md](MCP.md); what was measured 
 - `plugin-scan.pedal`, `monitor-load.pedal` and `project-load.pedal` skip crashing plugins.
 - `Name (Maker)` disambiguates, and VST3 wins over AU.
 
+### Sounds I have
+
+- **PLUGINS > Sounds I have** lists every plugin that is not the suite's; a tick marks one that is described.
+- Its dialog takes the models, kits or libraries you have and do not have (commas between them), whether the first list is all you have, and whether the plugin is licensed.
+- It is for an agent: the MCP server reads it, says it with every plugin, and refuses a preset that needs a sound you do not have ([MCP.md](MCP.md#what-the-user-has-of-a-plugin)). It is a list you keep, not a detector.
+- Test: window check [84].
+
 ### Unlicensed plugins
 
 - A plugin that is installed but not licensed still loads, so it cannot be told from a working one.
-- List it in `settings.xml` as `<Unlicensed plugin="Pro-R 2"/>` (exact catalog name, case-insensitive).
+- Mark it in **PLUGINS > Sounds I have** ("Not licensed"), or with the server's `set_library` (`licensed`). It is kept in `settings.xml` as `<Unlicensed plugin="Pro-R 2"/>` (exact catalog name, case-insensitive).
 - `describe` then gives every slot of it (track chain, instrument, master, monitor) `licensed: false`, `usable: false` and a `licence_warning`; a licensed plugin has `licensed: true`.
 - It is a list you keep, not a detector. Test: `Settings` round trip in `Tests.cpp`.

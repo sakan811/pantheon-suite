@@ -37,6 +37,7 @@ int main (int argc, char** argv)
         else { std::fprintf (stderr, "usage: OlympusMcp [--plugins <folder>] [--project <file.olympus>]\n"); return 2; }
     }
     session.catalog.setUnlicensed (settings.unlicensedPlugins);
+    session.catalog.setLibraries (settings.libraries);
     session.catalog.setSuiteOnly (settings.scanSuiteOnly);
     session.setParallelTracks (settings.parallelTracks);   // the scheduler's workers, as the window starts them
     const auto cache = olympus::Settings::pluginCacheFile();
