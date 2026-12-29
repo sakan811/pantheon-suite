@@ -10,7 +10,6 @@
 # (`scripts/build.sh --fast`): the server, the playback probe, Iris and Hera. It works in a temporary folder with settings of its own and opens
 # no audio device. Where the suite is installed too, the server may load that copy of a plugin. No numpy: only what Python has.
 import array
-import json
 import math
 import os
 import re
@@ -19,24 +18,13 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+from host import RATE, Server, built, save
+
 LATE = 9216                                 # samples: the equaliser in linear phase at 48 kHz
-RATE, SECONDS, HALF = 48000, 4, 2 * 48000   # two seconds with the chord late, then two with the key late
+SECONDS, HALF = 4, 2 * RATE   # two seconds with the chord late, then two with the key late
 MOST_ONSET = 3                              # ms after the kick begins
 KICKS = (0.5, 1.0, 1.5)                     # in each half
-
-
-def built(folder, targets, path):
-    """The program or plugin at `path` in the module's build folder, brought up to date."""
-    r = subprocess.run([ROOT + "/scripts/build.sh", "--fast", os.path.basename(folder)] + targets, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-    if r.returncode: raise SystemExit(r.stdout[-1500:] + "\n%s does not build" % folder)
-    return os.path.join(ROOT, folder, "build-fast", path)
-
-
-def save(path, x):
-    data = array.array("f", (v for s in x for v in (s, s))).tobytes()
-    with open(path, "wb") as f:
-        f.write(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 3, 2, RATE, RATE * 8, 8, 32) + b"data" + struct.pack("<I", len(data)) + data)
 
 
 def load(path):
@@ -69,45 +57,27 @@ def main(folder):
     save(folder + "/chord.wav", chord)
     save(folder + "/kick.wav", kick)
 
-    with open(folder + "/log.txt", "wb") as log:
-        p = subprocess.Popen([server], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, env=dict(os.environ, OLYMPUS_SETTINGS=folder + "/settings.xml", OLYMPUS_PLUGIN_PATH=";".join(plugins)))
+    with Server(server, folder, plugins) as olympus:
+        call = olympus.call
+        call("new_project", name="Ducking", discard=True)
 
-        def rpc(method, params):
-            p.stdin.write((json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}) + "\n").encode())
-            p.stdin.flush()
-            for line in p.stdout:
-                if (m := json.loads(line)).get("id") == 1: return m
-            raise SystemExit("the server ended at %s" % method)
-
-        def call(tool, **arguments):
-            m = rpc("tools/call", {"name": tool, "arguments": arguments})
-            if "error" in m or m["result"].get("isError"): raise SystemExit("%s: %s" % (tool, json.dumps(m)[:500]))
-
-        try:
-            rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "proof", "version": "1"}})
-            call("new_project", name="Ducking", discard=True)
-
-            def track(name, file, at, late):
-                call("add_track", name=name, kind="audio", empty=True)
-                call("add_clip", track=name, file=folder + "/" + file, start_seconds=at)
-                if late:
-                    call("add_plugin", track=name, plugin="Iris Prism")
-                    call("set_parameter", track=name, slot="0", parameter="Phase", value=1.0)
-            for part, at, late_chord in (("A", 0, True), ("B", 2, False)):
-                track("Kick " + part, "kick.wav", at, not late_chord)
-                track("Chord " + part, "chord.wav", at, late_chord)
-                slot = "1" if late_chord else "0"
-                call("add_plugin", track="Chord " + part, plugin="Hera Bond")
-                call("load_preset", track="Chord " + part, slot=slot, preset="Sidechain Duck")
-                call("route_sidechain", track="Chord " + part, slot=slot, source="Kick " + part)
-            call("save_project", path=folder + "/ducking.olympus")
-            call("render_stems", folder=folder + "/live", bits=32)
-            for part in "AB": call("set_track", track="Chord " + part, frozen=True)
-            call("render_stems", folder=folder + "/frozen", bits=32)
-        finally:
-            p.stdin.close()
-            try: p.wait(20)
-            except subprocess.TimeoutExpired: p.kill()
+        def track(name, file, at, late):
+            call("add_track", name=name, kind="audio", empty=True)
+            call("add_clip", track=name, file=folder + "/" + file, start_seconds=at)
+            if late:
+                call("add_plugin", track=name, plugin="Iris Prism")
+                call("set_parameter", track=name, slot="0", parameter="Phase", value=1.0)
+        for part, at, late_chord in (("A", 0, True), ("B", 2, False)):
+            track("Kick " + part, "kick.wav", at, not late_chord)
+            track("Chord " + part, "chord.wav", at, late_chord)
+            slot = "1" if late_chord else "0"
+            call("add_plugin", track="Chord " + part, plugin="Hera Bond")
+            call("load_preset", track="Chord " + part, slot=slot, preset="Sidechain Duck")
+            call("route_sidechain", track="Chord " + part, slot=slot, source="Kick " + part)
+        call("save_project", path=folder + "/ducking.olympus")
+        call("render_stems", folder=folder + "/live", bits=32)
+        for part in "AB": call("set_track", track="Chord " + part, frozen=True)
+        call("render_stems", folder=folder + "/frozen", bits=32)
 
     def stem(where, name): return load(next(os.path.join(where, f) for f in sorted(os.listdir(where)) if name in f))
     bad, said, chords, onsets = [], [], [], []

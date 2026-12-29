@@ -16,4 +16,4 @@ Say so if asked; build one only when the user asks for it.
 
 ## Checked only by the tests, never by a person
 
-Until its `hand` item in [TODO.md](../../../docs/TODO.md) is ticked, none of this is described as verified: how anything sounds, any audio or MIDI device, a speed-up from parallel tracks, a correction plugin in the monitor chain, native dialogs and drags. The tests use `test::GainPlugin` and a fake device; Hermes alone has been hosted for real, on Linux, by hand and by the real-plugin check (`OLYMPUS_PLUGIN_DIR`).
+Until its `hand` item in [TODO.md](../../../docs/TODO.md) is ticked, none of this is described as verified: how anything sounds, recording from a real interface or keyboard, native dialogs and drags. The tests use `test::GainPlugin` and a fake device. Real plugins of the suite are hosted by the real-plugin check (`OLYMPUS_PLUGIN_DIR`) and by the proofs in `scripts/proofs/`, one of which plays on the Mac's own output devices.
