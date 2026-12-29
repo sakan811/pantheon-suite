@@ -342,6 +342,11 @@ void notesChangeUnderADrag()
     test::check (same (s.notes, sung) && sameAudio (s.output, s.source), "undo during a drag takes it back, and the rest of the drag does nothing");
     test::check (! s.canUndo(), "... and leaves no undo step");
 
+    at = hold (3);
+    w->keyPressed (character ('z', juce::ModifierKeys (juce::ModifierKeys::commandModifier)));
+    finish (at);
+    test::check (same (s.notes, sung) && sameAudio (s.output, s.source) && ! s.canUndo(), "Cmd+Z during a drag does the same");
+
     at = hold (sung.size() - 1);
     s.notes.erase (s.notes.begin() + 1, s.notes.end()); // what a new analysis can do
     s.changedAll();
@@ -356,6 +361,74 @@ void notesChangeUnderADrag()
     const auto shifted = s.notes;
     finish (at);
     test::check (same (s.notes, shifted) && again.size() == shifted.size() + 1, "another note under the number it holds is not moved");
+}
+
+// The SHIFT knob of a note, by the hand's own events: each way to turn it is one undo step, a click that turns nothing is none.
+void turnAKnob()
+{
+    auto w = makeWindow();
+    auto& s = w->session;
+    w->roll.select ({ 2 });
+    juce::Slider* slider = nullptr;
+    juce::TextEditor* entry = nullptr;
+    for (auto* child : w->shiftKnob.getChildren())
+    {
+        if (auto* found = dynamic_cast<juce::Slider*> (child)) slider = found;
+        if (auto* found = dynamic_cast<juce::TextEditor*> (child)) entry = found;
+    }
+    const auto middle = slider->getLocalBounds().toFloat().getCentre();
+    const juce::ModifierKeys left (juce::ModifierKeys::leftButtonModifier);
+    const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (60); };
+    const auto once = [&] (const char* what, const std::function<void()>& turn)
+    {
+        const float before = s.notes[2].target;
+        turn();
+        settle();
+        const float after = s.notes[2].target;
+        const bool recorded = s.canUndo();   // before undo(), which writes down a move that is still held
+        w->undo();
+        test::check (recorded && std::fabs (after - before) > 0.005f && std::fabs (s.notes[2].target - before) < 1e-6f && ! s.canUndo(),
+                     test::fmt ("%s SHIFT is one undo step (%.0f cents)", what, 100.0 * (after - before)));
+    };
+    test::check (! s.canUndo(), "(nothing is edited yet)");
+    once ("dragging", [&] { dragFrom (*slider, middle, middle.translated (0.0f, -40.0f), left); });
+    once ("the mouse wheel on", [&]
+    {
+        juce::MouseWheelDetails wheel;
+        wheel.deltaX = 0.0f;
+        wheel.deltaY = 0.2f;
+        wheel.isReversed = wheel.isSmooth = wheel.isInertial = false;
+        slider->mouseWheelMove (mouse (*slider, middle, middle, false), wheel);
+    });
+    once ("typing a value of", [&]
+    {
+        w->shiftKnob.beginTyping();
+        entry->setText ("35", false);
+        entry->onReturnKey();
+    });
+    s.notes[2].target = s.notes[2].centre + 0.5f;   // a shift to take away, put in without an undo step
+    w->refreshInspector();
+    once ("a double-click on", [&]
+    {
+        click (*slider, middle, left);
+        doubleClick (*slider, middle);
+    });
+    const float still = s.notes[2].target;
+    click (*slider, middle, left);
+    settle();
+    test::check (! s.canUndo() && s.notes[2].target == still, "a plain click on SHIFT changes nothing and adds no undo step");
+
+    // two turns, one after the other, are two steps
+    dragFrom (*slider, middle, middle.translated (0.0f, -20.0f), left);
+    settle();
+    const float first = s.notes[2].target;
+    dragFrom (*slider, middle, middle.translated (0.0f, 30.0f), left);
+    settle();
+    const float second = s.notes[2].target;
+    w->undo();
+    const float back = s.notes[2].target;
+    w->undo();
+    test::check (first != still && second != first && back == first && s.notes[2].target == still && ! s.canUndo(), "two drags of SHIFT are two undo steps");
 }
 
 void navigate()
@@ -683,6 +756,7 @@ void section3()
     singerOffTheGrid();
     liveAmount();
     notesChangeUnderADrag();
+    turnAKnob();
     navigate();
     seek();
     transition();
