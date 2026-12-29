@@ -346,6 +346,22 @@ public:
         if (juce::isPositiveAndBelow (lane, (int) lanes.size())) lanes[(size_t) lane].failed->store (true);
     }
 
+    // Checks only: while on, the thread that writes the takes is held, as a disk that does not answer holds it. push() goes on into the FIFOs.
+    // Let go of it before stop(), which writes what they hold.
+    void stallDiskForTest (bool on)
+    {
+        if (on)
+        {
+            stall.held.store (true);
+            thread.addTimeSliceClient (&stall);
+            while (! stall.holding.load())
+                juce::Thread::sleep (1);
+            return;
+        }
+        stall.held.store (false);
+        thread.removeTimeSliceClient (&stall);
+    }
+
     bool isRecording() const { return recording.load(); }
     // The frames pushed since the take started (every take hears the same blocks).
     juce::int64 framesRecorded() const { return framesPushed.load(); }
@@ -433,6 +449,19 @@ private:
         return at >= 0 && at < numInputs ? inputs[at] + offset : silence.data();
     }
 
+    struct Stall : juce::TimeSliceClient   // checks only (stallDiskForTest)
+    {
+        int useTimeSlice() override
+        {
+            holding.store (true);
+            while (held.load())
+                juce::Thread::sleep (1);
+            holding.store (false);
+            return 1000;
+        }
+        std::atomic<bool> held { false }, holding { false };
+    };
+    Stall stall;                         // before the thread that calls it
     juce::TimeSliceThread thread;        // declared first: the lanes (and their writers) go before it
     juce::SpinLock prepareLock;          // guards prepare() against push() when audioDeviceAboutToStart marshals via callAsync
     std::vector<Lane> lanes;

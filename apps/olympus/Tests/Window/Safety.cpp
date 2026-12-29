@@ -558,6 +558,24 @@ void section31()
         feedDevice (*w, fed, 48000.0, 1024);
         w->stopRecording();
         test::check (gErrors.empty(), "a clean take says nothing");
+
+        // The disk itself stops: the takes go on into memory for about six seconds, what comes after is lost, counted and shown.
+        auto& rec = w->recorderForChecks();
+        gErrors.clear();
+        test::check (w->startRecording(), "a take starts");
+        rec.stallDiskForTest (true);
+        for (int i = 0; i < 11; ++i)
+            feedDevice (*w, fed, 48000.0, 24000);   // 5.5 s
+        test::check (rec.samplesDropped() == 0 && rec.ringFillPercent() > 85.0, test::fmt ("the disk stalls for 5.5 s: nothing is lost, and the buffer is %.0f %% full", rec.ringFillPercent()));
+        for (int i = 0; i < 5; ++i)
+            feedDevice (*w, fed, 48000.0, 24000);   // 8 s in all
+        const auto lost = rec.samplesDropped();
+        test::check (std::abs ((double) lost / 48000.0 - 2.0) < 0.1, test::fmt ("8 s: what is over about six seconds is lost (%.2f s)", (double) lost / 48000.0));
+        rec.stallDiskForTest (false);
+        w->stopRecording();
+        const auto& take = w->session.tracks[0]->clips.back();
+        test::check (gErrors.size() == 1 && gErrors[0].contains (juce::String (lost) + " samples") && gErrors[0].contains ("the disk could not keep up"), "... and the window says how many samples");
+        test::check (take.offset + take.length == 8 * 48000 - lost, "... and the take on the track holds every other one");
     }
 }
 
