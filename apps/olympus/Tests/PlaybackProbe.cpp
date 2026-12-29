@@ -6,10 +6,10 @@
 // whose output is silent while the transport plays. It is the listening test the checks cannot be: no device, but the same callback
 // (`DeviceCallback::deviceBlock`), the same lock and the same plugins.
 //
-//   OlympusPlaybackProbe <project.olympus> [pluginFolder] [seconds=20] [bufferFrames=1536] [rate=48000] [startSeconds=0] [soloTrack=-1]
+//   OlympusPlaybackProbe <project.olympus> [pluginFolder] [seconds=20] [bufferFrames=1536] [rate=48000] [startSeconds=0] [soloTrack=-1] [capture.wav]
 //
 // The project is opened as given (nothing is saved). pluginFolder is a folder, or several joined with ";"; it defaults to the system's
-// VST3 folder.
+// VST3 folder. `capture.wav` keeps what the device was given (32-bit float), to compare with a render.
 
 #include "UI/Arrange.h"
 #include "UI/MainComponent.h"
@@ -25,7 +25,7 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI gui;
     if (argc < 2)
     {
-        std::printf ("usage: OlympusPlaybackProbe <project.olympus> [pluginFolder] [seconds] [bufferFrames] [rate] [startSeconds] [soloTrack]\n");
+        std::printf ("usage: OlympusPlaybackProbe <project.olympus> [pluginFolder] [seconds] [bufferFrames] [rate] [startSeconds] [soloTrack] [capture.wav]\n");
         return 2;
     }
     const juce::File project (argv[1]);
@@ -36,6 +36,8 @@ int main (int argc, char** argv)
     const double startSeconds = argc > 6 ? std::atof (argv[6]) : 0.0;
     const int soloTrack = argc > 7 ? std::atoi (argv[7]) : -1;   // the one track that plays (to time a plugin alone), -1 for all
 
+    const juce::File capture = argc > 8 ? juce::File::getCurrentWorkingDirectory().getChildFile (juce::String (argv[8])) : juce::File();
+
     const auto settings = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("olympus-probe-" + juce::String (juce::Time::currentTimeMillis()) + ".xml");
     MainComponent::Options options;
     options.audioDevice = false;
@@ -45,12 +47,15 @@ int main (int argc, char** argv)
     options.recordings = settings.getSiblingFile ("probe-takes");
     options.fillCatalog = [&] (Catalog& catalog)
     {
-        // one scan per folder (";" between them): a folder at a time is how the plugins load most safely
+        // one scan per folder (";" between them): a folder at a time is how the plugins load most safely. The folders before it are named
+        // again: a scan forgets the plugins that are not in its path
+        juce::FileSearchPath path;
         for (const auto& folder : juce::StringArray::fromTokens (pluginFolder, ";", ""))
         {
             ScanOptions scan;
             scan.includeSystem = false;
-            catalog.scan (juce::FileSearchPath (folder), scan);
+            path.add (juce::File (folder));
+            catalog.scan (path, scan);
         }
     };
     auto w = std::make_unique<MainComponent> (options);
@@ -106,6 +111,8 @@ int main (int argc, char** argv)
     std::atomic<bool> stop { false };
     const int blocks = (int) (seconds * rate / frames);
     stats.reserve ((size_t) blocks + 8);
+    juce::AudioBuffer<float> given (2, capture != juce::File() ? blocks * frames : 0);
+    given.clear();
     std::thread audio ([&]
     {
         std::vector<float> l ((size_t) frames), r ((size_t) frames);
@@ -118,6 +125,7 @@ int main (int argc, char** argv)
             const double t0 = juce::Time::getMillisecondCounterHiRes();
             w->io.deviceBlock (nullptr, 0, out, 2, frames);
             const double t1 = juce::Time::getMillisecondCounterHiRes();
+            for (int ch = 0; ch < 2 && given.getNumSamples() > 0; ++ch) given.copyFrom (ch, b * frames, out[ch], frames);
             float pk = 0.0f;
             for (int i = 0; i < frames; ++i) pk = std::max (pk, std::max (std::abs (l[(size_t) i]), std::abs (r[(size_t) i])));
             stats.push_back ({ t1 - t0, pk, w->session.missedBlocks.load() - missedBefore });
@@ -140,6 +148,18 @@ int main (int argc, char** argv)
         longestPaint = std::max (longestPaint, juce::Time::getMillisecondCounterHiRes() - p0);
     }
     audio.join();
+    if (given.getNumSamples() > 0)
+    {
+        capture.deleteFile();
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream (capture.createOutputStream());
+        auto writer = stream != nullptr ? wav.createWriterFor (stream, juce::AudioFormatWriter::Options {}.withSampleRate (rate).withNumChannels (2).withBitsPerSample (32)) : nullptr;
+        if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (given, 0, given.getNumSamples()))
+        {
+            std::printf ("cannot write %s\n", capture.getFullPathName().toRawUTF8());
+            return 1;
+        }
+    }
 
     const double period = 1000.0 * frames / rate;
     int silent = 0, over = 0, missed = 0, firstSound = -1;
@@ -158,6 +178,8 @@ int main (int argc, char** argv)
     std::printf ("blocks the session's lock missed: %d\n", missed);
     std::printf ("silent blocks: %d of %d (first sound at block %d)\n", silent, (int) stats.size(), firstSound);
     std::printf ("longest paint of the window: %.1f ms\n", longestPaint);
+    for (auto& t : w->session.tracks)   // a plugin may say how late it is only once it runs
+        std::printf ("after playing: %s latency=%d\n", t->name.toRawUTF8(), t->latency());
     std::printf ("transport position at the end: %.2f s\n", (double) w->position() / w->session.sampleRate);
     std::printf ("per second: ");
     const int perSec = std::max (1, (int) (rate / frames));

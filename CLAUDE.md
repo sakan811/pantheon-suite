@@ -26,7 +26,7 @@ scripts/facts.sh repo && scripts/facts.sh suite   # every rule a script can chec
 | build, install, `auval` | skill `install-and-validate` |
 | arranging, sound design; mixing, mastering; audio QA | skills `olympus-arrange-sound`, `olympus-mix-master`, `audio-qa` |
 | commit, push, PR, merge | only when asked: skill `ship`; from task to merge: `dev-pipeline` |
-| what is left to do or check | `scripts/todo.py [module]` |
+| what is left to do or check | `scripts/todo.py [module]`; `scripts/todo.py prove [module]` tests what a program can and ticks it |
 
 Invoke a matching skill before you start, unprompted. Skills live in [.claude/skills/](.claude/skills), and a new one gets a line above and a `description` that starts with the request it answers; [AGENTS.md](AGENTS.md) is a link to this file, for other tools.
 

@@ -25,6 +25,8 @@ The agents in [.claude/agents/](../.claude/agents) form a hierarchy by scope (mi
 - `scripts/facts.sh repo` (the `todo` line; also in CI and before an agent ends its turn with uncommitted changes) fails on a checkbox, a to-do heading or file, or a marker in the source anywhere else, on an item without the one form, and on a branch that changes code but no item.
 - `scripts/hooks/guard.py` refuses a commit with the same faults (for an agent that runs this repository's hooks; the others meet the check in CI).
 
+**What a program can test, a person is not asked to.** Before you leave a `hand` item, look for a proof: a group of a check program, or a script in `scripts/proofs/` that measures what one would listen for. `scripts/todo.py proof <id> "<proof>"` names it, and `scripts/todo.py prove` runs what is named and ticks only what passes. A proof covers the whole sentence of its item: what it leaves out becomes an item of its own. Like a test, it is seen to fail first. How a sound pleases, a real device, a native dialog and a DAW stay with a person.
+
 A sub-agent does not edit the list. What its report names as unfixed, unverified or out of scope, the orchestrator adds, or says why not.
 
 No script can tell that a gap was left out: a reviewer who finds one unlisted reports it.

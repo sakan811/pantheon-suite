@@ -7,10 +7,17 @@
 #   scripts/todo.py [list] [area|kind] ...    the open items, narrowed by module, kind or both
 #   scripts/todo.py add <area> <kind> "what is to be done, and how it is known to be done"     prints the new item's id
 #   scripts/todo.py done <id> "the check that proved it"      ticks it
+#   scripts/todo.py proof <id> "<proof>"      names what proves it, for `prove`; a `hand` item becomes a `check`
+#   scripts/todo.py prove [id|area|kind] ...  runs the proofs of the open items that name one, and ticks each that passes
 #   scripts/todo.py clear                     removes the ticked items (git keeps them)
 #   scripts/todo.py check                     one `path:line: what is wrong` a line, nothing when all is well (run by `scripts/facts.sh repo`)
 #
 # An area is a plugin or app by its folder's name, `suite` (shared/, or several modules) or `repo`. The kinds are KINDS below.
+#
+# A proof is a module with `check`, `tests=<group>` or `ui=<group>`, run by `scripts/build.sh --fast` ("olympus ui=42", "suite check"), or the
+# name of a script in scripts/proofs/ ("olympus-ducking"). A script ends with 0 when it proved the whole item, with NOT_HERE when this machine
+# lacks what it needs, and with anything else when the item is not true; its last line says what it saw. Only a pass ticks. An item that only
+# ears, a device or a DAW can settle gets no proof.
 #
 # What `check` holds everyone to: every item has the one form; no to-do list, marker or file outside docs/TODO.md; and a branch that changes
 # anything but documents has changed the list too: work begins as an item (`add`) and ends ticked (`done`). It cannot tell whether an item is
@@ -30,6 +37,8 @@ KINDS = {
     "later": "waits for the event it names",
 }
 MOST_TICKED = 20
+NOT_HERE = 77
+PROOF = re.compile(r" Proof: `([^`]*)`")
 ITEM = re.compile(r"- \[( |x)\] \*\*([0-9a-f]{4})\*\* (\w+): (\S.*)$")
 BOX = re.compile(r"\s*(?:[-*+]|\d+[.)]) \[[ xX]\]")
 HEADING = re.compile(r"#+ +(?:to[ -]?dos?|to (?:fix|check)|next steps|what is left|still to do|not done(?: yet)?|backlog|roadmap|future work|open (?:points|items|tasks))\W*$", re.I)
@@ -117,6 +126,64 @@ def done(root, item, proof):
     raise Bad("no item " + item)
 
 
+def fault_of_proof(root, proof):
+    """Why `proof` cannot be run, or nothing. The list is a document that anyone may propose a change to, so it names a check and never holds a command."""
+    words = proof.split(" ")
+    if not all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9=_-]*", w) for w in words): return "`%s` is not the name of a proof" % proof
+    if len(words) > 1:
+        if words[0] not in areas(root) or words[0] == "repo": return "no module '%s' to build" % words[0]
+        # these fail when the module has no such check; build.sh's other words may only say so, or write a file
+        return "" if all(re.fullmatch(r"check|(?:tests|ui)=.+", w) for w in words[1:]) else "a module's proof is `check`, `tests=<group>` or `ui=<group>`"
+    return "" if os.path.isfile(os.path.join(root, "scripts/proofs", proof + ".py")) else "no scripts/proofs/%s.py" % proof
+
+
+def set_proof(root, item, proof):
+    proof = " ".join(proof.split())
+    if why := fault_of_proof(root, proof): raise Bad(why)
+    lines = read(root, LIST).split("\n")
+    for n, _, ticked, i, kind, what in items("\n".join(lines)):
+        if i != item: continue
+        if ticked: raise Bad("item %s is ticked already" % item)
+        lines[n - 1] = "- [ ] **%s** %s: %s Proof: `%s`" % (i, "check" if kind == "hand" else kind, PROOF.sub("", what), proof)
+        return write(root, lines)
+    raise Bad("no item " + item)
+
+
+def prove(root, wanted):
+    """Runs each proof once, however many items name it. 1 when one of them failed."""
+    known = list(items(read(root, LIST)))
+    ids = {k[3] for k in known if not k[2]}
+    if unknown := [w for w in wanted if w not in areas(root) and w not in KINDS and w not in ids]: raise Bad("neither an area, a kind nor an open item: " + " ".join(unknown))
+    named, of_area, of_kind = ([w for w in wanted if w in group] for group in (ids, areas(root), KINDS))
+    if named and (of_area or of_kind): raise Bad("items by their ids, or an area and a kind, not both")
+    chosen = [(i, m[1] if (m := PROOF.search(what)) else "") for _, area, ticked, i, kind, what in known if not ticked and (
+        i in named or not wanted or (of_area or of_kind) and (not of_area or area in of_area) and (not of_kind or kind in of_kind))]
+    if bare := [i for i, proof in chosen if not proof and i in named]: raise Bad("no proof is named for %s: a person ticks it (`done`)" % " ".join(bare))
+    chosen = [c for c in chosen if c[1]]
+    if faults := ["%s: %s" % (i, why) for i, proof in chosen if (why := fault_of_proof(root, proof))]: raise Bad("; ".join(faults))
+    results, failed = {}, 0
+    for i, proof in chosen:
+        if proof not in results:
+            print("%s: running `%s`" % (i, proof), flush=True)
+            command = ["scripts/build.sh", "--fast"] + proof.split(" ") if " " in proof else [sys.executable, "-I", "scripts/proofs/%s.py" % proof]
+            r = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+            results[proof] = r.returncode, [l for l in r.stdout.split("\n") if l.strip()]
+        code, said = results[proof]
+        last = said[-1].strip() if said else ""
+        if code == 0:
+            at = (git(root, "rev-parse", "--short", "HEAD") or "").strip()
+            changed = " with uncommitted changes" if [f for f in files(root, "diff", "--name-only", "HEAD") + files(root, "ls-files", "--others", "--exclude-standard") if f != LIST] else ""
+            done(root, i, "`%s` passes at %s%s (%s): %s" % (proof, at, changed, sys.platform, last))
+            print("%s: proved and ticked: %s" % (i, last))
+        elif code == NOT_HERE: print("%s: cannot be proved on this machine: %s" % (i, last))
+        else:
+            failed = 1
+            print("%s: NOT true, `%s` ended with %d:\n  %s" % (i, proof, code, "\n  ".join(said[-15:])))
+    left = sum(not k[2] and not PROOF.search(k[5]) for k in known)
+    print("%d ran; %d open items have no proof and wait for a person or an agent (`scripts/todo.py list`)" % (len(results), left))
+    return failed
+
+
 def clear(root):
     text = read(root, LIST)
     ticked = {n for n, _, x, *_ in items(text) if x}
@@ -156,6 +223,9 @@ def check(root, new_branch=False):
             if kind not in KINDS: out.append(at + "no kind '%s'" % kind)
             if i in seen: out.append(at + "id %s is line %d's too" % (i, seen[i]))
             if x and " Done: " not in what: out.append(at + "item %s is ticked without its proof (`scripts/todo.py done`)" % i)
+            if not x and (m := PROOF.search(what)):
+                if why := fault_of_proof(root, m[1]): out.append(at + "item %s: %s" % (i, why))
+                if kind == "hand": out.append(at + "item %s has a proof, so it needs no person: `scripts/todo.py proof` makes it a check" % i)
             seen.setdefault(i, n)
         elif re.match(r"\s*(?:[-*+]|\d+[.)]) ", line): out.append(at + "not an item (add it with `scripts/todo.py add`)")
     if ticked > MOST_TICKED: out.append("%s:1: %d ticked items: `scripts/todo.py clear`" % (LIST, ticked))
@@ -180,17 +250,19 @@ def show(root, wanted):
 
 
 def main(args, root):
-    verb, rest = (args[0], args[1:]) if args and args[0] in ("list", "add", "done", "clear", "check") else ("list", args)
+    verb, rest = (args[0], args[1:]) if args and args[0] in ("list", "add", "done", "proof", "prove", "clear", "check") else ("list", args)
     new_branch = verb == "check" and rest == ["--new-branch"]
     if new_branch: rest = []
-    if {"add": 3, "done": 2, "clear": 0, "check": 0}.get(verb, len(rest)) != len(rest) or "-h" in args or "--help" in args:
-        raise Bad("usage: scripts/todo.py [list] [area|kind] ... | add <area> <kind> \"text\" | done <id> \"proof\" | clear | check")
+    if {"add": 3, "done": 2, "proof": 2, "clear": 0, "check": 0}.get(verb, len(rest)) != len(rest) or "-h" in args or "--help" in args:
+        raise Bad("usage: scripts/todo.py [list] [area|kind] ... | add <area> <kind> \"text\" | done <id> \"proof\" | proof <id> \"<proof>\" | prove [id|area|kind] ... | clear | check")
     if verb == "check":
         found = check(root, new_branch)
         print("\n".join(found), end="\n" if found else "")
         return 1 if found else 0
     if verb == "add": print(add(root, *rest))
     elif verb == "done": done(root, *rest)
+    elif verb == "proof": set_proof(root, *rest)
+    elif verb == "prove": return prove(root, rest)
     elif verb == "clear": print("removed %d ticked" % clear(root))
     else: show(root, rest)
     return 0
