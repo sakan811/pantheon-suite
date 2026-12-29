@@ -3,9 +3,8 @@
 
 cmake_minimum_required(VERSION 3.22)
 
-# These must be set before project(): universal (Apple Silicon + Intel) binaries, macOS 11+.
+# Before project(). The processor is the machine's own; `scripts/build.sh --universal` builds for both kinds of Mac.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
-set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal binary: Apple Silicon + Intel")
 
 project(Themis VERSION 1.0.0 LANGUAGES C CXX)
 

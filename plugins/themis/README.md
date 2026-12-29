@@ -2,7 +2,7 @@
 
 A mastering check suite in one plugin that weighs tonal balance, translation, phase, clipping, loudness, and dynamics into a prioritised Master Plan.
 
-**Format:** VST3 · AU (`2 in / 2 out`, universal `arm64 + x86_64` on macOS)
+**Format:** VST3 · AU (`2 in / 2 out`)
 
 ![Themis Verdict Showcase](docs/showcase.gif)
 
@@ -98,11 +98,11 @@ in ─┬─► [Lock-free ring] ──► (Background FFT thread: 16384-pt @ 48
 
 - **Core DSP (`make test`):** K-weighting vs ITU table; `−20 LUFS` sine at `44.1 / 48 / 96 kHz`; EBU Tech 3342 `10 LU` & `5 LU` LRA (`20 LU` gate); `8×` true-peak reader (`≤ 0.11 dB` low across `64/80` phases at `0.02–0.5 fs` vs `0.69 dB` on `4×`); core limiter on Nyquist white noise (`−0.5` to `−0.8 dBTP` vs `+0.3 dBTP` on `4×`, against `256`-tap sinc); per-band crest (`3.01 dB` sine, `15.0 dB` on `122.5 Hz` burst, `8.3, 10.2, 10.7, 11.6, 11.9, 11.2 dB` pink noise in `ThemisSmoke`); mono fold (`0 dB` mono, `−3 dB` uncorrelated); phase coherence (`~0.99` clean delay, `~0.92` over `−20 dB` noise, `0.0–0.65` multi-source → `"other"`); DC offset (`20 Hz` FS = none, `1%` FS = `−40 dBFS`); block dynamics, silence edges, event log (`64`-entry cap), `COPY ALL`, `Copy EQ`, rings, harshness, usage notes, and level words.
 - **Audio thread cost:** `processBlock` copies in a few µs; `8×` true-peak meter benchmarked at `1.75%` of one core (`48 kHz` stereo, vs `1.3%` for `4×`).
-- **Plugin & UI (`ThemisSmoke` + `auval`):** Universal `arm64 + x86_64` VST3 + AU builds with zero warnings; `auval -v aufx Thms Thmi` passes; `ThemisSmoke` verifies bit-exact pass-through, Solo/Mute (`BASS` solo `−6 dB @ 250 Hz`, `−25 dB @ 500 Hz`, `−48 dB @ 1 kHz`; `LOW-MID` `354 Hz` `−3.9 dB`, `1 kHz` `~1 dB` down), `STREAM ON`, `CLOSEST`, state/custom-curve round-trip, `UNDO` / `REDO` / `A` / `B`, user presets, `69` controls (`≥ 20 × 12 px`, `51` under `24 × 24 px`), and contrast (`≥ 3:1`, lowest `4.70:1`, dim captions `5.23:1` faceplate / `5.79:1` glass).
+- **Plugin & UI (`ThemisSmoke` + `auval`):** VST3 + AU builds with zero warnings; `auval -v aufx Thms Thmi` and `pluginval` at strictness 5 pass (VST3 and AU, on a Mac); `ThemisSmoke` verifies bit-exact pass-through, Solo/Mute (`BASS` solo `−6 dB @ 250 Hz`, `−25 dB @ 500 Hz`, `−48 dB @ 1 kHz`; `LOW-MID` `354 Hz` `−3.9 dB`, `1 kHz` `~1 dB` down), `STREAM ON`, `CLOSEST`, state/custom-curve round-trip, `UNDO` / `REDO` / `A` / `B`, user presets, `69` controls (`≥ 20 × 12 px`, `51` under `24 × 24 px`), and contrast (`≥ 3:1`, lowest `4.70:1`, dim captions `5.23:1` faceplate / `5.79:1` glass).
 
 ### Limits
 
-- **Stereo in / stereo out only;** no CLAP build yet; not verified in all third-party DAW scanners, `pluginval`, or real-world masters (including Low Crest `6–10 dB` zone & generic device curves).
+- **Stereo in / stereo out only;** no CLAP build yet; not verified in all third-party DAW scanners or on real-world masters (including Low Crest `6–10 dB` zone & generic device curves).
 - **Master Plan heuristics:** History items (`balance`, `bass`, `steadiness`, `harshness`) inspect the last `~85 s`; `1/6`-oct rings `< 250 Hz` are skipped; sustained notes read as rings; `4–10 kHz` harshness is a single range.
 - **COMPARE & Memory:** Requires editor open; reference holds `~140 MB` for `6 min` at `48 kHz` (downsampled `−55 dB` at `1.5×` Nyquist) and follows host timeline from file start with no offset.
 - **Fundamental tracking:** Tuned on synthetic tones (`60 Hz` `15 dB` under `120 Hz` tracks at `60 Hz`; at `20 dB` under reads `120 Hz`); best on bass/808 stems or bass-led sections.

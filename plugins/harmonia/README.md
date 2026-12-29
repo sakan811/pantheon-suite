@@ -124,7 +124,7 @@ in ──► 46 ms look-ahead ──┬──► YIN detect (~24 kHz LP copy, fu
 
 ## Build & develop
 
-Source-only (**VST3 + AU + Standalone**, macOS universal `arm64 + x86_64`). See [root Build & develop](../../README.md#build--develop) for shared prerequisites and image-generation rules, and [CLAUDE.md](CLAUDE.md) for invariants.
+Source-only (**VST3 + AU + Standalone**, for the Mac it is built on; `scripts/build.sh --universal harmonia` builds for `arm64 + x86_64`). See [root Build & develop](../../README.md#build--develop) for shared prerequisites and image-generation rules, and [CLAUDE.md](CLAUDE.md) for invariants.
 
 ```sh
 # From repository root:

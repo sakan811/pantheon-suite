@@ -136,7 +136,7 @@ in ──► gain ─┬─ dry (delayed by latency) ─────────
 
 ## Build & develop
 
-Source-only (**VST3 + AU + Standalone**, macOS universal `arm64 + x86_64`). See [root Build & develop](../../README.md#build--develop) for shared prerequisites and image-generation rules, and [CLAUDE.md](CLAUDE.md) for invariants.
+Source-only (**VST3 + AU + Standalone**, for the Mac it is built on; `scripts/build.sh --universal hephaestus` builds for `arm64 + x86_64`). See [root Build & develop](../../README.md#build--develop) for shared prerequisites and image-generation rules, and [CLAUDE.md](CLAUDE.md) for invariants.
 
 ```bash
 # Recommended from repository root:

@@ -3,8 +3,7 @@
 
 cmake_minimum_required(VERSION 3.22)
 
-# Universal binary so the plugin loads whether the host runs natively or under Rosetta.
-set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
+# Before project(). The processor is the machine's own; `scripts/build.sh --universal` builds for both kinds of Mac.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 
 project(Aegis VERSION 1.0.0 LANGUAGES C CXX)
