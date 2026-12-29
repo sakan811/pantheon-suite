@@ -987,10 +987,7 @@ void MixerView::tickMeters()
     if (session.renderRunning())
         return;
 
-    const juce::ScopedTryLock sl (session.lock);
-    if (! sl.isLocked())
-        return;
-
+    // without the session's lock, as in ArrangeView::snapshotPtr: the peaks are atomics, and only this thread adds or removes a track
     const int syncCount = juce::jmin ((int) trackStrips.size(), (int) session.tracks.size());
     for (int i = 0; i < syncCount; ++i)
     {

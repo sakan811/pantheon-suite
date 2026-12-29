@@ -113,8 +113,8 @@ MainComponent::MainComponent (Options options) : opts (options)
     // an armed track's meter shows its input: the larger of its one or two device inputs, since the last read
     arrange.inputLevel = [this] (int track)
     {
-        const juce::ScopedTryLock sl (session.lock);
-        if (! sl.isLocked() || session.renderRunning()) return 0.0f;
+        // without the session's lock: the recorder's meters are atomics, and only this thread changes the tracks and their inputs
+        if (session.renderRunning()) return 0.0f;
         if (! juce::isPositiveAndBelow (track, (int) session.tracks.size())) return 0.0f;
         const auto& t = *session.tracks[(size_t) track];
         float peak = recorder.inputPeak (t.inputLeft);

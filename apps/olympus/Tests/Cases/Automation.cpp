@@ -316,6 +316,37 @@ void automationModeChecks()
     };
     const auto ramp = [] (juce::int64 p) { return 0.2f + 0.6f * (float) p / 96000.0f; };
 
+    // 0. A tick with nothing to write leaves the lock to the audio callback, which misses its block when it finds it taken
+    {
+        Session s;
+        test::addTestPlugins (s.catalog);
+        Editor ed (s);
+        juce::String err;
+        test::check (s.addTrack (wav, "Idle", err) && ed.addAutomationPoint (0, "volume", 0, 0.1f, AutoCurveType::Linear, err) == 0, "a track with a lane that only plays: " + err);
+        AutomationWriter w (s, ed);
+        juce::int64 p = 0;
+        const auto ticks = [&] { const int before = w.lockedTicks(); for (int i = 0; i < 10; ++i) w.tick (p += 1600, true); return w.lockedTicks() - before; };
+        ticks();
+        test::check (ticks() == 0, "while a song plays and nothing is written, the ticks take no lock");
+        w.begin (0, "volume");
+        w.end (0, "volume");
+        ticks();
+        test::check (ticks() == 0, "... nor after a fader of a Read lane was moved");
+        test::check (ed.setAutomationMode (0, "volume", AutoMode::Touch, err), "the lane is set to Touch: " + err);
+        test::check (ticks() == 0, "a Touch lane that nobody holds takes none");
+        w.begin (0, "volume");
+        test::check (ticks() == 10 && s.tracks[0]->automation[0].overriding, "a lane that is written takes it on every tick");
+        w.end (0, "volume");
+        test::check (ed.setAutomationMode (0, "volume", AutoMode::Read, err), "and back to Read: " + err);
+        w.tick (p, false);   // the pass is open until the transport stops
+        test::check (ed.setAutomationMode (0, "volume", AutoMode::Latch, err) && ticks() == 0, "nor does a Latch lane before its first touch: " + err);
+        test::check (ed.setAutomationMode (0, "volume", AutoMode::Write, err) && ticks() == 10, "a Write lane takes it on every tick: " + err);
+        w.tick (p, false);
+        test::check (ed.setAutomationMode (0, "volume", AutoMode::Read, err), "and back to Read: " + err);
+        ticks();
+        test::check (ticks() == 0 && ! s.tracks[0]->automation[0].overriding, "... and after the stop no more, with the lane playing again");
+    }
+
     // 1. Write over a ramp at 48 kHz: ticks every 1600 samples from 0 to 96000, the fader rising from 0.2 to 0.8
     {
         Session s;

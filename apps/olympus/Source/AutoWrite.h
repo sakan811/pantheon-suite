@@ -66,9 +66,18 @@ public:
     {
         if (session.renderRunning())
             return;
+        if (nothingToWrite (playing))
+        {
+            // as the tick below would leave it
+            lastPlaying = playing;
+            havePos = playing;
+            lastPos = position;
+            return;
+        }
         const juce::ScopedTryLock sl (session.lock);
         if (! sl.isLocked())
             return;
+        ++locked;
 
         // A track was added or removed since the last tick: the lanes' indices now name other tracks. The pass ends here, and no lane is left
         // overriding (a lane that is not played is not written either).
@@ -145,6 +154,9 @@ public:
         for (const auto& e : ends)
             end (e.track, e.target);
     }
+
+    // For the checks: how many ticks held the session's lock.
+    int lockedTicks() const { return locked; }
 
     // Ends the pass now: every segment closes, the Write lanes that wrote become Touch, and the pass's undo step is made. The transport's
     // stop calls it; so does the window's destructor.
@@ -224,8 +236,35 @@ private:
     std::map<const Slot*, Hold> heldPlugins;       // the plugin control each slot last reported as held, carried from tick to tick
     bool havePos = false;
     juce::int64 lastPos = 0;
+    int locked = 0;                                // lockedTicks()
     int trackCount = -1;                           // the track count at the last tick (-1 before the first); a change ends the pass
     bool lastPlaying = false;                      // the transport's state at the last tick: begin() marks a lane at once only while it plays
+
+    // Whether a tick has nothing to do: no Write lane runs, no control is held or was moved (a Touch or Latch lane waits for that), and no pass is
+    // open. Asked without the session's
+    // lock: the audio callback misses its block when it finds that taken, so the ticks of a song that only plays must not take it. Only this
+    // thread changes what is read here, apart from the plugins' touches, which are atomics.
+    bool nothingToWrite (bool playing) const
+    {
+        if (trackCount != (int) session.tracks.size() || gesture != nullptr || ! heldPlugins.empty())
+            return false;
+        for (const auto& e : entries)
+            if (e.state->touched || e.state->latched || e.state->segOpen || e.state->wrote)
+                return false;
+        const auto quiet = [] (const Slot& slot) { return ! slot.touch.touching.load() && slot.touch.touchedParam.load() < 0; };
+        for (const auto& t : session.tracks)
+        {
+            for (const auto& lane : t->automation)
+                if (lane.overriding || (playing && lane.enabled && lane.mode == AutoMode::Write))
+                    return false;
+            if (t->instrument != nullptr && ! quiet (*t->instrument))
+                return false;
+            for (const auto& slot : t->chain)
+                if (! quiet (*slot))
+                    return false;
+        }
+        return true;
+    }
 
     LaneState& stateOf (int track, const juce::String& targetId)
     {
