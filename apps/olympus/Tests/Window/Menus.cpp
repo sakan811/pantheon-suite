@@ -623,7 +623,11 @@ void section84()
     w->openSoundsDialog ("Test Gain");
     disk = Settings::load (settings);
     test::check (disk.libraries[0].have.joinIntoString (",") == "Rock" && disk.libraries[0].missing.contains ("Studio") && ! disk.libraries[0].complete && disk.unlicensedPlugins.isEmpty(), "OK without an edit leaves what the server wrote while the dialog was open");
-    call ("set_library", "{\"plugin\":\"Test Gain\",\"have\":[\"Studio\"]}");
+    call ("set_library", "{\"plugin\":\"Test Gain\",\"clear\":true,\"have\":[\"Jazz\"],\"complete\":true}");
+    type = [] (auto& d) { d.have = "Studio"; };
+    w->openSoundsDialog ("Test Gain");
+    disk = Settings::load (settings);
+    test::check (disk.libraries[0].have.joinIntoString (",") == "Studio" && disk.libraries[0].complete, "when the only name is changed, that is still all the user has");
 
     const auto before = settings.loadFileAsString();
     const auto refused = [&] (const char* what) { const auto errors = gErrors.size(); w->openSoundsDialog ("Test Gain"); test::check (gErrors.size() == errors + 1 && settings.loadFileAsString() == before, what); };
@@ -631,7 +635,7 @@ void section84()
     refused ("all I have, with nothing in it, is refused");
     type = [] (auto& d) { d.missing = "studio"; };
     refused ("a sound on both lists is refused");
-    type = [] (auto& d) { for (int i = 0; i < 499; ++i) d.missing << ", x" << i; };
+    type = [] (auto& d) { for (int i = 0; i < library::kMaxSounds; ++i) d.missing << ", x" << i; };
     refused ("more sounds than are kept are refused, not dropped");
     ok = false;
     type = [] (auto& d) { d.have = "Other"; };
