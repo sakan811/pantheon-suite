@@ -72,6 +72,8 @@ One claim per line; `[n]` is the group (`OlympusTests`) or section (`OlympusUiCh
 - `120` MCP tools (`get_engine_stats` and `analyze_audio` among them).
 - [107] Capabilities: the tools, profiles and MIDI ops are the server's own and each reported limit is the number its tool refuses past (`measure_over_time_rows`: the number it widens its steps to keep).
 - [127] What the server makes it can change and delete: MIDI clips, notes, controllers, automation lanes, markers, scenes, instruments, copies and missing files.
+- [69] `import_midi`: a score's grace note, whose note-off is at its own tick, comes in as one tick, and the next note of its pitch keeps its length.
+- [117] A DAWproject's tempo and meter changes, and a note clip's loop and inner start, are named when they are left out.
 - [136] Anomalies and claims: single faults put into clean stems and notes, each found alone and at its place; claims confirmed, contradicted, stale and unsupported, a second number that nobody checked, and a suspected finding that stays suspected.
 - [128] The listening tools against sounds whose answer the test made: where parts enter, chords from notes and from sound, a vibrato, a 4:1 compressor, echoes and a 1.5 s decay.
 - [128] The listening tools: a louder copy that is found equal, and no change to the session.

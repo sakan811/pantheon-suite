@@ -359,9 +359,9 @@ The MCP server's own tools and rules are in [MCP.md](MCP.md); what was measured 
 - From a DAWproject it also brings the note clips (as MIDI clips), the volume and pan automation and the markers.
 - Into a project with no tracks it also brings the tempo and meter.
 - The audio is written into `NAME.import` beside the file. A REAPER file's audio stays where it is (a missing file is named).
-- Listed by name in `skipped`: plugins and FX chains, other automation, sends, warping, track groups and a clip that is not an audio file.
+- Listed by name in `skipped`: plugins and FX chains, other automation, sends, warping, track groups, tempo and meter changes, a note clip's loop and inner start, and a clip that is not an audio file.
 - A clip longer than its audio is cut to it and said.
-- Not tested against a file from another program, only against files built in the format's shape.
+- The DAWproject reader was tried on files of another DAW ([LIMITS.md](LIMITS.md)); the `.rpp` reader only on files built in the format's shape.
 - The window's `LIB` menu has the same import ("Import DAWproject session..."). Tests `[117]`, `[120]`.
 
 ## Plugins
