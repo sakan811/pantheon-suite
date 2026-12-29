@@ -1206,4 +1206,42 @@ void section68()
         const auto before = templateFolder.getChildFile ("podcast.olympus").getLastModificationTime();
         test::check (templateFolder.getChildFile ("podcast.olympus").getLastModificationTime() == before, "the template file is not touched");
     }
+
+    // A snapshot made while the device ran at another sample rate, restored while the song plays: it stops, and what it plays then has the
+    // pitch and the length the file has.
+    {
+        std::printf ("[ui] a snapshot from another sample rate\n");
+        auto w = makeCleanWindow();
+        DummyAudioDevice slow (44100.0, 512), fast (48000.0, 512);
+        w->io.audioDeviceAboutToStart (&slow);
+        w->addTracks ({ makeWav ("snapshot-rate.wav", 48000).getFullPathName() });   // one second of 330 Hz
+        test::check (w->session.sampleRate == 44100.0 && w->saveSnapshotNamed ("at 44.1"), "a snapshot is made at 44.1 kHz");
+        w->io.audioDeviceAboutToStart (&fast);
+        test::check (w->session.sampleRate == 48000.0, "the device goes to 48 kHz, and the project with it");
+        w->session.addMidiTrack ("Extra");
+        w->seek (0);
+        w->togglePlay();
+        juce::int64 fed = 0;
+        const float before = feedDevice (*w, fed, 48000.0, 8000);
+        test::check (w->isPlaying() && before > 0.3f, "(the song plays)");
+        test::check (w->restoreSnapshotNamed ("at 44.1") && ! w->isPlaying() && w->session.tracks.size() == 1 && w->session.sampleRate == 48000.0,
+                     "restoring it stops the playback and keeps the device's rate");
+        w->seek (0);
+        w->togglePlay();
+        int rises = 0, last = 0;
+        float previous = 0.0f;
+        for (int at = 0; at < 60000; at += 500)
+        {
+            const auto out = deviceOut (*w, 500);
+            for (int i = 0; i < 500; ++i)
+            {
+                const float v = out.getSample (0, i);
+                if (previous <= 0.0f && v > 0.0f && at + i > 4800 && at + i <= 43200) ++rises;   // 0.8 s inside the tone
+                if (std::abs (v) > 0.05f) last = at + i;
+                previous = v;
+            }
+        }
+        test::check (std::abs (rises - 264) <= 1 && std::abs (last - 48000) < 300,
+                     test::fmt ("and it plays at its pitch and length: %.1f Hz (330), the last sound at %.3f s (1.000)", rises / 0.8, last / 48000.0));
+    }
 }
