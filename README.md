@@ -154,7 +154,7 @@ In Olympus an agent can apply both chains for you: the prompts `mix_stems` and `
 | App | What it is | Showcase |
 |---|---|---|
 | [Orpheus Pitch Editor](apps/orpheus/README.md) | Offline pitch editor for solo vocals: Viterbi pitch roll, per-note PSOLA resynthesis, 24-bit WAV export, and a 22-tool MCP server that reads a vocal note by note for an agent that cannot hear. | [docs/showcase.gif](apps/orpheus/docs/showcase.gif) |
-| [Olympus Studio](apps/olympus/README.md) | Multitrack studio: VST3/AU chains, MIDI keyboards and files, groups and VCAs, layered takes with comping, live automation, punch and loop recording, stem render, and a 119-tool MCP server with which an agent that cannot hear can read, measure, and compare the sound. | [docs/showcase.gif](apps/olympus/docs/showcase.gif) |
+| [Olympus Studio](apps/olympus/README.md) | Multitrack studio: VST3/AU chains, MIDI keyboards and files, groups and VCAs, layered takes with comping, live automation, punch and loop recording, stem render, and a 120-tool MCP server with which an agent that cannot hear can read, measure, and compare the sound. | [docs/showcase.gif](apps/olympus/docs/showcase.gif) |
 
 ### UI colour legend (`Hardware.h`)
 

@@ -45,6 +45,7 @@
 #include "TrackCopyTests.h"
 #include "ServerSettingsTests.h"
 #include "SoundLibraryTests.h"
+#include "SoundDetectTests.h"
 #include "ExportRateTests.h"
 #include "ControllerKindTests.h"
 
@@ -307,6 +308,7 @@ int main (int argc, char* argv[])
         { "trackCopyChecks", trackCopyChecks },
         { "serverSettingsChecks", serverSettingsChecks },
         { "soundLibraryChecks", soundLibraryChecks },
+        { "soundDetectChecks", soundDetectChecks },
         { "exportRateChecks", exportRateChecks },
         { "controllerKindChecks", controllerKindChecks },
         { "builtPresets", builtPresets },
