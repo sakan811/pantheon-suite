@@ -185,6 +185,7 @@ private:
 
     // Reads the shared ones again before a tool answers from them: the window may have changed them since.
     void refreshShared();
+    void takeShared (const Settings& st);
 
     // Where a journal's replay starts: the entry after the last 'event' (a save, an open or a new project), or 0.
     static int afterLastMarker (const std::vector<juce::var>& entries);
@@ -212,6 +213,13 @@ private:
 
     // The project, its files and the list of plugins.
     juce::var callProject (const juce::String& name, const juce::var& a, juce::String& error, bool& handled);
+
+    // What the user has of each plugin's sounds (Library.cpp).
+    juce::var callLibrary (const juce::String& name, const juce::var& a, juce::String& error, bool& handled);
+    juce::var listLibrary (const juce::var& a, juce::String& error) const;
+    juce::var setLibrary (const juce::var& a, juce::String& error);
+    juce::var libraryJson (const juce::String& plugin) const;
+    static void addLibraryTools (juce::Array<juce::var>& list);
 
     // MIDI files, notes and controllers.
     juce::var callMidi (const juce::String& name, const juce::var& a, juce::String& error, bool& handled);
@@ -342,6 +350,6 @@ private:
     // A plugin whose converter means something else entirely is refused, which is the honest answer to text we cannot confirm.
     static bool textAsShown (const juce::String& shownIn, const juce::String& wantedIn);
 
-    juce::var setParameter (juce::AudioPluginInstance& instance, const juce::var& a, juce::String& error);
+    juce::var setParameter (juce::AudioPluginInstance& instance, const juce::String& pluginName, const juce::var& a, juce::String& error);
 };
 }

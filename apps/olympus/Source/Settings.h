@@ -4,6 +4,7 @@
 #pragma once
 
 #include "ExportProfiles.h"
+#include "SoundLibrary.h"
 
 #include <juce_core/juce_core.h>
 
@@ -46,6 +47,8 @@ struct Settings
     // Plugins that are installed but not licensed (exact catalog names, e.g. "Pro-R 2"). They load, yet may not process audio, so the
     // session description marks them `licensed: false` and `usable: false`, and the model must not rely on them.
     juce::StringArray unlicensedPlugins;
+    // Which sounds of a plugin the user has and has not (SoundLibrary.h).
+    std::vector<library::Entry> libraries;
 
     // OLYMPUS_SETTINGS names another file (the tests use it, so they never touch the real one).
     static juce::File defaultFile()
@@ -106,9 +109,6 @@ struct Settings
             s.exportRange = (range == "loop" || range == "markers") ? range : juce::String ("whole");
             s.countInBars = juce::jlimit (0, 2, xml->getIntAttribute ("countInBars", 0));
             s.parallelTracks = xml->getBoolAttribute ("parallelTracks", false);
-            for (auto* u : xml->getChildWithTagNameIterator ("Unlicensed"))
-                if (const auto n = u->getStringAttribute ("plugin"); n.trim().isNotEmpty())
-                    s.unlicensedPlugins.addIfNotAlreadyThere (n);
             if (auto* device = xml->getChildByName ("AudioDevice"); device != nullptr && device->getFirstChildElement() != nullptr)
                 s.audioDeviceState = device->getFirstChildElement()->toString();
         }
@@ -122,8 +122,8 @@ struct Settings
         return s;
     }
 
-    // The window and the MCP server run side by side and both keep the recent projects, the template folder and the saved export profiles in this one file. So the file
-    // owns those three: a program reads them again before it shows them, and changes them only through saveShared, which reads, changes and
+    // The window and the MCP server run side by side and both keep the recent projects, the template folder, the saved export profiles and what the user has of each
+    // plugin (unlicensedPlugins, libraries) in this one file. So the file owns those: a program reads them again before it shows them, and changes them only through saveShared, which reads, changes and
     // writes under a lock that the other program takes too. False (nothing taken) when the file is missing or is not settings.
     bool refreshShared (const juce::File& file = defaultFile())
     {
@@ -136,7 +136,7 @@ struct Settings
         return true;
     }
 
-    // Saves these settings with the file's own recent projects, template folder and export profiles, after `change` (which may change those).
+    // Saves these settings with the file's own shared ones (above), after `change` (which may change those).
     void saveShared (const juce::File& file = defaultFile(), const std::function<void (Settings&)>& change = {})
     {
         const FileLock guard (file);
@@ -180,6 +180,7 @@ struct Settings
         xml.setAttribute ("parallelTracks", parallelTracks ? 1 : 0);
         for (auto& u : unlicensedPlugins)
             xml.createNewChildElement ("Unlicensed")->setAttribute ("plugin", u);
+        for (const auto& l : libraries) l.write (xml);
         for (auto& f : pluginFolders)
             xml.createNewChildElement ("PluginFolder")->setAttribute ("path", f);
         if (auto device = juce::parseXML (audioDeviceState); device != nullptr)
@@ -227,6 +228,14 @@ private:
         for (auto* r : xml.getChildWithTagNameIterator ("Recent"))
             if (const auto path = r->getStringAttribute ("path"); path.trim().isNotEmpty() && recentProjects.size() < kMaxRecent)
                 recentProjects.addIfNotAlreadyThere (path);
+        unlicensedPlugins.clear();
+        for (auto* u : xml.getChildWithTagNameIterator ("Unlicensed"))
+            if (const auto n = u->getStringAttribute ("plugin"); n.trim().isNotEmpty())
+                unlicensedPlugins.addIfNotAlreadyThere (n, true);
+        libraries.clear();
+        for (auto* l : xml.getChildWithTagNameIterator ("Library"))
+            if (library::Entry e; e.read (*l) && library::find (libraries, e.plugin) == nullptr && (int) libraries.size() < library::kMaxPlugins)
+                libraries.push_back (std::move (e));
         exportProfiles.clear();
         for (auto* e : xml.getChildWithTagNameIterator ("ExportProfile"))
             if (SavedExportProfile p; p.read (*e) && findSaved (exportProfiles, p.name) == nullptr && (int) exportProfiles.size() < kMaxExportProfiles)

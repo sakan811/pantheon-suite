@@ -98,6 +98,7 @@ target_sources(OlympusCore PRIVATE
     Source/Mcp/Arguments.cpp
     Source/Mcp/Checks.cpp
     Source/Mcp/Clips.cpp
+    Source/Mcp/Library.cpp
     Source/Mcp/Mix.cpp
     Source/Mcp/Plugins.cpp
     Source/Mcp/Project.cpp

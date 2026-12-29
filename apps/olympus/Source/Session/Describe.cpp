@@ -292,6 +292,8 @@ void Session::addLicence (juce::DynamicObject& o, const Slot& s) const
     if (unlicensed)
         o.setProperty ("licence_warning", s.plugin + " is not licensed on this machine: it may pass audio unchanged, output silence or run as a demo. "
                                           "Do not count on its effect; use a licensed alternative.");
+    if (const auto sounds = catalog.librarySummary (s.plugin); sounds.isNotEmpty())
+        o.setProperty ("sounds_owned", sounds);
 }
 
 std::unique_ptr<Slot> Session::makeSlot (const juce::String& pluginName, const juce::MemoryBlock* state, juce::String& error, double rate, bool allowSidechain)

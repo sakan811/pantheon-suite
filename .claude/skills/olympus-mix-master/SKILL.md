@@ -26,7 +26,7 @@ Around the inserts:
 
 - The source can be anything, and the chain after it is the same:
   - A recording or audio file (`add_track`, `add_clip`): `check_stems` first. A solo voice starts at step 1, everything else at step 2.
-  - Any installed instrument, the suite's or another maker's (`list_plugins`, then `set_instrument` on a MIDI track): `check_midi` on its part and `describe_sound` on its sound, turn off its built-in reverb, delay and limiter where the sends and the master do that job, and start at step 2, since many come out hot.
+  - Any installed instrument, the suite's or another maker's (`list_plugins`, `list_library` for which of its sounds the user has, then `set_instrument` on a MIDI track): `check_midi` on its part and `describe_sound` on its sound, turn off its built-in reverb, delay and limiter where the sends and the master do that job, and start at step 2, since many come out hot.
   - Keep the instruments and effects the user already chose. Another maker's effect may take a step's place: leave it there, `measure_plugin` it, and do not add ours for the same job. Its parameter names and defaults are its own, so read them before setting any.
 - Source: `Selene Poly` is the suite's own instrument for a MIDI track that has none; its sound is settled first (`olympus-arrange-sound` skill).
 - Send: `Echo Repeat` (delay), on a bus at `MIX 100 %`, `SYNC` on, `DUCK` on a voice.

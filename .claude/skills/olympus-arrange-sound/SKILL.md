@@ -46,9 +46,10 @@ Arrange and design sounds through the `olympus` MCP server. You cannot hear; the
 | thick, wide | several detuned voices, width up (check the mono figure) |
 | alive | vibrato, tremolo or brightness that moves |
 
-2. Put the instrument on a MIDI track (`Selene Poly` in the suite), `list_presets`, start from the nearest (guitars, basses, bowed and plucked strings are the `STRING` ones: `MIX` and `SUB` at 0% leave the string alone; `Mono` with overlapping notes slurs or hammers on), and call `describe_sound` at the notes and velocities the part plays, not only at C4.
-3. Matching a sample: `describe_sound(file=...)` gives the target; work in the order attack and hold, harmonics, brightness over time, movement, then effects.
-4. Before trusting a setting of any plugin, `measure_plugin` it: it reports the ratio, times and tone the plugin really has.
+2. Choose from what the user has: `list_library` says which models, kits and libraries of each instrument they own. Never name one from what you know of the product; ask about an `unknown` one or a plugin in `not_told`, and keep the answer with `set_library`.
+3. Put the instrument on a MIDI track (`Selene Poly` in the suite), `list_presets`, start from the nearest (guitars, basses, bowed and plucked strings are the `STRING` ones: `MIX` and `SUB` at 0% leave the string alone; `Mono` with overlapping notes slurs or hammers on), and call `describe_sound` at the notes and velocities the part plays, not only at C4.
+4. Matching a sample: `describe_sound(file=...)` gives the target; work in the order attack and hold, harmonics, brightness over time, movement, then effects.
+5. Before trusting a setting of any plugin, `measure_plugin` it: it reports the ratio, times and tone the plugin really has.
 
 ## Delay and reverb
 

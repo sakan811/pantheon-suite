@@ -579,3 +579,62 @@ void section82()
         test::check (! saved && gErrors.size() == 6 && ! track (0).soloIsolate && ! w->session.parallelTracks(), "a render refuses each of them, with a message");
     }
 }
+
+// PLUGINS > Sounds I have: what the user types is what the MCP server answers with, in the one settings file.
+void section84()
+{
+    std::printf ("[84] Sounds I have: the dialog keeps what the user has of a plugin, reads what the server wrote, and refuses what makes no sense\n");
+    const auto dir = tempFolder().getChildFile ("sounds");
+    dir.deleteRecursively();
+    const auto settings = dir.getChildFile ("settings.xml");
+    auto w = makeWindow (true, settings);
+    MainComponent::SoundsDialog shown;
+    std::function<void (MainComponent::SoundsDialog&)> type;
+    bool ok = true;
+    w->chooseSounds = [&] (const juce::String&, MainComponent::SoundsDialog& d) { shown = d; type (d); return ok; };
+
+    type = [] (auto& d) { d.have = "Jazz, Studio;  Jazz"; d.missing = "Upright"; };
+    w->openSoundsDialog ("Test Gain");
+    test::check (shown.have.isEmpty() && shown.licensed && ! shown.complete, "a plugin nobody described starts empty");
+    auto disk = Settings::load (settings);
+    test::check (disk.libraries.size() == 1 && disk.libraries[0].have.size() == 2 && disk.libraries[0].missing.size() == 1, "what is typed is in the settings file, each sound once");
+
+    olympus::Session other;
+    test::addTestPlugins (other.catalog);
+    olympus::McpServer server (other);
+    server.setSettingsFile (settings);
+    const auto call = [&] (const char* tool, const char* args)
+    {
+        juce::var request;
+        juce::JSON::parse ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"" + juce::String (tool) + "\",\"arguments\":" + args + "}}", request);
+        return juce::JSON::parse (server.handle (request)["result"]["content"][0]["text"].toString());
+    };
+    test::check (call ("list_library", "{\"plugin\":\"Test Gain\",\"sounds\":[\"upright\"]}")["sounds"][0]["owned"].toString() == "missing", "and the server answers with it");
+
+    // the server adds a sound while the dialog is open: the user's change does not take it away
+    type = [&] (auto& d) { call ("set_library", "{\"plugin\":\"Test Gain\",\"have\":[\"Rock\"]}"); d.have = "Studio"; d.complete = true; d.licensed = false; };
+    w->openSoundsDialog ("Test Gain");
+    disk = Settings::load (settings);
+    test::check (shown.have == "Jazz, Studio" && disk.libraries[0].have.joinIntoString (",") == "Studio,Rock" && disk.libraries[0].complete, "a name taken out is gone, the server's new one stays: " + disk.libraries[0].have.joinIntoString (","));
+    test::check (disk.unlicensedPlugins.contains ("Test Gain") && w->session.catalog.isUnlicensed ("Test Gain"), "Not licensed is kept, and the session knows it");
+
+    // OK without an edit writes nothing over what the server did meanwhile
+    type = [&] (auto&) { call ("set_library", "{\"plugin\":\"Test Gain\",\"missing\":[\"Studio\"],\"complete\":false,\"licensed\":true}"); };
+    w->openSoundsDialog ("Test Gain");
+    disk = Settings::load (settings);
+    test::check (disk.libraries[0].have.joinIntoString (",") == "Rock" && disk.libraries[0].missing.contains ("Studio") && ! disk.libraries[0].complete && disk.unlicensedPlugins.isEmpty(), "OK without an edit leaves what the server wrote while the dialog was open");
+    call ("set_library", "{\"plugin\":\"Test Gain\",\"have\":[\"Studio\"]}");
+
+    const auto before = settings.loadFileAsString();
+    const auto refused = [&] (const char* what) { const auto errors = gErrors.size(); w->openSoundsDialog ("Test Gain"); test::check (gErrors.size() == errors + 1 && settings.loadFileAsString() == before, what); };
+    type = [] (auto& d) { d.have = {}; d.complete = true; };
+    refused ("all I have, with nothing in it, is refused");
+    type = [] (auto& d) { d.missing = "studio"; };
+    refused ("a sound on both lists is refused");
+    type = [] (auto& d) { for (int i = 0; i < 499; ++i) d.missing << ", x" << i; };
+    refused ("more sounds than are kept are refused, not dropped");
+    ok = false;
+    type = [] (auto& d) { d.have = "Other"; };
+    w->openSoundsDialog ("Test Gain");
+    test::check (settings.loadFileAsString() == before, "Cancel changes nothing");
+}

@@ -44,6 +44,7 @@
 #include "CrudTests.h"
 #include "TrackCopyTests.h"
 #include "ServerSettingsTests.h"
+#include "SoundLibraryTests.h"
 #include "ExportRateTests.h"
 #include "ControllerKindTests.h"
 
@@ -305,6 +306,7 @@ int main (int argc, char* argv[])
         { "midiSplitChecks", midiSplitChecks },
         { "trackCopyChecks", trackCopyChecks },
         { "serverSettingsChecks", serverSettingsChecks },
+        { "soundLibraryChecks", soundLibraryChecks },
         { "exportRateChecks", exportRateChecks },
         { "controllerKindChecks", controllerKindChecks },
         { "builtPresets", builtPresets },

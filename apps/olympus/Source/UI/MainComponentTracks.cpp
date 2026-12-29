@@ -24,6 +24,12 @@ void MainComponent::showPluginsMenu()
         safe->requestRefresh();
     });
     menu.addItem ("Run tracks in parallel", true, settings.parallelTracks, [safe] { if (safe != nullptr) safe->setParallelTracks (! safe->settings.parallelTracks); });
+    takeLibraries();
+    juce::PopupMenu sounds;
+    for (const auto& n : session.catalog.names())
+        if (! session.catalog.isSuite (n))
+            sounds.addItem (n + (session.catalog.isUnlicensed (n) ? " (not licensed)" : ""), true, session.catalog.libraryOf (n) != nullptr, [safe, n] { if (safe != nullptr) safe->openSoundsDialog (n); });
+    menu.addSubMenu ("Sounds I have", sounds, sounds.getNumItems() > 0);
     menu.addItem ("Look in a folder...", [safe] { if (safe != nullptr) safe->chooseFolder(); });
     menu.addItem ("Rescan plugins", [safe] { if (safe != nullptr) { safe->scanPlugins (true); safe->requestRefresh(); } });
     if (! session.catalog.blacklisted().isEmpty())
@@ -44,6 +50,91 @@ void MainComponent::showPluginsMenu()
             });
     }
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&pluginsButton));
+}
+
+void MainComponent::takeLibraries()
+{
+    settings.refreshShared (opts.settingsFile);
+    session.catalog.setUnlicensed (settings.unlicensedPlugins);
+    session.catalog.setLibraries (settings.libraries);
+}
+
+void MainComponent::openSoundsDialog (const juce::String& plugin)
+{
+    if (dialogOpen) return;
+    takeLibraries();
+    SoundsDialog d;
+    if (const auto* e = session.catalog.libraryOf (plugin))
+    {
+        d.have = e->have.joinIntoString (", ");
+        d.missing = e->missing.joinIntoString (", ");
+        d.complete = e->complete;
+    }
+    d.licensed = ! session.catalog.isUnlicensed (plugin);
+    if (chooseSounds)
+    {
+        auto answer = d;
+        if (chooseSounds (plugin, answer)) applySounds (plugin, d, answer);
+        return;
+    }
+    dialogOpen = true;
+    auto* box = new juce::AlertWindow ("Sounds I have in " + plugin,
+                                       "The models, kits or libraries of this plugin, with commas between them. An agent that works in Olympus reads this and leaves the ones you do not have alone.",
+                                       juce::MessageBoxIconType::NoIcon);
+    box->addTextEditor ("have", d.have, "I have");
+    box->addTextEditor ("missing", d.missing, "I do not have");
+    box->addComboBox ("complete", { "There may be more: ask me", "That is all I have" }, "The first list");
+    box->getComboBoxComponent ("complete")->setSelectedItemIndex (d.complete ? 1 : 0, juce::dontSendNotification);
+    box->addComboBox ("licensed", { "Licensed", "Not licensed" }, "The plugin itself");
+    box->getComboBoxComponent ("licensed")->setSelectedItemIndex (d.licensed ? 0 : 1, juce::dontSendNotification);
+    box->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    const auto safe = juce::Component::SafePointer<MainComponent> (this);
+    box->enterModalState (true, juce::ModalCallbackFunction::create ([safe, box, plugin, d] (int result)
+    {
+        if (safe != nullptr) safe->dialogOpen = false;
+        if (safe == nullptr || result != 1) return;
+        const SoundsDialog answer { box->getTextEditorContents ("have"), box->getTextEditorContents ("missing"), box->getComboBoxComponent ("complete")->getSelectedItemIndex() == 1,
+                                    box->getComboBoxComponent ("licensed")->getSelectedItemIndex() == 0 };
+        safe->applySounds (plugin, d, answer);
+    }), true);
+}
+
+// Only what the user changed in the dialog is written, on what the file holds now: the server may have added a sound while it was open.
+void MainComponent::applySounds (const juce::String& plugin, const SoundsDialog& before, const SoundsDialog& answer)
+{
+    const auto have = library::typed (answer.have), missing = library::typed (answer.missing);
+    juce::String problem;
+    for (const auto* list : { &have, &missing })
+        for (const auto& n : *list)
+            if (problem.isEmpty()) problem = library::nameProblem (n);
+    for (const auto& n : have)
+        if (problem.isEmpty() && library::indexOf (missing, n) >= 0) problem = "'" + n + "' is on both lists.";
+    if (problem.isEmpty() && answer.complete && have.isEmpty()) problem = "\"That is all I have\" needs the sounds you have. If you have none, choose \"Not licensed\".";
+    if (problem.isNotEmpty()) { showError (problem + " Nothing was changed."); return; }
+    settings.saveShared (opts.settingsFile, [&] (Settings& s)
+    {
+        library::Entry e;
+        if (const auto* old = library::find (s.libraries, plugin)) e = *old;
+        e.plugin = plugin;
+        for (const auto& text : { before.have, before.missing })
+            for (const auto& n : library::typed (text))
+                if (library::indexOf (have, n) < 0 && library::indexOf (missing, n) < 0) e.forget (n);
+        const auto hadHave = library::typed (before.have), hadMissing = library::typed (before.missing);
+        for (const auto& n : have) if (! hadHave.contains (n)) e.put (n, true);
+        for (const auto& n : missing) if (! hadMissing.contains (n)) e.put (n, false);
+        if (answer.complete != before.complete) e.complete = answer.complete;
+        if (e.have.isEmpty()) e.complete = false;
+        if (e.have.size() + e.missing.size() > library::kMaxSounds) { problem = "At most " + juce::String (library::kMaxSounds) + " sounds are kept for one plugin."; return; }
+        if (library::find (s.libraries, plugin) == nullptr && ! e.empty() && (int) s.libraries.size() >= library::kMaxPlugins) { problem = "Sounds are kept for at most " + juce::String (library::kMaxPlugins) + " plugins."; return; }
+        library::replace (s.libraries, e);
+        if (answer.licensed == before.licensed) return;
+        s.unlicensedPlugins.removeString (plugin, true);
+        if (! answer.licensed) s.unlicensedPlugins.add (plugin);
+    });
+    if (problem.isNotEmpty()) showError (problem + " Nothing was changed.");
+    session.catalog.setUnlicensed (settings.unlicensedPlugins);
+    session.catalog.setLibraries (settings.libraries);
 }
 
 void MainComponent::setParallelTracks (bool on)
