@@ -581,6 +581,45 @@ void section37()
                      "external reload: deferred while rendering");
         w->session.renderBusy.store (false);
 
+        // A save in that state, before the timer could tell: it asks first. No keeps the server's file and whatever wanted the save waits; the
+        // timer still finds the change afterwards.
+        {
+            const auto servers = bytesOf (proj);
+            w->askUnsaved = [] (const juce::String&) { return MainComponent::Unsaved::save; };
+            w->togglePlay();
+            test::check (w->editor.setTrackGain (0, -1.0f, err) && w->session.dirty && w->isPlaying(), "external save: an edit while the song plays");
+            gReplaceAsked.clear();
+            gReplaceAnswer = false;
+            test::check (! w->saveProject() && gReplaceAsked.size() == 1 && gReplaceAsked[0].contains ("changed on disk") && bytesOf (proj) == servers && w->session.dirty,
+                         "external save: SAVE over the server's file asks, and Cancel leaves the file and the changes");
+            bool went = false;
+            w->askToDiscard ("Quit?", [&] { went = true; });
+            test::check (! went && gReplaceAsked.size() == 2 && bytesOf (proj) == servers, "external save: Save before a quit asks too, and Cancel stops the quit");
+            int offered = 0;
+            w->askReload = [&] (const juce::String&) { ++offered; return false; };
+            if (w->isPlaying()) w->togglePlay();
+            const bool reloaded = w->checkExternalProjectChange();
+            test::check (! reloaded && offered == 1 && bytesOf (proj) == servers && w->session.dirty, "external save: after the Cancel the timer still offers the reload");
+            w->togglePlay();
+            const auto other = dir.getChildFile ("live copy.olympus");
+            test::check (w->saveTo (other) && gReplaceAsked.size() == 2 && bytesOf (proj) == servers, "external save: Save As under another name asks nothing");
+            test::check (w->openProject (proj) && w->saveProject() && gReplaceAsked.size() == 2, "external save: once it is opened again, a save asks nothing");
+            test::check (mcp.save (proj, err), "external save: the server saves once more");
+            proj.setLastModificationTime (juce::Time::getCurrentTime() + juce::RelativeTime::seconds (12.0));
+            gReplaceAnswer = true;
+            w->editor.setTrackGain (0, -1.0f, err);
+            Session onDisk;
+            test::addTestPlugins (onDisk.catalog);
+            test::check (w->saveProject() && gReplaceAsked.size() == 3 && ! w->session.dirty && onDisk.load (proj, err) && std::abs (onDisk.tracks[0]->gainDb + 1.0f) < 0.01f,
+                         "external save: Replace writes this window's project");
+            test::check (w->saveProject() && gReplaceAsked.size() == 3, "external save: and the next save asks nothing");
+            gReplaceAnswer = false;
+            if (w->isPlaying()) w->togglePlay();
+            // as it was before: the server's file, not yet seen by the window
+            test::check (w->editor.setTrackGain (0, 0.0f, err) && w->saveProject() && mcp.save (proj, err), "external save: (the server's file is back)");
+            proj.setLastModificationTime (juce::Time::getCurrentTime() + juce::RelativeTime::seconds (15.0));
+        }
+
         // Clean window auto-reloads immediately without asking.
         test::check (w->checkExternalProjectChange()
                          && std::abs (w->session.tracks[0]->gainDb - (-5.4f)) < 0.01f
@@ -626,6 +665,47 @@ void section37()
                          && std::abs (w->session.tracks[0]->gainDb - (-9.0f)) < 0.01f
                          && w->session.dirty && w->autosaveFile().existsAsFile(),
                      "external reload: failed reload returns false, keeps session state, and preserves autosave");
+    }
+
+    // The server saves while the window is still opening the file (a plugin can take half a minute to start): that change is not taken as read,
+    // neither by an open nor by a recovery.
+    {
+        const auto dir = tempFolder().getChildFile ("ext-slow");
+        dir.createDirectory();
+        const auto proj = dir.getChildFile ("slow.olympus");
+        auto w = makeWindow (true, dir.getChildFile ("settings.xml"));
+        int until = 0;   // the file is changed when the plugin is made for the until-th time from now (0: it is not)
+        const auto addSlow = [&] (MainComponent& window)
+        {
+            window.session.catalog.addInternal (test::GainPlugin::description ("Test Slow"), [&] (double, int)
+            {
+                if (until > 0 && --until == 0) proj.setLastModificationTime (juce::Time::getCurrentTime() + juce::RelativeTime::seconds (10.0));
+                return std::make_unique<test::GainPlugin>();
+            });
+        };
+        addSlow (*w);
+        w->addTracks ({ makeWav ("ext-slow.wav", 24000).getFullPathName() });
+        juce::String err;
+        test::check (w->session.addPlugin (0, "Test Slow", -1, err) && w->saveTo (proj), "external slow open: saved");
+        gReplaceAnswer = false;
+        gReplaceAsked.clear();
+        until = 1;
+        test::check (w->openProject (proj), "external slow open: it opens while the file is changed");
+        test::check (! w->saveProject() && gReplaceAsked.size() == 1, "external slow open: a save then asks first");
+        test::check (w->openProject (proj) && w->saveProject() && gReplaceAsked.size() == 1, "external slow open: opened again, it does not");
+
+        test::check (w->editor.setTrackGain (0, -7.0f, err) && w->autosaveNow(), "external slow recovery: an autosave");
+        w->autosaveFile().setLastModificationTime (juce::Time::getCurrentTime() + juce::RelativeTime::seconds (30.0));
+        auto v = makeWindow (true, dir.getChildFile ("settings-2.xml"));   // the next start: the first window would drop its own autosave
+        addSlow (*v);
+        gRecoverAnswer = true;
+        until = 2;   // the project makes it first, then its autosave
+        v->openProjectRequested (proj);
+        gRecoverAnswer = false;
+        test::check (std::abs (v->session.tracks[0]->gainDb + 7.0f) < 0.01f && v->session.dirty && until == 0, "external slow recovery: the autosave is opened while the project is changed");
+        gReplaceAsked.clear();
+        test::check (! v->saveProject() && gReplaceAsked.size() == 1, "external slow recovery: a save then asks first");
+        gErrors.clear();
     }
 }
 

@@ -357,13 +357,14 @@ bool MainComponent::recoverFrom (const juce::File& autosave, const juce::File& p
     pedal.replaceWithText ("recovering the last project\n");
     struct PedalGuard { juce::File f; ~PedalGuard() { f.deleteFile(); } } pedalGuard { pedal };
     juce::String error;
+    const auto mtime = project != juce::File() ? project.getLastModificationTime() : juce::Time();   // before the load, as openProject does
     if (! session.load (autosave, error))
     {
         showError (error);
         return false;
     }
     lastEditorHash = 0;
-    loadedProjectMtime = project != juce::File() ? project.getLastModificationTime() : juce::Time();
+    loadedProjectMtime = mtime;
     session.projectFile = project;
     session.dirty = true;
     editor.clearUndo();

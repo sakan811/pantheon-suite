@@ -324,7 +324,7 @@ The MCP server's own tools and rules are in [MCP.md](MCP.md); what was measured 
 - v1 to v3 load, layered off. For v15 see [Mixer scenes](#mixer-scenes), for v16 [Controllers in a MIDI clip](#controllers-in-a-midi-clip).
 - `120 s` autosave (`.olympus.autosave` / `autosave-untitled.olympus`).
 - The start offers a newer autosave, and so does OPEN for the project it opens, where "no" keeps it until that project is saved.
-- An external save of the open project reloads it; with unsaved changes the window asks first.
+- An external save of the open project reloads it; with unsaved changes the window asks first. A save over a file that was changed meanwhile (while playing, say) asks too.
 - Full structural and parameter undo/redo.
 
 ### LIB menu
