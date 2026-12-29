@@ -61,6 +61,7 @@ Tests/Cases/, Tests/*Tests.h the session's checks (OlympusTests); Tests/Window/ 
 - The count-in is click only, and holds the position
 - Plugins are created and edited on the message thread
 - A start that died is not repeated
+- Nothing is destroyed under `Session::lock`
 - A plugin's latency change is followed on the window's timer
 - LampButton exists only because shared/ui's look-and-feel lights every switch in one 
 - Every timeline edit goes through `Editor`

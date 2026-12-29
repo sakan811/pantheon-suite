@@ -628,6 +628,9 @@ void MainComponent::timerCallback()
     if (mixer.isVisible())
         mixer.refresh();
     updateTransport();
+    monitorLatencyMs();   // refreshes the cache with a try-lock
+    source.monitorDelay = monitorLatencyCacheSamples;
+    session.dropRetired();
     // the autosave: every kAutosaveInterval seconds, the project is written beside its file if it has changes (autosaveNow); deferred
     // during playback or recording so disk IO and Session::lock never contend with the audio callback.
     if (! isPlaying() && ! recorder.isRecording()

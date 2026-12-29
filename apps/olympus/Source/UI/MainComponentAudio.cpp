@@ -231,7 +231,10 @@ int MainComponent::Source::renderRolling (const juce::AudioSourceChannelInfo& in
     while (done < count)
     {
         if (span.wrap && pos >= span.end)
+        {
             pos = span.start;
+            joins.expect (at + done + joinDelay.load() + monitorDelay.load());
+        }
         else if (! span.wrap && ! span.recording && ! span.clickOnly && pos >= span.audioEnd)
         {
             ended = true;   // the caller stops the transport: a tail must not stop it (a Play pressed meanwhile stands)
@@ -281,7 +284,10 @@ void MainComponent::Source::getNextAudioBlock (const juce::AudioSourceChannelInf
     const transport::Step step = transport::step (state, event);
     state = step.next;
     if (step.action == Action::Cut)
+    {
         fading = false;   // a halt has no tail, and nothing it cut off fades in
+        joins.reset();
+    }
 
     // the loop, the end of the audio and the take's wrap, as this block sees them
     const bool recording = owner.recorder.isRecording();
@@ -315,6 +321,7 @@ void MainComponent::Source::getNextAudioBlock (const juce::AudioSourceChannelInf
             clearOutputRange (*info.buffer, info.startSample + got, L - got);
         rolledTo = tailPos;
         done = L;
+        joins.forgetFrom (L);   // the tail ends on silence, so a wrap that would come out after it is not heard
     }
     if (step.action == Action::Locate)
     {
@@ -389,9 +396,10 @@ void MainComponent::Source::getNextAudioBlock (const juce::AudioSourceChannelInf
         rolledTo = pos;   // what was rendered: a seek that lands from here on is a jump for the next block
         if (ended)
         {
-            playing.store (false);   // the end of the audio stops the transport (no fade: the audio is over)
+            playing.store (false);   // the end of the audio stops the transport (what it ends on fades out: joins)
             state = transport::State::Stopped;
             fading = false;
+            joins.expect (done);
         }
     }
     if (rolls)
@@ -415,6 +423,8 @@ void MainComponent::Source::getNextAudioBlock (const juce::AudioSourceChannelInf
                 clearOutputRange (*info.buffer, info.startSample + done, n - done);
         }
     }
+    if (info.buffer != nullptr)
+        joins.process (info.buffer->getArrayOfWritePointers(), info.buffer->getNumChannels(), info.startSample, n);
 }
 
 // Audio thread. The device has no scratch to run the transport into, so this block's frames moved the playhead without a render (see

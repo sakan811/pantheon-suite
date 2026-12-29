@@ -103,10 +103,10 @@ inline std::vector<ui::Note> adviceFor (const Session& s, const AdviceDevice& de
     if (locked)
     {
         for (auto& t : s.tracks)
-            if (t->latency() > 0)
+            if (t->delayWithKeys() > 0)
             {
-                add (ui::Severity::info, "'" + t->name.substring (0, 24) + "': its plugins delay it by " + juce::String (t->latency()) + " samples ("
-                                             + juce::String (1000.0 * t->latency() / (s.sampleRate > 0.0 ? s.sampleRate : 48000.0), 1) + " ms). Playback and stems are aligned for it.");
+                add (ui::Severity::info, "'" + t->name.substring (0, 24) + "': its plugins delay it by " + juce::String (t->delayWithKeys()) + " samples ("
+                                             + juce::String (1000.0 * t->delayWithKeys() / (s.sampleRate > 0.0 ? s.sampleRate : 48000.0), 1) + " ms). Playback and stems are aligned for it.");
                 break;
             }
         // IN monitoring hears the input after the track's chain, so a long chain is heard late (Session::runChain)
@@ -114,7 +114,7 @@ inline std::vector<ui::Note> adviceFor (const Session& s, const AdviceDevice& de
             if (t->armed && t->monitor == MonitorMode::In && ! t->frozen && ! t->isBus() && ! t->isMidi)
             {
                 const double rate = s.sampleRate > 0.0 ? s.sampleRate : 48000.0;
-                const int ms = juce::roundToInt (1000.0 * t->latency() / rate);
+                const int ms = juce::roundToInt (1000.0 * t->delayWithKeys() / rate);
                 if (ms > 20)
                 {
                     add (ui::Severity::warning, ("'" + t->name.substring (0, 24) + "': IN monitoring is " + juce::String (ms)

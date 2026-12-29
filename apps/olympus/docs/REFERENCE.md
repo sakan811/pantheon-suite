@@ -171,6 +171,7 @@ The MCP server's own tools and rules are in [MCP.md](MCP.md); what was measured 
 - `sidechainTrack` on `add_plugin` and `set_plugin_wet` does the same.
 - A plugin without that input, or not installed, is refused with its name ("'Test Gain' has no sidechain input, ...") and nothing changes.
 - The window's Sidechain menu greys the sources out.
+- The key arrives in time with the audio it works on, whichever of the two has more latency. Tests `[139]`.
 - Setting a route is one undo step; `describe` shows `sidechain_input` per chain entry.
 
 ### Stereo width
@@ -303,6 +304,7 @@ The MCP server's own tools and rules are in [MCP.md](MCP.md); what was measured 
 ### Loudness read-out
 
 - The master shows a live read-out, `M`, `S` and `I` in LUFS (momentary, short-term and integrated since play started; Tests `[118]`).
+- `I` is gated on overlapped 400 ms blocks, as the offline measure is.
 - The `LUFS` button renders the whole mix offline and says the integrated loudness and true peak (UiCheck `[39b]`); it changes nothing in the project.
 
 ### Project files and undo

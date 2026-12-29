@@ -6,7 +6,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
 
-// The latency compensation of one route (a track's main output, or one of its sends): the signal leaves the line `delay()` samples
+// The latency compensation of one route (a track's main output, one of its sends, or a sidechain key): the signal leaves the line `delay()` samples
 // later. The real-time path (Session::processBlock) and the offline render (Session::renderStems) both use it, so they delay a route
 // the same way. setDelay allocates and runs on the message thread; pushAndAdd allocates nothing and takes no lock (audio thread).
 class DelayLine
@@ -59,6 +59,25 @@ public:
             ring1[pos] = in1[i];
             if (outChannels > 0) dst.addSample (0, dstOffset + i, out0 * gain);
             if (outChannels > 1) dst.addSample (1, dstOffset + i, out1 * gain);
+            if (++pos >= delaySamples)
+                pos = 0;
+        }
+    }
+
+    // Delays the first n samples of the first two channels of `b` in place. Audio thread.
+    void delayInPlace (juce::AudioBuffer<float>& b, int n) noexcept
+    {
+        if (delaySamples <= 0)
+            return;
+        jassert (b.getNumChannels() >= 2 && n <= b.getNumSamples());
+        for (int i = 0; i < n; ++i)
+        {
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                const float in = b.getSample (ch, i);
+                b.setSample (ch, i, ring.getSample (ch, pos));
+                ring.setSample (ch, pos, in);
+            }
             if (++pos >= delaySamples)
                 pos = 0;
         }

@@ -31,10 +31,10 @@ bool Session::load (const juce::File& file, juce::String& error)
 
     const juce::ScopedLock sl (lock);
     clearProjectPlayheadsLocked();
-    tracks = std::move (parsed.tracks);
+    tracks.swap (parsed.tracks);   // the old ones go with `parsed`, after the lock
     refreshMonitoringLocked();
     groups = std::move (parsed.groups);
-    masterChain = std::move (parsed.masterChain);
+    masterChain.swap (parsed.masterChain);
     setSampleRateLocked (parsed.rate);
     attachProjectPlayheadsLocked();
     tempo = parsed.tempo;
@@ -80,6 +80,8 @@ bool Session::load (const juce::File& file, juce::String& error)
 
 void Session::newProject (const juce::String& projectName)
 {
+    std::vector<std::unique_ptr<Track>> goneTracks;   // before the lock, so they are destroyed after it
+    std::vector<std::unique_ptr<Slot>> goneMaster;
     const juce::ScopedLock sl (lock);
     resetEngineStats();   // the engine's counts describe this project, not the one before
     missedBlocks.store (0);
@@ -90,12 +92,12 @@ void Session::newProject (const juce::String& projectName)
         for (auto& s : t->chain)
             if (s->instance != nullptr) s->instance->setPlayHead (nullptr);
     }
-    tracks.clear();
+    tracks.swap (goneTracks);
     refreshMonitoringLocked();
     groups.clear();
     for (auto& s : masterChain)
         if (s->instance != nullptr) s->instance->setPlayHead (nullptr);
-    masterChain.clear();
+    masterChain.swap (goneMaster);
     pool.clear();
     setSampleRateLocked (0.0);
     tempo = TempoMap();
