@@ -357,14 +357,15 @@ bool MainComponent::recoverFrom (const juce::File& autosave, const juce::File& p
     pedal.replaceWithText ("recovering the last project\n");
     struct PedalGuard { juce::File f; ~PedalGuard() { f.deleteFile(); } } pedalGuard { pedal };
     juce::String error;
-    const auto mtime = project != juce::File() ? project.getLastModificationTime() : juce::Time();   // before the load, as openProject does
     if (! session.load (autosave, error))
     {
         showError (error);
         return false;
     }
     lastEditorHash = 0;
-    loadedProjectMtime = mtime;
+    // A named project was opened just before (offerRecovery): the time its open read stays, so a change made since then, while the user was asked
+    // or while this loaded, is still one that a save asks about.
+    if (project == juce::File()) loadedProjectMtime = juce::Time();
     session.projectFile = project;
     session.dirty = true;
     editor.clearUndo();

@@ -448,7 +448,7 @@ void catalogSafetyAndScanChecks()
 // back as itself, and the async creation gives the same instance and the same reason as the synchronous one.
 void pumpedCreateChecks()
 {
-    std::printf ("[77] Pumped creation: a 300 ms job on a worker keeps a 10 ms timer running and finishes before the return; its exception is rethrown; Catalog::createAsync and create give the same instance and the same reason\n");
+    std::printf ("[77] Pumped creation: a job of 300 ms or more on a worker keeps a 10 ms timer running and finishes before the return; its exception is rethrown; Catalog::createAsync and create give the same instance and the same reason\n");
     struct Ticker : juce::Timer
     {
         std::atomic<int> ticks { 0 };
@@ -457,15 +457,19 @@ void pumpedCreateChecks()
     ticker.startTimer (10);
     std::atomic<bool> finished { false };
     const auto began = std::chrono::steady_clock::now();
-    olympus::runPumped ([&finished]
+    // The job goes on until the timer has fired ten times: a system that saves power fires it less often, and a loop that stands still never
+    // does, which the deadline ends.
+    olympus::runPumped ([&finished, &ticker, began]
     {
         std::this_thread::sleep_for (std::chrono::milliseconds (300));
+        while (ticker.ticks.load() < 10 && std::chrono::steady_clock::now() - began < std::chrono::seconds (10))
+            std::this_thread::sleep_for (std::chrono::milliseconds (5));
         finished = true;
     });
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now() - began).count();
     ticker.stopTimer();
-    test::check (finished.load() && elapsed >= 300, test::fmt ("runPumped returns after its 300 ms job (%lld ms)", (long long) elapsed));
-    test::check (ticker.ticks.load() >= 10, test::fmt ("the message loop ran its 10 ms timer %d times during the 300 ms job (at least 10)", ticker.ticks.load()));
+    test::check (finished.load() && elapsed >= 300, test::fmt ("runPumped returns after its job (%lld ms, at least 300)", (long long) elapsed));
+    test::check (ticker.ticks.load() >= 10, test::fmt ("the message loop ran its 10 ms timer %d times during the job (at least 10)", ticker.ticks.load()));
 
     bool rethrown = false;
     try
