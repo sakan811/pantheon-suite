@@ -415,7 +415,7 @@ public:
     std::function<bool (const juce::String&)> askRecover;
     // "The project file was changed on disk (for example by the MCP server). Reload it and lose the unsaved changes in this window?": true to reload.
     std::function<bool (const juce::String&)> askReload;
-    // "There is already a snapshot called ... Replace it?": true to replace.
+    // "There is already a snapshot called ... Replace it?", and before a save over a project file that others changed: true to replace.
     std::function<bool (const juce::String&)> askReplace;
     // PLUGINS > Sounds I have: the fields of one plugin's dialog. The checks answer in its place (false: cancelled); empty: the dialog is shown.
     struct SoundsDialog { juce::String have, missing; bool complete = false, licensed = true; };

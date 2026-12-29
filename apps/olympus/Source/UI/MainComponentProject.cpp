@@ -70,6 +70,7 @@ bool MainComponent::openProject (const juce::File& file, bool remember)
         if (isShowing())
             juce::MessageManager::getInstance()->runDispatchLoopUntil (1);
     };
+    const auto mtime = file.getLastModificationTime();   // before the read: a change during a slow load is one this window has not seen
     const bool loaded = session.load (file, error);
     session.onLoadProgress = nullptr;
     loadingProject = false;
@@ -94,7 +95,7 @@ bool MainComponent::openProject (const juce::File& file, bool remember)
         }
     }
     lastEditorHash = 0;
-    loadedProjectMtime = file.getLastModificationTime();
+    loadedProjectMtime = mtime;
     editor.clearUndo();
     editor.clearClipboard();
     clearMasterClip(); // a project opened starts with no CLIP latched, as NEW does
@@ -179,6 +180,14 @@ void MainComponent::saveProjectAs (std::function<void (bool)> done)
 bool MainComponent::saveTo (const juce::File& file)
 {
     const juce::File before = session.projectFile;   // the file this session was saved to until now (none when untitled)
+    // The timer looks for a file changed by others, but not while playing or recording, and a save may come before its next look. The time that
+    // is remembered stays, so after a no the timer still offers the reload.
+    if (file == before && loadedProjectMtime != juce::Time() && file.existsAsFile() && file.getLastModificationTime() != loadedProjectMtime)
+    {
+        const DialogBusy busy (dialogOpen);
+        if (! askReplace || ! askReplace ("The project file was changed on disk (for example by the MCP server) since this window read or saved it. Replace it with the project in this window?"))
+            return false;
+    }
     juce::String error;
     if (! session.save (file, error)) { showError (error); return false; }
     lastEditorHash = 0;

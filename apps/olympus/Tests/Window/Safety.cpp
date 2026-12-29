@@ -308,6 +308,7 @@ void section24()
         const auto autosave = folder.getChildFile ("song.olympus.autosave");
         test::check (w->saveTo (song) && ! w->session.dirty, "the project is saved");
         song.setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::seconds (60));
+        w->checkExternalProjectChange();   // the window's timer sees the new time, as in the app: a save would ask about a file that others changed
         w->editor.setGrid (Grid::Half);
         const auto name = w->session.name;
         const auto file = w->session.projectFile;
