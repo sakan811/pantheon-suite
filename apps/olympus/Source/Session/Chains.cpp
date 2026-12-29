@@ -458,6 +458,7 @@ bool Session::bypassMasterPlugin (int index, bool bypass, juce::String& error)
     const juce::ScopedLock sl (lock);
     if (! juce::isPositiveAndBelow (index, (int) masterChain.size())) { error = "No master plugin " + juce::String (index); return false; }
     masterChain[(size_t) index]->bypass = bypass;
+    updateLatenciesLocked();   // its dry signal waits only while it runs
     dirty = true;
     bumpRevision();
     return true;

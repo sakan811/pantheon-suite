@@ -1099,5 +1099,6 @@ void Session::ensureSlotDryScratch (Slot& s)
 {
     if (s.dryScratch.getNumChannels() < 2 || s.dryScratch.getNumSamples() < kBlockSize)
         s.dryScratch.setSize (2, kBlockSize, false, true, false);
+    s.dryDelay.setDelay (s.latency());
 }
 } // namespace olympus

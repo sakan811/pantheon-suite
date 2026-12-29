@@ -547,6 +547,8 @@ bool Editor::restoreSnapshot (const juce::XmlElement& xml, const juce::String& l
 bool Editor::runBatch (const juce::String& label, const std::function<bool (juce::String&)>& calls, bool dryRun, bool& changed, juce::String& error)
 {
     changed = false;
+    FreeLater later;   // before the lock: the plugins and audio the batch takes out are destroyed after it
+    const FreeLater::Scope keeps (later);
     const juce::ScopedLock sl (session.lock);
     if (gestureDepth > 0) { error = "A drag is in progress; try again when it ends."; return false; }
     const auto before = captureStructuralXml();

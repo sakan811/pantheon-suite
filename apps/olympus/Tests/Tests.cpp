@@ -33,6 +33,7 @@
 #include "ImportSessionTests.h"
 #include "LiveLoudnessTests.h"
 #include "RetireTests.h"
+#include "WetDryTests.h"
 #include "SidechainTimingTests.h"
 #include "ProfileTests.h"
 #include "TakeControllerTests.h"
@@ -315,6 +316,7 @@ int main (int argc, char* argv[])
         { "controllerKindChecks", controllerKindChecks },
         { "sidechainTimingChecks", sidechainTimingChecks },
         { "retireChecks", retireChecks },
+        { "wetDryChecks", wetDryChecks },
         { "builtPresets", builtPresets },
     };
     int ran = 0;

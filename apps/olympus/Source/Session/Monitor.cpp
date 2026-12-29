@@ -15,6 +15,7 @@ bool Session::addMonitorPlugin (const juce::String& query, int position, juce::S
     if (slot == nullptr) return false;
     const juce::ScopedLock sl (lock);
     position = position < 0 || position > (int) monitor.size() ? (int) monitor.size() : position;
+    ensureSlotDryScratch (*slot);
     monitor.insert (monitor.begin() + position, std::move (slot));
     bumpRevision();
     return true;
@@ -55,6 +56,7 @@ bool Session::setMonitorPluginBypass (int index, bool bypass, juce::String& erro
     const juce::ScopedLock sl (lock);
     if (! juce::isPositiveAndBelow (index, (int) monitor.size())) { error = "No monitor plugin " + juce::String (index); return false; }
     monitor[(size_t) index]->bypass = bypass;
+    ensureSlotDryScratch (*monitor[(size_t) index]);   // a bypassed plugin is not late
     bumpRevision();
     return true;
 }
@@ -186,6 +188,7 @@ bool Session::loadMonitor (const juce::File& file, juce::StringArray& problems)
         }
         slot->bypass = p.bypass;
         slot->wet = p.wet;
+        ensureSlotDryScratch (*slot);
         fresh.push_back (std::move (slot));
     }
     const juce::ScopedLock sl (lock);

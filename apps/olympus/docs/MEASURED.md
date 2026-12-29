@@ -16,7 +16,8 @@ One claim per line; `[n]` is the group (`OlympusTests`) or section (`OlympusUiCh
 - [102] Mute points.
 - [104] Sidechain routing: the refusals by name (direct, `add_plugin`, `set_plugin_wet`, `route_sidechain`) with nothing changed.
 - [104] Sidechain routing: the ducking by 0.25 / (1 + 10 x 0.125), `none`, one undo, the self, cycle, master and slot refusals.
-- [139] Sidechain timing: the ducking begins on the key's own sample with either side later, after the fader and on a bus, and live playback equals the render.
+- [139] Sidechain timing: the ducking begins on the key's own sample with either side later, after the fader and on a bus, and live playback equals the render. A frozen track keeps that ducking, with the key through a bus or a send too.
+- [141] Wet and dry in time: a step through a plugin `64` samples late stays that step at any wet, before and after the fader, on a bus, the master and the monitor chain.
 - [126] Moving a track: all 42 moves of seven tracks keep the routing by name, the bytes of `mix.wav` and the stems, and the playback.
 - [126] Moving a track: one undo step, frozen tracks, scenes older than a track, save and open, `move_track`.
 - [130] A duplicated track holds all that the project saves of it and its stem is the same bytes, with the other tracks' routing, scenes and sums as before.
@@ -32,7 +33,7 @@ One claim per line; `[n]` is the group (`OlympusTests`) or section (`OlympusUiCh
 ### Recording and playback
 
 - [118] The master's live loudness against the offline measure, on bursts too, and with the blocks that missed the lock.
-- [140] Plugins, tracks, a project and audio that are taken out are destroyed with `Session::lock` free.
+- [140] Plugins, tracks, a project and audio that are taken out are destroyed with `Session::lock` free, by a batch too.
 - Punch, input monitoring, MIDI input recording, loop takes and comping.
 - `Recorder` start latch, `64`-input cap and chunk atomicity.
 - `0 dBFS` rail and NaN recovery.

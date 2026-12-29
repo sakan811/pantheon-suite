@@ -506,7 +506,8 @@ void Session::processSlot (Slot& s, juce::AudioBuffer<float>& buf, juce::MidiBuf
 void Session::runSlot (Slot& s, juce::AudioBuffer<float>& buf, juce::MidiBuffer& midi)
 {
     const float w = juce::jlimit (0.0f, 1.0f, s.wet);
-    if (w >= 0.9999f)
+    const bool blends = w < 0.9999f;
+    if (! blends && s.dryDelay.delay() == 0)
     {
         s.instance->processBlock (buf, midi);
         return;
@@ -520,7 +521,10 @@ void Session::runSlot (Slot& s, juce::AudioBuffer<float>& buf, juce::MidiBuffer&
     }
     for (int ch = 0; ch < dryCh; ++ch)
         s.dryScratch.copyFrom (ch, 0, buf, ch, 0, n);
+    s.dryDelay.delayInPlace (s.dryScratch, n);
     s.instance->processBlock (buf, midi);
+    if (! blends)
+        return;
     const float dryGain = 1.0f - w;
     for (int ch = 0; ch < dryCh; ++ch)
     {

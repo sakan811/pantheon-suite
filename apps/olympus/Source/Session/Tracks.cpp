@@ -559,6 +559,36 @@ std::vector<int> Session::mixOrderLocked() const
     return order;
 }
 
+std::vector<bool> Session::keySourcesLocked (int track) const
+{
+    const int n = (int) tracks.size();
+    std::vector<bool> plays ((size_t) n, false);
+    std::vector<int> open { track };
+    while (! open.empty())
+    {
+        const int at = open.back();
+        open.pop_back();
+        const auto add = [&] (int source)
+        {
+            if (! juce::isPositiveAndBelow (source, n) || source == track || plays[(size_t) source]) return;
+            plays[(size_t) source] = true;
+            open.push_back (source);
+        };
+        const auto& t = *tracks[(size_t) at];
+        if (t.frozen) continue;   // its audio is on disk
+        for (const auto& s : t.chain)
+            if (s->keyed()) add (s->sidechainTrack);
+        if (! t.isBus()) continue;
+        for (int i = 0; i < n; ++i)   // a bus is made of what is routed to it
+        {
+            if (tracks[(size_t) i]->outputTrack == at) add (i);
+            for (const auto& snd : tracks[(size_t) i]->sends)
+                if (snd.targetTrack == at) add (i);
+        }
+    }
+    return plays;
+}
+
 bool Session::freezeTrack (int track, const juce::File& targetWav, juce::String& error)
 {
     if (recording.load())
@@ -624,14 +654,34 @@ bool Session::freezeTrack (int track, const juce::File& targetWav, juce::String&
             return false;
         }
 
-        const int chainLat = t.latency() + t.keyWaitPre;
         const OfflineScope offlineScope (*this);
+        updateLatenciesLocked();   // the scope does it only when it is the outermost one
+        const int chainLat = t.latency() + t.keyWaitPre;   // read here: a latency may have changed since the last update, or in render mode
         struct HeadStop
         {
             Session& session;
             ~HeadStop() { session.publishHead (0, false); }
         } headStop { *this };
-        for (auto& o : tracks) o->postScratch.clear();   // the other tracks do not play here: a keyed plugin would hear the last block of its key again and again
+        // What the track's keys are made of plays beside it, block by block, as in the mix: a muted source gives no key. A solo is a way to
+        // listen, not a part of the mix, so it is left out: a track that is soloed while it is frozen keeps its ducking.
+        const auto plays = keySourcesLocked (track);
+        std::vector<int> order, inLat, outLat;
+        computeRoutingLocked (order, inLat, outLat);
+        std::vector<bool> audible, preOnly;
+        {
+            std::vector<bool> solos;
+            for (auto& o : tracks) { solos.push_back (o->solo); o->solo = false; }
+            computeAudibility (tracks, order, audible, preOnly);
+            for (size_t i = 0; i < tracks.size(); ++i) tracks[i]->solo = solos[i];
+        }
+        std::vector<std::vector<OfflineRoute>> routes (tracks.size());
+        for (int i = 0; i < (int) tracks.size(); ++i)
+        {
+            clearDelayLines (*tracks[(size_t) i]);
+            tracks[(size_t) i]->postScratch.clear();   // a source that does not play leaves silence, not its last block
+            if (plays[(size_t) i] && (audible[(size_t) i] || preOnly[(size_t) i]))
+                routes[(size_t) i] = offlineRoutesLocked (i, inLat, outLat, preOnly[(size_t) i]);
+        }
 
         juce::AudioBuffer<float> rendered (2, (int) renderLen);
         rendered.clear();
@@ -643,6 +693,14 @@ bool Session::freezeTrack (int track, const juce::File& targetWav, juce::String&
         {
             const int n = (int) juce::jmin ((juce::int64) kBlockSize, totalInput - start);
             publishHead (start, true);
+            for (auto& o : tracks)
+                if (o->isBus()) o->busInput.clear (0, n);
+            for (int i : order)
+                if (plays[(size_t) i] && (audible[(size_t) i] || preOnly[(size_t) i]))
+                {
+                    renderTrackLocked (i, start, n, outLat[(size_t) i], preOnly[(size_t) i]);
+                    runRoutesLocked (*tracks[(size_t) i], routes[(size_t) i], n);
+                }
             runChain (t, start, n);
 
             const juce::int64 first = juce::jmax ((juce::int64) 0, (juce::int64) chainLat - start);

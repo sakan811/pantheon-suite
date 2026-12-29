@@ -41,6 +41,8 @@ void Session::setSampleRateLocked (double r)
                 s->instance->releaseResources();
                 configure (*s->instance, r, false, false);
                 s->instance->reset();
+                s->dryDelay.clear();
+                ensureSlotDryScratch (*s);
             }
     if (changed)
         bumpRevision();
@@ -261,6 +263,7 @@ void Session::prepareLocked (bool nonRealtime)
                 t->instrument->instance->releaseResources();
                 configure (*t->instrument->instance, rate, nonRealtime, true);
                 t->instrument->instance->reset();
+                t->instrument->dryDelay.clear();
             }
         }
         for (auto& s : t->chain)
@@ -271,6 +274,7 @@ void Session::prepareLocked (bool nonRealtime)
                 s->instance->releaseResources();
                 configure (*s->instance, rate, nonRealtime, true);
                 s->instance->reset();
+                s->dryDelay.clear();
             }
         }
     }
@@ -282,6 +286,7 @@ void Session::prepareLocked (bool nonRealtime)
             s->instance->releaseResources();
             configure (*s->instance, rate, nonRealtime, false);
             s->instance->reset();
+            s->dryDelay.clear();
             s->instance->setPlayHead (&head);
         }
     }
