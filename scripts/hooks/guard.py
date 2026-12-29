@@ -12,8 +12,8 @@ def stop(why):
     sys.exit(2)
 
 
-def is_branch(root, name):
-    refs = ["refs/heads/" + name, "refs/remotes/origin/" + name]
+def is_branch(root, name, here_only=False):
+    refs = ["refs/heads/" + name] + ["refs/remotes/origin/" + name] * (not here_only)
     return any(subprocess.run(["git", "-C", root, "show-ref", "--verify", "-q", r]).returncode == 0 for r in refs)
 
 
@@ -34,7 +34,31 @@ def main():
         text = re.sub(r"\d*[<>]+&?\s*[^\s;|&]*", " ", text)  # redirections are not arguments
         here = os.path.realpath(call.get("cwd") or root)
         made = False  # the command itself makes the branch it commits on
-        for part in re.split(r"&&|\|\||[;|\n(){}]", text):
+        # A switch can fail. `held`: the branches it leaves the rest of the command on then; they count (`maybe`) once something runs in
+        # spite of the failure. `last`: the switch is the last command so far, whose failure `set -e` ends the command at.
+        held, maybe, last, errexit = set(), set(), False, False
+        unless = set()   # `held` while a `then` runs, which only runs when the switch worked
+        pieces = re.split(r"(&&|\|\||[;|&\n(){}])", text)
+        after = ""
+        for at in range(0, len(pieces), 2):
+            part, sign = pieces[at], pieces[at - 1] if at else ""
+            if sign not in ("", "(", ")", "{", "}"): after = sign
+            if not part.strip(): continue   # `|| {`, `; }`: the sign before a bracket is the one that counts
+            word = re.match(r"\s*(then|else|elif|fi)\b", part)
+            if word and word[1] == "then":
+                unless, held = unless | held, set()
+            elif word:
+                if word[1] != "fi": maybe |= unless
+                held, unless = held | unless, set()
+            elif after == "||" and held:
+                block = "".join(pieces[at:]).split("}")[0] if sign == "{" else part
+                if re.search(r"(^|[;\n])\s*(exit|return)\b", block): held = set()
+                elif not re.match(r"\s*git\s+(switch|checkout)\b", part): maybe, held = maybe | held, set()
+            elif after in (";", "\n", "|", "&") and held:
+                if not (errexit and last and after in ";\n"): maybe |= held
+                held = set()
+            after, last = "", False
+            if flags := re.match(r"\s*set\s+(?:\S+\s+)*?([-+])(?:[a-df-zA-Z]*e|o\s+errexit)", part): errexit = flags.group(1) == "-"
             moved = re.match(r"\s*cd\s+(\S+)", part)
             if moved:
                 here = os.path.realpath(os.path.join(here, os.path.expanduser(moved.group(1))))
@@ -53,7 +77,7 @@ def main():
                     direct = direct or re.search(r"\sgraphql\b", path) and re.search(r"mergePullRequest|enablePullRequestAutoMerge", args.get("command", ""))
                 if direct:
                     stop("Never merge directly: an admin's token would land it past the checks. Use `scripts/merge.sh <number> [method]`; a merge before CI is the user's own click on GitHub.")
-            git = re.match(r"\s*(?:\w+=\S*\s+)*git\s+((?:-[cC]\s+\S+\s+)*)([a-z-]+)(.*)", part)
+            git = re.match(r"\s*(?:(?:if|then|do|else|while|until|time|env|command|!|\w+=\S*)\s+)*(?:\S*/)?git\s+((?:-[cC]\s+\S+\s+|--[\w=./-]+\s+)*)([a-z][a-z-]*)(.*)", part)
             if not git:
                 continue
             where = re.search(r"-C\s+(\S+)", git.group(1))
@@ -64,10 +88,17 @@ def main():
             if verb in ("switch", "checkout") and "--" not in rest:
                 to = next((a for a in rest if not a.startswith("-")), None)
                 new = any(a in ("-c", "-C", "-b", "-B", "--create", "--orphan") for a in rest)
-                if to and (new or is_branch(root, to)):
+                # -c and -b refuse a branch that exists (-C and -B reset it)
+                fails = to and any(a in ("-c", "-b", "--create") for a in rest) and is_branch(root, to, True)
+                if to and not fails and (new or is_branch(root, to)):
+                    held, maybe, last = held | maybe | {branch}, set(), True
                     branch, made = to, made or new
             if verb == "worktree" and "add" in rest:
                 stop("No git worktrees in this repository (CLAUDE.md, Branches): use a plain `git switch -c <topic>`.")
+            named = [a for a in rest if not a.startswith("-")][1:]   # what a push names after the remote
+            here_too = verb == "commit" or verb == "push" and (not named or {"HEAD", "@"} & set(named))   # it acts on the current branch
+            if here_too and branch != "main" and "main" in maybe:
+                stop("The switch to %s may fail, and this %s then runs on main: join them with `&&`, or start with `set -e`." % (branch, verb))
             if verb == "commit" and branch == "main":
                 stop("Never commit on main (CLAUDE.md, Branches): `git switch -c <topic>` first, the changes come along.")
             if verb == "commit" and os.path.isfile(os.path.join(root, "scripts/todo.py")):
@@ -75,8 +106,7 @@ def main():
                 if todo.returncode == 1:
                     stop("The to-do list is not in order (CLAUDE.md, One to-do list):\n" + todo.stdout)
             if verb == "push":
-                names = [a for a in rest if not a.startswith("-")][1:]
-                if any(re.fullmatch(r"\+?(.*:)?(refs/heads/)?main", n) for n in names) or (branch == "main" and (not names or {"HEAD", "@"} & set(names))):
+                if any(re.fullmatch(r"\+?(.*:)?(refs/heads/)?main", n) for n in named) or (branch == "main" and here_too):
                     stop("Never push to main (CLAUDE.md, Branches): push a branch; main changes only through a merged pull request.")
         return
 
