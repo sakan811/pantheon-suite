@@ -33,20 +33,20 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 
 ## olympus
 
-- [ ] **9777** hand: Open the app as built by `scripts/build.sh olympus app`: it was last built on a Mac at `03ae0c2`.
+- [x] **9777** hand: Open the app as built by `scripts/build.sh olympus app`: it was last built on a Mac at `03ae0c2`. Done: the user opened the app built at 9aea7da on a Mac, and it opens normally
 - [ ] **df39** hand: Listen: play clips, the metronome, dithered exports and a stretched clip of real music, and the monitor chain, and read the loudness meter beside them.
-- [ ] **6079** hand: Listen to the loop's wrap: a loop cut through a sustained sound has no click, and a tightly trimmed drum loop keeps its attack.
+- [x] **6079** hand: Listen to the loop's wrap: a loop cut through a sustained sound has no click, and a tightly trimmed drum loop keeps its attack. Done: the user looped sections 2a (through a chord) and 2b (tight drums) of the mock project on a Mac by ear: fine
 - [ ] **0b8a** hand: Listen to a compressor keyed from another track, with a late plugin on either one, live, rendered and frozen.
-- [ ] **1db0** hand: Listen to a late plugin (a linear-phase equaliser, say) at half wet, on a track and on the master: no comb filter and no echo.
+- [x] **1db0** hand: Listen to a late plugin (a linear-phase equaliser, say) at half wet, on a track and on the master: no comb filter and no echo. Done: the user compared sections 4a and 4b of the mock project and switched the late plugin on the master, on a Mac by ear: fine
 - [ ] **8c0f** hand: Record from a real interface and from a MIDI keyboard (the first use shows the microphone prompt): the take lands in place, minus the latency. Punch, loop recording, comping and input monitoring too.
 - [ ] **9636** hand: While recording, change or stop the device, and stall the disk: about six seconds are buffered, then the lost samples are counted and shown.
-- [ ] **a7b0** hand: Put a third-party plugin on a track and a correction plugin in the monitor chain: open, edit, save, reopen.
+- [x] **a7b0** hand: Put a third-party plugin on a track and a correction plugin in the monitor chain: open, edit, save, reopen. Done: the user followed section 7 of the mock project on a Mac (third-party EQ on a track, correction plugin in the monitor chain, save, reopen): fine
 - [ ] **2d6e** hand: With a real audio device, switch parallel tracks on and off, and change the device, while playing: no dropout after the switch, no freeze (the worker threads join the device's workgroup on macOS only). Measure whether it is faster.
 - [ ] **459a** hand: **PLUGINS > Sounds I have**, with a real instrument that is only partly owned: the dialog fits its text, and the server refuses a preset of a missing sound (what names the plugin gives its presets decides that).
 - [ ] **97aa** hand: Save over another project's file, and over a file the server changed: each asks first.
 - [ ] **6cd1** hand: Render stems into a folder that holds audio the project uses: refused, and nothing is written.
 - [ ] **dc2d** hand: Use a plugin's Wet / Dry menu, and "New group..." in a track's menu: one UNDO takes each back.
-- [ ] **f348** hand: Duplicate a track while playing, with a third-party plugin on it: no dropout, and the copy's plugin has the same settings.
+- [x] **f348** hand: Duplicate a track while playing, with a third-party plugin on it: no dropout, and the copy's plugin has the same settings. Done: the user followed section 7 of the mock project on a Mac (duplicate a track with a third-party EQ while playing): fine
 - [ ] **94e8** hand: Load a preset saved in an AU of the suite with the server's `load_preset` (the VST3 was run on Linux).
 - [ ] **3276** hand: Restore a snapshot made at another sample rate while playing: playback stops, and the audio has the right pitch and length.
 - [ ] **3a4a** hand: Use the window: drags, menus, other sizes, native dialogs, the autosave timer, and automation passes with a playing transport.
