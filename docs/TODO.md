@@ -6,12 +6,12 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 
 ## aether
 
-- [ ] **b45e** check: Build and install the AU and run it through `auval` (skill `install-and-validate`), then correct the module's README.
+- [x] **b45e** check: Build and install the AU and run it through `auval` (skill `install-and-validate`), then correct the module's README. Done: auval -v aufx Aeha Aeth on a Mac (arm64), the AU built at 7732ea1 and installed: AU VALIDATION SUCCEEDED; the README says so
 - [ ] **bd92** hand: Listen to it on real music: no listening test has been done.
 
 ## echo
 
-- [ ] **d018** check: Build and install the AU and run it through `auval` (skill `install-and-validate`), then correct the module's README.
+- [x] **d018** check: Build and install the AU and run it through `auval` (skill `install-and-validate`), then correct the module's README. Done: auval -v aufx Ecrp Echo on a Mac (arm64), the AU built at 7732ea1 and installed: AU VALIDATION SUCCEEDED; the README says so
 - [ ] **f0b5** hand: Listen to it on real music: no listening test has been done.
 
 ## harmonia
