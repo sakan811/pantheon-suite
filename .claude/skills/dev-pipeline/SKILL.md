@@ -9,7 +9,7 @@ You orchestrate; agents do the work. Invoking this skill is the user's request t
 ## 1. Plan (once)
 
 1. Split the request into tasks, each one topic that can merge alone. Tasks that need each other's code are one topic: one branch, one pull request.
-2. For each, write the contract (`docs/agents.md`, `## The contract`); with several tasks, keep them in `docs/plan.md` as that section says.
+2. For each, write the contract (`docs/agents.md`, `## The contract`); with several tasks, keep them in `docs/TODO.md` as that section says.
 3. **Settle now what needs the user:** the approval gates in the root CLAUDE.md (dependencies, architecture, parameter IDs) and any choice only they can make. Ask all of it in one question; meanwhile start the tasks it does not block.
 4. `git fetch origin main && git switch --no-track -c <topic> origin/main`. If there are uncommitted changes you did not make, stop and ask whose they are.
 
@@ -38,4 +38,4 @@ Never reach green by weakening a test, a threshold or a contract line.
 
 ## Report
 
-One line per task: merged, armed (waiting for CI), open behind another, or stopped and why; the pull request; the checks that ran with their result; what was not checked. Say "merged" only when GitHub says so.
+First put what is left in `docs/TODO.md` (`scripts/todo.py add`). Then one line per task: merged, armed (waiting for CI), open behind another, or stopped and why; the pull request; the checks that ran with their result; what was not checked. Say "merged" only when GitHub says so.

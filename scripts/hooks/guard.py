@@ -33,6 +33,7 @@ def main():
         text = re.sub(r"(^|\s)#.*", r"\1", text)
         text = re.sub(r"\d*[<>]+&?\s*[^\s;|&]*", " ", text)  # redirections are not arguments
         here = os.path.realpath(call.get("cwd") or root)
+        made = False  # the command itself makes the branch it commits on
         for part in re.split(r"&&|\|\||[;|\n(){}]", text):
             moved = re.match(r"\s*cd\s+(\S+)", part)
             if moved:
@@ -64,11 +65,15 @@ def main():
                 to = next((a for a in rest if not a.startswith("-")), None)
                 new = any(a in ("-c", "-C", "-b", "-B", "--create", "--orphan") for a in rest)
                 if to and (new or is_branch(root, to)):
-                    branch = to
+                    branch, made = to, made or new
             if verb == "worktree" and "add" in rest:
                 stop("No git worktrees in this repository (CLAUDE.md, Branches): use a plain `git switch -c <topic>`.")
             if verb == "commit" and branch == "main":
                 stop("Never commit on main (CLAUDE.md, Branches): `git switch -c <topic>` first, the changes come along.")
+            if verb == "commit" and os.path.isfile(os.path.join(root, "scripts/todo.py")):
+                todo = subprocess.run([sys.executable, "-I", os.path.join(root, "scripts/todo.py"), "check"] + ["--new-branch"] * made, capture_output=True, text=True)
+                if todo.returncode == 1:
+                    stop("The to-do list is not in order (CLAUDE.md, One to-do list):\n" + todo.stdout)
             if verb == "push":
                 names = [a for a in rest if not a.startswith("-")][1:]
                 if any(re.fullmatch(r"\+?(.*:)?(refs/heads/)?main", n) for n in names) or (branch == "main" and (not names or {"HEAD", "@"} & set(names))):

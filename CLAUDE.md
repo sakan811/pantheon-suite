@@ -26,7 +26,7 @@ scripts/facts.sh repo && scripts/facts.sh suite   # every rule a script can chec
 | build, install, `auval` | skill `install-and-validate` |
 | arranging, sound design; mixing, mastering; audio QA | skills `olympus-arrange-sound`, `olympus-mix-master`, `audio-qa` |
 | commit, push, PR, merge | only when asked: skill `ship`; from task to merge: `dev-pipeline` |
-| what is missing or unchecked | [docs/STATUS.md](docs/STATUS.md) |
+| what is left to do or check | `scripts/todo.py [module]` |
 
 Invoke a matching skill before you start, unprompted. Skills live in [.claude/skills/](.claude/skills), and a new one gets a line above and a `description` that starts with the request it answers; [AGENTS.md](AGENTS.md) is a link to this file, for other tools.
 
@@ -35,6 +35,7 @@ Invoke a matching skill before you start, unprompted. Skills live in [.claude/sk
 - **Ask first** before adding or removing a dependency (`cmake/Juce.cmake` and third-party code included), changing the dependency direction or shared architecture, or changing or removing a parameter ID.
 - **Branches:** every change on its own branch from an up-to-date `main` (`git switch -c`, no worktree), created before the first edit. Never edit, commit or push on `main`. Commit and push only when asked, by topic.
 - **A feature starts with its contract:** numbered lines of what a user can then do, and the check that proves each ([docs/agents.md](docs/agents.md#the-contract)).
+- **One to-do list, [docs/TODO.md](docs/TODO.md):** work on code starts as an item (`scripts/todo.py add`) and ends ticked (`done`, with its proof); whatever you leave unfinished or unchecked becomes an item, not a comment, a file or a line in your answer alone. A hook and `facts.sh repo` hold you to it.
 - **A new test is seen to fail** without the change it is for.
 - **At most 2 rounds** of autonomous fixing or CI retries, then ask the user.
 - **The writer does not review:** an independent `check diff` and `scripts/facts.sh repo` before a commit or PR. A change a script checks fully (a typo, a link) needs no agent. Never say "done" on an agent's word or an unrun build.

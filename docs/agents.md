@@ -18,6 +18,17 @@ The agents in [.claude/agents/](../.claude/agents) form a hierarchy by scope (mi
 - **The orchestrator itself (never delegated alone):** design, `shared/` design and verification, multi-plugin changes, the skills above, regenerating and looking at screenshots, `install-and-validate`. Re-run `scripts/build.sh` yourself, read risky code yourself (audio thread, locks, file and device I/O), scrutinize changed test expectations. Never claim "done" on an agent's word or with a background or unrun build.
 - **Branches:** every new change gets its own branch (a plain `git switch -c`, never a git worktree), created before its first edit from an up-to-date `main`; nothing is created, edited, committed or pushed on `main`; it changes only through a merged PR. Commits and pushes happen only when the user asks; `commit-writer` commits by topic, never to `main`, pushes only when told. End a chain with a short report: what was found, what changed (`git diff --stat`), the check that ran and its result, and what is left.
 
+## The to-do list
+
+[TODO.md](TODO.md) is the only place for what is left; `scripts/todo.py` writes it, and two checks hold every agent to it:
+
+- `scripts/facts.sh repo` (the `todo` line; also in CI and before an agent ends its turn with uncommitted changes) fails on a checkbox, a to-do heading or file, or a marker in the source anywhere else, on an item without the one form, and on a branch that changes code but no item.
+- `scripts/hooks/guard.py` refuses a commit with the same faults (for an agent that runs this repository's hooks; the others meet the check in CI).
+
+A sub-agent does not edit the list. What its report names as unfixed, unverified or out of scope, the orchestrator adds, or says why not.
+
+No script can tell that a gap was left out: a reviewer who finds one unlisted reports it.
+
 ## The contract
 
 Agents judge their own work kindly and stop early; a list agreed before the code is what a reviewer can hold them to. So a feature starts with numbered lines, each one thing a user can do or see afterwards and the check that proves it:
@@ -25,7 +36,7 @@ Agents judge their own work kindly and stop early; a list agreed before the code
 `3. Removing the reference frees its memory and turns REF off; undo is not offered. - ThemisSmoke: "the reference is gone"`
 
 - The same lines go, word for word, to `builder` (builds to them, reports each) and to the owner's `check diff` (judges each: met with proof, or NOT MET). A line changes only by the orchestrator's decision, never to fit what was built.
-- Work of several slices, or longer than one session, keeps its contracts in `docs/plan.md` on the branch: one line per item with `[ ]`, ticked only when its check has run and passed. A new session reads that file and `git log` first, then does one item at a time and commits it when asked. The last commit of the branch removes the file; what is left undone moves to the module's own docs.
+- Work of several slices, or longer than one session, keeps its contract lines in [TODO.md](TODO.md) as `work` items (`scripts/todo.py add <module> work "..."`), ticked with `done` only when the check has run and passed. A new session reads the list and `git log` first, then does one item at a time and commits it when asked. The last commit of the branch removes the ticked ones (`scripts/todo.py clear`); what is left undone stays in the list.
 - Proportion: a change one script or test fully checks needs no contract and no reviewer (a typo, a link, a comment); the audio thread, locks, files and saved sessions always get both.
 - Every stage here stands for something a model could not do reliably alone. When one stops finding anything, drop it, one at a time, and see whether faults come through.
 

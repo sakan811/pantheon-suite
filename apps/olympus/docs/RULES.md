@@ -1,6 +1,6 @@
 # Olympus: rules for new work
 
-How a new capability is added: the licence gate, the contract with an agent, and when it is finished. What must stay true in the code that exists is in [INVARIANTS.md](INVARIANTS.md); what is not done is in [NOT_DONE.md](NOT_DONE.md).
+How a new capability is added: the licence gate, the contract with an agent, and when it is finished. What must stay true in the code that exists is in [INVARIANTS.md](INVARIANTS.md); what Olympus does not do is in [LIMITS.md](LIMITS.md), and what is left to do in [TODO.md](../../../docs/TODO.md).
 
 [Ardour](https://ardour.org), a mature open-source studio (GPL-2.0-or-later; the *reference* below), is the model for the foundations Olympus adopts. Olympus adopts **the ideas and, where the licence gate below allows, the code**, and then goes where the reference does not: every capability is built to be **driven, inspected, explained and undone by an agent** through the MCP server.
 
