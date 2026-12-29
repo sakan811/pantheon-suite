@@ -266,6 +266,8 @@ private:
         check (from.startsWith ("E") && verdict (text, from, "after.peak_dbfs", "=", peak) == "confirmed", "the measured number is confirmed");
         check (verdict ("It peaks at " + juce::String (peak + 3.0, 2) + " dBFS", from, "after.peak_dbfs", "=", peak + 3.0) == "contradicted", "a wrong one is contradicted");
         check (verdict ("It peaks at " + juce::String (peak + 3.0, 2) + " dBFS", from, "after.peak_dbfs", "=", peak) == "unsupported", "a sentence with another number than the one checked is not let through");
+        const auto two = call ("check_claims", object ({ { "claims", juce::Array<juce::var> { object ({ { "claim", text + " and was 77.7 dB louder before" }, { "evidence", from }, { "path", "after.peak_dbfs" }, { "value", peak } }) } } }));
+        check (two["claims"][0]["numbers_not_checked"].size() == 1 && ! (bool) two["all_confirmed"], "a second number that nobody checked is named");
         check (verdict (text, "E9999", "after.peak_dbfs", "=", peak) == "unsupported" && verdict (text, from, "after.sparkle", "=", peak) == "unsupported", "invented evidence and invented fields support nothing");
         const auto id = call ("list_parameters")["parameters"][0];
         onMessageThread ([&] { auto* p = parameterOf (id["id"].toString()); p->setValueNotifyingHost (p->getValue() > 0.5f ? 0.0f : 1.0f); });

@@ -17,6 +17,7 @@ An agent cannot hear, and it fills what it does not know with what sounds likely
 
 - **Nothing here knows a plugin.** A plugin hands over its guide and, if it has them, its own readings (`Extras`).
 - **An answer is evidence only for what it measured.** Each one gets a number (`E7`). It goes stale when the settings or a file it names change, and a refusal or a dry run gets none.
+- **One claim checks one value.** A number in a sentence that no claim of the call checked is named (`numbers_not_checked`) and the call is not `all_confirmed`; a verdict carries `suspected` and `not_looked_for` from the answer it rests on. A digit after a letter ("C4", "x12") is taken for a name and not looked at.
 - **A finding says how sure it is.** `suspected` is true when a sound made that way on purpose has the same numbers. Every check, and every render, lists `looked_for` and `not_looked_for`: "nothing found" is worth no more than that list, so a new check is added to it.
 - **A refusal changes nothing, and names what would have worked** (the nearest parameter, the choices, the range).
 - **A value set is read back.** `set_parameters` answers with what the plugin shows afterwards, and with every other parameter that moved.

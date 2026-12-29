@@ -34,6 +34,7 @@ public:
                                      { "required", juce::Array<juce::var> { "claim", "evidence", "path", "value" } } });
         list.add (tool ("check_claims", juce::String::fromUTF8 ("Compares what you are about to tell the user with what this server really answered. Call it before every report that has a number, a setting or a \"no problem found\" in it. "
                                         "Each claim is confirmed, contradicted (with the real value), stale (the settings or the file have changed since that answer: measure again) or unsupported (no such evidence, or the sentence names another number than the value). "
+                                        "One claim checks one value: a sentence with a second number needs a second claim, and what no claim of the call checked stands in 'numbers_not_checked'. "
                                         "Say only what is confirmed; correct or leave out the rest, or say plainly that it was not measured."),
                         { { "claims", object ({ { "type", "array" }, { "description", "1 to 50 claims" }, { "items", claim } }) } }, { "claims" }));
         list.add (tool ("list_evidence", "The answers of this server that claims can rest on, newest last: number, tool, arguments, and whether each still holds now. The last 500 are kept, fewer when they are very long.",
@@ -45,7 +46,7 @@ public:
     static juce::String instructions()
     {
         return juce::String::fromUTF8 (" Every answer ends with its evidence number. Never state a number, a setting or a result from memory or by guess: before you report, give your sentences to check_claims with their evidence and say only what it confirms. "
-                                       "A finding marked suspected is a lead, not a fact: say so. What a check lists as not looked for has not been checked.");
+                                       "A sentence with two numbers needs two claims. A finding marked suspected is a lead, not a fact: say so. What a check lists as not looked for has not been checked.");
     }
 
     // Keeps an answer and gives its number. `state` describes the settings the answer is about, and is empty when it depends on files only.
@@ -165,7 +166,7 @@ private:
         return v;
     }
 
-    struct Said { double number; bool plus; }; // plus: written "+3"
+    struct Said { double number; bool plus; bool kilo; bool name; bool place; }; // plus: written "+3"; kilo: "8 kHz", "8k"; name: part of a word ("C4", "E7"), not a figure; place: "stem 2", "3rd"
     static std::vector<Said> numbersIn (const juce::String& text)
     {
         std::vector<Said> out;
@@ -178,10 +179,98 @@ private:
             int end = i;
             while (digit (end) || (t[end] == '.' && digit (end + 1)) || (t[end] == ',' && digit (end + 1) && digit (end + 2) && digit (end + 3) && ! digit (end + 4))) ++end;
             const bool minus = i > 0 && t[i - 1] == '-' && (i == 1 || ! juce::CharacterFunctions::isLetterOrDigit (t[i - 2])); // "3-4" is a range
-            out.push_back ({ (minus ? -1.0 : 1.0) * t.substring (i, end).removeCharacters (",").getDoubleValue(), i > 0 && t[i - 1] == '+' });
+            const int unit = end + (t[end] == ' ' ? 1 : 0);
+            const bool kilo = (t[unit] == 'k' || t[unit] == 'K') && (t.substring (unit + 1, unit + 3).equalsIgnoreCase ("Hz") || (unit == end && ! juce::CharacterFunctions::isLetterOrDigit (t[unit + 1])));
+            const bool name = i > 0 && (juce::CharacterFunctions::isLetter (t[i - 1]) || t[i - 1] == '_');
+            static const juce::StringArray places { "stem", "track", "band", "clip", "plugin", "slot", "channel", "section", "finding", "parameter", "preset", "number", "file", "note", "row", "bar", "marker" };
+            static const juce::StringArray ordinals { "st", "nd", "rd", "th" };
+            const bool place = places.contains (t.substring (0, i).trimEnd().fromLastOccurrenceOf (" ", false, false).toLowerCase()) || ordinals.contains (t.substring (end, end + 2).toLowerCase());
+            out.push_back ({ (minus ? -1.0 : 1.0) * t.substring (i, end).removeCharacters (",").getDoubleValue(), i > 0 && t[i - 1] == '+', kilo, name, place });
             i = end;
         }
         return out;
+    }
+
+    // The figures of a value: every number in it, also inside its texts, but not those of a file's path.
+    static void numbersOf (const juce::var& v, std::vector<double>& out)
+    {
+        if (isNumber (v)) out.push_back ((double) v);
+        else if (v.isString()) { if (v.toString().length() < 1000 && ! v.toString().containsAnyOf ("/\\")) for (const auto& s : numbersIn (v.toString())) out.push_back (s.kilo ? 1000.0 * s.number : s.number); }
+        else if (const auto* list = v.getArray()) for (const auto& item : *list) numbersOf (item, out);
+        else if (auto* o = v.getDynamicObject()) for (const auto& p : o->getProperties()) numbersOf (p.value, out);
+    }
+    static bool sameFigure (const Said& s, double v)
+    {
+        for (const double n : { s.number, s.kilo ? 1000.0 * s.number : s.number })
+            if (std::fabs (std::fabs (n) - std::fabs (v)) <= 1e-6 + 0.005 * std::fabs (v) && (n >= 0.0 || v < 0.0) && ! (s.plus && v < 0.0)) return true;
+        return false;
+    }
+
+    // A sentence without the names it uses ("Synth 2", "kick 12.wav"): their digits are no figures.
+    static juce::String withoutName (const juce::String& sentence, const juce::var& v)
+    {
+        auto out = sentence;
+        const auto text = v.toString().replaceCharacter ('\\', '/').fromLastOccurrenceOf ("/", false, false).trim();
+        if (v.isString() && text.length() < 200 && text.containsAnyOf ("0123456789") && juce::CharacterFunctions::isLetter (text[0]))
+            for (const auto& n : { text, text.upToLastOccurrenceOf (".", false, false) })
+                if (n.containsAnyOf ("0123456789"))
+                    for (int at = out.indexOfIgnoreCase (n); at >= 0; at = out.indexOfIgnoreCase (at + 1, n))
+                        if (! juce::CharacterFunctions::isDigit (out[at + n.length()])) out = out.substring (0, at) + "_" + out.substring (at + n.length());
+        return out;
+    }
+
+    // The numbers of a confirmed sentence that nothing in this call stands behind. "-14 LUFS with peaks at -3 dBTP", checked for the -14 alone, would pass off
+    // the -3 as checked too. Let through: `confirmed`, what a measurement was asked for (what a setting was asked for is not what it became), names of the things
+    // the value belongs to, and a place ("stem 2") that is the one looked at, counted from 0 or 1.
+    juce::Array<juce::var> notChecked (const juce::var& claim, const std::vector<double>& confirmed) const
+    {
+        auto known = confirmed;
+        std::vector<double> places;
+        auto sentence = claim["claim"].toString();
+        const auto path = claim["path"].toString().trim(), id = claim["evidence"].toString().trim().toUpperCase();
+        for (const auto& e : entries)
+            if (e.id == id)
+            {
+                numbersOf (e.args, places);
+                if (! e.tool.startsWith ("set_") && ! e.tool.startsWith ("add_")) known.insert (known.end(), places.begin(), places.end());
+                if (auto* o = e.args.getDynamicObject()) for (const auto& p : o->getProperties())
+                {
+                    if (const auto* list = p.value.getArray()) for (const auto& item : *list) sentence = withoutName (sentence, item);
+                    else sentence = withoutName (sentence, p.value);
+                }
+                for (int end = path.length(); end >= 0; --end)
+                    if (end == 0 || end == path.length() || path[end] == '.' || path[end] == '[')
+                        if (const auto part = end == 0 ? std::optional<juce::var> (e.answer) : at (e.answer, path.substring (0, end)); part && part->getDynamicObject() != nullptr)
+                            for (const char* key : { "name", "stem", "plugin", "track", "file", "preset" }) sentence = withoutName (sentence, (*part)[key]);
+            }
+        for (int i = path.indexOfChar ('['); i >= 0; i = path.indexOfChar (i + 1, '['))
+            places.push_back ((double) path.substring (i + 1).getIntValue());
+        juce::Array<juce::var> out;
+        for (const auto& s : numbersIn (sentence))
+        {
+            const auto is = [&s] (double v) { return sameFigure (s, v); };
+            const auto isPlace = [&s] (double v) { return juce::exactlyEqual (s.number, v) || juce::exactlyEqual (s.number, v + 1.0); };
+            if (! s.name && std::none_of (known.begin(), known.end(), is) && ! (s.place && std::any_of (places.begin(), places.end(), isPlace)))
+                out.add (s.number);
+        }
+        return out;
+    }
+
+    // What the evidence itself says about how far it can be trusted, so that it is in front of the agent when it writes the sentence.
+    static void addDoubts (const juce::var& out, const juce::var& answer, const juce::String& path)
+    {
+        for (int end = path.length(); end > 0; --end)
+            if (end == path.length() || path[end] == '.' || path[end] == '[')
+                if (const auto part = at (answer, path.substring (0, end)); part && part->getDynamicObject() != nullptr && (*part)["suspected"].isBool() && (bool) (*part)["suspected"])
+                {
+                    put (out, "suspected", true);
+                    put (out, "say", "This finding is only suspected: say so in the sentence.");
+                    break;
+                }
+        // "no clicks" rests on an empty list of findings, which is worth no more than what was looked for
+        const bool ofFindings = path.contains ("findings") || path.contains ("errors") || path.contains ("warnings") || path.contains ("between_stems") || path == "notes" || path.endsWith (".notes") || path.endsWith ("notes.size");
+        if (ofFindings && answer.hasProperty ("not_looked_for"))
+            put (out, "not_looked_for", answer["not_looked_for"]);
     }
 
     juce::var checkClaims (const juce::Array<juce::var>& claims, const juce::String& stateNow, juce::String& error) const
@@ -199,9 +288,28 @@ private:
             confirmed += verdict["verdict"].toString() == "confirmed" ? 1 : 0;
             out.add (verdict);
         }
-        const bool all = confirmed == claims.size();
+        const auto isConfirmed = [&out] (int i) { return out[i]["verdict"].toString() == "confirmed"; };
+        bool loose = false;
+        for (int i = 0; i < out.size(); ++i)
+        {
+            if (! isConfirmed (i)) continue;
+            std::vector<double> values;
+            for (int k = 0; k < out.size(); ++k)
+            {
+                // "not -3" and "under -14" say nothing for another sentence that gives -3 or -14 as the value
+                const auto op = claims[k].hasProperty ("op") ? claims[k]["op"].toString().trim() : juce::String ("=");
+                if (isConfirmed (k) && (op == "=" || op == "==" || op == "contains" || claims[k]["claim"] == claims[i]["claim"])) numbersOf (claims[k]["value"], values);
+            }
+            if (const auto left = notChecked (claims[i], values); ! left.isEmpty())
+            {
+                put (out[i], "numbers_not_checked", left);
+                loose = true;
+            }
+        }
+        const bool all = confirmed == claims.size() && ! loose;
         return object ({ { "all_confirmed", all }, { "confirmed", confirmed }, { "of", claims.size() }, { "claims", out },
                          { "then", all ? "What stands in each 'compared' is true; a sentence may say that and no more ('< -14' is not 'at -14'). Its other words, and anything you add, have not been checked."
+                                  : confirmed == claims.size() ? "A sentence holds a number that no claim checked (numbers_not_checked): give that number a claim of its own, or take it out of the sentence."
                                        : "Say only the confirmed ones. Correct a contradicted one to its 'actual', measure again for a stale one, and leave an unsupported one out or say that it was not measured." } });
     }
 
@@ -243,7 +351,7 @@ private:
             const double tolerance = isNumber (c["tolerance"]) ? std::fabs ((double) c["tolerance"]) : whole ? 0.0 : kTolerance;
             // a sentence that says one number and hands over another is the mistake this tool is for
             const auto said = numbersIn (claim);
-            if (! said.empty() && std::none_of (said.begin(), said.end(), [v] (const Said& s) { return std::fabs (std::fabs (s.number) - std::fabs (v)) <= 1e-6 + 0.005 * std::fabs (v) && (s.number >= 0.0 || v < 0.0) && ! (s.plus && v < 0.0); }))
+            if (! said.empty() && std::none_of (said.begin(), said.end(), [v] (const Said& s) { return sameFigure (s, v); }))
                 return because ("unsupported", "The sentence does not name the value it was checked with (" + value.toString() + "). Put that number in it, or check the one it names.");
             if (const double most = std::max ({ kTolerance, std::min (0.5, 0.05 * std::fabs (a)), 0.01 * std::fabs (a) }); (op == "=" || op == "==" || op == "!=") && tolerance > most)
                 return because ("unsupported", "A 'tolerance' of " + c["tolerance"].toString() + " would confirm almost anything: at most " + juce::String (most, 2) + " here.");
@@ -268,6 +376,7 @@ private:
         else
             return because ("unsupported", "'" + op + "' needs a number on both sides.");
         put (out, "verdict", holds ? "confirmed" : "contradicted");
+        addDoubts (out, e->answer, path.trim());
         put (out, "compared", path + " " + op + " " + value.toString().substring (0, 100) + within); // the sentence may say this and no more: no program reads its words
         return out;
     }
