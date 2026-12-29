@@ -149,7 +149,7 @@ OLYMPUS_PRESET_IDS=trim,ref_trim,listen OLYMPUS_PLUGIN_DIR=$PWD/plugins/hermes/b
 scripts/build.sh olympus OlympusPlaybackProbe   # then run it: the listening test's stand-in, below
 ```
 
-**When playback stutters or is silent.** `OlympusPlaybackProbe <project.olympus> <plugin folder> [seconds] [buffer] [rate] [start] [solo track]` plays a real project as the window does.
+**When playback stutters or is silent.** `OlympusPlaybackProbe <project.olympus> <plugin folder> [seconds] [buffer] [rate] [start] [solo track] [capture.wav]` plays a real project as the window does, and keeps what the device was given in `capture.wav`.
 
 - It opens the project with its real plugins (the folder holds only the plugins it uses, so the scan stays short), and plays it through the window's own device path in real time, with the window's timer and paints running.
 - It prints the callback's mean and worst time against the block's length, the blocks that ran over, the blocks the session's lock missed, the silent blocks, and the peak per second; `solo track` times one plugin alone.
