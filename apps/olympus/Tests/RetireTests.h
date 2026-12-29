@@ -102,6 +102,36 @@ inline void retireChecks()
             s.dropRetired();
             return waits;
         });
-        step ("NEW", 2, [&] { s.newProject ("Next"); return true; });
+        // a batch holds the lock from its first call to its last, and one that is refused puts the whole session back
+        Editor ed (s);
+        const auto held = [&] { int n = 0; for (auto& t : s.tracks) n += (int) t->chain.size() + (t->instrument != nullptr ? 1 : 0); return n + (int) s.masterChain.size(); };
+        bool changed = false;
+        const int before = held();
+        step ("a batch that takes a plugin out", 1, [&] { return ed.runBatch ("Batch", [&] (juce::String& e) { return s.setChain (0, one, e); }, false, changed, err); });
+        step ("a batch that is refused after it added two plugins and audio", before + 3, [&]
+        {
+            const bool ran = ed.runBatch ("Batch", [&] (juce::String& e)
+            {
+                s.setMasterChain ({ "Test Noting", "Test Noting" }, e);
+                Clip c;
+                c.audio = c.source = audio();
+                c.length = 64;
+                s.tracks[0]->clips = { c };
+                e = "refused";
+                return false;
+            }, false, changed, err);
+            return ! ran;
+        });
+        step ("a batch inside a batch", 1, [&]
+        {
+            return ed.runBatch ("Outer", [&] (juce::String&)
+            {
+                bool inner = false;
+                juce::String e;
+                return ed.runBatch ("Inner", [&] (juce::String& e2) { return s.setChain (0, one, e2); }, false, inner, e);
+            }, false, changed, err);
+        });
+        test::check (FreeLater::current() == nullptr, "nothing is kept once the batch is over");
+        step ("NEW", held(), [&] { s.newProject ("Next"); return true; });
     }
 }

@@ -73,7 +73,7 @@ inline void sidechainTimingChecks()
         else test::check (s.tracks[0]->chain[0]->audioDelay.delay() == 0 && s.tracks[0]->chain[0]->keyDelay.delay() == 0, "with no latency neither waits");
     }
 
-    // a wait for a key is in what the track reports; a freeze does not play the key, and does not repeat what the key's track played last
+    // a wait for a key is in what the track reports; a freeze plays the key, from its start and not from what was played last
     {
         Session z;
         insertcheck::prepare (z);
@@ -87,7 +87,44 @@ inline void sidechainTimingChecks()
         juce::AudioBuffer<float> live (2, 512);
         for (int b = 0; b < 20; ++b) z.processBlock (live, (juce::int64) b * 512);   // ends where the key sounds
         const bool ok = z.freezeTrack (0, tempFolder().getChildFile ("sidechain-frozen.wav"), e);
-        test::check (ok && insertcheck::is (z.tracks[0]->frozenAudio->getSample (0, 1000), 0.25f) && insertcheck::is (z.tracks[0]->frozenAudio->getSample (0, 20000), 0.25f), "a frozen track holds no key, not even the last one played: " + e.toStdString());
+        const auto ducked = [] (const Session& of, int from)   // the samples that are not 0.25 before `from` and a sixth of it after
+        {
+            int wrong = 0;
+            const auto& a = *of.tracks[0]->frozenAudio;
+            for (int i = 0; i < 48000; ++i) wrong += insertcheck::is (a.getSample (0, i), i < from ? 0.25f : 0.25f / 6.0f) ? 0 : 1;
+            return wrong;
+        };
+        test::check (ok && ducked (z, kStepAt) == 0, "a frozen track keeps its ducking, on the key's own sample: " + e.toStdString());
+
+        // the key through a bus and a second key: all that feeds it plays; the solo of the frozen track is not a part of the mix; a muted key is
+        const auto again = [&] (const char* what, int from)
+        {
+            z.unfreezeTrack (0, e);
+            const bool froze = z.freezeTrack (0, tempFolder().getChildFile ("sidechain-frozen.wav"), e);
+            test::check (froze && ducked (z, from) == 0, std::string (what) + ": " + e.toStdString());
+        };
+        z.unfreezeTrack (0, e);
+        const int bus = z.addBusTrack ("Keys", e);
+        z.setTrackOutput (1, bus, e);
+        z.setChain (bus, { "Test Delay" }, e);
+        z.setSlotSidechain (0, 0, bus, e);
+        again ("a key that comes through a bus is in the frozen audio", kStepAt);
+        z.tracks[0]->solo = true;
+        again ("a track that is soloed while it is frozen keeps its ducking", kStepAt);
+        test::check (z.tracks[0]->solo, "and its solo");
+        z.tracks[0]->solo = false;
+        z.tracks[1]->mute = true;
+        again ("a muted source gives no key, as in the mix", 48000);
+        z.tracks[1]->mute = false;
+        z.setTrackOutput (1, -1, e);
+        z.setTrackSend (1, bus, 0.0f, false, false, e);
+        again ("a source that reaches the key's bus by a send", kStepAt);
+
+        // the server follows no latency change by itself, so a freeze may be the first to meet it
+        z.unfreezeTrack (0, e);
+        dynamic_cast<test::GainPlugin*> (z.tracks[(size_t) bus]->chain[0]->instance.get())->changeLatency (200);
+        const bool froze = z.freezeTrack (0, tempFolder().getChildFile ("sidechain-frozen.wav"), e);
+        test::check (froze && ducked (z, kStepAt) == 0, "a latency that changed just before the freeze moves nothing: " + e.toStdString());
     }
 
     // moving the keyed plugin before the late one moves the wait with it

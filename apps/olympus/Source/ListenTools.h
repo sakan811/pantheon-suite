@@ -590,6 +590,7 @@ private:
     {
         std::unique_ptr<Slot> slot;
         float wet = 1.0f;
+        DelayLine dryDelay;   // the dry signal waits for the plugin, as Slot::dryDelay
         ~Copy() { if (slot != nullptr && slot->instance != nullptr) slot->instance->releaseResources(); }
         Copy() = default;
         Copy (Copy&&) = default;
@@ -627,6 +628,7 @@ private:
             c.slot->instance->releaseResources();
             c.slot->instance->setNonRealtime (true);
             c.slot->instance->prepareToPlay (rate, kBlockSize);
+            c.dryDelay.setDelay (c.slot->instance->getLatencySamples());
             out.push_back (std::move (c));
         }
         return true;
@@ -644,6 +646,8 @@ private:
             c.slot->instance->releaseResources();
             c.slot->instance->prepareToPlay (rate, kBlockSize);
             c.slot->instance->reset();
+            c.dryDelay.setDelay (c.slot->instance->getLatencySamples());
+            c.dryDelay.clear();
         }
     }
 
@@ -671,6 +675,7 @@ private:
             {
                 for (int ch = 2; ch < channels; ++ch) block.clear (ch, 0, kBlockSize);
                 dry.makeCopyOf (block, true);
+                c.dryDelay.delayInPlace (dry, kBlockSize);
                 c.slot->instance->processBlock (block, midi);
                 midi.clear();
                 for (int ch = 0; ch < 2; ++ch)

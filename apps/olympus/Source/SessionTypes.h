@@ -109,6 +109,25 @@ struct SlotTap
     virtual void output (const juce::AudioBuffer<float>&) = 0;
 };
 
+// What a batch takes out, kept until it has let go of Session::lock (Editor::runBatch). While a Scope lives, a Slot that is destroyed on this
+// thread hands its plugin over, and a Track its audio, instead of freeing them there. A scope inside another leaves the outer one in charge.
+struct FreeLater
+{
+    std::vector<std::unique_ptr<juce::AudioPluginInstance>> plugins;
+    std::vector<std::shared_ptr<const juce::AudioBuffer<float>>> audio;
+
+    static FreeLater*& current() { static thread_local FreeLater* c = nullptr; return c; }
+
+    struct Scope
+    {
+        explicit Scope (FreeLater& f) : owns (current() == nullptr) { if (owns) current() = &f; }
+        ~Scope() { if (owns) current() = nullptr; }
+        Scope (const Scope&) = delete;
+        Scope& operator= (const Scope&) = delete;
+        const bool owns;
+    };
+};
+
 struct Slot
 {
     juce::String plugin;                                 // the plugin's name, as the catalog knows it
@@ -120,6 +139,9 @@ struct Slot
     // has a delay; both are set by updateLatenciesLocked and used by the live path and the render.
     DelayLine keyDelay, audioDelay;
     juce::AudioBuffer<float> dryScratch;                 // sized to >= 2 x kBlockSize off the audio thread for wet/dry blending
+    // The dry signal waits as long as the plugin is late, so the two are blended in time. It is fed at any wet (a wet turned down finds its dry
+    // there) and emptied where the plugin itself is reset, so both hold the same moment; a new delay (a bypass, a new latency) starts silent. It follows latency(): ensureSlotDryScratch.
+    DelayLine dryDelay;
     std::unique_ptr<juce::AudioPluginInstance> instance; // null while the plugin is not installed on this machine
     juce::MemoryBlock savedState;                        // what a missing plugin had, kept so a project that is saved again does not lose it
     LatencyWatch* watch = nullptr;                       // the session's listener on `instance`, removed before the instance goes
@@ -137,6 +159,7 @@ struct Slot
     {
         stopListeningToParameters(); // while the instance still exists: its parameters hold the listener's pointer
         if (instance != nullptr && watch != nullptr) instance->removeListener (watch);
+        if (auto* later = FreeLater::current(); later != nullptr && instance != nullptr) later->plugins.push_back (std::move (instance));
     }
 
     void cacheParamNames()
@@ -777,6 +800,20 @@ struct Track
 {
     using TrackKind = ::olympus::TrackKind;
     using AuxSend = ::olympus::AuxSend;
+
+    Track() = default;
+    ~Track()
+    {
+        auto* later = FreeLater::current();
+        if (later == nullptr) return;
+        later->audio.push_back (std::move (frozenAudio));
+        for (auto* list : clipLists())
+            for (auto& c : *list)
+            {
+                later->audio.push_back (std::move (c.audio));
+                later->audio.push_back (std::move (c.source));
+            }
+    }
 
     juce::String name;
     juce::uint32 colour = 0;                             // ARGB; 0 = automatic (the palette by index)

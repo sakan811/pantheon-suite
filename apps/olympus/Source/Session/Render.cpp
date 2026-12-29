@@ -67,6 +67,102 @@ juce::StringArray Session::stemNamesLocked() const
     return names;
 }
 
+std::vector<Session::OfflineRoute> Session::offlineRoutesLocked (int ti, const std::vector<int>& inLat, const std::vector<int>& outLat, bool preOnly) const
+{
+    std::vector<OfflineRoute> routes;
+    const auto& t = *tracks[(size_t) ti];
+    const auto add = [&] (int targetBus, bool preFader, float gain)
+    {
+        if (! juce::isPositiveAndBelow (targetBus, (int) tracks.size()) || ! tracks[(size_t) targetBus]->isBus())
+            return;
+        OfflineRoute r;
+        r.bus = targetBus;
+        r.preFader = preFader;
+        r.gain = gain;
+        r.line.setDelay (inLat[(size_t) targetBus] - outLat[(size_t) ti] + (preFader ? t.postLatency() : 0));   // as updateLatenciesLocked
+        routes.push_back (std::move (r));
+    };
+    for (const auto& snd : t.sends)
+        if (! snd.mute && (snd.preFader || ! preOnly))
+            add (snd.targetTrack, snd.preFader, juce::Decibels::decibelsToGain (snd.levelDb, -100.0f));
+    if (t.outputTrack >= 0 && ! preOnly)
+        add (t.outputTrack, false, 1.0f);
+    return routes;
+}
+
+void Session::runRoutesLocked (const Track& t, std::vector<OfflineRoute>& routes, int n)
+{
+    for (auto& r : routes)
+        r.line.pushAndAdd (r.preFader ? t.scratch : t.postScratch, n, tracks[(size_t) r.bus]->busInput, 0, 2, r.gain);
+}
+
+void Session::renderTrackLocked (int ti, juce::int64 start, int n, int outLat, bool preOnly)
+{
+    auto& t = *tracks[(size_t) ti];
+    runChain (t, start, n);
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        auto* sDst = t.scratch.getWritePointer (ch);
+        for (int i = 0; i < n; ++i)
+            if (! std::isfinite (sDst[i]))
+                sDst[i] = 0.0f;
+    }
+    const auto* volLane = findActiveLane (t.automation, "volume");
+    const auto* panLane = findActiveLane (t.automation, "pan");
+    const int trackLat = outLat - t.postLatency();   // the fader's signal: before the post-fader slots
+    const float vcaDb = vcaDbOfLocked (ti);
+    const bool widened = t.width != 1.0f;
+    if (volLane == nullptr && panLane == nullptr && ! widened)
+    {
+        float gL = 1.0f, gR = 1.0f;
+        trackGains (t, vcaDbOfLocked (ti), gL, gR);
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            t.postScratch.copyFrom (ch, 0, t.scratch, ch, 0, n);
+            t.postScratch.applyGain (ch, 0, n, ch == 0 ? gL : gR);
+        }
+    }
+    else
+    {
+        float same = 1.0f, cross = 0.0f;
+        widthGains (t.width, same, cross);
+        const float* src0 = t.scratch.getReadPointer (0);
+        const float* src1 = t.scratch.getReadPointer (1);
+        float* dst0 = t.postScratch.getWritePointer (0);
+        float* dst1 = t.postScratch.getWritePointer (1);
+        for (int i = 0; i < n; ++i)
+        {
+            const juce::int64 stemPos = start + i - trackLat;
+            const float gainDb = volLane != nullptr ? autoNormToDb (volLane->evaluateAt (stemPos)) : t.gainDb;
+            const float panVal = panLane != nullptr ? juce::jlimit (-1.0f, 1.0f, panLane->evaluateAt (stemPos) * 2.0f - 1.0f) : t.pan;
+            const float g = faderGain (gainDb, vcaDb);
+            float pL = 1.0f, pR = 1.0f;
+            panGains (panVal, pL, pR);
+            float a = src0[i], b = src1[i];
+            if (widened)
+            {
+                const float l = same * a + cross * b;
+                const float r = cross * a + same * b;
+                a = l;
+                b = r;
+            }
+            dst0[i] = a * (g * pL);
+            dst1[i] = b * (g * pR);
+        }
+    }
+    if (t.hasPostFader())
+        runPostFader (t, n);
+    for (int ch = 0; ch < 2; ++ch)
+    {
+        auto* dst = t.postScratch.getWritePointer (ch);
+        for (int i = 0; i < n; ++i)
+            if (! std::isfinite (dst[i]))
+                dst[i] = 0.0f;
+    }
+    if (preOnly)
+        t.postScratch.clear (0, n);   // as renderNodeFirst: only the pre-fader sends hear a muted track
+}
+
 bool Session::renderStems (const RenderOptions& options, RenderResult& result, juce::String& error, const std::function<bool (float)>& progress)
 {
     juce::ScopedNoDenormals noDenormals;   // the offline loop runs every block of the render in this scope
@@ -151,37 +247,10 @@ bool Session::renderStems (const RenderOptions& options, RenderResult& result, j
         }
     }
 
-    // one route of a track into a bus, delayed like the real-time route (DelayLine.h): the same lines, not a copy of their code
-    struct EdgeDelay
-    {
-        int dstBus = -1;
-        bool preFader = false;
-        float gain = 1.0f;
-        DelayLine line;
-    };
-    std::vector<std::vector<EdgeDelay>> edgeDelays (tracks.size());
+    std::vector<std::vector<OfflineRoute>> routes (tracks.size());
     for (int ti = 0; ti < (int) tracks.size(); ++ti)
-    {
-        const bool preOnly = trackPreOnly[(size_t) ti];
-        if (! trackAudible[(size_t) ti] && ! preOnly) continue;
-        const auto& t = *tracks[(size_t) ti];
-        auto addEdge = [&] (int targetBus, bool preFader, float gain)
-        {
-            if (! juce::isPositiveAndBelow (targetBus, (int) tracks.size()) || ! tracks[(size_t) targetBus]->isBus())
-                return;
-            EdgeDelay ed;
-            ed.dstBus = targetBus;
-            ed.preFader = preFader;
-            ed.gain = gain;
-            ed.line.setDelay (inLat[(size_t) targetBus] - outLat[(size_t) ti] + (preFader ? t.postLatency() : 0));   // as updateLatenciesLocked
-            edgeDelays[(size_t) ti].push_back (std::move (ed));
-        };
-        for (const auto& snd : t.sends)
-            if (! snd.mute && (snd.preFader || ! preOnly))
-                addEdge (snd.targetTrack, snd.preFader, juce::Decibels::decibelsToGain (snd.levelDb, -100.0f));
-        if (t.outputTrack >= 0 && ! preOnly)
-            addEdge (t.outputTrack, false, 1.0f);
-    }
+        if (trackAudible[(size_t) ti] || trackPreOnly[(size_t) ti])
+            routes[(size_t) ti] = offlineRoutesLocked (ti, inLat, outLat, trackPreOnly[(size_t) ti]);
 
     int totalLatency = 0;
     for (auto& o : outs) totalLatency = juce::jmax (totalLatency, o.latency);
@@ -235,70 +304,8 @@ bool Session::renderStems (const RenderOptions& options, RenderResult& result, j
                 t.postScratch.clear (0, n);
                 continue;
             }
-            runChain (t, start, n);
-            for (int ch = 0; ch < 2; ++ch)
-            {
-                auto* sDst = t.scratch.getWritePointer (ch);
-                for (int i = 0; i < n; ++i)
-                    if (! std::isfinite (sDst[i]))
-                        sDst[i] = 0.0f;
-            }
-            const auto* volLane = findActiveLane (t.automation, "volume");
-            const auto* panLane = findActiveLane (t.automation, "pan");
-            const int trackLat = outLat[(size_t) ti] - t.postLatency();   // the fader's signal: before the post-fader slots
-            const float vcaDb = vcaDbOfLocked (ti);
-            const bool widened = t.width != 1.0f;
-            if (volLane == nullptr && panLane == nullptr && ! widened)
-            {
-                float gL = 1.0f, gR = 1.0f;
-                trackGains (t, vcaDbOfLocked (ti), gL, gR);
-                for (int ch = 0; ch < 2; ++ch)
-                {
-                    t.postScratch.copyFrom (ch, 0, t.scratch, ch, 0, n);
-                    t.postScratch.applyGain (ch, 0, n, ch == 0 ? gL : gR);
-                }
-            }
-            else
-            {
-                float same = 1.0f, cross = 0.0f;
-                widthGains (t.width, same, cross);
-                const float* src0 = t.scratch.getReadPointer (0);
-                const float* src1 = t.scratch.getReadPointer (1);
-                float* dst0 = t.postScratch.getWritePointer (0);
-                float* dst1 = t.postScratch.getWritePointer (1);
-                for (int i = 0; i < n; ++i)
-                {
-                    const juce::int64 stemPos = start + i - trackLat;
-                    const float gainDb = volLane != nullptr ? autoNormToDb (volLane->evaluateAt (stemPos)) : t.gainDb;
-                    const float panVal = panLane != nullptr ? juce::jlimit (-1.0f, 1.0f, panLane->evaluateAt (stemPos) * 2.0f - 1.0f) : t.pan;
-                    const float g = faderGain (gainDb, vcaDb);
-                    float pL = 1.0f, pR = 1.0f;
-                    panGains (panVal, pL, pR);
-                    float a = src0[i], b = src1[i];
-                    if (widened)
-                    {
-                        const float l = same * a + cross * b;
-                        const float r = cross * a + same * b;
-                        a = l;
-                        b = r;
-                    }
-                    dst0[i] = a * (g * pL);
-                    dst1[i] = b * (g * pR);
-                }
-            }
-            if (t.hasPostFader())
-                runPostFader (t, n);
-            for (int ch = 0; ch < 2; ++ch)
-            {
-                auto* dst = t.postScratch.getWritePointer (ch);
-                for (int i = 0; i < n; ++i)
-                    if (! std::isfinite (dst[i]))
-                        dst[i] = 0.0f;
-            }
-            if (trackPreOnly[(size_t) ti])
-                t.postScratch.clear (0, n);   // as renderNodeFirst: only the pre-fader sends hear a muted track
-            for (auto& ed : edgeDelays[(size_t) ti])
-                ed.line.pushAndAdd (ed.preFader ? t.scratch : t.postScratch, n, tracks[(size_t) ed.dstBus]->busInput, 0, 2, ed.gain);
+            renderTrackLocked (ti, start, n, outLat[(size_t) ti], trackPreOnly[(size_t) ti]);
+            runRoutesLocked (t, routes[(size_t) ti], n);
 
             const int outIdx = trackToOut[(size_t) ti];
             if (outIdx < 0) continue;

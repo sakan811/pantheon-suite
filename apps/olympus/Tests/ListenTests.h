@@ -270,6 +270,18 @@ inline void throughTheServer()
     const auto gain = toolJson (toolCall (server, "measure_plugin", "{\"track\":0,\"slot\":0}"));
     test::check (near (gain["level_change_db"], -6.0, 0.05) && ! gain["in_words"].toString().contains ("takes most"), "measure_plugin measures the slot with its own settings, and plain gain is not called tone: " + gain["in_words"].toString());
     test::check (near (toolJson (toolCall (server, "measure_plugin", "{\"plugin\":\"Test Gain\",\"preset\":\"Boost\"}"))["level_change_db"], 6.0, 0.05), "and a plugin that is not in the session, with a preset");
+    {
+        Session w;
+        test::addTestPlugins (w.catalog);
+        Editor we (w);
+        juce::String e;
+        w.addEmptyTrack ("Half");
+        w.setChain (0, { "Test Delay" }, e);
+        w.setPluginWet (0, 0, 0.5f, e);
+        McpServer ws (w, we);
+        const auto half = toolJson (toolCall (ws, "measure_plugin", "{\"track\":0,\"slot\":0}"));
+        test::check (half["measured"].toString().contains ("50 % wet") && near (half["level_change_db"], 0.0, 0.05), "a late plugin at half wet is measured with its dry in time, so nothing is combed away: " + half["in_words"].toString() + e);
+    }
     toolCall (server, "bypass_plugin", "{\"track\":0,\"slot\":0,\"bypass\":true}");
     test::check ((bool) toolCall (server, "measure_plugin", "{\"track\":0}")["isError"], "a chain with nothing switched on is refused");
     toolCall (server, "undo", "{}");

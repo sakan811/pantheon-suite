@@ -1460,6 +1460,13 @@ private:
     // and left the block's MIDI in t.midi). A frozen track's audio is all it plays: freeze refuses a post-fader slot. Audio thread, no allocation.
     void runPostFader (Track& t, int n);
 
+    // The offline run of one track, used by renderStems and, for what a key is made of, by freezeTrack (Render.cpp).
+    struct OfflineRoute { int bus = -1; bool preFader = false; float gain = 1.0f; DelayLine line; };   // one route into a bus, delayed as live
+    std::vector<OfflineRoute> offlineRoutesLocked (int ti, const std::vector<int>& inLat, const std::vector<int>& outLat, bool preOnly) const;
+    void runRoutesLocked (const Track& t, std::vector<OfflineRoute>& routes, int n);
+    void renderTrackLocked (int ti, juce::int64 start, int n, int outLat, bool preOnly);   // the chain, the fader and the slots after it, into postScratch
+    std::vector<bool> keySourcesLocked (int track) const;   // the tracks that must play for the keys of `track` to sound
+
     bool rendering() const { return offline; }
     bool offline = false;
     struct OfflineScope

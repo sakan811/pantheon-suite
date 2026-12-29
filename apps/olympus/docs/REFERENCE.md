@@ -172,6 +172,7 @@ The MCP server's own tools and rules are in [MCP.md](MCP.md); what was measured 
 - A plugin without that input, or not installed, is refused with its name ("'Test Gain' has no sidechain input, ...") and nothing changes.
 - The window's Sidechain menu greys the sources out.
 - The key arrives in time with the audio it works on, whichever of the two has more latency. Tests `[139]`.
+- A freeze keeps the ducking: the key plays as in the mix (a muted source gives none, a solo does not count), and it is baked in.
 - Setting a route is one undo step; `describe` shows `sidechain_input` per chain entry.
 
 ### Stereo width
