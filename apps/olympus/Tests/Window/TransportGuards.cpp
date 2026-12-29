@@ -701,6 +701,13 @@ static void checkPlaybackAvoidsTheSessionLock()
     // Start playback and hold session.lock from a background thread (without renderBusy) to simulate audio-thread contention
     w->togglePlay();
     test::check (w->isPlaying(), "transport is playing");
+    w->arrange.refresh();   // the start changed the session: from here on nothing does, as while a song plays
+    w->mixer.refresh();     // its strips, though it is hidden
+    const auto* playing = w->arrange.snapshotPtrForTest (false);
+    const std::vector<float> loud (256, 0.5f);
+    const float* input[] { loud.data() };
+    w->recorderForChecks().prepare (48000.0, 256);
+    w->recorderForChecks().push (input, 1, 256);   // no take runs: only the input's meter hears it
     {
         std::atomic<bool> held { false }, release { false }, done { false };
         std::thread holder ([&]
@@ -723,7 +730,13 @@ static void checkPlaybackAvoidsTheSessionLock()
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
         const auto* cachedSnap = w->arrange.snapshotPtrForTest (false);
         const auto img = w->arrange.createComponentSnapshot (w->arrange.getLocalBounds());
+        w->session.tracks[0]->peakL = 0.5f;
         w->arrange.refresh();
+        const bool metered = juce::exactlyEqual (w->session.tracks[0]->peakL.load(), 0.0f);   // read, and set back for the next look
+        w->session.tracks[0]->peakL = 0.5f;
+        w->mixer.tickMeters();
+        w->session.tracks[0]->peakL = 0.0f;
+        const float inputLevel = w->arrange.inputLevel (0);
         const auto n = w->notes();
         w->updateMaster (0.0);
         const double took = juce::Time::getMillisecondCounterHiRes() - t0;
@@ -733,7 +746,10 @@ static void checkPlaybackAvoidsTheSessionLock()
         watchdog.join();
 
         test::check (took < 1000.0, test::fmt ("paint, refresh, notes, and updateMasterFader return without blocking while session.lock is held: %d ms", (int) took));
-        test::check (cachedSnap == snap3, "snapshotPtr(false) returns the cached snapshot without locking");
+        test::check (metered, "the timer reads a track's level without the lock: taking it 30 times a second would make the audio callback miss a block now and then");
+        test::check (w->mixer.trackMeterLevelForTest (0) > -10.0f, "... and so does the mixer");
+        test::check (juce::exactlyEqual (inputLevel, 0.5f), "... and an armed track's input level");
+        test::check (cachedSnap == playing, "snapshotPtr(false) returns the cached snapshot without locking");
         test::check (img.isValid() && ! n.empty(), "arrange paint and cached notes succeed while session.lock is held");
     }
     w->togglePlay();

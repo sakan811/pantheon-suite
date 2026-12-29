@@ -281,14 +281,13 @@ std::shared_ptr<const ArrangeSnapshot> ArrangeView::snapshotPtr (bool takePeaks)
 {
     // Fast path when the session's revision has not changed since lastSnapshot was built:
     // - without peaks (paint, hit testing), return lastSnapshot immediately without acquiring session.lock;
-    // - with peaks (30 Hz refresh), try-lock briefly to exchange track peaks into livePeaks and return lastSnapshot
-    //   directly without cloning ArrangeSnapshot. Never sleep/spin if the lock is busy.
+    // - with peaks (30 Hz refresh), exchange the track peaks into livePeaks and return lastSnapshot, without the lock too: the peaks are
+    //   atomics and only this thread adds or removes a track. A lock taken on every tick makes the audio callback miss a block now and then.
     if (lastSnapshot != nullptr && session.revision.load (std::memory_order_acquire) == lastSnapshotRevision)
     {
         if (takePeaks)
         {
-            const juce::ScopedTryLock sl (session.lock);
-            if (sl.isLocked() && session.tracks.size() == lastSnapshot->tracks.size())
+            if (! session.renderRunning() && session.tracks.size() == lastSnapshot->tracks.size())
             {
                 const size_t n = session.tracks.size();
                 livePeaks.resize (n);
