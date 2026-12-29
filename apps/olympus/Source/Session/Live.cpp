@@ -29,6 +29,32 @@ std::vector<int> Session::linkedTracksLocked (int track, bool alone, bool TrackG
     return out;
 }
 
+void Session::retireAudioLocked (PlaybackSnapshot& old)
+{
+    const juce::ScopedLock sl (retiredLock);
+    const auto retire = [this] (std::shared_ptr<const juce::AudioBuffer<float>>& audio)
+    {
+        if (audio.use_count() == 1) retired.push_back (std::move (audio));
+        else audio.reset();   // the last clip of the old snapshot to let go of a buffer retires it
+    };
+    for (auto& t : old.tracks)
+    {
+        for (auto& c : t.clips)
+        {
+            retire (c.audio);
+            retire (c.source);
+        }
+        retire (t.frozenAudio);
+    }
+}
+
+void Session::dropRetired()
+{
+    std::vector<std::shared_ptr<const juce::AudioBuffer<float>>> out;
+    const juce::ScopedLock sl (retiredLock);
+    out.swap (retired);
+}
+
 void Session::publishPlaybackSnapshotLocked()
 {
     const int cur = activeSnapshot.load (std::memory_order_relaxed);
@@ -36,6 +62,7 @@ void Session::publishPlaybackSnapshotLocked()
     while (snapshotReaders[(size_t) next].load (std::memory_order_acquire) != 0)
         std::this_thread::yield();
     auto& dst = snapshots[(size_t) next];
+    retireAudioLocked (dst);
     dst.trackOrder = trackOrder;
     dst.tracks.resize (tracks.size());
     for (size_t i = 0; i < tracks.size(); ++i)

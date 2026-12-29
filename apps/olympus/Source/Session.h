@@ -77,6 +77,12 @@ public:
     std::atomic<bool> snapshotValid { false };
 
     void publishPlaybackSnapshotLocked();
+    // Plugins, tracks and audio are never destroyed under `lock`: the audio thread would miss blocks for it. A call that takes a plugin or a track out
+    // moves it into a variable made before the lock. Audio whose last user is an old snapshot waits in `retired` for dropRetired (message thread).
+    std::vector<std::shared_ptr<const juce::AudioBuffer<float>>> retired;
+    juce::CriticalSection retiredLock;     // never taken by the audio thread
+    void retireAudioLocked (PlaybackSnapshot& old);
+    void dropRetired();
 
     // ---- the timeline ---------------------------------------------------------------------------------------------------
     TempoMap tempo;                 // tempo.sampleRate is the session's rate whenever that is set
@@ -1229,6 +1235,11 @@ private:
         return wouldCreateCycleIn (tracks, fromTrack, toTrack);
     }
 
+    // How late a track's audio leaves its chain when it enters `in` late, `outLat` being the other tracks': its latencies, and what its keyed slots
+    // wait for a key that is later than the audio. `slots` (one per chain slot) gets how long each slot's audio and key are to wait.
+    struct KeyWait { int audio = 0, key = 0; };
+    int chainOutLatency (const Track& t, int in, const std::vector<int>& outLat, std::vector<KeyWait>* slots = nullptr) const;
+
     void computeRoutingLocked (std::vector<int>& order, std::vector<int>& inLat, std::vector<int>& outLat) const;
 
     template <typename TrackVec, typename OrderVec>
@@ -1443,7 +1454,7 @@ private:
 
     // Fills channels 2 and 3 of a track's chain buffer (scratch, or postScratch after the fader) for the slot's sidechain input: the source
     // track's output, or silence. Audio thread.
-    void feedSidechain (const Slot& s, juce::AudioBuffer<float>& buf, int n) const;
+    void feedSidechain (Slot& s, juce::AudioBuffer<float>& buf, int n) const;
 
     // The post-fader slots of a track, in chain order, on the fader's output in postScratch, after runChain (which has set their automation
     // and left the block's MIDI in t.midi). A frozen track's audio is all it plays: freeze refuses a post-fader slot. Audio thread, no allocation.

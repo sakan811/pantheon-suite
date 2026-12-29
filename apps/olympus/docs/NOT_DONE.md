@@ -2,10 +2,9 @@
 
 ## To fix
 
-- **Latency compensation is per route**, not per path through sends, buses and sidechains.
-- **The loop's wrap and the end of the audio are not ramped**, so a click there is possible.
-- **The master's live loudness** counts 100 ms blocks, not the overlapped 400 ms of the offline measure, and gets nothing from a block played by the snapshot fallback (`processBlockFromSnapshot`).
-- **Objects the audio thread has seen are freed under the lock**, with no deferred deletion; no fault from it is known.
+- **Freezing a track with a keyed plugin renders it without its key**: the source track is not played while the track is frozen, so a ducking is not in the frozen audio.
+- **What a batch takes out is destroyed under the lock** (`Editor::runBatch`). In the window that is a session import that is taken back: playback may miss blocks for it.
+- **A slot's dry and wet are not aligned**: a plugin with latency and a wet below 1 mixes its late output with the dry signal of the moment.
 
 ## Not planned
 

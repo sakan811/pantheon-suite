@@ -949,6 +949,7 @@ private:
             if (! master) before = session.inputLatencyLocked (track) + (session.tracks[(size_t) track]->instrument != nullptr ? session.tracks[(size_t) track]->instrument->latency() : 0);
             for (auto& s : chain)
             {
+                before += s->audioDelay.delay();   // what it waits for a key (0 without one)
                 if (s.get() == slot) break;
                 if (! s->bypass && s->instance != nullptr) before += s->latency();
             }

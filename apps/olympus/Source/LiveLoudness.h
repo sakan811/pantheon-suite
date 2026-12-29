@@ -10,18 +10,21 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 namespace olympus
 {
 
 // The master's live loudness (BS.1770-4): momentary (400 ms), short-term (3 s) and integrated since the last reset, gated.
 // push runs on the audio thread, inside Session::lock, with the master output before the device clamp. prepare runs on the
-// message thread under the same lock, so the filters are never changed while push runs. Nothing in push allocates or locks:
-// the energies sit in fixed arrays, and the integrated value is read from a fixed histogram of the 100 ms blocks.
+// message thread under the same lock, so the filters are never changed while push runs. A block that missed the lock is kept by pushLater
+// (audio thread, no lock) and measured by the next push. Nothing in push allocates or locks:
+// the energies sit in fixed arrays, and the integrated value is read from a fixed histogram of the 400 ms blocks (one every 100 ms).
 class LiveLoudness
 {
 public:
-    static constexpr int kBlockMs = 100;          // one energy block; momentary and short-term are whole numbers of them
+    static constexpr int kBlockMs = 100;          // one step; momentary and short-term are whole numbers of them
     static constexpr int kMomentaryBlocks = 4;    // 400 ms
     static constexpr int kShortTermBlocks = 30;   // 3 s
     static constexpr int kRingBlocks = 32;        // holds the short-term window
@@ -31,8 +34,12 @@ public:
     static constexpr int kBins = 760;             // -70 .. +6 LUFS
     static constexpr double kSilenceLufs = -120.0;
 
+    static constexpr int kLaterFrames = 65536;    // the missed blocks kept for the next push: over a second at 48 kHz
+
     LiveLoudness()
     {
+        laterL.resize (kLaterFrames);
+        laterR.resize (kLaterFrames);
         clearState();
     }
 
@@ -58,8 +65,44 @@ public:
         if (! prepared || n <= 0 || l == nullptr || r == nullptr)
             return;
         if (resetRequested.exchange (false, std::memory_order_acq_rel))
+        {
             clearState();
+            later = 0;
+        }
+        else if (clearBeforeLater)
+            clearState();
+        clearBeforeLater = false;
+        const int kept = std::exchange (later, 0);
+        measure (laterL.data(), laterR.data(), kept);
+        measure (l, r, n);
+    }
 
+    // Audio thread, without the lock: a block that push cannot measure now. What does not fit is left out.
+    void pushLater (const float* l, const float* r, int n) noexcept
+    {
+        if (l == nullptr || r == nullptr)
+            return;
+        if (resetRequested.exchange (false, std::memory_order_acq_rel))
+        {
+            clearBeforeLater = true;
+            later = 0;
+        }
+        n = std::min (n, kLaterFrames - later);
+        if (n <= 0)
+            return;
+        std::copy (l, l + n, laterL.begin() + later);
+        std::copy (r, r + n, laterR.begin() + later);
+        later += n;
+    }
+
+    // Any thread (relaxed reads of the atomics; -120 when nothing has been measured).
+    double momentaryLufs() const noexcept { return momentary.load (std::memory_order_relaxed); }
+    double shortTermLufs() const noexcept { return shortTerm.load (std::memory_order_relaxed); }
+    double integratedLufs() const noexcept { return integrated.load (std::memory_order_relaxed); }
+
+private:
+    void measure (const float* l, const float* r, int n) noexcept
+    {
         for (int i = 0; i < n; ++i)
         {
             const double kl = filterL.process (analyze::detail::sanitize (l[i]));
@@ -70,12 +113,6 @@ public:
         }
     }
 
-    // Any thread (relaxed reads of the atomics; -120 when nothing has been measured).
-    double momentaryLufs() const noexcept { return momentary.load (std::memory_order_relaxed); }
-    double shortTermLufs() const noexcept { return shortTerm.load (std::memory_order_relaxed); }
-    double integratedLufs() const noexcept { return integrated.load (std::memory_order_relaxed); }
-
-private:
     static double toLufs (double meanPower) noexcept
     {
         return meanPower > 1e-12 ? -0.691 + 10.0 * std::log10 (meanPower) : kSilenceLufs;
@@ -122,12 +159,14 @@ private:
         momentary.store (toLufs (meanOfNewest (kMomentaryBlocks)), std::memory_order_relaxed);
         shortTerm.store (toLufs (meanOfNewest (kShortTermBlocks)), std::memory_order_relaxed);
 
-        // the absolute gate: a block at or below -70 LUFS is not in the histogram at all
-        const double blockLufs = toLufs (z);
-        if (z > 1e-12 && blockLufs > kAbsoluteGateLufs)
+        // the gating block of BS.1770-4: the last 400 ms, a new one every 100 ms, none before the first 400 ms are full. The absolute gate: one at
+        // or below -70 LUFS is not in the histogram at all
+        const double gated = blocksSeen >= kMomentaryBlocks ? meanOfNewest (kMomentaryBlocks) : 0.0;
+        const double blockLufs = toLufs (gated);
+        if (gated > 1e-12 && blockLufs > kAbsoluteGateLufs)
         {
             const int bin = std::min (kBins - 1, static_cast<int> ((blockLufs - kAbsoluteGateLufs) / kBinLu));
-            binEnergy[static_cast<size_t> (bin)] += z;
+            binEnergy[static_cast<size_t> (bin)] += gated;
             binCount[static_cast<size_t> (bin)] += 1;
         }
 
@@ -160,6 +199,9 @@ private:
                           std::memory_order_relaxed);
     }
 
+    std::vector<float> laterL, laterR;   // pushLater's, audio thread only
+    int later = 0;
+    bool clearBeforeLater = false;       // a reset came before what is kept there
     bool prepared = false;
     int blockSamples = 1;
     analyze::detail::KWeightingFilter filterL, filterR;

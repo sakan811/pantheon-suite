@@ -32,6 +32,8 @@
 #include "ControllerEditTests.h"
 #include "ImportSessionTests.h"
 #include "LiveLoudnessTests.h"
+#include "RetireTests.h"
+#include "SidechainTimingTests.h"
 #include "ProfileTests.h"
 #include "TakeControllerTests.h"
 #include "ListenTests.h"
@@ -311,6 +313,8 @@ int main (int argc, char* argv[])
         { "soundDetectChecks", soundDetectChecks },
         { "exportRateChecks", exportRateChecks },
         { "controllerKindChecks", controllerKindChecks },
+        { "sidechainTimingChecks", sidechainTimingChecks },
+        { "retireChecks", retireChecks },
         { "builtPresets", builtPresets },
     };
     int ran = 0;

@@ -147,12 +147,44 @@ namespace liveLoudnessTests
             LiveLoudness meter;
             meter.prepare (rate);
             feed (meter, silenceThenTone);
+            const double whole = offlineIntegrated (silenceThenTone, rate);   // with the 400 ms blocks that begin in the silence
             const double toneOnly = offlineIntegrated (slice (tone, 0, (int) (3.0 * rate)), rate);
-            test::check (std::abs (meter.integratedLufs() - toneOnly) <= 0.1,
-                         test::fmt ("silence then tone: integrated %.3f LUFS against the tone's %.3f (gate leaves the silence out, within 0.1 LU)",
-                                    meter.integratedLufs(), toneOnly));
+            test::check (std::abs (meter.integratedLufs() - whole) <= 0.02 && std::abs (whole - toneOnly) < 0.3,
+                         test::fmt ("silence then tone: integrated %.3f LUFS against %.3f offline (the gate leaves the silence out: the tone alone is %.3f)",
+                                    meter.integratedLufs(), whole, toneOnly));
             test::check (std::abs (meter.momentaryLufs() - toneOnly) <= 0.1,
                          test::fmt ("silence then tone: momentary %.3f LUFS reads the tone (%.3f)", meter.momentaryLufs(), toneOnly));
+        }
+
+        // (h) bursts of 150 ms every 850 ms: the blocks of 400 ms overlap, so a burst is in several of them, as in the offline measure
+        {
+            auto bursts = sine (rate, (int) (10.0 * rate), 0.1f, 1000.0);
+            for (int i = 0; i < bursts.getNumSamples(); ++i)
+                if (i % (int) (0.85 * rate) >= (int) (0.15 * rate))
+                    for (int ch = 0; ch < 2; ++ch) bursts.setSample (ch, i, 0.0f);
+            LiveLoudness meter;
+            meter.prepare (rate);
+            feed (meter, bursts);
+            const double offlineBursts = offlineIntegrated (bursts, rate);
+            test::check (std::abs (meter.integratedLufs() - offlineBursts) <= 0.1, test::fmt ("bursts: integrated %.3f LUFS against %.3f offline, within 0.1 LU", meter.integratedLufs(), offlineBursts));
+        }
+
+        // (i) blocks kept for later are measured by the next push, in order; a reset before them drops what came before
+        {
+            const auto level = sine (rate, (int) (2.0 * rate), 0.1f, 1000.0);
+            LiveLoudness a, b;
+            a.prepare (rate);
+            b.prepare (rate);
+            feed (a, level);
+            for (int start = 0; start < level.getNumSamples(); start += 480)
+                if ((start / 480) % 3 == 2) b.pushLater (level.getReadPointer (0, start), level.getReadPointer (1, start), 480);
+                else b.push (level.getReadPointer (0, start), level.getReadPointer (1, start), 480);
+            b.push (level.getReadPointer (0), level.getReadPointer (1), 0);
+            test::check (a.integratedLufs() == b.integratedLufs() && a.momentaryLufs() == b.momentaryLufs(), test::fmt ("missed blocks change nothing: %.4f against %.4f", b.integratedLufs(), a.integratedLufs()));
+            b.requestReset();
+            b.pushLater (level.getReadPointer (0), level.getReadPointer (1), 480);
+            b.push (level.getReadPointer (0), level.getReadPointer (1), 480);
+            test::check (b.integratedLufs() == -120.0, "a reset asked for before a missed block clears what was measured");
         }
 
         // (d) a reset clears all three to -120 (the next block starts the measure again)
@@ -220,6 +252,33 @@ namespace liveLoudnessTests
                          test::fmt ("the session's master feeds the meter: short-term %.3f LUFS against %.3f of the mix (within 0.2 LU)", live, offlineShort));
             test::check (s.liveLoudness.integratedLufs() > -70.0 && s.liveLoudness.momentaryLufs() > -70.0,
                          test::fmt ("the session's momentary (%.2f) and integrated (%.2f) read the tone", s.liveLoudness.momentaryLufs(), s.liveLoudness.integratedLufs()));
+
+            // blocks the lock missed play from the snapshot, and are measured: the tone begins at 1 s, and its first half second is missed whole
+            {
+                Session m;
+                test::addTestPlugins (m.catalog);
+                test::check (m.addTrack (file, "Tone", err), "the tone again");
+                m.prepare (false);
+                {
+                    const juce::ScopedLock sl (m.lock);
+                    m.tracks[0]->clips[0].start = (juce::int64) rate;
+                    m.publishPlaybackSnapshotLocked();
+                }
+                const int from = (int) rate, to = (int) (1.5 * rate);
+                for (int start = 0; start < from; start += block) m.processBlock (out, start);
+                const double silent = m.liveLoudness.momentaryLufs();
+                {
+                    juce::WaitableEvent held, done;
+                    std::thread other ([&] { const juce::ScopedLock sl (m.lock); held.signal(); done.wait(); });
+                    held.wait();
+                    for (int start = from; start < to; start += block) m.processBlock (out, start);
+                    done.signal();
+                    other.join();
+                }
+                m.processBlock (out, to);
+                test::check (silent == -120.0 && m.missedBlocks.load() == (to - from) / block && std::abs (m.liveLoudness.momentaryLufs() + 20.04) < 0.05,
+                             test::fmt ("%d blocks missed the lock and are measured by the next: momentary %.3f LUFS (-20.04 expected, %.0f before)", (int) m.missedBlocks.load(), m.liveLoudness.momentaryLufs(), silent));
+            }
 
             // a stopped pass does not feed it: the same session, stopped for a second, keeps its numbers
             const double before = s.liveLoudness.integratedLufs();

@@ -351,12 +351,14 @@ std::shared_ptr<const juce::AudioBuffer<float>> Session::loadPooled (const juce:
 
 bool Session::removeTrack (int index, juce::String& error)
 {
+    std::unique_ptr<Track> gone;   // before the lock, so it is destroyed after it
     const juce::ScopedLock sl (lock);
     if (! juce::isPositiveAndBelow (index, (int) tracks.size())) { error = "No track " + juce::String (index); return false; }
     if (tracks[(size_t) index]->instrument != nullptr && tracks[(size_t) index]->instrument->instance != nullptr)
         tracks[(size_t) index]->instrument->instance->setPlayHead (nullptr);
     for (auto& s : tracks[(size_t) index]->chain)
         if (s->instance != nullptr) s->instance->setPlayHead (nullptr);
+    gone = std::move (tracks[(size_t) index]);
     tracks.erase (tracks.begin() + index);
     removeTrackFromScenesLocked (index);
     refreshMonitoringLocked();
@@ -622,13 +624,14 @@ bool Session::freezeTrack (int track, const juce::File& targetWav, juce::String&
             return false;
         }
 
-        const int chainLat = t.latency();
+        const int chainLat = t.latency() + t.keyWaitPre;
         const OfflineScope offlineScope (*this);
         struct HeadStop
         {
             Session& session;
             ~HeadStop() { session.publishHead (0, false); }
         } headStop { *this };
+        for (auto& o : tracks) o->postScratch.clear();   // the other tracks do not play here: a keyed plugin would hear the last block of its key again and again
 
         juce::AudioBuffer<float> rendered (2, (int) renderLen);
         rendered.clear();
