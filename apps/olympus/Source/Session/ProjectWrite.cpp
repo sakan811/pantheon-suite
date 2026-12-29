@@ -318,11 +318,11 @@ bool Session::restoreEditXml (const juce::XmlElement& xml, juce::StringArray* wa
 
     const juce::ScopedLock sl (lock);
     clearProjectPlayheadsLocked();
-    tracks = std::move (parsed.tracks);
+    tracks.swap (parsed.tracks);   // the old ones go with `parsed`, after the lock
     ++trackOrder;
     refreshMonitoringLocked();
     groups = std::move (parsed.groups);
-    masterChain = std::move (parsed.masterChain);
+    masterChain.swap (parsed.masterChain);
     attachProjectPlayheadsLocked();
     masterDb = parsed.masterDb;
     scenes = std::move (parsed.scenes);

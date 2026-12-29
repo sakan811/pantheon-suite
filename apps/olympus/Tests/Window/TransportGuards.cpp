@@ -427,6 +427,127 @@ static void checkClickPlaysWithNoAudio()
     }
 }
 
+// [42] The loop's join and the end of the audio: a jump in level is smoothed, also when the chains delay it, and a loop whose sides meet is left as it is.
+static void checkTheLoopsJoin()
+{
+    const auto worstStep = [] (const juce::AudioBuffer<float>& b, int from)
+    {
+        float worst = 0.0f;
+        for (int i = juce::jmax (1, from); i < b.getNumSamples(); ++i)
+            worst = juce::jmax (worst, std::abs (b.getSample (0, i) - b.getSample (0, i - 1)));
+        return worst;
+    };
+    const auto play = [] (MainComponent& w, juce::int64 from, int length, int size)
+    {
+        w.syncTransport();
+        w.runTimerForChecks();   // the monitor chain's latency
+        w.seek (from);
+        w.togglePlay();
+        juce::AudioBuffer<float> all (2, length), block (2, size);
+        for (int at = 0; at < length; at += size)
+        {
+            const int n = juce::jmin (size, length - at);
+            block.setSize (2, n, false, false, true);
+            w.renderAudioBlock (block);
+            for (int ch = 0; ch < 2; ++ch) all.copyFrom (ch, at, block, ch, 0, n);
+        }
+        if (w.isPlaying()) w.togglePlay();
+        juce::AudioBuffer<float> rest (2, 512);
+        w.renderAudioBlock (rest);
+        return all;
+    };
+    // each window has settings of its own: they hold the monitor chain, whose latency would move what is compared here (and the later sections' takes)
+    int windows = 0;
+    const auto window = [&]
+    {
+        const auto dir = tempFolder().getChildFile ("join-" + juce::String (windows++));
+        dir.createDirectory();
+        return makeWindow (true, dir.getChildFile ("settings.xml"));
+    };
+    // a 330 Hz sine of 0.4: its own steps are at most 0.0173. From the start of a period to the top of one, the wrap jumps by 0.4
+    for (const int chains : { 0, 1, 2, 3 })
+    {
+        auto w = window();
+        juce::String err;
+        w->addTracks ({ makeWav ("join-sine.wav").getFullPathName() });
+        if (chains >= 1) w->editor.addPlugin (0, "Test Delay", -1, err);
+        if (chains >= 2) w->editor.addMasterPlugin ("Test Delay", -1, err);
+        if (chains >= 3) w->session.addMonitorPlugin ("Test Delay", -1, err);
+        w->editor.setLoop (1455, 2509, true);
+        const float worst = worstStep (play (*w, 1455, 4000, 300), 0);
+        test::check (worst < 0.022f, test::fmt ("the loop's join with %d samples of latency: the largest step is %.4f (the sine's own is 0.0173, the jump 0.4)", 64 * chains, worst));
+    }
+    // 4800 samples are whole periods of each: the sides meet, and the loop is the sine running on, dark or bright, wherever in the period it is cut
+    const auto tone = [] (double freq, int length)
+    {
+        juce::AudioBuffer<float> b (2, length);
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < length; ++i)
+                b.setSample (ch, i, 0.4f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * freq * i / 48000.0));
+        const auto file = tempFolder().getChildFile ("join-" + juce::String (freq) + "-" + juce::String (length) + ".wav");
+        file.deleteFile();
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
+        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriter::Options {}.withSampleRate (48000.0).withNumChannels (2).withBitsPerSample (32));
+        writer->writeFromAudioSampleBuffer (b, 0, length);
+        return file;
+    };
+    const auto offTheSine = [] (const juce::AudioBuffer<float>& out, double freq, juce::int64 start, int from, int to)
+    {
+        float worst = 0.0f;
+        for (int i = from; i < to; ++i)
+            worst = juce::jmax (worst, std::abs (out.getSample (0, i) - 0.4f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * freq * (double) (start + i) / 48000.0)));
+        return worst;
+    };
+    for (const double freq : { 50.0, 330.0, 1000.0, 5000.0, 10000.0 })
+    {
+        float worst = 0.0f;
+        for (const int start : { 1600, 1603, 1607, 1622 })
+        {
+            auto w = window();
+            w->addTracks ({ tone (freq, 24000).getFullPathName() });
+            w->editor.setLoop (start, start + 4800, true);
+            worst = juce::jmax (worst, offTheSine (play (*w, start, 6000, 300), freq, start, 128, 6000));
+        }
+        test::check (worst < 1e-5f, test::fmt ("a %.0f Hz loop whose sides meet is left as it is (%.2e off the sine)", freq, worst));
+    }
+    {
+        // a sound that begins on the loop's first sample, after silence: every sample of its beginning is there
+        auto w = window();
+        w->addTracks ({ tone (1000.0, 2400).getFullPathName() });
+        w->editor.setLoop (0, 4800, true);
+        juce::AudioBuffer<float> second (2, 1000);
+        const auto out = play (*w, 0, 6000, 300);
+        for (int ch = 0; ch < 2; ++ch) second.copyFrom (ch, 0, out, ch, 4800, 1000);
+        const float off = offTheSine (second, 1000.0, 0, 0, 1000);
+        test::check (off < 1e-5f, test::fmt ("a sound that rises from silence on the loop's first beat is not softened (%.2e off)", off));
+    }
+    {
+        // a stop 40 frames before the wrap: the jump is inside the stop's tail
+        auto w = window();
+        w->addTracks ({ makeWav ("join-sine.wav").getFullPathName() });
+        w->editor.setLoop (1455, 2509, true);
+        w->syncTransport();
+        w->seek (1455);
+        w->togglePlay();
+        juce::AudioBuffer<float> all (2, 1014 + 512), first (2, 1014), tail (2, 512);
+        w->renderAudioBlock (first);
+        w->togglePlay();
+        w->renderAudioBlock (tail);
+        for (int ch = 0; ch < 2; ++ch) { all.copyFrom (ch, 0, first, ch, 0, 1014); all.copyFrom (ch, 1014, tail, ch, 0, 512); }
+        test::check (worstStep (all, 0) < 0.025f && tail.getMagnitude (0, 256, 256) == 0.0f, test::fmt ("a wrap inside a stop's tail is smoothed (largest step %.4f)", worstStep (all, 0)));
+    }
+    for (const int size : { 512, 211 })
+    {
+        // a file that ends on the top of the sine, inside a block and at the edge of one
+        auto w = window();
+        w->addTracks ({ makeWav ("join-end.wav", 1055).getFullPathName() });
+        const auto out = play (*w, 0, 2000, size);
+        test::check (std::abs (out.getSample (0, 1054) - 0.4f) < 0.001f && worstStep (out, 0) < 0.022f && out.getMagnitude (0, 1055 + 128, 2000 - 1183) == 0.0f,
+                     test::fmt ("the end of the audio fades out from its last sample, in blocks of %d (largest step %.4f)", size, worstStep (out, 0)));
+    }
+}
+
 // [45] A device with no outputs: a block bigger than the prepared scratch still advances the playhead by all of it (in scratch-sized
 // chunks), and the take's start and frames follow; a null output channel on an oversized block advances too, its live channel cleared;
 // the scratch-miss path advances only a playing transport.
@@ -657,6 +778,7 @@ void section42()
     checkTakesDevicesAndRenders();
     checkArrangementGuardsWhileATakeRuns();
     checkClickPlaysWithNoAudio();
+    checkTheLoopsJoin();
     checkDeviceWithoutOutputsAdvances();
     checkDeviceStartDuringATakeCountsItsBlocks();
     checkPlaybackAvoidsTheSessionLock();

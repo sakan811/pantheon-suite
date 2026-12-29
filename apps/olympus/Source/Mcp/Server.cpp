@@ -31,6 +31,7 @@ void McpServer::setSettingsFile (const juce::File& file)
 
 juce::var McpServer::handle (const juce::var& request)
 {
+    session.dropRetired();   // the server has no timer
     if (! request.isObject() || ! request["method"].isString())
     {
         const auto id = request.isObject() ? request.getProperty ("id", juce::var()) : juce::var();

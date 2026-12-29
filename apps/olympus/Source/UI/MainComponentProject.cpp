@@ -575,6 +575,7 @@ void MainComponent::syncTransport()
     source.metronomeOn = session.metronomeOn;
     source.endOfAudio = session.length() + session.maxLatency();
     source.declickLatency = session.maxLatency();   // the frames a fade in holds at 0 (the delay lines' clear)
+    source.joinDelay = session.maxLatency() + session.masterLatency();
 }
 
 void MainComponent::filesDropped (const juce::StringArray& files, int, int)

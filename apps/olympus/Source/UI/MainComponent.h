@@ -13,6 +13,7 @@
 #include "../AutoWrite.h"
 #include "../Edit.h"
 #include "../Export.h"
+#include "../JoinSmoother.h"
 #include "../Record.h"
 #include "LevelMeter.h"
 #include "Session.h"
@@ -592,6 +593,10 @@ private:
         std::atomic<juce::int64> loopStart { 0 }, loopEnd { 0 }, endOfAudio { 0 };
         // The longest route's latency (Session::maxLatency), written by syncTransport: the frames a fade in holds at 0.
         std::atomic<int> declickLatency { 0 };
+        // The loop's wrap and the end of the audio are smoothed in the output. The wrap leaves the chains later than it is rendered: by the longest
+        // route's and the master's latency (syncTransport), and by the monitor chain's (the timer).
+        std::atomic<int> joinDelay { 0 }, monitorDelay { 0 };
+        JoinSmoother joins;   // audio thread only
         // The pending fade in, audio thread only: fadeAge counts the transport's frames since it began, capped at fadeDelay + kDeclickSamples.
         bool fading = false;
         int fadeDelay = 0;

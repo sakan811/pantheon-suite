@@ -96,6 +96,7 @@ bool Session::renderStems (const RenderOptions& options, RenderResult& result, j
     }
     if (! options.folder.createDirectory().wasOk()) { error = "Cannot make the folder " + options.folder.getFullPathName(); return false; }
     const OfflineScope offlineScope (*this); // plugins in render mode for this function; back to real time on every way out
+    for (auto& t : tracks) clearDelayLines (*t);   // the slots' lines (keys) are the live path's own: nothing from before this render is in them
 
     struct Out { int trackIndex = -1; Track* track = nullptr; std::unique_ptr<juce::AudioFormatWriter> writer; juce::File file; int latency = 0; float left = 1.0f, right = 1.0f; juce::int64 written = 0; float peak = 0.0f; };
     std::vector<Out> outs;

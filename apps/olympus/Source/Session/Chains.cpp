@@ -56,6 +56,7 @@ bool Session::addPlugin (int track, const juce::String& query, int position, juc
 
 bool Session::removePlugin (int track, int slot, juce::String& error)
 {
+    std::unique_ptr<Slot> gone;   // before the lock, so it is destroyed after it
     const juce::ScopedLock sl (lock);
     if (! juce::isPositiveAndBelow (track, (int) tracks.size())) { error = "No track " + juce::String (track); return false; }
     auto& trk = *tracks[(size_t) track];
@@ -63,6 +64,7 @@ bool Session::removePlugin (int track, int slot, juce::String& error)
     auto& chain = trk.chain;
     if (! juce::isPositiveAndBelow (slot, (int) chain.size())) { error = "No plugin " + juce::String (slot) + " on that track"; return false; }
     if (chain[(size_t) slot]->instance != nullptr) chain[(size_t) slot]->instance->setPlayHead (nullptr);
+    gone = std::move (chain[(size_t) slot]);
     chain.erase (chain.begin() + slot);
     remapAutomationOnRemove (trk, slot);
     updateLatenciesLocked();
@@ -83,6 +85,7 @@ bool Session::movePlugin (int track, int from, int to, juce::String& error)
     chain.erase (chain.begin() + from);
     chain.insert (chain.begin() + to, std::move (moved));
     remapAutomationOnMove (trk, from, to);
+    updateLatenciesLocked();   // what a keyed plugin waits for depends on its place
     publishPlaybackSnapshotLocked();
     dirty = true;
     bumpRevision();
@@ -200,7 +203,7 @@ bool Session::setChain (int track, const juce::StringArray& plugins, juce::Strin
     auto& chain = trk.chain;
     for (auto& s : chain)
         if (s->instance != nullptr) s->instance->setPlayHead (nullptr);
-    chain = std::move (fresh);
+    chain.swap (fresh);   // the old plugins go with `fresh`, after the lock
     clearPluginAutomation (trk);
     updateLatenciesLocked();
     publishPlaybackSnapshotLocked();
@@ -282,7 +285,7 @@ bool Session::copyChain (int from, const std::vector<int>& to, juce::String& err
     {
         auto& trk = *tracks[(size_t) b.first];
         releaseBuilt (trk.chain);
-        trk.chain = std::move (b.second);
+        trk.chain.swap (b.second);   // the old plugins go with `built`, after the lock
         clearPluginAutomation (trk);
     }
     // only now, one by one: a loop can come from the chains that replaced the old ones and from the sources set just before
@@ -363,7 +366,7 @@ bool Session::setTrackInstrument (int track, const juce::String& query, juce::St
     }
     if (trk.instrument != nullptr && trk.instrument->instance != nullptr)
         trk.instrument->instance->setPlayHead (nullptr);
-    trk.instrument = std::move (slot);
+    std::swap (trk.instrument, slot);   // the old one goes with `slot`, after the lock
     const int removed = clearInstrumentAutomation (trk);
     if (lanesRemoved != nullptr) *lanesRemoved = removed;
     updateLatenciesLocked();
@@ -374,6 +377,7 @@ bool Session::setTrackInstrument (int track, const juce::String& query, juce::St
 
 bool Session::removeTrackInstrument (int track, juce::String& error, int* lanesRemoved)
 {
+    std::unique_ptr<Slot> gone;   // before the lock, so it is destroyed after it
     const juce::ScopedLock sl (lock);
     if (! juce::isPositiveAndBelow (track, (int) tracks.size())) { error = "No track " + juce::String (track); return false; }
     auto& trk = *tracks[(size_t) track];
@@ -381,7 +385,7 @@ bool Session::removeTrackInstrument (int track, juce::String& error, int* lanesR
     if (trk.instrument == nullptr) { error = "No instrument on track " + juce::String (track); return false; }
     if (trk.instrument->instance != nullptr)
         trk.instrument->instance->setPlayHead (nullptr);
-    trk.instrument.reset();
+    gone = std::move (trk.instrument);
     const int removed = clearInstrumentAutomation (trk);
     if (lanesRemoved != nullptr) *lanesRemoved = removed;
     updateLatenciesLocked();
@@ -425,9 +429,11 @@ bool Session::addMasterPlugin (const juce::String& query, int position, juce::St
 
 bool Session::removeMasterPlugin (int index, juce::String& error)
 {
+    std::unique_ptr<Slot> gone;   // before the lock, so it is destroyed after it
     const juce::ScopedLock sl (lock);
     if (! juce::isPositiveAndBelow (index, (int) masterChain.size())) { error = "No master plugin " + juce::String (index); return false; }
     if (masterChain[(size_t) index]->instance != nullptr) masterChain[(size_t) index]->instance->setPlayHead (nullptr);
+    gone = std::move (masterChain[(size_t) index]);
     masterChain.erase (masterChain.begin() + index);
     updateLatenciesLocked();
     dirty = true;
@@ -481,7 +487,7 @@ bool Session::setMasterChain (const juce::StringArray& plugins, juce::String& er
     const juce::ScopedLock sl (lock);
     for (auto& s : masterChain)
         if (s->instance != nullptr) s->instance->setPlayHead (nullptr);
-    masterChain = std::move (fresh);
+    masterChain.swap (fresh);   // the old plugins go with `fresh`, after the lock
     updateLatenciesLocked();
     dirty = true;
     return true;

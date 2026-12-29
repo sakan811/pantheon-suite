@@ -121,7 +121,7 @@ juce::var Session::describe() const
         o->setProperty ("solo_isolate", t->soloIsolate);
         o->setProperty ("solo_safe", t->soloSafe);
         o->setProperty ("mute_pre_sends", t->mutePreSends);
-        o->setProperty ("latency_samples", t->latency());
+        o->setProperty ("latency_samples", t->delayWithKeys());
         o->setProperty ("frozen", t->frozen);
         o->setProperty ("armed", t->armed);
         o->setProperty ("colour", t->colour != 0 ? juce::String ("#") + juce::String::toHexString ((juce::int64) (t->colour & 0xFFFFFFu)).paddedLeft ('0', 6).toUpperCase() : juce::String ("auto"));

@@ -22,9 +22,11 @@ bool Session::addMonitorPlugin (const juce::String& query, int position, juce::S
 
 bool Session::removeMonitorPlugin (int index, juce::String& error)
 {
+    std::unique_ptr<Slot> gone;   // before the lock, so it is destroyed after it
     const juce::ScopedLock sl (lock);
     if (! juce::isPositiveAndBelow (index, (int) monitor.size())) { error = "No monitor plugin " + juce::String (index); return false; }
     if (monitor[(size_t) index]->instance != nullptr) monitor[(size_t) index]->instance->setPlayHead (nullptr);
+    gone = std::move (monitor[(size_t) index]);
     monitor.erase (monitor.begin() + index);
     bumpRevision();
     return true;
@@ -157,12 +159,13 @@ bool Session::readMonitorFile (const juce::File& file, std::vector<SavedMonitorP
 
 bool Session::loadMonitor (const juce::File& file, juce::StringArray& problems)
 {
+    std::vector<std::unique_ptr<Slot>> fresh;   // before the lock: the old plugins go with it, after the lock
     if (! file.existsAsFile())
     {
         const juce::ScopedLock sl (lock);
         for (auto& s : monitor)
             if (s->instance != nullptr) s->instance->setPlayHead (nullptr);
-        monitor.clear();
+        monitor.swap (fresh);
         bumpRevision();
         return true;
     }
@@ -170,7 +173,6 @@ bool Session::loadMonitor (const juce::File& file, juce::StringArray& problems)
     bool bypassed = false;
     if (juce::String error; ! readMonitorFile (file, saved, bypassed, error)) { problems.add (error); return false; }
 
-    std::vector<std::unique_ptr<Slot>> fresh;
     for (const auto& p : saved)
     {
         juce::String problem;
@@ -189,7 +191,7 @@ bool Session::loadMonitor (const juce::File& file, juce::StringArray& problems)
     const juce::ScopedLock sl (lock);
     for (auto& s : monitor)
         if (s->instance != nullptr) s->instance->setPlayHead (nullptr);
-    monitor = std::move (fresh);
+    monitor.swap (fresh);
     monitorBypass = bypassed;
     bumpRevision();
     return true;

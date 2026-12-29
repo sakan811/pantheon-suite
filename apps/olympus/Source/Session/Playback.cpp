@@ -44,6 +44,11 @@ void Session::clearDelayLines (Track& t)
     t.mainDelay.clear();
     for (auto& line : t.sendDelays)
         line.clear();
+    for (auto& s : t.chain)
+    {
+        s->audioDelay.clear();
+        s->keyDelay.clear();
+    }
     t.delayDirty = false;
 }
 
@@ -481,6 +486,12 @@ void Session::processBlockFromSnapshot (juce::AudioBuffer<float>& out, juce::int
         const float mR = out.getMagnitude (1, 0, n);
         if (std::isfinite (mR)) masterPeakR = juce::jmax (masterPeakR.load(), mR);
     }
+    // no lock here, so the meter keeps the block and measures it with the next one that has it
+    if (loudnessStopped)
+        liveLoudness.requestReset();
+    loudnessStopped = false;
+    if (channels > 0)
+        liveLoudness.pushLater (out.getReadPointer (0), out.getReadPointer (channels > 1 ? 1 : 0), n);
 }
 
 void Session::processSlot (Slot& s, juce::AudioBuffer<float>& buf, juce::MidiBuffer& midi)
@@ -687,13 +698,14 @@ void Session::runChain (Track& t, juce::int64 start, int n, const juce::MidiBuff
         {
             if (s->postFader)
                 continue;   // runPostFader, after the fader
+            s->audioDelay.delayInPlace (t.scratch, n);
             feedSidechain (*s, t.scratch, n);
             processSlot (*s, view, t.midi);
         }
     }
 }
 
-void Session::feedSidechain (const Slot& s, juce::AudioBuffer<float>& buf, int n) const
+void Session::feedSidechain (Slot& s, juce::AudioBuffer<float>& buf, int n) const
 {
     if (buf.getNumChannels() < 4)
         return;
@@ -701,6 +713,14 @@ void Session::feedSidechain (const Slot& s, juce::AudioBuffer<float>& buf, int n
     if (s.instance != nullptr && s.instance->getTotalNumInputChannels() >= 4 && juce::isPositiveAndBelow (sc, (int) tracks.size()))
     {
         const auto& scBuf = tracks[(size_t) sc]->postScratch;
+        if (s.keyDelay.delay() > 0 && scBuf.getNumChannels() >= 2)
+        {
+            float* const channels[] = { buf.getWritePointer (2), buf.getWritePointer (3) };
+            juce::AudioBuffer<float> key (channels, 2, n);
+            key.clear();
+            s.keyDelay.pushAndAdd (scBuf, n, key, 0, 2, 1.0f);
+            return;
+        }
         const int scCh = juce::jmin (2, scBuf.getNumChannels());
         for (int ch = 0; ch < scCh; ++ch)
             buf.copyFrom (2 + ch, 0, scBuf, ch, 0, n);
@@ -725,6 +745,7 @@ void Session::runPostFader (Track& t, int n)
     {
         if (! s->postFader)
             continue;
+        s->audioDelay.delayInPlace (t.postScratch, n);
         feedSidechain (*s, t.postScratch, n);
         processSlot (*s, view, t.midi);
     }

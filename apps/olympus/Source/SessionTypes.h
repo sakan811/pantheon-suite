@@ -116,6 +116,9 @@ struct Slot
     bool postFader = false;                              // a track or bus slot that runs after the fader and pan (the chain keeps its order)
     float wet = 1.0f;                                    // 0.0 (dry) .. 1.0 (wet)
     int sidechainTrack = -1;                             // -1 = none, >= 0 = source track index for sidechain input (ch 2-3)
+    // A keyed slot hears its key in time with its audio: the one that arrives first waits (Session::chainOutLatency). At most one of the two
+    // has a delay; both are set by updateLatenciesLocked and used by the live path and the render.
+    DelayLine keyDelay, audioDelay;
     juce::AudioBuffer<float> dryScratch;                 // sized to >= 2 x kBlockSize off the audio thread for wet/dry blending
     std::unique_ptr<juce::AudioPluginInstance> instance; // null while the plugin is not installed on this machine
     juce::MemoryBlock savedState;                        // what a missing plugin had, kept so a project that is saved again does not lose it
@@ -162,6 +165,8 @@ struct Slot
                 if (p != nullptr) p->removeListener (&touch);
     }
 
+    // Takes a key from another track (the plugin runs, has the second input, and has a source).
+    bool keyed() const { return instance != nullptr && ! bypass && sidechainTrack >= 0 && instance->getTotalNumInputChannels() >= 4; }
     int latency() const { return instance != nullptr && ! bypass ? juce::jmax (0, instance->getLatencySamples()) : 0; }
 };
 
@@ -817,7 +822,9 @@ struct Track
     std::shared_ptr<const juce::AudioBuffer<float>> frozenAudio;
     std::atomic<float> peakL { 0.0f }, peakR { 0.0f };   // post fader and pan; the audio thread keeps the max, the display resets them
 
-    // The sum of the instrument and chain reported latencies (0 when frozen, since latency is baked out).
+    int keyWaitPre = 0, keyWaitPost = 0;                 // what the slots before and after the fader wait for their keys (updateLatenciesLocked)
+
+    // The sum of the instrument and chain reported latencies, without the waits for a key (0 when frozen, since latency is baked out).
     int latency() const
     {
         if (frozen)
@@ -826,6 +833,8 @@ struct Track
         for (auto& s : chain) sum += s->latency();
         return juce::jmax (0, sum);
     }
+    // latency() with the waits for a key: how late the track's audio leaves its chain (a bus adds what its input is late by).
+    int delayWithKeys() const { return latency() + (frozen ? 0 : keyWaitPre + keyWaitPost); }
     bool hasPostFader() const
     {
         for (const auto& s : chain)
@@ -837,7 +846,7 @@ struct Track
     {
         if (frozen)
             return 0;
-        int sum = 0;
+        int sum = keyWaitPost;
         for (const auto& s : chain)
             if (s->postFader) sum += s->latency();
         return juce::jmax (0, sum);

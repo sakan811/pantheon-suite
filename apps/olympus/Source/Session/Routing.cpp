@@ -133,6 +133,28 @@ bool Session::wouldCreateCycleIn (const std::vector<std::unique_ptr<Track>>& tra
     return false;
 }
 
+int Session::chainOutLatency (const Track& t, int in, const std::vector<int>& outLat, std::vector<KeyWait>* slots) const
+{
+    if (slots != nullptr) slots->assign (t.chain.size(), {});
+    if (t.frozen)
+        return in;
+    int at = in + (t.instrument != nullptr ? t.instrument->latency() : 0);
+    for (const bool post : { false, true })   // the order they run in: runChain, then runPostFader
+        for (size_t i = 0; i < t.chain.size(); ++i)
+        {
+            const auto& s = *t.chain[i];
+            if (s.postFader != post) continue;
+            if (s.keyed() && juce::isPositiveAndBelow (s.sidechainTrack, (int) outLat.size()))
+            {
+                const int key = outLat[(size_t) s.sidechainTrack];
+                if (slots != nullptr) (*slots)[i] = { juce::jmax (0, key - at), juce::jmax (0, at - key) };
+                at = juce::jmax (at, key);
+            }
+            at += s.latency();
+        }
+    return at;
+}
+
 void Session::computeRoutingLocked (std::vector<int>& order, std::vector<int>& inLat, std::vector<int>& outLat) const
 {
     const int n = (int) tracks.size();
@@ -191,7 +213,7 @@ void Session::computeRoutingLocked (std::vector<int>& order, std::vector<int>& i
     for (int u : order)
     {
         const auto& t = *tracks[(size_t) u];
-        outLat[(size_t) u] = inLat[(size_t) u] + t.latency();
+        outLat[(size_t) u] = chainOutLatency (t, inLat[(size_t) u], outLat);
         if (t.outputTrack >= 0 && t.outputTrack < n)
             inLat[(size_t) t.outputTrack] = juce::jmax (inLat[(size_t) t.outputTrack], outLat[(size_t) u]);
         for (const auto& s : t.sends)
@@ -284,6 +306,15 @@ void Session::updateLatenciesLocked()
     for (size_t i = 0; i < tracks.size(); ++i)
     {
         auto& t = tracks[i];
+        std::vector<KeyWait> waits;
+        chainOutLatency (*t, cachedInLat[i], cachedOutLat, &waits);
+        t->keyWaitPre = t->keyWaitPost = 0;
+        for (size_t s = 0; s < waits.size(); ++s)
+        {
+            t->chain[s]->audioDelay.setDelay (waits[s].audio);
+            t->chain[s]->keyDelay.setDelay (waits[s].key);
+            (t->chain[s]->postFader ? t->keyWaitPost : t->keyWaitPre) += waits[s].audio;
+        }
         t->busInput.setSize (2, kBlockSize, false, true, false);
         // a node's own MIDI scratch, sized here so the audio thread never grows it (the same size as the serial one it replaces)
         t->midi.ensureSize (32768);
