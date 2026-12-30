@@ -6,6 +6,25 @@
 
 TEST_FILE (targetEngine)
 
+TEST (band_grid_is_the_suites)
+{
+    // pdsp::BandGrid is also Iris' and Olympus', and saved curves (.themiscurve, Iris' reference) hold one number per band of it.
+    using Grid = pdsp::BandGrid;
+    CHECK (Grid::kNum == 61);
+    CHECK_NEAR (Grid::centreHz (0), 20.0, 1e-9);
+    CHECK_NEAR (Grid::centreHz (6), 40.0, 1e-9); // six bands to an octave
+    CHECK_NEAR (Grid::centreHz (60), 20480.0, 1e-6);
+    for (int i = 0; i < Grid::kNum; ++i)
+    {
+        CHECK_NEAR (Grid::highEdgeHz (i), Grid::lowEdgeHz (i + 1), 1e-6); // no gap and no overlap
+        CHECK_NEAR (Grid::lowEdgeHz (i) * Grid::highEdgeHz (i), Grid::centreHz (i) * Grid::centreHz (i), 1e-3);
+        CHECK (Grid::inAnchor (i) == (i >= 20 && i <= 47)); // the bands centred in 200 Hz to 5 kHz
+    }
+    // Themis' own struct adds to the grid and hides nothing of it.
+    CHECK (BandGrid::kNum == Grid::kNum && &BandGrid::centreHz == &Grid::centreHz && &BandGrid::lowEdgeHz == &Grid::lowEdgeHz && &BandGrid::highEdgeHz == &Grid::highEdgeHz);
+    CHECK (&BandGrid::kPerOctave == &Grid::kPerOctave && &BandGrid::kF0 == &Grid::kF0 && &BandGrid::kAnchorLoHz == &Grid::kAnchorLoHz && &BandGrid::kAnchorHiHz == &Grid::kAnchorHiHz);
+}
+
 TEST (closest_built_in_is_the_one_whose_shape_the_curve_has)
 {
     // Each built-in plus a level offset (either sign) is nearest to itself at distance ~0: the mean offset is removed.

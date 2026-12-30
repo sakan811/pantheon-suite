@@ -445,18 +445,18 @@ inline std::vector<int> addMatchedBands (juce::AudioProcessorValueTreeState& s, 
 // has been equalised already asks only for what is still missing. Bands on one channel, a mid or a side, and dynamics, are not counted.
 inline void addExistingCurve (juce::AudioProcessorValueTreeState& s, double sampleRate, Shape& shape)
 {
-    std::array<double, ProfileGrid::kBands> total {};
+    std::array<double, ProfileGrid::kNum> total {};
     for (int i = 0; i < maxBands; ++i)
     {
         auto b = bandParamsOf (s, i);
         if (! b.on || b.place != Placement::stereo)
             continue;
-        for (int k = 0; k < ProfileGrid::kBands; ++k)
+        for (int k = 0; k < ProfileGrid::kNum; ++k)
             total[(size_t) k] += bandResponseDb (b, 0.0, sampleRate, ProfileGrid::centreHz (k));
     }
     double anchor = 0.0;
     int n = 0;
-    for (int k = 0; k < ProfileGrid::kBands; ++k)
+    for (int k = 0; k < ProfileGrid::kNum; ++k)
     {
         if (shape[(size_t) k] <= kNoLevelDb + 1.0f)
             continue;

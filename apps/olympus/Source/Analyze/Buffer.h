@@ -279,12 +279,11 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
 
             // Precompute bin ranges for the 61 constant-Q bands
             std::array<int, kNumSpectrumBands> bandBinLo {}, bandBinHi {};
-            const double halfStep = std::pow (2.0, 1.0 / 12.0);
             for (int b = 0; b < kNumSpectrumBands; ++b)
             {
                 const double fc = res.bandFreqsHz[static_cast<size_t> (b)];
-                const double fLo = fc / halfStep;
-                const double fHi = fc * halfStep;
+                const double fLo = pdsp::BandGrid::lowEdgeHz (b);
+                const double fHi = pdsp::BandGrid::highEdgeHz (b);
                 int bLo = static_cast<int> (std::ceil (fLo / binHz));
                 int bHi = static_cast<int> (std::floor (fHi / binHz));
                 if (bLo > bHi)

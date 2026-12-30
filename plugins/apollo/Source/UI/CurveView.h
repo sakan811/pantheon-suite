@@ -5,6 +5,7 @@
 
 #include "../Parameters.h"
 #include "ApolloUi.h"
+#include <pantheon/dsp/BandGrid.h>
 #include <pantheon/dsp/SpectrumAnalyzer.h>
 #include <pantheon/ui/FreqAxis.h>
 
@@ -69,7 +70,7 @@ public:
     // ---- the reference: a target curve handed over by Themis' Copy EQ (PASTE), drawn dashed behind the analyser ----------------------------------------------------
     // Its shape is relative (0 dB is its own mean from kAnchorLoHz to kAnchorHiHz), so it is drawn at the level this track has there: that is what the ear
     // compares, the shape of the spectrum, not its loudness. It is kept with the session and cleared from the display's right-click menu.
-    static constexpr double kAnchorLoHz = 200.0, kAnchorHiHz = 5000.0;
+    static constexpr double kAnchorLoHz = pdsp::BandGrid::kAnchorLoHz, kAnchorHiHz = pdsp::BandGrid::kAnchorHiHz;
 
     bool hasReference() const noexcept { return reference.valid(); }
     juce::String referenceLabel() const { return referenceName; }

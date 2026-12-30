@@ -123,7 +123,7 @@ void EqView::drawReference (juce::Graphics& g, juce::Rectangle<float> plot) cons
     {
         juce::Path p;
         bool pen = false;
-        for (int i = 0; i < ProfileGrid::kBands; ++i)
+        for (int i = 0; i < ProfileGrid::kNum; ++i)
         {
             const float level = levelOf (i);
             if (level < -150.0f)

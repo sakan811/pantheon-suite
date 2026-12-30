@@ -148,16 +148,16 @@ void testReferenceMatch()
     check (worst < 0.01f, fmt ("the same shape at two levels agrees to %.4f dB", worst));
     double anchor = 0.0;
     int na = 0;
-    for (int i = 0; i < ProfileGrid::kBands; ++i)
+    for (int i = 0; i < ProfileGrid::kNum; ++i)
         if (ProfileGrid::inAnchor (i))
         {
             anchor += quiet[(size_t) i];
             ++na;
         }
     check (std::fabs (anchor / na) < 0.01, fmt ("the mean over 200 Hz - 5 kHz is 0 dB: %.4f", anchor / na));
-    const double slope = quiet[(size_t) ProfileGrid::kBands - 10] - quiet[(size_t) ProfileGrid::kBands - 22]; // two octaves apart
+    const double slope = quiet[(size_t) ProfileGrid::kNum - 10] - quiet[(size_t) ProfileGrid::kNum - 22]; // two octaves apart
     check (std::fabs (slope + 6.0) < 0.7, fmt ("a -3 dB/octave tilt reads -6 dB over two octaves: %.2f dB", slope));
-    check (! valid[(size_t) ProfileGrid::kBands - 1] || ProfileGrid::centreHz (ProfileGrid::kBands - 1) <= fs * 0.45, "bands the sample rate cannot carry are not valid");
+    check (! valid[(size_t) ProfileGrid::kNum - 1] || ProfileGrid::centreHz (ProfileGrid::kNum - 1) <= fs * 0.45, "bands the sample rate cannot carry are not valid");
 
     // Silence is not averaged, and a short listen is not a profile.
     SpectrumProfile p;
@@ -250,7 +250,7 @@ void testReferenceMatch()
     Shape fromCurve {};
     check (shapeFromCurve (curve, fromCurve), "a curve becomes a shape");
     double ca = 0.0;
-    for (int i = 0; i < ProfileGrid::kBands; ++i)
+    for (int i = 0; i < ProfileGrid::kNum; ++i)
         if (ProfileGrid::inAnchor (i))
             ca += fromCurve[(size_t) i];
     check (std::fabs (ca / na) < 1.0e-4, "... levelled at the anchor");
@@ -261,7 +261,7 @@ void testReferenceMatch()
     {
         std::vector<float> db;
         Shape ref = live;
-        for (int i = 0; i < ProfileGrid::kBands; ++i)
+        for (int i = 0; i < ProfileGrid::kNum; ++i)
             for (const auto& m : made)
             {
                 BandParams bp;
@@ -297,7 +297,7 @@ void testReferenceMatch()
     // Nothing to match, nothing past the limits.
     check (match::matchBands (live, live, valid, fs).empty(), "the same shape needs no bands");
     Shape wild = live;
-    for (int i = 0; i < ProfileGrid::kBands; ++i)
+    for (int i = 0; i < ProfileGrid::kNum; ++i)
         wild[(size_t) i] += (i % 2 ? 9.0f : -9.0f) * (i % 7 == 0 ? 2.0f : 1.0f);
     const auto many = match::matchBands (live, wild, valid, fs, 4);
     bool inLimits = (int) many.size() <= 4;
