@@ -41,7 +41,7 @@ private:
     }
 };
 
-// The most bends of the tempo one clip follows: a glide needs a few hundred, and a file can ask for millions, each of which walks the tempo map.
+// The most bends of the tempo one clip follows: a glide needs a few hundred, and a file can ask for millions.
 constexpr size_t kMostBends = 4000;
 
 // The beats between two beats at which the tempo bends: its points, and inside a glide as many as keep straight lines between them within half a
@@ -142,12 +142,12 @@ Place ImportTimeline::after (const Place& from, double x, bool beats) const
     if (beats)
     {
         p.beat = from.beat + x;
-        p.seconds = map.beatsToSamples (p.beat) / map.sampleRate;
+        p.seconds = map.beatsToSamples (p.beat) / rate();
     }
     else
     {
         p.seconds = from.seconds + x;
-        p.beat = map.samplesToBeats (p.seconds * map.sampleRate);
+        p.beat = map.samplesToBeats (p.seconds * rate());
     }
     return p;
 }
@@ -188,7 +188,7 @@ PlacedClip placeClip (const dawproject::Clip& clip, const ImportTimeline& timeli
     return r;
 }
 
-ClipStretch stretchOf (const dawproject::Clip& clip, const PlacedClip& placed, const ImportTimeline& timeline, juce::int64 sourceLength)
+ClipStretch stretchOf (const dawproject::Clip& clip, const PlacedClip& placed, const ImportTimeline& timeline, juce::int64 sourceLength, size_t& left)
 {
     ClipStretch r;
     const double rate = timeline.rate();
@@ -196,6 +196,15 @@ ClipStretch stretchOf (const dawproject::Clip& clip, const PlacedClip& placed, c
     if (clip.warps.empty()) { r.zero = timeline.samples (placed.content); return r; }
     // one marker says where the audio lies, not how fast it runs
     if (clip.warps.size() == 1) { r.zero = timeline.samples (placeOf (clip.warps.front().time)) - clip.warps.front().content * rate; return r; }
+
+    const auto tooMany = [&r, &left] (size_t points)
+    {
+        if (points <= left) { left -= points; return false; }
+        r.problem = "the warp markers of one import are at most " + juce::String ((int) kMostWarpsTogether) + ", with the bends of the tempo under them";
+        return true;
+    };
+    if (clip.warps.size() > kMostWarps) { r.problem = "it has more than " + juce::String ((int) kMostWarps) + " warp markers"; return r; }
+    if (tooMany (clip.warps.size())) return r;
 
     const WarpLine line { clip.warps };
     const double end = (double) sourceLength / rate;
@@ -205,6 +214,7 @@ ClipStretch stretchOf (const dawproject::Clip& clip, const PlacedClip& placed, c
     {
         const auto bends = bendsBetween (timeline.tempo(), placed.content.beat + line.timeAt (0.0), placed.content.beat + line.timeAt (end));
         if (! bends) { r.problem = "the tempo glides under it for too long to follow"; return r; }
+        if (tooMany (bends->size())) return r;
         for (const double beat : *bends) seconds.push_back (line.secondAt (beat - placed.content.beat));
     }
     std::sort (seconds.begin(), seconds.end());
