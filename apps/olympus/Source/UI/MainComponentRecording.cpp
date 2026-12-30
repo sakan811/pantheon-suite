@@ -405,7 +405,7 @@ void MainComponent::runBehindOverlay (const std::function<void()>& job, const ju
             m.diag.heartbeatMs.store (juce::Time::getMillisecondCounterHiRes());   // the window answered: the watchdog's clock starts now
         }
     } released { *this };
-    runPumpedIfSlow (job, 100, [this, &text]
+    runPumpedIfSlow (job, slowAfterMs, [this, &text]
     {
         closingTake = true;
         juce::PopupMenu::dismissAllActiveMenus();   // the overlay cannot cover a menu, and its action would edit the session
