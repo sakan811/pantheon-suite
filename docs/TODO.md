@@ -49,7 +49,7 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 - [ ] **8309** later: When Iris' or Themis' spectrum history changes, move it to `ui::Spectrogram` and `pdsp::IssueFinder`, which Atlas alone uses: Iris keeps its `ResonanceFinder`, Themis its spectrogram on its `BandGrid`.
 - [ ] **19df** later: When a second plugin needs one of these, move it to `shared/dsp`: Themis' band grid, target curves and `TonalAnalyzer`, Harmonia's real-time pitch tracking, Orpheus' offline one.
 - [ ] **14c9** hand: Listen to the clicks `check_stems` suspects in real stems (11 of 95, 5 of them drums): whether a drum hit is taken for a click too often cannot be measured.
-- [ ] **e4ed** later: When a host shows a switch at a number between 0 and 1: `pluginval` at strictness 10 (5 passes everywhere) finds that Apollo, Atlas, Aegis, Hera, Hermes and Hephaestus keep the 0.8 a host wrote to a switch when a session that saved it as 1 is loaded. It means the same, so nothing sounds different.
+- [x] **e4ed** fix: `pluginval` at strictness 10 (5 passes everywhere) finds that Apollo, Atlas, Aegis, Hera, Hermes and Hephaestus keep the 0.8 a host wrote to a switch when a session that saved it as 1 is loaded. It means the same, so nothing sounds different. Proof: `suite check` Done: `suite check` passes at b5a35ac with uncommitted changes (darwin): == themis: ok in 38s
 
 ## repo
 

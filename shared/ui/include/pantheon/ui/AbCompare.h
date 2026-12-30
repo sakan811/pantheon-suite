@@ -24,7 +24,7 @@ namespace ui
 //
 //   processor:  ui::AbCompare ab { apvts, keeps, programs.shown() };   // after apvts and programs; `keeps` (optional, as for presets) names the parameters left out,
 //               e.g. the host's bypass and the switches that are for listening only (LISTEN, DELTA, GAIN MATCH); `names` is left out by a plugin without presets, and is { &currentProgram, &userPresets } where there is no ui::Programs.
-//               getStateInformation: ab.saveTo (state) on the copy apvts.copyState() gives;   setStateInformation: ab.loadFrom (apvts.state) after replaceState().
+//               getStateInformation: ab.saveTo (state) on the copy apvts.copyState() gives;   setStateInformation: ab.loadFrom (apvts.state) after ui::loadSession().
 //   editor:     ui::AbButtons abButtons { processor.ab };   addAndMakeVisible (abButtons);   abButtons.setBounds (x, y, ui::AbButtons::kWidth, h);
 class AbCompare
 {

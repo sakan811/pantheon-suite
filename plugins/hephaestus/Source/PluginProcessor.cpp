@@ -90,7 +90,7 @@ void HephaestusProcessor::setStateInformation (const void* data, int size)
             hep::migrateLegacyState (tree);
             programs.loadFrom (tree);
             ab.loadFrom (tree);
-            apvts.replaceState (tree);
+            ui::loadSession (apvts, tree);
         }
 }
 

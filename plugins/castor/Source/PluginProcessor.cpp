@@ -73,7 +73,7 @@ void CastorProcessor::setStateInformation (const void* data, int size)
     if (auto xml = getXmlFromBinary (data, size))
         if (xml->hasTagName (apvts.state.getType()))
         {
-            apvts.replaceState (juce::ValueTree::fromXml (*xml));
+            ui::loadSession (apvts, juce::ValueTree::fromXml (*xml));
             ab.loadFrom (apvts.state); // a session from before A / B has no abSlot: it opens on slot 0
             programs.loadFrom (apvts.state);
         }

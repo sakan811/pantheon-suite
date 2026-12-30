@@ -206,6 +206,23 @@ void checkState (juce::AudioPluginInstance& plugin, Rig& rig)
     }
     check (wrong == 0, "a saved state brings back all " + juce::String ((int) before.size()) + " parameters (" + juce::String ((int) state.getSize()) + " bytes)");
 
+    // A host may write any number to a switch, and shows it: after a session is loaded it is the 0 or 1 that was saved, not the 0.8 that only means the same.
+    std::vector<std::pair<juce::AudioProcessorParameter*, float>> switches; // two steps: over VST3 a parameter does not say that it is a switch
+    for (auto* p : settings)
+        if (p->isDiscrete() && p->getNumSteps() == 2 && p != plugin.getBypassParameter())
+            switches.push_back ({ p, p->getValue() });
+    plugin.getStateInformation (state);
+    for (auto& [p, saved] : switches)
+        p->setValue (saved >= 0.5f ? 0.8f : 0.2f);
+    rig.run(); // hands them to the plugin
+    plugin.setStateInformation (state.getData(), (int) state.getSize());
+    pump (50);
+    juce::StringArray left;
+    for (auto& [p, saved] : switches)
+        if (std::fabs (p->getValue() - saved) > 1.0e-6f)
+            left.add (p->getName (40) + " " + juce::String (p->getValue(), 2) + ", was " + juce::String (saved, 2));
+    check (left.isEmpty(), "and its " + juce::String ((int) switches.size()) + " switches come back as the 0 or 1 that was saved" + (left.isEmpty() ? juce::String() : ": " + left.joinIntoString (", ")));
+
     if (plugin.getNumPrograms() < 1)
     {
         std::printf ("  (no presets offered to the host: not run)\n"); // the wrapper offers none when there is only one

@@ -143,7 +143,7 @@ void HestiaProcessor::setStateInformation (const void* data, int size)
             autoRoleSet = false;    // and a note about a choice made before the session was loaded does not apply to it
             auto tree = juce::ValueTree::fromXml (*xml);
             ab.loadFrom (tree); // a session from before A / B has no abSlot: it opens on slot 0
-            apvts.replaceState (tree);
+            ui::loadSession (apvts, tree);
             programs.loadFrom (apvts.state);
         }
 }
