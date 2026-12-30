@@ -246,4 +246,4 @@ See [CLAUDE.md](CLAUDE.md) for cross-repo rules; CI runs per plugin and app in [
 
 ## Licence
 
-AGPL-3.0-or-later, source only. See [LICENSE](LICENSE), [NOTICE.md](NOTICE.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md).
+AGPL-3.0-or-later, source only. You may fork it, and a fork [must give credit](NOTICE.md#forks-must-give-credit). See [LICENSE](LICENSE), [NOTICE.md](NOTICE.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md).
