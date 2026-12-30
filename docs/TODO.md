@@ -32,7 +32,7 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 - [ ] **97aa** hand: Save over another project's file, chosen in the system's own dialog: it asks first. (A name typed without its extension, and a file the server changed, are checked by `OlympusUiCheck` 68 and 37.)
 - [ ] **3a4a** hand: Use the window: drags, menus, other sizes, native dialogs, the autosave timer, and automation passes with a playing transport.
 - [ ] **f0d4** hand: Import songs that another DAW wrote with warped audio, automation of the fader and tempo changes: the places, the curves and the sound of the stretches. The checks use files built in the format's shape only.
-- [ ] **f489** work: A check of an automation pass with the window's own timer and a playing transport, also over a loop's wrap: `OlympusUiCheck` 61 calls `automation.tick` with positions it makes up.
+- [x] **f489** work: A check of an automation pass with the window's own timer and a playing transport, also over a loop's wrap: `OlympusUiCheck` 61 calls `automation.tick` with positions it makes up. Proof: `olympus ui=61` Done: `olympus ui=61` passes at 1447d68 with uncommitted changes (linux): OlympusUiCheck PASSED (0 failures) (log: apps/olympus/build-fast/logs/OlympusUiCheck.log)
 - [ ] **9d14** work: A proof in `scripts/proofs/` that takes a folder of someone's `.dawproject` files, compares the dry run with the import, lists what was left out and renders: it does most of `f0d4` as soon as there are files.
 - [ ] **1f86** work: A proof on macOS that a MIDI keyboard connected after the start is heard and recorded (a virtual port), and that the real `Sounds I have` dialog fits its text and answers OK and Cancel: the checks go round both.
 

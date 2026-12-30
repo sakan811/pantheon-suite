@@ -523,6 +523,7 @@ public:
     juce::Rectangle<float> masterMeterArea() const { return masterBarLeft.getUnion (masterBarRight); }
     // Checks only: the recorder, so a check can make a disk problem happen (Recorder::lostForTest, failedForTest).
     Recorder& recorderForChecks() { return recorder; }
+    double lastTickForChecks() const { return diag.heartbeatMs.load(); }   // when the timer last ran, in ms: a device of the checks waits for it
     // Checks only: pretend the take's files are still opening (Recorder::start does the folder and the headers on the message thread), so a
     // check can feed the callback the blocks that arrive then and see what it makes of them.
     void setFilesOpeningForChecks (bool opening) { recordStarting = opening; }
