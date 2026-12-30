@@ -36,13 +36,8 @@ public:
 
     std::atomic<int> missedBlocks { 0 };       // processBlock calls whose try-lock failed (PlaybackProbe reads it; nothing else does)
     // Engine stats of the real-time path (processBlock's locked blocks; not the snapshot fallback, not renderStems): the whole block's load, the
-    // master chain's, and the blocks over budget (a load above 1). Under `lock`; resetEngineStats and measureEngine clear them.
-    struct EngineStats
-    {
-        EngineNode whole;                 // the blocks timed: whole.blocks is their count
-        EngineNode master;                // the master chain's share
-        juce::int64 overBudget = 0;       // blocks whose time is longer than the time they last
-    };
+    // master chain's, and the blocks over budget (a load above 1). Written under `lock` only; the message thread reads them without it
+    // (engineFigures). resetEngineStats, requestEngineStatsReset and measureEngine clear them.
     EngineStats engineStats;
     // true while renderStems runs: it holds `lock` for the whole render, so the message thread (the timer, the paint) must not wait for
     // it: it tries the lock or skips, and reads the plugins only when this is false.
@@ -220,8 +215,16 @@ public:
     // The tracks' indices in the order they are processed and summed: by mixOrder, and by index where that is not set or repeated.
     std::vector<int> mixOrderLocked() const;
 
-    // Clears the engine stats of every node and of the session (the message thread; the audio thread writes them under the same lock).
+    // Clears the engine stats of every node and of the session at once, under the lock, and withdraws a pending request (the message thread).
     void resetEngineStats();
+
+    // The same without the lock, for a run that starts while the callback plays: the next locked block clears them before it is timed, and
+    // until then they read as zero.
+    void requestEngineStatsReset() noexcept { engineStats.resetPending.store (true, std::memory_order_release); }
+
+    // Message thread, without the lock: what the window's engine report says. `slowestNode` is the name engineNodesLocked() lists first. The
+    // track list and the names may be read here because only the message thread changes them.
+    EngineFigures engineFigures() const;
 
     // Message thread (get_engine_stats, the checks): plays the session as processBlock does, over [fromSeconds, fromSeconds + seconds), in blocks
     // of `blockFrames` through one buffer made here, so the engine stats (cleared first) describe this run and nothing else. It changes no
@@ -230,7 +233,7 @@ public:
     // reason and the fix in `refusal` when it cannot run, and then changes nothing.
     bool measureEngine (double fromSeconds, double seconds, int blockFrames, TempoMap::Refusal& refusal);
 
-    struct EngineNodeReport
+    struct EngineNodeReport : EngineLoad   // its load, and what it is
     {
         juce::String kind;                 // "track", "bus" or "master"
         int track = -1;                    // the track's index; -1 for the master
@@ -239,11 +242,9 @@ public:
         bool freezable = false;            // set_track frozen would take it: a track (not a bus), not frozen, no post-fader plugin, with a plugin or a synth, and clips
         bool postFader = false;            // it has a post-fader plugin, so it cannot be frozen
         juce::StringArray plugins;         // the instrument's and the chain's plugin names, in order
-        juce::int64 blocks = 0;            // the timed blocks it was in
-        double loadAverage = 0.0, loadPeak = 0.0;   // fractions of a block's time
     };
 
-    // Under `lock`: every node with its stats, the slowest first (by average load, then peak). A removed track is not in the list.
+    // Under `lock`: every node with its stats, the slowest first (EngineLoad::slower). A removed track is not in the list.
     std::vector<EngineNodeReport> engineNodesLocked() const;
 
     // Renders `track` through its clips/MIDI/automation/chain with chain latency trimmed from the front into a 32-bit float WAV
@@ -816,6 +817,8 @@ public:
     // Audio thread, under `lock`, at the end of a locked block: the block's load and each node's share of it, then the nodes' clocks are
     // cleared for the next block. Without a sample rate there is no block time to divide by, so nothing is counted.
     void recordEngineBlock (juce::int64 began, int n) noexcept;
+    void clearEngineStatsLocked() noexcept;             // and lets go of a pending request, last
+    EngineLoad readEngineNode (const EngineNode& node) const noexcept;   // zero while a reset is pending
 
     // The stopped transport (F6): what the monitoring tracks hear, through their chains, the buses, the master chain and the fader, as
     // processBlock makes it, with no clips, no MIDI, no metronome and no move of the playhead (`start` is the held position). The caller runs

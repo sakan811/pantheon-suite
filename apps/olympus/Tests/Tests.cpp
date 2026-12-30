@@ -139,6 +139,7 @@ void sendLineIdentityChecks();
 void transportTableChecks();
 void engineStatsChecks();
 void engineStatsOwnershipChecks();
+void engineFiguresChecks();
 void measureEngineChecks();
 void mcpEngineStatsChecks();
 void engineReportChecks();
@@ -263,6 +264,7 @@ int main (int argc, char* argv[])
         { "transportTableChecks", transportTableChecks },
         { "engineStatsChecks", engineStatsChecks },
         { "engineStatsOwnershipChecks", engineStatsOwnershipChecks },
+        { "engineFiguresChecks", engineFiguresChecks },
         { "measureEngineChecks", measureEngineChecks },
         { "mcpEngineStatsChecks", mcpEngineStatsChecks },
         { "engineReportChecks", engineReportChecks },

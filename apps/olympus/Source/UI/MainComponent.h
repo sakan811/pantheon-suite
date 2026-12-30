@@ -510,8 +510,8 @@ public:
     void updateMaster (double nowMs);
     // The engine report for the MCP server (engine.json beside the diagnostics log, Diagnostics.h). A run is a play or record, from the first
     // tick that sees it to the first tick that sees it stop: each run starts with reset engine stats and the counts' baselines, and reports
-    // what happened since. A report is written at the start, once a second while it runs, and at the stop. The session's stats are read with
-    // a try-lock; a tick that misses it, or a render, tries again on the next one.
+    // what happened since. A report is written at the start, once a second while it runs, and at the stop. The session's stats are read
+    // without its lock (Session::engineFigures); while a render runs nothing is written, and the first tick after it tries again.
     void updateEngineReport (double nowMs);
     double engineReportAt = -1.0e9;                  // when a report was last written (ms); the first is due at once
     bool engineRunning = false;                      // a run is in progress (a tick has seen it play or record)

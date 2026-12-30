@@ -81,6 +81,9 @@ void Session::processBlock (juce::AudioBuffer<float>& out, juce::int64 start)
             processBlockFromSnapshot (out, start);
         return;
     }
+    // a run's start asked for fresh engine stats (requestEngineStatsReset): cleared here, so this block is the first one counted
+    if (engineStats.resetPending.load (std::memory_order_acquire))
+        clearEngineStatsLocked();
     // the stopped pass leaves the fallback and the discontinuity state alone: nothing plays, so nothing is discontinuous, and the synths
     // are not reset every block while the transport is stopped
     const bool rolling = rollingPass.load (std::memory_order_relaxed);
@@ -190,7 +193,8 @@ void Session::recordEngineBlock (juce::int64 began, int n) noexcept
     {
         const double load = seconds / duration;
         engineStats.whole.addLoad (load);
-        if (load > 1.0) ++engineStats.overBudget;
+        if (load > 1.0)   // one writer at a time, as in EngineNode
+            engineStats.overBudget.store (engineStats.overBudget.load (std::memory_order_relaxed) + 1, std::memory_order_relaxed);
         engineStats.master.addLoad (engineStats.master.seconds / duration);
         for (auto& t : tracks)
             t->engine.addLoad (t->engine.seconds / duration);

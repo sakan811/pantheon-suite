@@ -167,12 +167,47 @@ Session::~Session()
         if (s->instance != nullptr) s->instance->setPlayHead (nullptr);
 }
 
+static constexpr const char* kMasterNodeName = "Master";   // the master chain among the engine's nodes
+
 void Session::resetEngineStats()
 {
     const juce::ScopedLock sl (lock);
-    engineStats = {};
+    clearEngineStatsLocked();
+}
+
+void Session::clearEngineStatsLocked() noexcept
+{
+    engineStats.whole.clear();
+    engineStats.master.clear();
+    engineStats.overBudget.store (0, std::memory_order_relaxed);
     for (auto& t : tracks)
-        t->engine = {};
+        t->engine.clear();
+    engineStats.resetPending.store (false, std::memory_order_release);
+}
+
+EngineLoad Session::readEngineNode (const EngineNode& node) const noexcept
+{
+    return engineStats.resetPending.load (std::memory_order_acquire) ? EngineLoad {} : node.read();
+}
+
+EngineFigures Session::engineFigures() const
+{
+    EngineFigures f;
+    static_cast<EngineLoad&> (f) = readEngineNode (engineStats.whole);
+    if (! engineStats.resetPending.load (std::memory_order_acquire))
+        f.overBudget = engineStats.overBudget.load (std::memory_order_relaxed);
+    // the first of the slowest, as the stable sort of engineNodesLocked puts it
+    EngineLoad slowest;
+    const juce::String* name = nullptr;
+    for (const auto& t : tracks)
+        if (const auto load = readEngineNode (t->engine); name == nullptr || EngineLoad::slower (load, slowest))
+        {
+            slowest = load;
+            name = &t->name;
+        }
+    const bool master = name == nullptr || EngineLoad::slower (readEngineNode (engineStats.master), slowest);
+    f.slowestNode = master ? juce::String (kMasterNodeName) : *name;
+    return f;
 }
 
 bool Session::measureEngine (double fromSeconds, double seconds, int blockFrames, TempoMap::Refusal& refusal)
@@ -221,12 +256,6 @@ bool Session::measureEngine (double fromSeconds, double seconds, int blockFrames
 std::vector<Session::EngineNodeReport> Session::engineNodesLocked() const
 {
     std::vector<EngineNodeReport> out;
-    const auto fill = [] (const EngineNode& node, EngineNodeReport& r)
-    {
-        r.blocks = node.blocks;
-        r.loadAverage = node.blocks > 0 ? node.loadSum / (double) node.blocks : 0.0;
-        r.loadPeak = node.loadPeak;
-    };
     const auto addNames = [] (const std::vector<std::unique_ptr<Slot>>& chain, juce::StringArray& names)
     {
         for (const auto& slot : chain)
@@ -246,19 +275,16 @@ std::vector<Session::EngineNodeReport> Session::engineNodesLocked() const
         addNames (t.chain, r.plugins);
         r.postFader = t.hasPostFader();
         r.freezable = ! t.isBus() && ! t.frozen && ! r.postFader && t.length() > 0 && (! r.plugins.isEmpty() || t.synth != nullptr);
-        fill (t.engine, r);
+        static_cast<EngineLoad&> (r) = readEngineNode (t.engine);
         out.push_back (std::move (r));
     }
     EngineNodeReport master;
     master.kind = "master";
-    master.name = "Master";
+    master.name = kMasterNodeName;
     addNames (masterChain, master.plugins);
-    fill (engineStats.master, master);
+    static_cast<EngineLoad&> (master) = readEngineNode (engineStats.master);
     out.push_back (std::move (master));
-    std::stable_sort (out.begin(), out.end(), [] (const EngineNodeReport& a, const EngineNodeReport& b)
-    {
-        return a.loadAverage != b.loadAverage ? a.loadAverage > b.loadAverage : a.loadPeak > b.loadPeak;
-    });
+    std::stable_sort (out.begin(), out.end(), EngineLoad::slower);
     return out;
 }
 } // namespace olympus
