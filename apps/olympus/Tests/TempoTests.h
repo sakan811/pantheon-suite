@@ -32,6 +32,28 @@ inline void tempoChecks()
         test::check (m.bpmAtBeat (3.5) == 120.0 && m.bpmAtSample (1.0e6) == 120.0, "single tempo: bpm everywhere");
     }
 
+    // The lookup an import uses gives the map's own numbers to the last bit: at each point, beside it, between, before 0 and past the end.
+    {
+        TempoMap m;
+        m.points.clear();
+        for (int i = 0; i < 300; ++i) m.points.push_back ({ i * 1.37, 60.0 + (i * 37) % 160, i % 3 != 0 });
+        const olympus::TempoLookup lookup (m), one { TempoMap {} };
+        bool same = true;
+        const auto compare = [&same] (const TempoMap& a, const olympus::TempoLookup& b, double beat)
+        {
+            const double s = a.beatsToSamples (beat);
+            same = same && s == b.beatsToSamples (beat);
+            for (const double at : { s, std::nextafter (s, -1.0e18), std::nextafter (s, 1.0e18) }) same = same && a.samplesToBeats (at) == b.samplesToBeats (at);
+        };
+        for (const auto& p : m.points)
+            for (const double beat : { p.beat, std::nextafter (p.beat, -1.0e9), std::nextafter (p.beat, 1.0e9), p.beat + 0.61, p.beat - 500.0, p.beat + 500.0 })
+            {
+                compare (m, lookup, beat);
+                compare ({}, one, beat);
+            }
+        test::check (same, "TempoLookup converts like the map, to the last bit, at 1800 beats of 300 points and of one");
+    }
+
     // Samples -> beats -> samples, and beats -> samples -> beats, at many points.
     {
         TempoMap m;

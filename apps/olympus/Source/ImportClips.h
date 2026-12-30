@@ -26,16 +26,16 @@ struct Place
 class ImportTimeline
 {
 public:
-    ImportTimeline (const TempoMap& tempo, double sampleRate) : map (tempo) { map.sampleRate = sampleRate; }
+    ImportTimeline (TempoMap tempo, double sampleRate) : map ((tempo.sampleRate = sampleRate, tempo)) {}
 
     // The place `x` beats or seconds from `from`.
     Place after (const Place& from, double x, bool beats) const;
-    double samples (const Place& p) const { return p.inBeats ? map.beatsToSamples (p.beat) : p.seconds * map.sampleRate; }
-    double rate() const { return map.sampleRate; }
-    const TempoMap& tempo() const { return map; }
+    double samples (const Place& p) const { return p.inBeats ? map.beatsToSamples (p.beat) : p.seconds * rate(); }
+    double rate() const { return map.tempo().sampleRate; }
+    const TempoMap& tempo() const { return map.tempo(); }
 
 private:
-    TempoMap map;
+    TempoLookup map;
 };
 
 // A clip on the arrangement: the part of it that is heard, and the place of its content's zero (which may lie before it, or before the start).
@@ -48,7 +48,8 @@ struct PlacedClip
 };
 PlacedClip placeClip (const dawproject::Clip& clip, const ImportTimeline& timeline);
 
-// The stretch of a clip for a source of `sourceLength` samples at the timeline's rate.
+// The stretch of a clip for a source of `sourceLength` samples at the timeline's rate. stretchOf takes what it follows from `left`, the markers
+// and bends the import may still follow.
 struct ClipStretch
 {
     bool stretched = false;          // false: the file plays at its own speed
@@ -57,5 +58,8 @@ struct ClipStretch
     double zero = 0.0;               // the timeline sample the source's first sample falls on
     juce::String problem;            // why it cannot be made
 };
-ClipStretch stretchOf (const dawproject::Clip& clip, const PlacedClip& placed, const ImportTimeline& timeline, juce::int64 sourceLength);
+// The most warp markers one clip has (a recording of three hours with a marker on every beat has some 20000), and the most of
+// one import, with the bends of the tempo under them: each costs time while the window waits.
+constexpr size_t kMostWarps = 20000, kMostWarpsTogether = 500000;
+ClipStretch stretchOf (const dawproject::Clip& clip, const PlacedClip& placed, const ImportTimeline& timeline, juce::int64 sourceLength, size_t& left);
 } // namespace olympus::sessionimport

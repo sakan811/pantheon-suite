@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "../Source/ImportClips.h"
 #include "ImportSessionTests.h"
 
 #include <cmath>
@@ -455,5 +456,53 @@ inline void importSessionClipChecks()
         const auto r = both (s, file, dry);
         const auto named = skippedText (toolJson (r));
         test::check (s.tracks.size() == 1 && s.tracks[0]->clips.size() == 2 && named.contains ("the fades of the clip 'Out' on 'A'") && named.contains ("the fades of the clip 'In' on 'A'") && sameAnswer (dry, toolJson (r)), "a crossfade is named like any fade, its clips come in: " + named);
+    }
+
+    // 15. files made to hold the window up: under a tempo of 1000 points, all gliding, a clip of too many warp markers, 2000 clips that add up to
+    // too many, and 2000 clips deep inside looped ones. What passes a limit is named, the rest comes in, and none of it takes long
+    {
+        juce::String glides;
+        for (int i = 0; i < 1000; ++i) glides << "<RealPoint time=\"" << i << "\" value=\"" << (i % 2 == 0 ? 100 : 140) << "\" interpolation=\"linear\"/>";
+        glides = "<TempoAutomation unit=\"bpm\">" + glides + "</TempoAutomation>";
+        // `count` markers from beat 0 to 8 and second 0 to 2, near enough to a line to be no two markers in one place
+        const auto many = [] (int count)
+        {
+            juce::MemoryOutputStream x;
+            x << "<Warps contentTimeUnit=\"seconds\" timeUnit=\"beats\"><Audio channels=\"2\" duration=\"2\" sampleRate=\"48000\"><File path=\"audio/fast.wav\"/></Audio>";
+            for (int i = 0; i < count; ++i) x << "<Warp time=\"" << juce::String (8.0 * i / (count - 1), 6) << "\" contentTime=\"" << juce::String (2.0 * i / (count - 1), 6) << "\"/>";
+            x << "</Warps>";
+            return x.toString();
+        };
+        const auto timed = [&] (const juce::String& name, const juce::String& clips, double& ms)
+        {
+            const auto file = makeFile (root, name, tempo (120), audioTrack ("t1", "A"), glides + "<Lanes timeUnit=\"beats\">" + lane ("t1", "<Clips>" + clips + "</Clips>") + "</Lanes>", { { "audio/fast.wav", fast } });
+            Session s;
+            olympus::McpServer server (s);
+            const double t0 = juce::Time::getMillisecondCounterHiRes();
+            const auto dry = toolJson (toolCall (server, "import_session", importArgs (file, true)));
+            ms = juce::Time::getMillisecondCounterHiRes() - t0;
+            return dry;
+        };
+        double ms = 0.0;
+        const auto one = timed ("onetoomany", warped ("time=\"900\" duration=\"8\" name=\"Dense\"", many (20001)) + warped ("time=\"910\" duration=\"8\" name=\"Most\"", many (20000)) + warped ("time=\"920\" duration=\"8\" name=\"Fine\"", many (9)), ms);
+        test::check ((int) one["clips"] == 2 && skippedText (one).contains ("clip 'Dense' on 'A'") && skippedText (one).contains ("20000 warp markers") && ! skippedText (one).contains ("'Most'") && ! skippedText (one).contains ("'Fine'"),
+                     test::fmt ("a clip of 20001 warp markers is left out and named, one of 20000 and one of 9 come in (%.0f ms): ", ms).c_str() + skippedText (one).substring (0, 300));
+
+        constexpr int kClips = 2000;
+        juce::MemoryOutputStream sum, deep;
+        const auto markers = many (300);
+        for (int i = 0; i < kClips; ++i) sum << warped ("time=\"" + juce::String (980 + i % 10) + "\" duration=\"8\" name=\"s" + juce::String (i) + "\"", markers);
+        const auto all = timed ("sum", sum.toString(), ms);
+        const int in = (int) all["clips"];
+        test::check (in > 1000 && in < (int) olympus::sessionimport::kMostWarpsTogether / 300 && skippedText (all).contains ("clip 's" + juce::String (in) + "' on 'A'") && ! skippedText (all).contains ("clip 's" + juce::String (in - 1) + "' on"),
+                     test::fmt ("%d clips of 300 warp markers each: the first %d come in, fewer than their markers alone allow (the bends of the tempo count too), the others are named: ", kClips, in).c_str() + skippedText (all).substring (0, 200));
+        test::check (ms < 3000.0, test::fmt ("in under 3 s: %.0f ms", ms));
+
+        juce::String open, close;
+        for (int i = 0; i < 15; ++i) { open << "<Clip time=\"" << (i == 0 ? 900 : 0) << "\" duration=\"90\" playStart=\"0.01\" loopStart=\"0\" loopEnd=\"" << (80 - 5 * i) << "\"><Clips>"; close << "</Clips></Clip>"; }
+        for (int i = 0; i < kClips; ++i) deep << plainClip ("audio/fast.wav", "time=\"" + juce::String (1 + i % 4) + "\" duration=\"1\" name=\"d" + juce::String (i) + "\"");
+        const auto nested = timed ("deep", open + deep.toString() + close, ms);
+        test::check ((int) nested["clips"] == kClips, test::fmt ("%d clips inside 15 looped ones come in: %d", kClips, (int) nested["clips"]));
+        test::check (ms < 3000.0, test::fmt ("in under 3 s: %.0f ms", ms));
     }
 }

@@ -570,6 +570,7 @@ public:
     }
 
 private:
+    friend class TempoLookup;
     // One tempo segment: from `beat` at `bpm`, changing by `slope` bpm per beat (0 when constant).
     struct Segment
     {
@@ -646,5 +647,38 @@ private:
     {
         return std::max (0.0, beatsToSamples (std::max (0.0, beats)));
     }
+};
+
+// A tempo map that stays as it is, for very many conversions (an import can ask for millions under 1000 points): it converts as TempoMap does, to
+// the last bit, but looks the sample of each point up instead of walking the map.
+class TempoLookup
+{
+public:
+    explicit TempoLookup (const TempoMap& tempo) : map (tempo), starts { 0.0 }
+    {
+        for (std::size_t i = 0; i + 1 < map.points.size(); ++i)
+            starts.push_back (starts.back() + map.segmentSamples (map.segmentAt (i), map.points[i + 1].beat - map.points[i].beat));
+    }
+
+    const TempoMap& tempo() const { return map; }
+
+    double beatsToSamples (double beats) const
+    {
+        const auto next = std::lower_bound (map.points.begin(), map.points.end(), beats, [] (const TempoPoint& p, double b) { return p.beat < b; });
+        if (next == map.points.begin()) return map.beatsToSamples (beats);   // at or before the first point
+        const auto i = (std::size_t) (next - map.points.begin()) - 1;
+        return starts[i] + map.segmentSamples (map.segmentAt (i), beats - map.points[i].beat);
+    }
+
+    double samplesToBeats (double samples) const
+    {
+        if (! (samples >= 0.0) || map.points.empty()) return map.samplesToBeats (samples);
+        const auto i = (std::size_t) (std::lower_bound (starts.begin() + 1, starts.end(), samples) - starts.begin()) - 1;
+        return map.points[i].beat + map.segmentBeats (map.segmentAt (i), samples - starts[i]);
+    }
+
+private:
+    TempoMap map;
+    std::vector<double> starts;   // the sample each point lies on
 };
 }

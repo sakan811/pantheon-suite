@@ -68,6 +68,7 @@ std::vector<PlannedClip> planClips (const dawproject::Parsed& parsed, const Impo
 {
     std::vector<PlannedClip> plan;
     const double rate = timeline.rate();
+    auto warpsLeft = kMostWarpsTogether;
     int track = -1;
     for (const auto& t : parsed.tracks)
     {
@@ -102,7 +103,7 @@ std::vector<PlannedClip> planClips (const dawproject::Parsed& parsed, const Impo
             else if (! c.warps.empty())
                 sourceLength = juce::jmax ((juce::int64) 1, wholeSample (juce::jlimit (0.0, 1.0e6, c.warps.back().content) * rate));
 
-            const auto st = stretchOf (c, placed, timeline, sourceLength);
+            const auto st = stretchOf (c, placed, timeline, sourceLength, warpsLeft);
             if (st.problem.isNotEmpty()) { notes.add ("clip " + labelOf (c, t) + " (left out, its stretch cannot be made: " + st.problem + ")"); continue; }
             p.stretched = st.stretched;
             p.stretch.ratio = st.ratio;
