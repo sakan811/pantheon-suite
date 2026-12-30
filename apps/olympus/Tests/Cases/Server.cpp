@@ -572,6 +572,51 @@ void analyzeChecks()
                      "electronic is 6 dB higher at 20 Hz than at 20 kHz, and flat allows 3 dB");
     }
 
+    // 1c. The bands are measured right at every sample rate, the low ones included, where a band is a few FFT bins wide or less
+    {
+        // Pink noise that repeats after `period` samples (every line of its spectrum 1 / f in power, random phase). The file is one period and three quarters
+        // of an analysis frame, so the frames cover each part of the period equally often and no error of a short random sample is left: what is off is the method.
+        // It was at most 0.22 dB off with bands of their true width and 1.4 to 7.6 dB with whole bins summed, so 0.5 dB tells the two apart at every rate.
+        const auto pinkFile = [] (int order)
+        {
+            const int period = 1 << order;
+            juce::Random random (1);
+            std::vector<float> data (static_cast<size_t> (2 * period), 0.0f);
+            for (int k = 1; k < period / 2; ++k)
+            {
+                const double phase = juce::MathConstants<double>::twoPi * random.nextDouble(), amp = 1.0 / std::sqrt (static_cast<double> (k));
+                data[static_cast<size_t> (2 * k)] = data[static_cast<size_t> (2 * (period - k))] = static_cast<float> (amp * std::cos (phase));
+                data[static_cast<size_t> (2 * k + 1)] = static_cast<float> (amp * std::sin (phase));
+                data[static_cast<size_t> (2 * (period - k) + 1)] = -data[static_cast<size_t> (2 * k + 1)];
+            }
+            juce::dsp::FFT (order).performRealOnlyInverseTransform (data.data());
+            float peak = 0.0f;
+            for (int i = 0; i < period; ++i)
+                peak = std::max (peak, std::abs (data[static_cast<size_t> (i)]));
+            juce::AudioBuffer<float> buf (2, period + period * 3 / 16);
+            for (int i = 0; i < buf.getNumSamples(); ++i)
+                for (int ch = 0; ch < 2; ++ch)
+                    buf.setSample (ch, i, 0.5f * data[static_cast<size_t> (i % period)] / peak);
+            return buf;
+        };
+        const auto worstOff = [] (const analyze::AnalysisResult& r, double toHz)
+        {
+            std::pair<double, double> worst { 0.0, 0.0 }; // dB off flat, and where
+            for (size_t b = 0; b < r.measuredDb.size() && r.bandFreqsHz[b] <= toHz; ++b)
+                if (std::abs (r.measuredDb[b]) > std::abs (worst.first))
+                    worst = { r.measuredDb[b], r.bandFreqsHz[b] };
+            return worst;
+        };
+        for (const auto& [sr, order] : { std::pair<double, int> { 44100.0, 16 }, { 48000.0, 16 }, { 96000.0, 17 }, { 192000.0, 18 } })
+        {
+            const auto [off, hz] = worstOff (analyze::analyzeBuffer (pinkFile (order), sr, "flat"), 101.0);
+            test::check (std::abs (off) <= 0.5, test::fmt ("pink noise at %.0f Hz reads flat from 20 to 100 Hz within 0.5 dB (worst %.2f dB, at %.0f Hz)", sr, off, hz));
+        }
+        // The 0 dB range reaches 5 kHz: the bands that an 8 kHz file cannot hold must not move the ones it does
+        const auto [off, hz] = worstOff (analyze::analyzeBuffer (pinkFile (16), 8000.0, "flat"), 3600.0);
+        test::check (std::abs (off) <= 0.5, test::fmt ("pink noise at 8000 Hz reads flat up to 3.6 kHz within 0.5 dB (worst %.2f dB, at %.0f Hz)", off, hz));
+    }
+
     // 2. Out-of-phase stereo sine (L = +sin, R = -sin)
     {
         constexpr double sr = 48000.0;

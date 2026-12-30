@@ -7,6 +7,7 @@
 #include "Loudness.h"
 #include "Targets.h"
 #include <juce_dsp/juce_dsp.h>
+#include <pantheon/dsp/BandPower.h>
 #include <pantheon/dsp/Biquad.h>
 
 #include <algorithm>
@@ -196,16 +197,16 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
     }
 
     // -------------------------------------------------------------------------
-    // 4. 1/6-Octave Spectrum (16384-pt Hann FFT, hop 4096, gated) & Per-Band Corr
+    // 4. 1/6-Octave Spectrum (Hann FFT of the suite's length for the rate, hop a quarter of it, gated) & Per-Band Corr
     // -------------------------------------------------------------------------
     bool hasSpectrum = false;
     {
-        constexpr int fftOrder = 14;
-        constexpr int fftSize = 1 << fftOrder; // 16384
-        constexpr int hopSize = 4096;
+        const int fftOrder = pdsp::BandPower::fftOrder (sampleRate);
+        const int fftSize = 1 << fftOrder;
+        const int hopSize = fftSize / 4;
 
         juce::dsp::FFT fft (fftOrder);
-        std::vector<float> hann (fftSize);
+        std::vector<float> hann (static_cast<size_t> (fftSize));
         for (int n = 0; n < fftSize; ++n)
             hann[static_cast<size_t> (n)] = 0.5f * (1.0f - std::cos (2.0f * juce::MathConstants<float>::pi * static_cast<float> (n) / static_cast<float> (fftSize - 1)));
 
@@ -267,8 +268,8 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
             const double meanFramePwr = activeFrameSum / static_cast<double> (activeFrameCount);
             const double relThresh = meanFramePwr * std::pow (10.0, -35.0 / 10.0);
 
-            std::vector<float> fftBufL (2 * fftSize, 0.0f);
-            std::vector<float> fftBufR (2 * fftSize, 0.0f);
+            std::vector<float> fftBufL (static_cast<size_t> (2 * fftSize), 0.0f);
+            std::vector<float> fftBufR (static_cast<size_t> (2 * fftSize), 0.0f);
 
             std::array<double, kNumSpectrumBands> bandPwr {};
             std::array<double, pdsp::bands::kCount> corrCross {}, corrL {}, corrR {};
@@ -277,24 +278,10 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
             const double binHz = sampleRate / static_cast<double> (fftSize);
             const int maxBin = fftSize / 2;
 
-            // Precompute bin ranges for the 61 constant-Q bands
-            std::array<int, kNumSpectrumBands> bandBinLo {}, bandBinHi {};
-            for (int b = 0; b < kNumSpectrumBands; ++b)
-            {
-                const double fc = res.bandFreqsHz[static_cast<size_t> (b)];
-                const double fLo = pdsp::BandGrid::lowEdgeHz (b);
-                const double fHi = pdsp::BandGrid::highEdgeHz (b);
-                int bLo = static_cast<int> (std::ceil (fLo / binHz));
-                int bHi = static_cast<int> (std::floor (fHi / binHz));
-                if (bLo > bHi)
-                {
-                    const int nearest = static_cast<int> (std::llround (fc / binHz));
-                    bLo = nearest;
-                    bHi = nearest;
-                }
-                bandBinLo[static_cast<size_t> (b)] = std::clamp (bLo, 1, maxBin);
-                bandBinHi[static_cast<size_t> (b)] = std::clamp (bHi, 1, maxBin);
-            }
+            pdsp::BandPower bandPower;
+            bandPower.prepare (sampleRate, fftSize);
+            std::vector<float> binPwr (static_cast<size_t> (maxBin + 1), 0.0f);
+            std::array<double, kNumSpectrumBands> frameBandPwr {};
 
             // Precompute bin ranges for the 6 MusicBands
             std::array<int, pdsp::bands::kCount> mbBinLo {}, mbBinHi {};
@@ -339,28 +326,22 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
                 if (isStereo)
                     fft.performRealOnlyForwardTransform (fftBufR.data());
 
-                for (int b = 0; b < kNumSpectrumBands; ++b)
+                for (int k = 0; k <= maxBin; ++k)
                 {
-                    double sum = 0.0;
-                    for (int k = bandBinLo[static_cast<size_t> (b)]; k <= bandBinHi[static_cast<size_t> (b)]; ++k)
+                    const double lRe = fftBufL[static_cast<size_t> (2 * k)];
+                    const double lIm = fftBufL[static_cast<size_t> (2 * k + 1)];
+                    double pw = lRe * lRe + lIm * lIm;
+                    if (isStereo)
                     {
-                        const double lRe = fftBufL[static_cast<size_t> (2 * k)];
-                        const double lIm = fftBufL[static_cast<size_t> (2 * k + 1)];
-                        const double l2 = lRe * lRe + lIm * lIm;
-                        if (isStereo)
-                        {
-                            const double rRe = fftBufR[static_cast<size_t> (2 * k)];
-                            const double rIm = fftBufR[static_cast<size_t> (2 * k + 1)];
-                            const double r2 = rRe * rRe + rIm * rIm;
-                            sum += 0.5 * (l2 + r2);
-                        }
-                        else
-                        {
-                            sum += l2;
-                        }
+                        const double rRe = fftBufR[static_cast<size_t> (2 * k)];
+                        const double rIm = fftBufR[static_cast<size_t> (2 * k + 1)];
+                        pw = 0.5 * (pw + rRe * rRe + rIm * rIm);
                     }
-                    bandPwr[static_cast<size_t> (b)] += sum;
+                    binPwr[static_cast<size_t> (k)] = static_cast<float> (std::min (pw, 1.0e30)); // a corrupt float file must not turn the curve into infinity
                 }
+                bandPower.measure (binPwr, frameBandPwr);
+                for (int b = 0; b < kNumSpectrumBands; ++b)
+                    bandPwr[static_cast<size_t> (b)] += frameBandPwr[static_cast<size_t> (b)];
 
                 if (isStereo)
                 {
@@ -393,6 +374,9 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
                 {
                     const double avgPwr = bandPwr[static_cast<size_t> (b)] / static_cast<double> (usedFrames);
                     res.measuredDb[static_cast<size_t> (b)] = 10.0 * std::log10 (avgPwr + 1e-20);
+                    // The 0 dB range reaches 5 kHz, above what an 8 kHz file carries: a band without a level repeats the one below it, or it would move the whole curve
+                    if (b > 0 && ! bandPower.carries (static_cast<size_t> (b)))
+                        res.measuredDb[static_cast<size_t> (b)] = res.measuredDb[static_cast<size_t> (b - 1)];
                 }
                 detail::normalizeMidBand (res.measuredDb);
 

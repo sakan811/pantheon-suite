@@ -121,6 +121,58 @@ TEST (tonal_analyzer_low_bands_are_accurate)
         CHECK_NEAR (out[static_cast<size_t> (i)], 0.0, 1.0);
 }
 
+TEST (band_power_is_the_suites_measure)
+{
+    // pdsp::BandPower is also how Olympus' analyze_audio reads the bands.
+    using Power = pdsp::BandPower;
+    for (double fs : { 8000.0, 44100.0, 48000.0, 50000.0 })
+        CHECK (Power::fftOrder (fs) == 14);
+    for (double fs : { 50001.0, 88200.0, 96000.0, 100000.0 })
+        CHECK (Power::fftOrder (fs) == 15);
+    for (double fs : { 100001.0, 176400.0, 192000.0 })
+        CHECK (Power::fftOrder (fs) == 16);
+
+    // A power that rises by 1 a bin, on the suite's length and on one so short (47 Hz bins) that the low bands hold no bin at all: a band's mean is its
+    // centre in bins, to the half bin that whole bins can be off, and its energy that mean times its true width.
+    for (const auto& [fs, fftSize] : { std::pair<double, int> { 44100.0, 16384 }, { 48000.0, 16384 }, { 96000.0, 32768 }, { 192000.0, 65536 }, { 48000.0, 1024 } })
+    {
+        std::vector<float> flat (static_cast<size_t> (fftSize / 2 + 1), 1.0f), ramp (flat.size());
+        for (size_t k = 0; k < ramp.size(); ++k)
+            ramp[k] = static_cast<float> (k);
+        Power power;
+        power.prepare (fs, fftSize);
+        std::array<double, BandGrid::kNum> ofFlat {}, ofRamp {};
+        const double total = power.measure (flat, ofFlat);
+        power.measure (ramp, ofRamp);
+        const double binHz = fs / fftSize;
+        double sum = 0.0;
+        for (int b = 0; b < BandGrid::kNum; ++b)
+        {
+            const auto i = static_cast<size_t> (b);
+            const double lo = BandGrid::lowEdgeHz (b) / binHz, hi = BandGrid::highEdgeHz (b) / binHz, centre = BandGrid::centreHz (b) / binHz;
+            CHECK (power.carries (i));
+            CHECK_NEAR (ofFlat[i] / (hi - lo), 1.0, 1e-6);
+            const double mean = ofRamp[i] / (hi - lo);
+            if (std::ceil (hi) - 1.0 < std::ceil (lo)) // no bin in the band: read between two, exact on a ramp
+                CHECK_NEAR (mean, centre, 1e-4);
+            else
+                CHECK_NEAR (mean, 0.5 * (lo + hi), 0.5 + 1e-3);
+            sum += ofFlat[i];
+        }
+        CHECK_NEAR (total / sum, 1.0, 1e-12);
+    }
+
+    // A band above the Nyquist frequency has the floor and no part in the total.
+    std::vector<float> flat (8193, 1.0f);
+    Power power;
+    power.prepare (16000.0, 16384);
+    std::array<double, BandGrid::kNum> e {};
+    const double total = power.measure (flat, e);
+    CHECK (power.carries (52) && ! power.carries (53)); // from 7.7 kHz, and from 8.6 kHz
+    CHECK (e[53] == kPowerFloor && e[60] == kPowerFloor && Power::kNotCarried == kPowerFloor);
+    CHECK_NEAR (total * 16000.0 / 16384.0, BandGrid::highEdgeHz (52) - BandGrid::lowEdgeHz (0), 0.01);
+}
+
 TEST (stereo_scope_correlation_and_samples)
 {
     const double fs = 48000;

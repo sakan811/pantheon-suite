@@ -11,6 +11,7 @@
 #include "Fundamental.h"
 #include "Spectrogram.h"
 
+#include <pantheon/dsp/BandPower.h>
 #include <pantheon/dsp/TonalTargets.h>
 
 #include <algorithm>
@@ -113,12 +114,7 @@ public:
     {
         fs = sampleRate;
         hopPhase = std::clamp (phase, 0.0, 0.99);
-        int order = 14; // 16384 -> ~2.9 Hz bins at 48 kHz
-        if (fs > 50000.0)
-            order = 15;
-        if (fs > 100000.0)
-            order = 16;
-        fftSize = 1 << order;
+        fftSize = 1 << pdsp::BandPower::fftOrder (fs);
         hop = fftSize / 4;
         fft = std::make_unique<RealFFT> (fftSize);
         window.resize (static_cast<size_t> (fftSize));
@@ -145,7 +141,7 @@ public:
         soundResetFlag.store (true, std::memory_order_release);
         clipEnabled = true;
         writeCount.store (0, std::memory_order_relaxed);
-        buildBandMap();
+        bands.prepare (fs, fftSize);
         setAveragingSeconds (kDefaultAveragingSeconds);
         reset();
     }
@@ -290,69 +286,6 @@ private:
             out[i] = src[i].load (std::memory_order_relaxed);
     }
 
-    struct BandMap
-    {
-        int firstBin = 0, lastBin = -1; // inclusive range of FFT bins inside the band
-        int interpLo = 0;               // for bands narrower than one bin: interpolate between bins
-        float interpFrac = 0.0f;
-        float binsWide = 0.0f;          // true band width in bins (not the number of whole bins it happens to contain)
-        bool valid = true;
-    };
-
-    void buildBandMap()
-    {
-        const double binHz = fs / fftSize;
-        const double nyquist = fs * 0.5;
-        for (int b = 0; b < BandGrid::kNum; ++b)
-        {
-            BandMap m;
-            const double lo = BandGrid::lowEdgeHz (b), hi = BandGrid::highEdgeHz (b), c = BandGrid::centreHz (b);
-            m.valid = lo < nyquist * 0.98;
-            m.firstBin = static_cast<int> (std::ceil (lo / binHz));
-            m.lastBin = std::min (static_cast<int> (std::ceil (hi / binHz)) - 1, fftSize / 2);
-            m.binsWide = static_cast<float> ((hi - lo) / binHz);
-            if (m.lastBin < m.firstBin)
-            {
-                const double pos = c / binHz;
-                m.interpLo = static_cast<int> (std::floor (pos));
-                m.interpFrac = static_cast<float> (pos - m.interpLo);
-            }
-            bandMap[static_cast<size_t> (b)] = m;
-        }
-    }
-
-    // Energy per band: the mean power over the bins the band covers, times the band's true width in bins.
-    // Returns the sum over the bands that exist at this sample rate.
-    double bandEnergies (const std::vector<float>& pw, std::array<double, BandGrid::kNum>& e) const
-    {
-        const int half = fftSize / 2;
-        double total = 0.0;
-        for (int b = 0; b < BandGrid::kNum; ++b)
-        {
-            const auto& m = bandMap[static_cast<size_t> (b)];
-            double v = 0.0;
-            if (!m.valid)
-                v = kPowerFloor;
-            else if (m.lastBin >= m.firstBin)
-            {
-                double sum = 0.0;
-                for (int k = m.firstBin; k <= m.lastBin; ++k)
-                    sum += pw[static_cast<size_t> (k)];
-                v = sum / (m.lastBin - m.firstBin + 1) * m.binsWide;
-            }
-            else
-            {
-                const double p0 = pw[static_cast<size_t> (m.interpLo)];
-                const double p1 = pw[static_cast<size_t> (std::min (m.interpLo + 1, half))];
-                v = (p0 + (p1 - p0) * static_cast<double> (m.interpFrac)) * static_cast<double> (m.binsWide);
-            }
-            e[static_cast<size_t> (b)] = v;
-            if (m.valid)
-                total += v;
-        }
-        return total;
-    }
-
     // A frame with no signal, carrying the peaks and clips that came with its audio.
     static FrameStats silentFrame (const ClipWindow& clip)
     {
@@ -381,7 +314,7 @@ private:
         BandLevels s = silentBands();
         const double toMeanSquare = 2.0 / fftSize;
         for (size_t b = 0; b < s.size(); ++b)
-            if (bandMap[b].valid)
+            if (bands.carries (b))
                 s[b] = static_cast<float> (powerToDb ((mid[b] + side[b]) * toMeanSquare, 1.0e-12));
         return s;
     }
@@ -399,7 +332,7 @@ private:
             double m = 0.0, sd = 0.0, l = 0.0, r = 0.0;
             for (size_t b = 0; b < mid.size(); ++b)
             {
-                if (!bandMap[b].valid || (column != kAllRanges && !kEnergyRanges[column].contains (static_cast<int> (b))))
+                if (!bands.carries (b) || (column != kAllRanges && !kEnergyRanges[column].contains (static_cast<int> (b))))
                     continue;
                 const double both = mid[b] + side[b], x = 2.0 * cross[b]; // |M +/- S|^2 = |M|^2 + |S|^2 +/- 2 Re(M S*)
                 m += mid[b];
@@ -458,10 +391,10 @@ private:
         }
 
         std::array<double, BandGrid::kNum> e {}, eSide {}, xRe {}, xIm {};
-        const double total = bandEnergies (power, e);
-        const double totalSide = bandEnergies (sidePower, eSide);
-        bandEnergies (crossRe, xRe);
-        bandEnergies (crossIm, xIm);
+        const double total = bands.measure (power, e);
+        const double totalSide = bands.measure (sidePower, eSide);
+        bands.measure (crossRe, xRe);
+        bands.measure (crossIm, xIm);
         history_.push (frameStats (e, eSide, xRe, clip));
         spectrum_.push (bandLevels (e, eSide));
 
@@ -487,7 +420,7 @@ private:
         const double invBoth = 1.0 / totalBoth;
         for (size_t b = 0; b < e.size(); ++b)
         {
-            if (!bandMap[b].valid)
+            if (!bands.carries (b))
                 continue;
             foldMid[b] += foldAlpha * (e[b] * invBoth - foldMid[b]);
             foldSide[b] += foldAlpha * (eSide[b] * invBoth - foldSide[b]);
@@ -502,7 +435,7 @@ private:
             const double invTotal = 1.0 / total;
             for (size_t b = 0; b < e.size(); ++b)
             {
-                const double v = bandMap[b].valid ? e[b] * invTotal : kPowerFloor; // this frame's spectral shape, level removed
+                const double v = bands.carries (b) ? e[b] * invTotal : kPowerFloor; // this frame's spectral shape, level removed
                 avg[b] += alpha * (v - avg[b]);
             }
         }
@@ -519,7 +452,7 @@ private:
         {
             published.db[i].store (db[i], std::memory_order_relaxed);
             const double both = foldMid[i] + foldSide[i];
-            published.fold[i].store (bandMap[i].valid && both > 0.0 ? static_cast<float> (powerToDb (foldMid[i] / both, 1.0e-12)) : 0.0f,
+            published.fold[i].store (bands.carries (i) && both > 0.0 ? static_cast<float> (powerToDb (foldMid[i] / both, 1.0e-12)) : 0.0f,
                                      std::memory_order_relaxed);
             publishPhase (i, both);
         }
@@ -537,7 +470,7 @@ private:
     void publishPhase (size_t i, double both)
     {
         float corr = 0.0f, coh = 0.0f, phase = 0.0f;
-        if (bandMap[i].valid && both > 0.0)
+        if (bands.carries (i) && both > 0.0)
         {
             const double re = foldMid[i] - foldSide[i], im = -2.0 * foldCrossIm[i];
             const double pl = both + 2.0 * foldCrossRe[i], pr = both - 2.0 * foldCrossRe[i];
@@ -581,7 +514,7 @@ private:
     std::vector<float> window, ring, sideRing, frame, sideFrame, power, sidePower;
     std::vector<float> midRe, midIm, sideRe, sideIm, crossRe, crossIm; // complex spectra of the mid / side frames, and Re / Im of M S*
     float powerNorm = 1.0f;
-    std::array<BandMap, BandGrid::kNum> bandMap {};
+    pdsp::BandPower bands;
     std::array<double, BandGrid::kNum> avg {};
     std::array<double, BandGrid::kNum> foldMid {}, foldSide {}; // per-band mid / side power as a share of the frame total
     std::array<double, BandGrid::kNum> foldCrossRe {}, foldCrossIm {}; // per-band Re / Im of M S*, on the same scale
