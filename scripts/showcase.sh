@@ -76,7 +76,8 @@ if ! ls "$tmp"/frame_*.png >/dev/null 2>&1; then
 fi
 
 mkdir -p "$dir/docs"
-ffmpeg -y -framerate 12 -i "$tmp/frame_%03d.png" -vf "scale=840:-1:flags=lanczos,palettegen=stats_mode=diff" "$tmp/palette.png"
+# stats_mode=full: the palette is made from whole frames. From what changes between them alone (diff), a warning that stays lit got no colour of its own.
+ffmpeg -y -framerate 12 -i "$tmp/frame_%03d.png" -vf "scale=840:-1:flags=lanczos,palettegen=stats_mode=full" "$tmp/palette.png"
 ffmpeg -y -framerate 12 -i "$tmp/frame_%03d.png" -i "$tmp/palette.png" -lavfi "scale=840:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=3" "$dir/docs/showcase.gif"
 
 ls -lh "$dir/docs/showcase.gif"
