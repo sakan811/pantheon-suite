@@ -583,8 +583,8 @@ void MainComponent::syncTransport()
     source.loopEnd = session.loopEnd;
     source.metronomeOn = session.metronomeOn;
     source.endOfAudio = session.length() > 0 ? endOfPlay() : 0;   // with no audio a late chain is no end either: the click alone runs on (clickOnly)
-    source.declickLatency = session.maxLatency();   // the frames a fade in holds at 0 (the delay lines' clear)
     source.joinDelay = session.mixLatency();
+    source.monitorDelay = session.monitorLatency();
 }
 
 void MainComponent::filesDropped (const juce::StringArray& files, int, int)

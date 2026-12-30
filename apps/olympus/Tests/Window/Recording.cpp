@@ -358,19 +358,22 @@ void section18()
         test::check (loudest (kBeat, kBeat + 1000) > 0.2f && differs (1000, 38000) < 1.0e-5f, test::fmt ("a click that the loop's wrap cuts is the same with a late chain, only later (%.6f apart)", differs (1000, 38000)));
         test::check (loudest (50000, 51000) > 0.1f && differs (39500, 63000) < 1.0e-5f, test::fmt ("and so are the clicks after a locate (%.6f apart)", differs (39500, 63000)));
 
-        // playing goes on until the last sample has come out of the master chain
-        settings18.deleteFile();
-        settings18.getSiblingFile ("monitor.xml").deleteFile();
-        auto w = makeWindow (true, settings18);
-        juce::String error;
-        w->addTracks ({ makeDcWav ("end18.wav", 0.5f, 4800).getFullPathName() });
-        const bool built = w->session.addMasterPlugin ("test delay", -1, error);
-        w->setDeviceForTest (fakeDevice());
-        w->seek (0);
-        w->togglePlay();
-        const auto heard = closedLoop (*w, 64 * 128);
-        test::check (built && ! w->isPlaying() && w->position() == 4864 && std::abs (heard[4800 + 32]) > 0.1f,
-                     test::fmt ("the end of the audio waits for the master chain: stopped at %d, and sample 4832 is %.2f", (int) w->position(), heard[4800 + 32]));
+        // playing goes on until the last sample has come out of the master chain and the monitor chain
+        for (const bool monitor : { false, true })
+        {
+            settings18.deleteFile();
+            settings18.getSiblingFile ("monitor.xml").deleteFile();
+            auto w = makeWindow (true, settings18);
+            juce::String error;
+            w->addTracks ({ makeDcWav ("end18.wav", 0.5f, 4800).getFullPathName() });
+            const bool built = monitor ? w->session.addMonitorPlugin ("test delay", -1, error) : w->session.addMasterPlugin ("test delay", -1, error);
+            w->setDeviceForTest (fakeDevice());
+            w->seek (0);
+            w->togglePlay();
+            const auto heard = closedLoop (*w, 64 * 128);
+            test::check (built && ! w->isPlaying() && w->position() == 4864 && std::abs (heard[4800 + 32]) > 0.1f,
+                         test::fmt ("the end of the audio waits for the %s chain: stopped at %d, and sample 4832 is %.2f", monitor ? "monitor" : "master", (int) w->position(), heard[4800 + 32]));
+        }
     }
 }
 
@@ -724,7 +727,8 @@ void section64()
         }
         {
             // a hardware note played while the take records is a MIDI clip at the stop, with its note-off
-            auto w = makeWindow();
+            // a clean window: a monitor chain that an earlier check left would place the note before 0, where it is dropped, if the clock moves on by a millisecond
+            auto w = makeCleanWindow();
             const int keys = w->session.addMidiTrack ("Keys");
             w->setDeviceForTest (fakeDevice (48000.0, 0, 0));
             w->session.setTrackArm (keys, true, error);
