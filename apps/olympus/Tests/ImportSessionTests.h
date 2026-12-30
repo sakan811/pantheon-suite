@@ -90,8 +90,8 @@ inline void importSessionChecks()
         test::check (nameds && cutoffNamed && ! keysNamed, "it names what it leaves out: the plugins on Vocal and the cutoff automation of Drums, and not the notes of Keys, which come in");
     }
 
-    // 1b. what another DAW writes and Olympus cannot hold yet is named too: a tempo and a meter that change, and a note clip that loops or starts inside
-    // its notes. A curve that only repeats the file's own tempo and meter, as such a file also has, is no loss.
+    // 1b. what another DAW writes and Olympus cannot hold is named too: a note clip that loops or starts inside its notes. A tempo and a meter that
+    // change come in ([145]), so they are not named, nor is a curve that only repeats the file's own.
     {
         const auto named = [&] (const juce::String& tempo, const juce::String& clip, const juce::String& folder)
         {
@@ -108,7 +108,7 @@ inline void importSessionChecks()
         const auto changes = named ("<TempoAutomation unit=\"bpm\"><Target parameter=\"id0\"/><RealPoint time=\"4\" value=\"90\"/><RealPoint time=\"4\" value=\"45\"/></TempoAutomation>"
                                     "<TimeSignatureAutomation><Target parameter=\"id1\"/><TimeSignaturePoint time=\"0\" numerator=\"3\" denominator=\"4\"/><TimeSignaturePoint time=\"6\" numerator=\"4\" denominator=\"4\"/></TimeSignatureAutomation>",
                                     " playStart=\"1\" loopStart=\"0\" loopEnd=\"2\"", "changes");
-        test::check (changes.contains ("tempo changes") && changes.contains ("meter changes"), "a tempo and a meter that change are named in skipped: " + changes);
+        test::check (! changes.contains ("tempo change") && ! changes.contains ("meter change"), "a tempo and a meter that change come in, so they are not named in skipped: " + changes);
         test::check (changes.contains ("the loop of the note clip") && changes.contains ("the start inside the note clip"), "... and so are a note clip's loop and its start inside its notes");
         const auto same = named ("<TempoAutomation unit=\"bpm\"><RealPoint time=\"0\" value=\"90\"/></TempoAutomation>"
                                  "<TimeSignatureAutomation><TimeSignaturePoint time=\"0\" numerator=\"3\" denominator=\"4\"/></TimeSignatureAutomation>",

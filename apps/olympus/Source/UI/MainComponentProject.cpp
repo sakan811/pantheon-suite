@@ -698,8 +698,8 @@ void MainComponent::importDawprojectFile (const juce::File& file)
     {
         juce::StringArray first;
         for (int i = 0; i < juce::jmin (5, result.skipped.size()); ++i) first.add (result.skipped[i]);
-        text += "; " + juce::String (result.skipped.size()) + " items not carried over: " + first.joinIntoString (", ");
-        if (result.skipped.size() > 5) text += " and " + juce::String (result.skipped.size() - 5) + " more";
+        text += "; " + juce::String (result.skippedCount) + " items not carried over: " + first.joinIntoString (", ");
+        if (result.skippedCount > 5) text += " and " + juce::String (result.skippedCount - 5) + " more";
     }
     notify (text);
 }

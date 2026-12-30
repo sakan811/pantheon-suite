@@ -31,6 +31,9 @@
 #include "ControllerTests.h"
 #include "ControllerEditTests.h"
 #include "ImportSessionTests.h"
+#include "ImportSessionClipTests.h"
+#include "ImportSessionMixTests.h"
+#include "ImportSessionTempoTests.h"
 #include "LiveLoudnessTests.h"
 #include "RetireTests.h"
 #include "WetDryTests.h"
@@ -295,6 +298,9 @@ int main (int argc, char* argv[])
         { "exportFormatChecks", exportFormatChecks },
         { "controllerChecks", controllerChecks },
         { "importSessionChecks", importSessionChecks },
+        { "importSessionClipChecks", importSessionClipChecks },
+        { "importSessionMixChecks", importSessionMixChecks },
+        { "importSessionTempoChecks", importSessionTempoChecks },
         { "takeControllerChecks", takeControllerChecks },
         { "controllerEditChecks", controllerEditChecks },
         { "reaperImportChecks", reaperImportChecks },

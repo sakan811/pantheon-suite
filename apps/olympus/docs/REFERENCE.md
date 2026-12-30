@@ -355,14 +355,21 @@ The MCP server's own tools and rules are in [MCP.md](MCP.md); what was measured 
 ### Import a session
 
 - `import_session` (`path`, `audio_folder`, `dry_run`) reads a `.dawproject` file or a REAPER `.rpp`, as ONE undo step.
-- It brings the audio tracks (fader, pan, mute) with their clips; a note track becomes an empty MIDI track.
-- From a DAWproject it also brings the note clips (as MIDI clips), the volume and pan automation and the markers.
-- Into a project with no tracks it also brings the tempo and meter.
+- It brings the audio tracks (fader, pan, mute) with their clips, and a DAWproject's note tracks as MIDI tracks with their note clips.
+- From a DAWproject it also brings the markers and the volume and pan automation, named by the fader's id or by name, in gain or decibels, with its holds and lines. A line of gain becomes a line in dB, equal at its points.
+- Clips inside clips come in as one clip each, cut to the clip that holds them. Warp markers become a stretch: the audio follows them within `5 ms`, and a map within `1 ms` of the file's own speed is no stretch.
+- A stretch is rendered once for all the clips that share it, before the import changes anything. A project that changes meanwhile is refused.
+- The stretches of one import take at most `4 GB` of memory together: a clip whose stretch would go past it is left out and listed.
+- Into a project with no tracks it also brings the tempo and meter, with their holds, ramps, jumps and meter changes on bar lines. A project with tracks keeps its own, and warped clips follow that.
+- Before the first meter change the file's transport meter runs (the first change's own when the transport gives none Olympus holds). Before the first tempo change that change's own tempo runs, and a transport tempo that differs is listed.
 - The audio is written into `NAME.import` beside the file. A REAPER file's audio stays where it is (a missing file is named).
-- Listed by name in `skipped`: plugins and FX chains, other automation, sends, warping, track groups, tempo and meter changes, a note clip's loop and inner start, and a clip that is not an audio file.
+- Listed by name in `skipped`: plugins and FX chains, other automation, sends, track groups, the master (its fader, plugins and automation; it makes no track), loops and fades of clips (a crossfade is a fade; a clip that only a loop's later passes play is left out), a note clip's inner start, and a clip that is not an audio file.
+- Left out and listed too: a disabled clip, an audio clip on a note track, an audio file outside the project file or one that cannot be read, a stretch outside `0.25` to `4`, a warped clip under more than `4000` steps of gliding tempo, a tempo curve outside `20` to `300` bpm or of more than `1000` points, a meter change off the bar line.
+- `skipped` gives each name once, the first `500` in the order they were met, then one line "and N more".
+- `dry_run` does not read the audio: a file that cannot be read, a clip longer than its audio, and the `4 GB` limit are told only by the import.
 - A clip longer than its audio is cut to it and said.
-- The DAWproject reader was tried on files of another DAW ([LIMITS.md](LIMITS.md)); the `.rpp` reader only on files built in the format's shape.
-- The window's `LIB` menu has the same import ("Import DAWproject session..."). Tests `[117]`, `[120]`.
+- The DAWproject reader's tracks and notes were tried on files of another DAW ([LIMITS.md](LIMITS.md)); its warp markers, automation by id and tempo changes, and the `.rpp` reader, only on files built in the format's shape.
+- The window's `LIB` menu has the same import ("Import DAWproject session..."). Tests `[117]`, `[120]`, `[143]` to `[145]`.
 
 ## Plugins
 

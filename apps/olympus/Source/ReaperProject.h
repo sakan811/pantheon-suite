@@ -117,14 +117,13 @@ inline bool parse (const juce::File& file, dawproject::Parsed& out, juce::String
     if (project == nullptr) { error = file.getFileName() + " is not an .rpp text session (it has no <REAPER_PROJECT block)."; return false; }
     if (bad) { error = file.getFileName() + " is cut short: a block in it is not closed."; return false; }
 
-    out.timeInBeats = false; // .rpp text sessions place their items in seconds
     if (const auto* tempo = lineOf (*project, "TEMPO"))
     {
         const double bpm = numberAt (tempo, 1, 0.0);
-        if (bpm >= 20.0 && bpm <= 300.0) out.bpm = bpm;
+        if (bpm >= 20.0 && bpm <= 300.0) out.tempo = { { 0.0, bpm, false } };
         else if (bpm > 0.0) out.skipped.add ("tempo " + juce::String (bpm) + " (Olympus holds 20 to 300 bpm)");
         const int num = (int) numberAt (tempo, 2, 0.0), den = (int) numberAt (tempo, 3, 0.0);
-        if (num > 0 && den > 0) { out.numerator = num; out.denominator = den; }
+        if (num > 0 && den > 0) out.meters = { { 1, num, den } };
     }
     if (lineOf (*project, "MARKER") != nullptr) out.skipped.add ("markers and regions (not carried over)");
 
@@ -178,13 +177,16 @@ inline bool parse (const juce::File& file, dawproject::Parsed& out, juce::String
                 continue;
             }
             dawproject::Clip clip;
-            clip.time = numberAt (lineOf (item, "POSITION"), 1, 0.0);
-            clip.duration = numberAt (lineOf (item, "LENGTH"), 1, 0.0);
-            clip.playStart = numberAt (lineOf (item, "SOFFS"), 1, 0.0);
+            dawproject::ClipLevel level;
+            level.timeInBeats = level.contentInBeats = false; // .rpp text sessions place their items in seconds
+            level.time = numberAt (lineOf (item, "POSITION"), 1, 0.0);
+            level.duration = numberAt (lineOf (item, "LENGTH"), 1, 0.0);
+            level.playStart = numberAt (lineOf (item, "SOFFS"), 1, 0.0);
+            clip.name = audio.getFileNameWithoutExtension();
             clip.entry = audio.getFullPathName();
-            if (clip.duration <= 0.0) { out.skipped.add ("an item on '" + t.name + "' with no length (left out)"); continue; }
+            clip.levels = { level };
+            if (*level.duration <= 0.0) { out.skipped.add ("an item on '" + t.name + "' with no length (left out)"); continue; }
             t.clips.push_back (clip);
-            out.entries.addIfNotAlreadyThere (clip.entry);
         }
         out.tracks.push_back (std::move (t));
     }
@@ -193,7 +195,6 @@ inline bool parse (const juce::File& file, dawproject::Parsed& out, juce::String
         error = file.getFileName() + " holds no tracks.";
         return false;
     }
-    out.skipped.removeDuplicates (false);
     return true;
 }
 } // namespace olympus::reaper

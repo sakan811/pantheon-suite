@@ -7,7 +7,7 @@
 
 void section69()
 {
-    std::printf ("[69] Lib menu DAWproject import: the item, one undo step for the tracks, clips and markers, the note names what was left out, a non-zip refused with the project unchanged\n");
+    std::printf ("[69] Lib menu DAWproject import: the item, one undo step for the tracks, clips and markers, a warped clip rendered while the window answers, the note names what was left out, a non-zip refused with the project unchanged\n");
     {
         const auto root = tempFolder().getChildFile ("lib-import");
         root.deleteRecursively();
@@ -67,6 +67,24 @@ void section69()
                      "the note names the counts and what was left out: " + (gNotes.empty() ? juce::String ("<none>") : gNotes.back()));
         w->editor.undo();
         test::check (w->session.tracks.empty() && w->session.markers.empty(), "one undo takes the whole import out");
+
+        // a clip with warp markers: its stretch is rendered while the window answers under its message, and the import still finds the project as it was
+        const auto warped = build ("warped", xml.replace ("<Audio><File path=\"audio/tone.wav\"/></Audio>",
+            "<Warps timeUnit=\"beats\" contentTimeUnit=\"seconds\"><Audio channels=\"2\" duration=\"1\" sampleRate=\"48000\"><File path=\"audio/tone.wav\"/></Audio><Warp time=\"0\" contentTime=\"0\"/><Warp time=\"3\" contentTime=\"1\"/></Warps>"));
+        const auto runSlow = w->editor.runSlow;
+        w->editor.runSlow = [&runSlow] (const std::function<void()>& job) { runSlow ([&job] { job(); juce::Thread::sleep (400); }); };
+        bool shown = false;
+        juce::Timer::callAfterDelay (150, [&] { shown = w->loadingOverlay.isVisible() && w->closingTakeForChecks(); });
+        chosen = warped;
+        gErrors.clear();
+        gNotes.clear();
+        w->chooseAndImportDawproject();
+        w->editor.runSlow = runSlow;
+        test::check (shown && gErrors.empty() && w->session.tracks.size() == 2 && w->session.tracks[0]->clips.size() == 1 && w->session.tracks[0]->clips[0].isStretched()
+                         && std::abs (w->session.tracks[0]->clips[0].stretch - 2.0) < 1.0e-3 && ! w->loadingOverlay.isVisible(),
+                     "a warped clip comes in stretched (1 s over 3 beats at 90 bpm), rendered with the window answering: " + (gErrors.empty() ? juce::String() : gErrors[0]));
+        w->editor.undo();
+        test::check (w->session.tracks.empty(), "one undo takes it out");
 
         // a file that is no DAWproject is refused, and the project is as it was
         w->addTracks ({ makeWav ("lib-import-keep.wav", 24000).getFullPathName() });
