@@ -63,7 +63,7 @@ int main()
         check (editor.status.isNotEmpty() && proc.referenceName().isEmpty(), "a file that is not there is refused with a reason, and nothing is loaded");
         editor.loadFile (wav);
         check (editor.status.isEmpty() && proc.referenceName() == wav.getFileName(), "a WAV is loaded");
-        check (std::fabs (proc.referenceLufs() + 14.04) < 0.15, fmt ("a mono 44.1 kHz file is brought to the session's 48 kHz, made stereo and measured: %.2f LUFS (a -14 dBFS sine: -14.04)", proc.referenceLufs()));
+        check (std::fabs (proc.referenceLufs() + 14.0) < 0.02, fmt ("a mono 44.1 kHz file is brought to the session's 48 kHz, made stereo and measured: %.2f LUFS (a -14 dBFS sine: -14.0)", proc.referenceLufs()));
         check (ui::hasNote (editor.notes(), "LEVEL MATCH brings", ui::Severity::info), "with a reference loaded and LEVEL MATCH on, a note says to let the meter run first");
         editor.seekTo (editor.barPoint (0.5f));
         {

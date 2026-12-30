@@ -603,8 +603,8 @@ void analyzeChecks()
             buf.setSample (1, i, s);
         }
         const auto r = analyze::analyzeBuffer (buf, sr);
-        test::check (std::abs (r.integratedLufs - (-20.0)) <= 0.8,
-                     "LUFS at " + juce::String (sr, 0) + " Hz within +/- 0.8 LU of -20.0 (got " + juce::String (r.integratedLufs, 2) + ")");
+        test::check (std::abs (r.integratedLufs - (-20.0)) <= 0.02,
+                     "LUFS at " + juce::String (sr, 0) + " Hz within +/- 0.02 LU of -20.0 (got " + juce::String (r.integratedLufs, 3) + ")");
     }
 
     // 5. Silence & NaN/Inf buffer safety

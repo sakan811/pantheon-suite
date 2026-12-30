@@ -26,28 +26,32 @@ TEST (biquad_responses)
 
 TEST (k_weighting_matches_itu_table_at_48k)
 {
-    const auto kw = makeKWeighting (48000.0);
-    CHECK_NEAR (kw.first.b0, 1.53512485958697, 1e-6);
-    CHECK_NEAR (kw.first.b1, -2.69169618940638, 1e-6);
-    CHECK_NEAR (kw.first.b2, 1.19839281085285, 1e-6);
-    CHECK_NEAR (kw.first.a1, -1.69065929318241, 1e-6);
-    CHECK_NEAR (kw.first.a2, 0.73248077421585, 1e-6);
-    CHECK_NEAR (kw.second.a1, -1.99004745483398, 1e-6);
-    CHECK_NEAR (kw.second.a2, 0.99007225036621, 1e-6);
+    pdsp::KWeighting kw;
+    kw.prepare (48000.0);
+    CHECK_NEAR (kw.shelf.b0, 1.53512485958697, 1e-6);
+    CHECK_NEAR (kw.shelf.b1, -2.69169618940638, 1e-6);
+    CHECK_NEAR (kw.shelf.b2, 1.19839281085285, 1e-6);
+    CHECK_NEAR (kw.shelf.a1, -1.69065929318241, 1e-6);
+    CHECK_NEAR (kw.shelf.a2, 0.73248077421585, 1e-6);
+    CHECK_NEAR (kw.highpass.b0, 1.0, 1e-12);
+    CHECK_NEAR (kw.highpass.b1, -2.0, 1e-12);
+    CHECK_NEAR (kw.highpass.b2, 1.0, 1e-12);
+    CHECK_NEAR (kw.highpass.a1, -1.99004745483398, 1e-6);
+    CHECK_NEAR (kw.highpass.a2, 0.99007225036621, 1e-6);
 }
 
 TEST (loudness_of_reference_sine)
 {
     // BS.1770: a stereo 997 Hz sine at -20 dBFS peak in both channels reads -20.0 LUFS.
-    for (double fs : { 44100.0, 48000.0, 96000.0 })
+    for (double fs : { 44100.0, 48000.0, 96000.0, 192000.0 })
     {
         LoudnessMeter lm;
         lm.prepare (fs);
         auto s = sine (fs, 997, -20, 10.0);
         lm.process (s.data(), s.data(), static_cast<int> (s.size()));
-        CHECK_NEAR (lm.momentary(), -20.0, 0.1);
-        CHECK_NEAR (lm.shortTerm(), -20.0, 0.1);
-        CHECK_NEAR (lm.integrated(), -20.0, 0.1);
+        CHECK_NEAR (lm.momentary(), -20.0, 0.01);
+        CHECK_NEAR (lm.shortTerm(), -20.0, 0.01);
+        CHECK_NEAR (lm.integrated(), -20.0, 0.01);
     }
 }
 

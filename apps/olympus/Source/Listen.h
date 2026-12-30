@@ -5,6 +5,7 @@
 
 #include "Analyze.h"
 
+#include <pantheon/dsp/KWeighting.h>
 #include <pantheon/dsp/MusicBands.h>
 #include <pantheon/dsp/Transients.h>
 
@@ -133,7 +134,7 @@ inline std::vector<double> loudnessPerBar (const Audio& a, double rate, const st
     std::vector<double> sums (edges.size() > 1 ? edges.size() - 1 : 0, 0.0);
     for (int c = 0; c < a.getNumChannels(); ++c)
     {
-        analyze::detail::KWeightingFilter k;
+        pdsp::KWeighting k;
         k.prepare (rate);
         const float* x = a.getReadPointer (c);
         size_t bar = 0;

@@ -5,7 +5,7 @@
 # stems and MIDI files, and the server of a plugin. Header-only, namespace `pmcp`, and nothing from any plugin.
 add_library(pantheon_mcp INTERFACE)
 target_include_directories(pantheon_mcp INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/../dsp/include) # TruePeak.h, Biquad.h and Fft.h, which are plain C++: no need of the dsp module pantheon_dsp links
+    ${CMAKE_CURRENT_SOURCE_DIR}/../dsp/include) # TruePeak.h, KWeighting.h and Fft.h, which are plain C++: no need of the dsp module pantheon_dsp links
 target_compile_features(pantheon_mcp INTERFACE cxx_std_17)
 
 # pantheon_add_plugin_mcp(<Plugin> <main.cpp>): the program <Plugin>Mcp. It links the library juce_add_plugin already makes of the plugin, so neither

@@ -11,9 +11,9 @@ Build, test and snapshot commands live in [README.md](README.md) (`## Build & de
 ## Layout
 
 ```
-Source/DSP/Loudness.h  no GUI, no JUCE: K-weighting for any rate, LoudnessMeter (momentary, short-term, integrated, range from fixed histograms)
+Source/DSP/Loudness.h  no GUI, no JUCE: LoudnessMeter (momentary, short-term, integrated, range from fixed histograms)
 Source/DSP/Engine.h    the trim, the listening modes, the meters, the reference (Reference, the A/B crossfade, the level match); covered by Tests/Tests.cpp
-../../shared/dsp/      TruePeak.h (`pdsp::TruePeakReader`: the 8x, 64-tap reader; shared with Aegis, so run AegisTests too when you change it)
+../../shared/dsp/      KWeighting.h (the BS.1770 filter; also Olympus', Themis' and the stem check's), TruePeak.h (`pdsp::TruePeakReader`: the 8x, 64-tap reader; shared with Aegis, so run AegisTests too when you change it)
 Source/Plugin*.{h,cpp} decodes the reference file
 Tests/UiCheck.cpp      writes WAV files and loads them
 ```
@@ -32,7 +32,7 @@ Tests/UiCheck.cpp      writes WAV files and loads them
 
 ## DRY: where each thing lives
 
-- loudness and K-weighting -> `Loudness.h`; the true peak -> `shared/dsp` TruePeak.h
+- loudness -> `Loudness.h`; the K-weighting and the true peak -> `shared/dsp` KWeighting.h, TruePeak.h
 
 ## Gotchas already paid for
 

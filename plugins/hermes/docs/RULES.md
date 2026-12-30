@@ -2,8 +2,8 @@
 
 Moved out of `CLAUDE.md`, which keeps one line per rule. Read the full rule before editing the code it names.
 
-**The meters are the standard's, and a test says so.** K-weighting is made from the analog prototypes (`kWeighting`), not from the 48 kHz table, so that it is right at every rate; test [1] compares the loudness of sines with the
-analog response at five frequencies (0.006 dB), and with EBU Tech 3341 / 3342 cases. Do not "improve" the filters or the offset (-0.691). The 400 ms blocks overlap by 75%: a sub-block is 100 ms and a gating block is the last four.
+**The meters are the standard's, and a test says so.** K-weighting is `pdsp::KWeighting` of `shared/dsp`: made from the analog prototypes, with the gain of the 48 kHz table, so that it is right from 44.1 to 192 kHz; test [1] compares the loudness of sines with the
+coefficients the standard prints, at five frequencies (0.001 dB), and with EBU Tech 3341 / 3342 cases. Do not "improve" the filters or the offset (-0.691). The 400 ms blocks overlap by 75%: a sub-block is 100 ms and a gating block is the last four.
 
 **Fixed memory.** The integrated loudness and the range read histograms of 801 bins (0.1 LU from -70 to +10 LUFS) holding the count and the *power* of each bin, so the mean is exact and the gates are in 0.1 LU steps. Nothing grows with
 the length of the programme, so the meter runs on the audio thread, and the same class measures a whole file on the message thread (`measureIntegrated`).

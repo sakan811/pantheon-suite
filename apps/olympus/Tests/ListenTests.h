@@ -48,6 +48,12 @@ inline void arrangementOfBars()
     const auto mix = make (32.0, [&] (double t) { return bass (t) + click (t) + pad (t); });
     std::vector<juce::int64> edges;
     for (int b = 0; b <= 16; ++b) edges.push_back ((juce::int64) (b * 2.0 * kRate));
+    {
+        // the second of two seconds, when the filter has settled: BS.1770 gives this tone as -20.0 LUFS on both sides
+        const auto tone = make (2.0, [] (double t) { return 0.1 * std::sin (kTau * 997.0 * t); });
+        const double lufs = listen::loudnessPerBar (tone, kRate, { 0, (juce::int64) kRate, (juce::int64) (2.0 * kRate) })[1];
+        test::check (near (lufs, -20.0, 0.02), "a bar of the standard's tone reads as the standard says: " + juce::String (lufs, 3) + " LUFS");
+    }
     std::vector<listen::TrackBars> tracks;
     tracks.push_back ({ "Bass", listen::loudnessPerBar (make (32.0, bass), kRate, edges), {} });
     tracks.push_back ({ "Click", listen::loudnessPerBar (make (32.0, click), kRate, edges), {} });
