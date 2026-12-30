@@ -16,12 +16,6 @@ namespace olympus::analyze
 {
 inline constexpr int kNumSpectrumBands = pdsp::BandGrid::kNum;
 
-struct AnchorPoint
-{
-    double freqHz;
-    double db;
-};
-
 struct TargetProfile
 {
     juce::String name { "modern_pop" };

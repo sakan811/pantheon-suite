@@ -549,6 +549,29 @@ void analyzeChecks()
         test::check (juce::JSON::toString (r.toVar()).contains ("resonance_rings"), "toVar serializes spectrum and rings");
     }
 
+    // 1b. The targets are the suite's curves, so Olympus and Themis compare a master with the same curve and tolerance
+    {
+        const std::pair<const char*, const char*> targets[] = { { "flat", "Flat (pink)" }, { "modern_pop", "Modern Pop / Streaming" }, { "electronic", "EDM / Club" },
+                                                                { "rock", "Rock" }, { "acoustic", "Acoustic / Jazz" }, { "pop", "Modern Pop / Streaming" }, { "streaming", "Modern Pop / Streaming" } };
+        for (const auto& [key, name] : targets)
+        {
+            const auto profile = analyze::getTargetProfile (key);
+            double worst = 1.0e9;
+            for (const auto& t : pdsp::tonalTargets())
+                if (t.name == name)
+                {
+                    worst = 0.0;
+                    for (size_t b = 0; b < t.medianDb.size(); ++b)
+                        worst = std::max ({ worst, std::abs (profile.targetDb[b] - t.medianDb[b]), std::abs (profile.toleranceDb[b] - t.halfWidthDb[b]) });
+                }
+            const juce::String wanted = juce::String (name).startsWith ("Modern") ? "modern_pop" : key;
+            test::check (worst < 1.0e-4 && profile.name == wanted, test::fmt ("target '%s' is the suite's %s curve and tolerance (%.4f dB off)", key, name, worst));
+        }
+        const auto edm = analyze::getTargetProfile ("electronic");
+        test::check (std::abs (edm.targetDb.front() - edm.targetDb.back() - 6.0) < 1.0e-4 && std::abs (analyze::getTargetProfile ("flat").toleranceDb.front() - 3.0) < 1.0e-4,
+                     "electronic is 6 dB higher at 20 Hz than at 20 kHz, and flat allows 3 dB");
+    }
+
     // 2. Out-of-phase stereo sine (L = +sin, R = -sin)
     {
         constexpr double sr = 48000.0;
