@@ -15,7 +15,7 @@ namespace olympus::sessionimport
 // a value that lies halfway from falling to either side, so equal stretches stay equal.
 juce::int64 wholeSample (double samples);
 
-// A place on the arrangement, by the unit it was given in: a beat converts to samples once, exactly as the session does it.
+// A place on the arrangement, by the unit it was given in: a beat converts to samples once, as the session does it (TempoLookup).
 struct Place
 {
     double beat = 0.0, seconds = 0.0;
