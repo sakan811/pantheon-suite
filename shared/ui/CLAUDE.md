@@ -37,6 +37,6 @@ Rules for the interface kit `shared/ui` (target `pantheon_ui`, JUCE GUI only, he
     - A switch is one undo step and only the active slot is saved in the session.
     - Every plugin uses both, in the strip above its header controls, Apollo's in the row above its display and Themis' in the caption line of JUDGE.
   - [FreqAxis.h](include/pantheon/ui/FreqAxis.h): the logarithmic frequency axis the spectrum displays use; Themis' tonal view draws its own.
-  - [Spectrogram.h](include/pantheon/ui/Spectrogram.h): `ui::Spectrogram`, a ring of rows drawn on glass, levels in, the caller's grid; Atlas is its only user so far.
+  - [Spectrogram.h](include/pantheon/ui/Spectrogram.h): `ui::Spectrogram`, a ring of rows drawn on glass, levels in, the caller's grid. Atlas is its only user, by decision: Themis' spectrogram runs left to right and is redrawn from a stored history, so that it can be resized and hovered: one class would need both ways of drawing.
 - Everything is drawn from code: no image or font files, nothing random at run time.
 - A look change that should be only one plugin's belongs in that plugin, not in the kit.
