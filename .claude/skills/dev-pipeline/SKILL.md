@@ -25,16 +25,16 @@ You orchestrate; agents do the work. Invoking this skill is the user's request t
 1. **Make** the change. One editor at a time.
 2. **Check**, yourself, in the foreground: `scripts/facts.sh repo` and `scripts/facts.sh suite` in parallel, and `scripts/build.sh <name> check` for each module changed, one after another (each build already uses every core).
 3. **Review:** `scripts/facts.sh route`, then all owners it names in parallel, since they only read. Give them the contract. Run this beside the build when the code is no longer being edited. A change a script fully checks needs no reviewer.
-4. **Green** = no `FAIL`, every check passed, every contract line met with proof, and no open finding that you confirmed at its line. Then do stage A of skill `ship` (commit) and take the next slice.
+4. **Green** = no `FAIL`, every check passed, every contract line met with proof, and no open finding that you confirmed at its line. Then do stage A of skill `land` (commit) and take the next slice.
 5. **Red** = `fixer` with the exact failing line or finding, then from step 2 again. Re-run what failed first, then the whole gate once before green. **At most 2 rounds.** Still red: do not ship this task; keep its branch, tell the user what fails and what was tried, and go on with a task that does not depend on it.
 
 Never reach green by weakening a test, a threshold or a contract line.
 
 ## 3. Ship and go on
 
-1. Invoke skill `ship` for the topic. It arms the merge and returns; do not wait for CI. **One pull request is armed at a time**, because two that pass apart can break `main` together: with one still pending, open the next and leave it unarmed until that one lands, then take the new `main` (`ship`, B.1) and arm it.
+1. Invoke skill `land` for the topic. It arms the merge and returns; do not wait for CI. **One pull request is armed at a time**, because two that pass apart can break `main` together: with one still pending, open the next and leave it unarmed until that one lands, then take the new `main` (`land`, B.1) and arm it.
 2. Start the next topic from a fresh `origin/main`. If it turns out to need a pull request that has not landed, take another topic first; with none left, continue on that pull request's branch.
-3. Before each new topic and once at the end, look at every pull request still open (`ship`, stage D). A red one comes before new work.
+3. Before each new topic and once at the end, look at every pull request still open (`land`, stage D). A red one comes before new work.
 
 ## Report
 

@@ -1,5 +1,5 @@
 ---
-name: ship
+name: land
 description: Commit the finished work on this branch, push it, open the pull request and merge it at once, without waiting for CI in the session. Use only when the user asks to ship, land or merge the work (or from skill dev-pipeline). Asked only to commit, or only to open a PR, do that stage alone.
 argument-hint: "[rebase|squash|merge]"
 ---
