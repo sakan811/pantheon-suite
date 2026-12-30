@@ -58,7 +58,8 @@ FAILED = re.compile(r" Failed: (\d+)")
 STATE = re.compile(r" (?:Doing: `([^`]*)`(?: (.*))?|Waits: (.*))$")   # last on the line of an open item, one or the other
 MARKS = re.compile(r" (?:Proof: `|Failed: \d|Doing: `|Waits: |Done: )")   # what the line of an item says after its text, so no text may
 WORKED = ("fix", "work", "check")   # what an agent can do, in the order `next` gives it
-REPO_CHECK = (["scripts/facts.sh", "repo"], ["scripts/facts.sh", "suite"], ["scripts/hooks/test.sh"], [sys.executable, "-I", "scripts/test_todo.py"], [sys.executable, "-I", "scripts/test_claims.py"])
+REPO_CHECK = (["scripts/facts.sh", "repo"], ["scripts/facts.sh", "suite"], ["scripts/hooks/test.sh"], [sys.executable, "-I", "scripts/test_todo.py"], [sys.executable, "-I", "scripts/test_claims.py"],
+              [sys.executable, "-I", "scripts/test_private.py"])
 ITEM = re.compile(r"- \[( |x)\] \*\*([0-9a-f]{4})\*\* (\w+): (\S.*)$")
 BOX = re.compile(r"\s*(?:[-*+]|\d+[.)]) \[[ xX]\]")
 HEADING = re.compile(r"#+ +(?:to[ -]?dos?|to (?:fix|check)|next steps|what is left|still to do|not done(?: yet)?|backlog|roadmap|future work|open (?:points|items|tasks))\W*$", re.I)

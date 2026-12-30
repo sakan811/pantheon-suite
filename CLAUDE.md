@@ -78,4 +78,4 @@ Invoke the skill `agent-routing` before spawning any agent ([docs/agents.md](doc
 
 - AGPL-3.0-or-later, source only: no binaries, releases or artifact uploads. Every source file starts with `SPDX-License-Identifier: AGPL-3.0-or-later` and `Copyright (C) 2026 The Pantheon authors`.
 - Never name another company's product in a UI, a source comment or a test. Docs never name the JUCE version.
-- CI details, JUCE switches and third-party code: [docs/conventions.md](docs/conventions.md#licence-and-ci-in-detail).
+- Nothing private leaves: [the rule](docs/conventions.md#private-details). CI details: [there too](docs/conventions.md#licence-and-ci-in-detail).

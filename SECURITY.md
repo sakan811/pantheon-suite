@@ -28,4 +28,6 @@ Only the latest release and the latest commit on `main`.
 ## How the repository is kept safe
 
 The CI and repository settings are described in [plugins/themis/README.md](plugins/themis/README.md#build--develop); the rules for contributors are
-in [CONTRIBUTING.md](CONTRIBUTING.md).
+in [CONTRIBUTING.md](CONTRIBUTING.md). CI checks every file for private details (home folders, addresses,
+tokens): [docs/conventions.md](docs/conventions.md#private-details). Commits and pushes are checked before they leave a clone in which
+`scripts/private.py install` was run, and what an agent sends is checked by the hooks it runs here.

@@ -195,4 +195,44 @@ merge 1 "not this clone's commit"               "" HEAD_SHA=0000
 git -C "$tmp" -c user.name=t -c user.email=t@example.com commit-tree -p main -m newer "main^{tree}" > "$tmp/newer"
 git -C "$tmp" push -q origin "$(cat "$tmp/newer"):refs/heads/main"
 merge 1 "main moved on"                         ""
+
+# private details (../private.py, whose own tests are in ../test_private.py): the guard asks it about what leaves this machine
+git -C "$tmp" switch -q -C private; cp "$here/../private.py" "$tmp/scripts/"; rm -f "$tmp/scripts/todo.py"
+git -C "$tmp" config user.name t; git -C "$tmp" config user.email t@example.com
+git -C "$tmp" add -A; git -C "$tmp" commit -q -m private
+home="/Us""ers/janedoe7" mail="jane.doe@""mail.test"
+tool_call() { python3 -I -c 'import json,sys; print(json.dumps({"tool_name": sys.argv[1], "tool_input": json.loads(sys.argv[2])}))' "$1" "$2" | python3 -I "$here/guard.py"; }
+expect 0 "a clean commit"                       bash_call 'git commit -m x'
+expect 2 "an address in a commit message"       bash_call "git commit -m 'for $mail'"
+expect 2 "... in a here-document"               bash_call $'git commit -F - <<E\nfor '"$mail"$'\nE'
+echo "$home" > "$tmp/notes.txt"
+expect 2 "a private detail in what is committed" bash_call 'git add -A && git commit -m x'
+rm "$tmp/notes.txt"; git -C "$tmp" config user.email "$mail"
+expect 2 "a commit under a private address"     bash_call 'git commit -m x'
+git -C "$tmp" commit -q --allow-empty -m x
+expect 2 "... and the push of one"              bash_call 'git push -u origin private'
+expect 2 "... of a branch the command makes"     bash_call 'git switch -c fresh && git push -u origin fresh'
+expect 2 "... beside a name git does not know"   bash_call 'git push origin nosuch'
+git -C "$tmp" reset -q --hard HEAD~1; git -C "$tmp" config user.email t@example.com
+echo "$home" > "$tmp/scratch.txt"
+expect 0 "a commit beside a private scratch file" bash_call 'git commit -m x'
+expect 0 "... with git add -u"                  bash_call 'git add -u && git commit -m x'
+expect 0 "... with another file added"          bash_call 'git add .gitignore && git commit -m x'
+expect 2 "... with that file added"             bash_call 'git add scratch.txt && git commit -m x'
+rm "$tmp/scratch.txt"
+expect 0 "a commit in another repository"       bash_call "git -C /tmp commit -m 'for $mail'"
+expect 0 "a text about \$HOME"                  bash_call "git commit -m 'reads \$HOME'"
+expect 2 "a private detail in a pull request"   bash_call $'gh pr create --title x --body-file - <<\'E\'\nseen in '"$home"$'/x\nE'
+echo "$home/x" > "$tmp/build-notes"; expect 2 "... in the file with its text" bash_call 'gh pr create --title x --body-file build-notes'; rm "$tmp/build-notes"
+expect 2 "... asked for by the command"         bash_call 'gh issue comment 1 --body "from $(whoami)"'
+expect 2 "... in a web request"                 bash_call "curl -d 'who=$mail' https://example.com"
+expect 0 "a pull request from a folder of one's own" bash_call "cd $tmp && gh pr create --title x --body 'All checks pass' > $home/log"
+expect 0 "a command that sends nothing"         bash_call "ls $home"
+expect 2 "a private detail in a search"         tool_call WebSearch "{\"query\": \"error in $home/x\"}"
+expect 0 "a clean search"                       tool_call WebSearch '{"query": "K-weighting high-pass numerator"}'
+echo "<p>$mail</p>" > "$tmp/page.html"
+expect 2 "... in a page that is published"      tool_call mcp__pages__publish_files "{\"files\": [{\"as\": \"index.html\", \"path\": \"$tmp/page.html\"}]}"
+echo "<p>fine</p>" > "$tmp/page.html"
+expect 0 "a clean page from a private folder"   tool_call mcp__pages__publish_files "{\"files\": [{\"as\": \"index.html\", \"path\": \"$tmp/page.html\"}]}"
+
 [ "$fails" = 0 ] || exit 1

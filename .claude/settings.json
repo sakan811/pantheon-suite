@@ -1,7 +1,7 @@
 {
   "hooks": {
     "PreToolUse": [
-      { "matcher": "Bash|Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "h=\"$CLAUDE_PROJECT_DIR/scripts/hooks/guard.py\"; [ -f \"$h\" ] || exit 0; python3 -I \"$h\"", "timeout": 10 }] }
+      { "matcher": "Bash|Edit|Write|NotebookEdit|WebFetch|WebSearch|Artifact|mcp__.*(publish|upload|comment|edit_version|pull_request|issue).*", "hooks": [{ "type": "command", "command": "h=\"$CLAUDE_PROJECT_DIR/scripts/hooks/guard.py\"; [ -f \"$h\" ] || exit 0; python3 -I \"$h\"", "timeout": 30 }] }
     ],
     "SessionStart": [
       { "hooks": [{ "type": "command", "command": "h=\"$CLAUDE_PROJECT_DIR/scripts/hooks/start.sh\"; [ -x \"$h\" ] || exit 0; \"$h\"", "timeout": 10 }] }
