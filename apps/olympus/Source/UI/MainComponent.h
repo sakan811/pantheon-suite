@@ -531,6 +531,9 @@ public:
     void runTimerForChecks() { timerCallback(); }
     // Checks only: make the take's close slow (Recorder::closeDelayForTest), and read whether a slow close is running and its overlay is up.
     void closeDelayForTest (int ms) { recorder.closeDelayForTest (ms); }
+    // Checks only: how long a job may take before the overlay, so that a check of a quick one does not depend on the disk's speed.
+    void slowAfterForTest (int ms) { slowAfterMs = ms; }
+    int slowAfterForChecks() const { return slowAfterMs; }
     bool closingTakeForChecks() const { return closingTake; }
     void setPlayingForChecks (bool on) { source.playing.store (on); }
     void setDiagnosticsFileForChecks (const juce::File& file) { diag.file = file; }
@@ -663,7 +666,8 @@ private:
     void addWetDryMenu (juce::PopupMenu& menu, int track, int slotIndex, float currentWet);
     void addPointItem (juce::PopupMenu& menu, int track, int slotIndex, bool postFader);
     void addScenesMenu (juce::PopupMenu& menu);
-    // Runs `job` on a worker; after 100 ms the window shows `text` and keeps answering, with edits held (closingTake), until it is done.
+    int slowAfterMs = 100;         // runBehindOverlay's grace (slowAfterForTest)
+    // Runs `job` on a worker; after slowAfterMs the window shows `text` and keeps answering, with edits held (closingTake), until it is done.
     void runBehindOverlay (const std::function<void()>& job, const juce::String& text);
     void addSidechainMenu (juce::PopupMenu& menu, int track, int slotIndex, int currentSource);
     void markDirty();

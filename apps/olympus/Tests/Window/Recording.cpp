@@ -814,8 +814,12 @@ void section67()
             return w;
         };
         {
-            // a quick close: a message posted just before the stop has not run when it returns; no overlay; the take is placed
+            // a quick close, one that ends within the grace: a message posted just before the stop has not run when it returns; no overlay;
+            // the take is placed. The grace is a minute and the close 300 ms, so what is tested is the rule and not how fast the disk is
             auto w = armedWindow();
+            w->closeDelayForTest (300);
+            test::check (w->slowAfterForChecks() == 100, "a close is slow after 100 ms");
+            w->slowAfterForTest (60000);
             test::check (w->startRecording() && w->isRecording(), "REC starts a take for the quick close");
             juce::int64 fed = 0;
             feedDevice (*w, fed, 48000.0, 4800);
