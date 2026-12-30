@@ -208,10 +208,19 @@ bool makeNoteClip (Session& session, Editor& editor, int track, const dawproject
     }
     const auto ref = editor.addMidiClip (track, start, juce::jmax ((juce::int64) 1, length), nc.name, error);
     if (! ref.valid()) return false;
-    for (const auto& n : nc.notes)
-        if (editor.addMidiNote (ref.track, ref.clip, n.beat, n.durationBeats, n.key, n.velocity, n.channel, error) < 0)
-            return false;
-    return true;
+    // all in one change: each copies the clip
+    std::vector<MidiNote> notes (nc.notes.size());
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        const auto& n = nc.notes[i];
+        notes[i].startBeat = n.beat;
+        notes[i].durationBeats = n.durationBeats;
+        notes[i].pitch = n.key;
+        notes[i].velocity = n.velocity;
+        notes[i].channel = n.channel;
+    }
+    int first = 0;
+    return editor.addMidiNotes (ref.track, ref.clip, notes, first, error);
 }
 
 // The volume in dB as the fader's place, the pan as the lane's own 0-1 value: the whole lane in one change.
@@ -248,9 +257,11 @@ public:
     // Writes the files of the zip into the folder (a referenced file stays where it is).
     bool extract (const juce::File& zip, const juce::StringArray& entries, juce::String& why)
     {
+        std::optional<dawproject::AudioArchive> archive;
+        if (! referenced) archive.emplace (zip);
         for (const auto& e : entries)
         {
-            const auto file = referenced ? juce::File (e) : dawproject::extract (zip, e, folder, why);
+            const auto file = referenced ? juce::File (e) : archive->extract (e, folder, why);
             if (file == juce::File()) return false;
             sources.push_back ({ e, file, nullptr });
         }

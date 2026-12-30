@@ -80,8 +80,11 @@ public:
         if (const auto* markers = child (*arrangement, "Markers"))
         {
             const bool markerBeats = inBeats (*markers, "timeUnit", beats);
+            int past = 0;
             for (const auto* m : markers->getChildWithTagNameIterator ("Marker"))
-                out.markers.push_back ({ numberAttr (*m, "time", 0.0), nameAttr (*m, "Marker"), markerBeats });
+                if ((int) out.markers.size() >= kMostMarkers) ++past;
+                else out.markers.push_back ({ numberAttr (*m, "time", 0.0), nameAttr (*m, "Marker"), markerBeats });
+            if (past > 0) out.skipped.add (juce::String (past) + " markers after the first " + juce::String (kMostMarkers));
         }
         if (child (*arrangement, "Points") != nullptr) out.skipped.add ("automation of the arrangement");
     }
@@ -444,17 +447,23 @@ juce::StringArray namedOnce (const juce::StringArray& names, int& count)
     return first;
 }
 
-juce::File extract (const juce::File& zipFile, const juce::String& entryPath, const juce::File& folder, juce::String& error)
+AudioArchive::AudioArchive (const juce::File& zipFile) : name (zipFile.getFileName()), zip (zipFile)
 {
-    juce::ZipFile zip (zipFile);
-    const auto* entry = zip.getEntry (entryPath);
-    if (entry == nullptr) { error = "The audio file '" + entryPath + "' is not in " + zipFile.getFileName() + "."; return {}; }
+    for (int i = 0; i < zip.getNumEntries(); ++i) entries.emplace (zip.getEntry (i)->filename, i);
+}
+
+juce::File AudioArchive::extract (const juce::String& entryPath, const juce::File& folder, juce::String& error)
+{
+    const auto found = entries.find (entryPath);
+    const auto* entry = found != entries.end() ? zip.getEntry (found->second) : nullptr;
+    if (entry == nullptr) { error = "The audio file '" + entryPath + "' is not in " + name + "."; return {}; }
     if (entry->uncompressedSize > kMaxAudioBytes) { error = "The audio file '" + entryPath + "' is larger than the " + juce::String (kMaxAudioBytes / (1024 * 1024 * 1024)) + " GB an import extracts."; return {}; }
     const auto leaf = juce::File::createLegalFileName (juce::File (entryPath.replaceCharacter ('\\', '/')).getFileName());
     if (leaf.isEmpty() || leaf == "." || leaf == ".." || leaf.containsOnly (".")) { error = "The audio file name '" + entryPath + "' is not usable."; return {}; }
     if (! folder.isDirectory() && ! folder.createDirectory()) { error = "The folder " + folder.getFullPathName() + " cannot be made."; return {}; }
     auto target = folder.getChildFile (leaf);
-    for (int n = 2; target.exists(); ++n)
+    auto& n = nextNumber.emplace (target.getFullPathName().toLowerCase(), 2).first->second;
+    for (; target.exists(); ++n)
         target = folder.getChildFile (juce::File (leaf).getFileNameWithoutExtension() + " " + juce::String (n) + juce::File (leaf).getFileExtension());
     std::unique_ptr<juce::InputStream> in (zip.createStreamForEntry (*entry));
     juce::FileOutputStream out (target);
