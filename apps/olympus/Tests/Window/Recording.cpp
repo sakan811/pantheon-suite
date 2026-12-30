@@ -201,6 +201,177 @@ void section18()
                          && std::abs (clips[0].audio->getSample (0, (int) clips[0].offset) - 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 440.0 * 214.0 / 48000.0)) < 1e-4f,
                      "and the first sample it plays (file sample 214) is the sine there: none of the sound is lost");
     }
+
+    // The loop is closed: what the device plays comes back on input 1 after the latencies it reports, as from a player who is exactly in time. So
+    // whatever is played at a beat must be recorded at that beat, wherever in the session a plugin is late.
+    std::printf ("     A closed loop: the metronome, the music and a take of either are on the beat, whichever chain is late\n");
+    {
+        const auto settings18 = tempFolder().getChildFile ("loop18.xml");
+        constexpr int kBeat = 24000, kIn = 100, kOut = 50;
+        const auto music = []
+        {
+            juce::AudioBuffer<float> b (2, 60000);
+            b.clear();
+            for (int ch = 0; ch < 2; ++ch)
+                juce::FloatVectorOperations::fill (b.getWritePointer (ch, kBeat), 0.4f, 60000 - kBeat);
+            auto file = tempFolder().getChildFile ("music18.wav");
+            file.deleteFile();
+            std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
+            auto writer = juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriter::Options {}.withSampleRate (48000.0).withNumChannels (2).withBitsPerSample (24));
+            writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            return file;
+        }();
+        // runs the device for `frames` frames with its output fed back; returns what was heard (the left output)
+        const auto closedLoop = [] (MainComponent& w, int frames)
+        {
+            constexpr int kBlock = 128;   // shorter than the way back, so a block's input is already played
+            std::vector<float> heard ((size_t) (kIn + kOut), 0.0f);
+            for (int at = 0; at < frames; at += kBlock)
+            {
+                float left[kBlock] {}, right[kBlock] {};
+                std::vector<float> in (heard.end() - (kIn + kOut), heard.end() - (kIn + kOut) + kBlock), silent ((size_t) kBlock, 0.0f);
+                const float* inPtr[4] = { in.data(), silent.data(), silent.data(), silent.data() };
+                float* outPtr[2] = { left, right };
+                w.io.deviceBlock (inPtr, 4, outPtr, 2, kBlock);
+                heard.insert (heard.end(), left, left + kBlock);
+            }
+            heard.erase (heard.begin(), heard.begin() + kIn + kOut);
+            return heard;
+        };
+        const auto onset = [] (const float* data, int from, int to)
+        {
+            for (int i = from; i < to; ++i)
+                if (std::abs (data[i]) > 0.01f)
+                    return i;
+            return -1;
+        };
+        struct Late { const char* where; bool track, master, monitor; int total; };
+        for (const auto& late : { Late { "no chain", false, false, false, 0 }, Late { "a track's chain", true, false, false, 64 }, Late { "the master chain", false, true, false, 64 },
+                                  Late { "the monitor chain", false, false, true, 64 }, Late { "all three", true, true, true, 192 } })
+            for (const bool click : { false, true })
+            {
+                settings18.deleteFile();
+                settings18.getSiblingFile ("monitor.xml").deleteFile();
+                auto w = makeWindow (true, settings18);
+                juce::String error;
+                bool built = true;
+                w->session.addEmptyTrack ("Take");
+                built = built && w->session.setTrackArm (0, true, error) && w->session.setTrackInput (0, 0, -1, error);
+                w->session.tracks[0]->monitor = MonitorMode::Off;   // else the loop feeds itself
+                if (! click)
+                    w->addTracks ({ music.getFullPathName() });
+                w->session.addEmptyTrack ("Late");
+                if (late.track) built = built && w->session.addPlugin ((int) w->session.tracks.size() - 1, "test delay", -1, error);
+                if (late.master) built = built && w->session.addMasterPlugin ("test delay", -1, error);
+                if (late.monitor) built = built && w->session.addMonitorPlugin ("test delay", -1, error);
+                w->session.metronomeOn = click;
+                w->setDeviceForTest (fakeDevice (48000.0, kIn, kOut));
+                w->seek (0);
+                built = built && w->startRecording();
+                test::check (built, juce::String ("a take with latency in ") + late.where + ": " + error);
+                const auto heard = closedLoop (*w, 384 * 128);
+                w->stopRecording();
+                const char* what = click ? "the metronome" : "the music";
+                const int at = onset (heard.data(), kBeat / 2, (int) heard.size());
+                test::check (std::abs (at - kBeat - late.total) <= 1, test::fmt ("%s's beat 2 is heard %d samples late with latency in %s (wanted %d)", what, at - kBeat, late.where, late.total));
+                const auto& clips = w->session.tracks[0]->clips;
+                const int file = clips.empty() || clips[0].audio == nullptr ? -1 : onset (clips[0].audio->getReadPointer (0), kBeat / 2, clips[0].audio->getNumSamples());
+                const int placed = file < 0 ? -1 : (int) (clips[0].start + file - clips[0].offset);
+                test::check (std::abs (placed - kBeat) <= 1, test::fmt ("and a take of %s has it at sample %d, on the beat (latency in %s)", what, placed, late.where));
+            }
+
+        // the count-in is as late as the music that follows it, and its last click is not lost when that is later than the click itself (300 bpm)
+        for (const int samples : { 64, 12000 })
+        {
+            settings18.deleteFile();
+            settings18.getSiblingFile ("monitor.xml").deleteFile();
+            auto w = makeWindow (true, settings18);
+            juce::String error;
+            w->session.addEmptyTrack ("Take");
+            bool built = w->session.setTrackArm (0, true, error) && w->session.setTrackInput (0, 0, -1, error) && w->editor.setTempo (0.0, 300.0, error);
+            constexpr int kFast = 9600;
+            test::addStandIn (w->session.catalog, "Late Track", samples);
+            built = built && w->session.addPlugin (0, "Late Track", -1, error) && w->session.addMonitorPlugin ("test delay", -1, error);
+            w->session.metronomeOn = true;
+            w->settings.countInBars = 1;
+            w->setDeviceForTest (fakeDevice (48000.0, kIn, kOut));
+            w->seek (4 * kFast);
+            test::check (built && w->startRecording(), "a take with a count-in and a late chain: " + error);
+            const auto heard = closedLoop (*w, 512 * 128);
+            w->stopRecording();
+            juce::String wrong;
+            for (int beat = 0; beat < 5; ++beat)   // four of the count-in, then the first of the take
+            {
+                const int wanted = beat * kFast + samples + 64;
+                const int from = juce::jmax (0, wanted - 1000), at = onset (heard.data(), from, juce::jmin (wanted + 1000, (int) heard.size()));
+                // the take's first beat fades in with the transport's start, so it is heard some samples later
+                if (at < 0 || at - wanted < -1 || at - wanted > (beat == 4 ? 60 : 1))
+                    wrong << " beat " << beat << " at " << at << " not " << wanted;
+            }
+            test::check (wrong.isEmpty(), "the count-in and the metronome after it keep one beat with " + juce::String (samples) + " samples of latency" + wrong);
+        }
+
+        // over a loop's wrap in the middle of a click, and after a locate, the click stays where it is with no latency, only later
+        std::vector<float> heardBy[2];
+        for (const bool isLate : { false, true })
+        {
+            settings18.deleteFile();
+            settings18.getSiblingFile ("monitor.xml").deleteFile();
+            auto w = makeWindow (true, settings18);
+            juce::String error;
+            w->session.addEmptyTrack ("Empty");
+            test::check (! isLate || (w->session.addPlugin (0, "test delay", -1, error) && w->session.addMasterPlugin ("test delay", -1, error)), "a late track and master " + error);
+            w->session.metronomeOn = true;
+            w->session.loopOn = true;
+            w->session.loopStart = 0;
+            w->session.loopEnd = kBeat + 300;
+            w->setDeviceForTest (fakeDevice());
+            w->seek (0);
+            w->togglePlay();
+            auto& heard = heardBy[isLate ? 1 : 0];
+            heard = closedLoop (*w, 300 * 128);
+            w->seek (12000);
+            const auto after = closedLoop (*w, 200 * 128);
+            heard.insert (heard.end(), after.begin(), after.end());
+
+            // a locate in the middle of a click: what of it is still on its way is dropped with the tracks' own delayed audio
+            w->seek (kBeat - 100);
+            const auto click = closedLoop (*w, 3 * 128);
+            w->seek (12000);
+            const auto quiet = closedLoop (*w, 80 * 128);
+            const auto loud = [] (const std::vector<float>& x, size_t from) { float most = 0.0f; for (size_t i = from; i < x.size(); ++i) most = juce::jmax (most, std::abs (x[i])); return most; };
+            test::check (loud (click, 0) > 0.05f && loud (quiet, 128) == 0.0f, test::fmt ("after a locate out of a click there is no rest of it (%.4f)", loud (quiet, 128)));
+        }
+        const auto differs = [&heardBy] (int from, int to)
+        {
+            float most = 0.0f;
+            for (int i = from; i < to; ++i)
+                most = juce::jmax (most, std::abs (heardBy[1][(size_t) (i + 128)] - heardBy[0][(size_t) i]));
+            return most;
+        };
+        const auto loudest = [&heardBy] (int from, int to)
+        {
+            float most = 0.0f;
+            for (int i = from; i < to; ++i) most = juce::jmax (most, std::abs (heardBy[0][(size_t) i]));
+            return most;
+        };
+        test::check (loudest (kBeat, kBeat + 1000) > 0.2f && differs (1000, 38000) < 1.0e-5f, test::fmt ("a click that the loop's wrap cuts is the same with a late chain, only later (%.6f apart)", differs (1000, 38000)));
+        test::check (loudest (50000, 51000) > 0.1f && differs (39500, 63000) < 1.0e-5f, test::fmt ("and so are the clicks after a locate (%.6f apart)", differs (39500, 63000)));
+
+        // playing goes on until the last sample has come out of the master chain
+        settings18.deleteFile();
+        settings18.getSiblingFile ("monitor.xml").deleteFile();
+        auto w = makeWindow (true, settings18);
+        juce::String error;
+        w->addTracks ({ makeDcWav ("end18.wav", 0.5f, 4800).getFullPathName() });
+        const bool built = w->session.addMasterPlugin ("test delay", -1, error);
+        w->setDeviceForTest (fakeDevice());
+        w->seek (0);
+        w->togglePlay();
+        const auto heard = closedLoop (*w, 64 * 128);
+        test::check (built && ! w->isPlaying() && w->position() == 4864 && std::abs (heard[4800 + 32]) > 0.1f,
+                     test::fmt ("the end of the audio waits for the master chain: stopped at %d, and sample 4832 is %.2f", (int) w->position(), heard[4800 + 32]));
+    }
 }
 
 void section62()

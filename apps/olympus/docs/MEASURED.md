@@ -108,6 +108,7 @@ One claim per line; `[n]` is the group (`OlympusTests`) or section (`OlympusUiCh
 ### Recording and monitoring
 
 - [42] The loop's join and the end of the audio step no more than the material does, with up to 192 samples of latency; a loop whose sides meet is not changed.
+- [18] In a closed loop (the output fed back to the input), the metronome, the count-in, the music and a take of them are on the beat within a sample, with latency in a track's chain, the master chain, the monitor chain and all three.
 - Recording inputs and latencies, the punch lane and count-in, `MON`, take lanes.
 - `MONITOR` strip, bypass and `monitor.xml`.
 

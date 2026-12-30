@@ -615,6 +615,11 @@ private:
         std::atomic<bool> countInReading { false };
         juce::int64 countInTotal = 0;
         TempoMap countInMap;
+        // The clicks are heard as late as the music after them (countInDelay: the mix's and the monitor chain's latency). What of the last one is still
+        // due when the count-in ends goes on over the take's first countInTail frames. Stored after countInLeft, and read as the map is.
+        juce::int64 countInDelay = 0;
+        std::atomic<juce::int64> countInTail { 0 };
+        void addCountInTail (const juce::AudioSourceChannelInfo& info, int from, int count);
         juce::AudioBuffer<float> chunk { 2, kBlockSize };
     };
 
@@ -679,7 +684,7 @@ private:
         arrange.playhead = pos;
         pianoRoll.playhead = pos;
     }
-    juce::int64 endOfPlay() const { return session.length() + session.maxLatency(); }
+    juce::int64 endOfPlay() const { return session.length() + session.mixLatency(); }
     void readDevice();                              // the device as it is now, into `device`
     void adoptDeviceRate();                         // the session takes the device's rate (converting a project opened at another one); message thread
     void deviceChanged();                           // a change of the device: read it, save its state, end a take that cannot go on

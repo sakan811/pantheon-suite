@@ -221,15 +221,11 @@ juce::File MainComponent::recordingFolder() const
 }
 
 // The latency the takes are placed earlier by: the device's input and output latency, the extra latency in the settings, the monitor
-// chain's (what is heard late) and the longest track chain's (the tracks are delayed to line up with it, Session::updateLatenciesLocked,
-// so the mix is heard that much late). Fixed at REC, so the take lines up with what was heard then.
+// chain's (what is heard late) and the mix's: the longest track chain's (the tracks are delayed to line up with it,
+// Session::updateLatenciesLocked) and the master chain's. Fixed at REC, so the take lines up with what was heard then.
 void MainComponent::setTakeLatency()
 {
-    int chains = 0;
-    {
-        const juce::ScopedLock sl (session.lock);
-        chains = session.maxLatency();
-    }
+    const int chains = session.mixLatency();
     takeLatency = (juce::int64) device.inputLatency + device.outputLatency + settings.extraLatencySamples + session.monitorLatency() + chains;
     // a MIDI take is heard through the outputs, not the audio inputs: the input latency is not in its placement
     takeMidiLatency = (juce::int64) device.outputLatency + settings.extraLatencySamples + session.monitorLatency() + chains;
@@ -361,8 +357,10 @@ bool MainComponent::startRecording()
             return false;
         }
         source.countInMap = clickMap;
+        source.countInDelay = (juce::int64) session.mixLatency() + session.monitorLatency();
         source.countInTotal = total;
         source.countInLeft.store (total);
+        source.countInTail.store (source.countInDelay);
     }
     source.playing = true;
     session.recording = true;
@@ -422,6 +420,7 @@ void MainComponent::stopRecording (const juce::String& problem)
 {
     if (! recorder.isRecording())
         return;
+    source.countInTail.store (0);
     source.countInLeft.store (0);   // a stop during the count-in: the take has no frames, so it is no clip and no error
     source.playing = false;
     // the transport's position at the stop: a note still held ends there (finishRecordingTakes)

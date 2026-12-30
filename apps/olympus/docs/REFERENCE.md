@@ -112,7 +112,7 @@ The MCP server's own tools and rules are in [MCP.md](MCP.md); what was measured 
 - Right-click the ruler to add a tempo at the nearest beat or a time signature at the nearest bar line.
 - Right-click one that is there to change it, remove it or let the tempo glide to the next (the first ones stay).
 - Pink flags are tempos, `>` one that glides; mauve flags are time signatures. A tempo added inside a glide ends the glide there.
-- Grid (`bar`, `1/2–1/32`), snap, named markers, loop, and a metronome (not in stems).
+- Grid (`bar`, `1/2–1/32`), snap, named markers, loop, and a metronome (not in stems). Its click and the count-in are heard as late as the music, whichever chain has the latency. Tests `[18]` of `OlympusUiCheck`.
 
 ## Mixing
 

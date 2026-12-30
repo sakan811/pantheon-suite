@@ -457,6 +457,8 @@ public:
     juce::int64 endOfAudio() const { return length(); }
     // Message thread (the audio thread reads cachedMaxLatency, kept by updateLatenciesLocked).
     int maxLatency() const;
+    // How late the mix leaves the master chain: the longest route's latency and the master chain's. Message thread.
+    int mixLatency() const { const juce::ScopedLock sl (lock); return maxLatency() + masterLatencyLocked(); }
 
     // Whether the track is heard: not muted, and (when anything is soloed) soloed or solo-isolated.
     static bool audible (const Track& t, bool anySolo)
@@ -1075,6 +1077,7 @@ private:
     std::vector<int> cachedInLat;
     std::vector<int> cachedOutLat;
     int cachedMaxLatency = 0;                 // the longest route (maxLatency), kept for the audio thread
+    DelayLine clickDelay;                     // the metronome's: the longest route's and the master chain's latency (updateLatenciesLocked)
     std::vector<bool> cachedAudibleScratch, cachedPreOnlyScratch;   // preOnly: muted, but its pre-fader sends still sound
     // The scheduler (computeScheduleLocked): the levels in topological order, the tracks that run on the audio thread whatever the workers do,
     // and a flag that the levels are usable (false: a cycle, or levels out of topological order, and the serial loop runs).
@@ -1424,10 +1427,8 @@ public:
     // (F5) draws its clicks on a tempo map of its own, on the transport's thread.
     static void addMetronomeWith (juce::AudioBuffer<float>& out, juce::int64 start, const TempoMap& map, bool on);
 
-    void addMetronome (juce::AudioBuffer<float>& out, juce::int64 start) const
-    {
-        addMetronomeWith (out, start, tempo, metronomeOn);
-    }
+    // The session's own click, as late as the music leaves the master chain (clickDelay), so the two are heard together. Audio thread, under the lock.
+    void addMetronome (juce::AudioBuffer<float>& out, juce::int64 start);
 
 private:
 
