@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
+#include <map>
 #include <set>
 #include <utility>
 
@@ -69,6 +70,8 @@ std::vector<PlannedClip> planClips (const dawproject::Parsed& parsed, const Impo
     std::vector<PlannedClip> plan;
     const double rate = timeline.rate();
     auto warpsLeft = kMostWarpsTogether;
+    std::map<juce::String, const Source*> byEntry;
+    if (sources != nullptr) for (const auto& s : *sources) byEntry[s.entry] = &s;
     int track = -1;
     for (const auto& t : parsed.tracks)
     {
@@ -92,7 +95,7 @@ std::vector<PlannedClip> planClips (const dawproject::Parsed& parsed, const Impo
             auto sourceLength = (juce::int64) 0;
             if (sources != nullptr)
             {
-                for (const auto& s : *sources) if (s.entry == c.entry) p.source = &s;
+                if (const auto found = byEntry.find (c.entry); found != byEntry.end()) p.source = found->second;
                 if (p.source == nullptr || p.source->audio == nullptr)
                 {
                     notes.add ("the audio file '" + c.entry + "' cannot be read (its clips on '" + t.name + "' are left out)");
@@ -217,9 +220,9 @@ bool makeAutomation (Session& session, Editor& editor, int track, const dawproje
     std::vector<AutoPoint> points;
     points.reserve (au.points.size());
     {
-        const juce::ScopedLock sl (session.lock);
+        const TempoLookup tempo ([&session] { const juce::ScopedLock sl (session.lock); return session.tempo; }());
         for (const auto& p : au.points)
-            points.push_back ({ (juce::int64) std::llround (session.tempo.beatsToSamples (juce::jlimit (0.0, TempoMap::kMaxBeat, p.beat))),
+            points.push_back ({ (juce::int64) std::llround (tempo.beatsToSamples (juce::jlimit (0.0, TempoMap::kMaxBeat, p.beat))),
                                 au.parameter == "volume" ? dbToAutoNorm ((float) p.value) : (float) p.value, p.hold ? AutoCurveType::Step : AutoCurveType::Linear });
     }
     return editor.replaceAutomationPoints (track, au.parameter, std::move (points), error);
@@ -383,11 +386,12 @@ Result run (Session& session, Editor& editor, const juce::File& file, const juce
 
     // the files the clips that are heard play (an import deletes those no clip of its plan takes); whether one is does not depend on the rate
     juce::StringArray entries;
+    std::set<juce::String> known;
     const ImportTimeline nominal (map, map.sampleRate > 0.0 ? map.sampleRate : 48000.0);
     for (const auto& t : parsed.tracks)
         if (holdsAudio (t))
             for (const auto& c : t.clips)
-                if (placeClip (c, nominal).result == PlacedClip::Result::heard) entries.addIfNotAlreadyThere (c.entry);
+                if (placeClip (c, nominal).result == PlacedClip::Result::heard && known.insert (c.entry).second) entries.add (c.entry);
     if (dryRun)
     {
         const auto plan = planClips (parsed, nominal, nullptr, skipped);
