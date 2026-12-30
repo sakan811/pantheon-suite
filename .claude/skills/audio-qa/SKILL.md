@@ -26,7 +26,7 @@ Never call `olympus:new_project` or `olympus:open_project` from parallel subagen
    - True peak `<= -1.0 dBTP` and `0` clipped samples
    - Crest factor / PLR healthy relative to source
    - 6-band tonal balance reports `ok` across all bands
-   - `resonance_rings: []` and `harshness.detected: false`
+   - `resonance_rings: []` and `harshness.detected: false` (`null`: not measured, which is no pass)
    - `stereo.correlation_mean >= 0.75`
    - `mono_loss_db <= 0.5 dB` and `low_end_mono_loss_db <= 0.1 dB`
    - L/R balance near `0 dB`

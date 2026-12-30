@@ -60,7 +60,7 @@ inline juce::var AnalysisResult::toVar() const
             bo->setProperty ("lo_hz", b.loHz);
             bo->setProperty ("hi_hz", b.hiHz);
             bo->setProperty ("measured_db", b.status != "not_measured" ? juce::var (b.measuredDb) : juce::var());
-            bo->setProperty ("target_db", b.targetDb);
+            bo->setProperty ("target_db", b.status != "not_measured" ? juce::var (b.targetDb) : juce::var());
             bo->setProperty ("delta_db", b.status != "not_measured" ? juce::var (b.deltaDb) : juce::var());
             bo->setProperty ("status", b.status);
             bandArr.add (juce::var (bo));
@@ -93,9 +93,9 @@ inline juce::var AnalysisResult::toVar() const
         spec->setProperty ("resonance_rings", ringArr);
 
         auto* ho = new juce::DynamicObject();
-        ho->setProperty ("detected", harshness.detected);
-        ho->setProperty ("worst_freq_hz", harshness.worstFreqHz);
-        ho->setProperty ("jump_db", harshness.jumpDb);
+        ho->setProperty ("detected", harshness.measured ? juce::var (harshness.detected) : juce::var());
+        ho->setProperty ("worst_freq_hz", harshness.measured ? juce::var (harshness.worstFreqHz) : juce::var());
+        ho->setProperty ("jump_db", harshness.measured ? juce::var (harshness.jumpDb) : juce::var());
         spec->setProperty ("harshness", juce::var (ho));
 
         root->setProperty ("spectrum", juce::var (spec));
@@ -111,7 +111,8 @@ inline juce::var AnalysisResult::toVar() const
 
         auto* bc = new juce::DynamicObject();
         for (int b = 0; b < pdsp::bands::kCount; ++b)
-            bc->setProperty (pdsp::bands::kBands[static_cast<size_t> (b)].name, bandCorrelation[static_cast<size_t> (b)]);
+            bc->setProperty (pdsp::bands::kBands[static_cast<size_t> (b)].name,
+                             bands[static_cast<size_t> (b)].status != "not_measured" ? juce::var (bandCorrelation[static_cast<size_t> (b)]) : juce::var());
         st->setProperty ("band_correlation", juce::var (bc));
         root->setProperty ("stereo", juce::var (st));
     }
