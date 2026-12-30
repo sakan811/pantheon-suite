@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 The Pantheon authors
 #
-# PreToolUse hook (.claude/settings.json): refuses the few actions CLAUDE.md never allows, with what to do instead. It is a seat belt, not a
+# PreToolUse hook (.claude/settings.json): refuses the few actions CLAUDE.md never allows, with what to do instead, and what would
+# publish a private detail (scripts/private.py): in a commit, a push, a pull request, a web request or a page. It is a seat belt, not a
 # wall: a command it cannot parse passes, and the branch protection on GitHub is what holds. Exit 2 blocks; its stderr goes to the agent.
 import json, os, re, subprocess, sys
 
@@ -17,13 +18,53 @@ def is_branch(root, name, here_only=False):
     return any(subprocess.run(["git", "-C", root, "show-ref", "--verify", "-q", r]).returncode == 0 for r in refs)
 
 
+unsure = []   # said to the user once the call is let through
+
+
+def keep_private(root, what, mode, *args, given=""):   # scripts/private.py says what would give away the person or the machine
+    script = os.path.join(root, "scripts/private.py")
+    if not os.path.isfile(script): return
+    r = subprocess.run([sys.executable, "-I", script, mode, *args], input=given.encode("utf-8", "replace"), capture_output=True, cwd=root)
+    if r.returncode == 1 and r.stdout:
+        stop("This %s would give away the person or the machine (docs/conventions.md, Private details):\n%s  Say it without them: a path from the repository's root, "
+             "`~`, a made-up name. Only the user decides that something is meant to be public: ask, and do not go round this." % (what, r.stdout.decode("utf-8", "replace")))
+    if r.returncode:   # a check that is broken must not stop all work, nor pass in silence
+        unsure.append("Not checked for private details (%s): %s" % (what, r.stderr.decode("utf-8", "replace").strip()[-300:]))
+
+
+def told(value):   # the texts of a tool call, without the local files it names
+    if isinstance(value, dict): return "\n".join(told(v) for k, v in value.items() if k not in ("path", "file_path"))
+    return "\n".join(map(told, value)) if isinstance(value, list) else str(value)
+
+
+def named(value, here):   # those files
+    if isinstance(value, dict):
+        own = [os.path.join(here, v) for k, v in value.items() if k in ("path", "file_path") and isinstance(v, str)]
+        return [p for p in own if os.path.isfile(p)] + named(list(value.values()), here)
+    return [p for v in value for p in named(v, here)] if isinstance(value, list) else []
+
+
+def known(root, rev): return subprocess.run(["git", "-C", root, "rev-parse", "-q", "--verify", rev], capture_output=True).returncode == 0
+
+
+def named_refs(rest): return [a for a in rest if not a.startswith("-")][1:]   # what a push names after the remote
+
+
 def main():
     call = json.load(sys.stdin)
     root = os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or call.get("cwd") or ".")
     tool, args = call.get("tool_name", ""), call.get("tool_input") or {}
     branch = subprocess.run(["git", "-C", root, "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
 
+    # what goes to a web service or becomes a page; the servers of this machine (Olympus and the plugins) are told its paths, and that is right
+    if tool in ("WebFetch", "WebSearch", "Artifact") or re.match(r"mcp__.*(publish|upload|comment|edit_version|pull_request|issue)", tool):
+        if files := named(args, call.get("cwd") or root): keep_private(root, "page", "files", *files)
+        return keep_private(root, "request", "text", given=told(args))
+
     if tool == "Bash":
+        if re.search(r"\b(gh|curl|wget)\s|\bgit\b.*\b(commit|tag|notes)\b", args.get("command", ""), re.S):
+            keep_private(root, "command", "command", os.path.realpath(call.get("cwd") or root), given=args["command"])
+        adds, tracked = [], False   # what `git add` puts into the commit that follows it
         # what a quoted message or a here-document says is not a command
         text = re.sub(r"<<-?\s*(['\"]?)(\w+)\1.*?^\s*\2\s*$", "", args.get("command", ""), flags=re.S | re.M)
         text = re.sub(r"\\\n", " ", text)  # a continued line is one command
@@ -95,19 +136,27 @@ def main():
                     branch, made = to, made or new
             if verb == "worktree" and "add" in rest:
                 stop("No git worktrees in this repository (CLAUDE.md, Branches): use a plain `git switch -c <topic>`.")
-            named = [a for a in rest if not a.startswith("-")][1:]   # what a push names after the remote
-            here_too = verb == "commit" or verb == "push" and (not named or {"HEAD", "@"} & set(named))   # it acts on the current branch
+            refs = named_refs(rest)
+            here_too = verb == "commit" or verb == "push" and (not refs or {"HEAD", "@"} & set(refs))   # it acts on the current branch
             if here_too and branch != "main" and "main" in maybe:
                 stop("The switch to %s may fail, and this %s then runs on main: join them with `&&`, or start with `set -e`." % (branch, verb))
             if verb == "commit" and branch == "main":
                 stop("Never commit on main (CLAUDE.md, Branches): `git switch -c <topic>` first, the changes come along.")
+            if verb == "add" and {"-u", "--update"} & set(rest): tracked = True
+            elif verb == "add": adds += [os.path.join(folder, a) for a in rest if not a.startswith("-")] or [root]
+            if verb == "commit":
+                if adds or tracked or any(re.fullmatch(r"--all|-[a-z]*a[a-z]*", a) for a in rest): keep_private(root, "commit", "changes", *adds)
+                else: keep_private(root, "commit", "staged")
             if verb == "commit" and os.path.isfile(os.path.join(root, "scripts/todo.py")):
                 todo = subprocess.run([sys.executable, "-I", os.path.join(root, "scripts/todo.py"), "check"] + ["--new-branch"] * made, capture_output=True, text=True)
                 if todo.returncode == 1 and todo.stdout:   # with nothing said, the script itself is broken
                     stop("The to-do list is not in order (CLAUDE.md, One to-do list):\n" + todo.stdout)
             if verb == "push":
-                if any(re.fullmatch(r"\+?(.*:)?(refs/heads/)?main", n) for n in named) or (branch == "main" and here_too):
+                if any(re.fullmatch(r"\+?(.*:)?(refs/heads/)?main", n) for n in refs) or (branch == "main" and here_too):
                     stop("Never push to main (CLAUDE.md, Branches): push a branch; main changes only through a merged pull request.")
+                revs = [n.lstrip("+").split(":")[0] for n in refs]
+                every = [{"--all": "--branches", "--mirror": "--branches"}.get(a, a) for a in rest if a in ("--all", "--branches", "--mirror", "--tags")]
+                if "-d" not in rest and "--delete" not in rest and folder == root: keep_private(root, "push", "push", *(dict.fromkeys(r if known(root, r) else "HEAD" for r in revs if r) or (every or ["HEAD"])), *(every if revs else []))
         return
 
     path = os.path.realpath(os.path.join(root, args.get("file_path") or args.get("notebook_path") or ""))
@@ -129,5 +178,6 @@ def main():
 
 try:
     main()
+    if unsure: print(json.dumps({"systemMessage": "\n".join(unsure)}))
 except (ValueError, OSError, AttributeError, TypeError):
     pass  # not the input this expects: let the call through

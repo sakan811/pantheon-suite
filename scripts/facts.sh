@@ -168,6 +168,10 @@ for f in sys.stdin.read().split():
     bad=$(python3 -I scripts/claims.py 2>&1)
     if [ -z "$bad" ]; then say ok claims "the counts, roles, names, files and headings the documents give are the code's"; else say FAIL claims "$(echo "$bad" | head -12 | tr '\n' ';')"; fi
 
+    # nothing that gives away a person or a machine
+    bad=$(python3 -I scripts/private.py tree 2>&1); r=$?
+    if [ "$r" = 0 ]; then say ok private "no file gives away a person or a machine (scripts/private.py)"; else say FAIL private "$(echo "$bad" | head -12 | tr '\n' ';')"; fi
+
     # one to-do list, and nothing to do written elsewhere
     bad=$(python3 -I scripts/todo.py check 2>&1)
     if [ -z "$bad" ]; then say ok todo "what is left to do is in docs/TODO.md alone, and this branch's work has its item"; else say FAIL todo "$(echo "$bad" | head -12 | tr '\n' ';')"; fi

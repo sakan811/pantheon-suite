@@ -19,6 +19,9 @@ confused you and questions are all fine. A useful suggestion says:
 
 Found a vulnerability? Report it privately, see [SECURITY.md](SECURITY.md).
 
+Issues are public. Before you paste a log, a path or a screenshot, take out your name, your home folder and your machine's name;
+`scripts/private.py text < your-text.txt` finds the usual ones.
+
 ## Pull requests
 
 Pull requests are not merged. You may open one to show an idea, but expect the maintainer to implement it separately, or to
