@@ -777,6 +777,62 @@ void engineStatsOwnershipChecks()
                  test::fmt ("muted Heavy is skipped: its peak is under 2 blocks' time (its plugin would take 4.7; got %.2f)", muted.loadPeak));
 }
 
+// [142] The figures the window's engine report reads without the lock (engineFigures) against the locked ones: 12 blocks with Heavy at 15 ms in
+// 10.7 ms (each over budget), the slowest node by name for a track, the master and a tie. A reset asked for (requestEngineStatsReset) reads as
+// zero before the next block, for every reader, and that block is the first counted; a locked reset withdraws the request.
+void engineFiguresChecks()
+{
+    std::printf ("[142] Engine figures without the lock: equal to the locked ones after 12 blocks; a reset asked for reads as zero until the next block, which counts as the first; a locked reset withdraws it\n");
+    const auto front = [] (Session& s)
+    {
+        const juce::ScopedLock sl (s.lock);
+        return s.engineNodesLocked().front().name;
+    };
+    Session s;
+    test::check (s.engineFigures().slowestNode == "Master" && front (s) == "Master", "no track: the slowest node is the master, in both");
+    buildEngineSession (s, "engine-figures", 15.0);
+    s.resetEngineStats();
+    test::check (s.engineFigures().slowestNode == "Light" && front (s) == "Light", "nothing timed, so every node is equal: the first track, in both");
+    runEngineBlocks (s, 12, 512);
+    auto f = s.engineFigures();
+    {
+        const juce::ScopedLock sl (s.lock);
+        const auto& whole = s.engineStats.whole;
+        test::check (f.blocks == 12 && whole.blocks == 12, "12 blocks through processBlock: 12 counted");
+        test::check (f.loadAverage == whole.loadSum / 12.0 && f.loadPeak == whole.loadPeak && f.loadAverage > 1.4 && f.loadPeak >= f.loadAverage,
+                     test::fmt ("the average and the peak are the locked ones, at 15 ms in 10.7 ms (got %.3f and %.3f)", f.loadAverage, f.loadPeak));
+        test::check (f.overBudget == 12 && s.engineStats.overBudget == 12, "all 12 blocks are over budget");
+    }
+    test::check (f.slowestNode == "Heavy" && front (s) == "Heavy", "the slowest node is Heavy, the first of engineNodesLocked()");
+
+    s.requestEngineStatsReset();
+    f = s.engineFigures();
+    test::check (f.blocks == 0 && f.loadAverage == 0.0 && f.loadPeak == 0.0 && f.overBudget == 0, "a reset asked for: the figures read as zero before any block");
+    test::check (f.slowestNode == "Light" && front (s) == "Light" && engineNode (s, "Heavy").blocks == 0
+                     && (juce::int64) s.describe()["playback_diagnostics"]["blocks_timed"] == 0,
+                 "the locked list and describe() read as zero with them");
+    runEngineBlocks (s, 5, 512);
+    f = s.engineFigures();
+    test::check (f.blocks == 5 && f.overBudget == 5 && engineNode (s, "Heavy").blocks == 5 && f.slowestNode == "Heavy",
+                 "5 more blocks: 5 counted, for the session and for its nodes");
+
+    s.requestEngineStatsReset();
+    s.resetEngineStats();
+    test::check (! s.engineStats.resetPending.load() && s.engineStats.whole.blocks == 0, "a locked reset clears at once and withdraws the request");
+    runEngineBlocks (s, 3, 512);
+    test::check (s.engineFigures().blocks == 3, "3 blocks after it: 3 counted");
+
+    // the master chain is the slowest when its plugin is
+    Session m;
+    buildEngineSession (m, "engine-figures-master", 0.0);
+    juce::String err;
+    test::check (m.addMasterPlugin ("Test Gain", -1, err), "a Test Gain on the master: " + err);
+    if (auto* gain = m.masterChain.empty() ? nullptr : dynamic_cast<test::GainPlugin*> (m.masterChain[0]->instance.get()))
+        gain->busyMs = 5.0;
+    runEngineBlocks (m, 4, 512);
+    test::check (m.engineFigures().slowestNode == "Master" && front (m) == "Master", "a slow plugin on the master: the slowest node is the master, in both");
+}
+
 // [87] measureEngine (the get_engine_stats run): refused with its reason and the fix when there are no tracks, no sample rate, a render or a
 // take running, or a zero length or block; a run changes no project state (the XML, the dirty flag, the revision, the undo steps) and times
 // exactly the blocks its range needs (0.5 s from 0.5 s at 512 frames is ceil(24000 / 512) = 47 blocks).

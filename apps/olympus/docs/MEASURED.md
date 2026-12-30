@@ -39,6 +39,7 @@ One claim per line; `[n]` is the group (`OlympusTests`) or section (`OlympusUiCh
 - `0 dBFS` rail and NaN recovery.
 - Latency compensation across tracks (Hestia block-by-block).
 - [85]-[90] Engine stats.
+- [142] The engine figures read without `Session::lock` equal the locked ones, and a reset asked for without it reads as zero at once.
 
 ### MIDI
 

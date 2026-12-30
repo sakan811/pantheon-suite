@@ -771,20 +771,73 @@ struct Scene
     void trimStrips() { while (! strips.empty() && ! strips.back().recorded) strips.pop_back(); }
 };
 
+// What a reader gets of a node's stats: the timed blocks it was in, and its load in them as fractions of a block's time.
+struct EngineLoad
+{
+    juce::int64 blocks = 0;
+    double loadAverage = 0.0, loadPeak = 0.0;
+
+    // The one order of "slowest first": by average load, then peak. Two equal nodes keep their places (the tracks in order, then the master).
+    static bool slower (const EngineLoad& a, const EngineLoad& b) noexcept
+    {
+        return a.loadAverage != b.loadAverage ? a.loadAverage > b.loadAverage : a.loadPeak > b.loadPeak;
+    }
+};
+
 // The engine stats of one node (a track, a bus, the master): its share of each timed block as a fraction of the block's time (1 = the whole
-// block). `seconds` is this block's time, summed over the block's chunks, and is cleared when the block is recorded; the rest is over the
-// timed blocks. Written on the audio thread under Session::lock, read there or under the same lock.
+// block). `seconds` is this block's time, summed over the block's chunks, and is cleared when the block is recorded: the audio thread's own,
+// under Session::lock. The rest is over the timed blocks. It is written under Session::lock only (the timed block, a clear), so there is one
+// writer at a time and a load and a store do; it is atomic so the message thread reads it without the lock, which the callback would miss.
 struct EngineNode
 {
     double seconds = 0.0;
-    double loadSum = 0.0, loadPeak = 0.0;
-    juce::int64 blocks = 0;
+    std::atomic<double> loadSum { 0.0 }, loadPeak { 0.0 };
+    std::atomic<juce::int64> blocks { 0 };
+    static_assert (std::atomic<double>::is_always_lock_free && std::atomic<juce::int64>::is_always_lock_free, "the audio thread writes these");
+
     void addLoad (double load) noexcept
     {
-        loadSum += load;
-        if (load > loadPeak) loadPeak = load;
-        ++blocks;
+        loadSum.store (loadSum.load (std::memory_order_relaxed) + load, std::memory_order_relaxed);
+        if (load > loadPeak.load (std::memory_order_relaxed)) loadPeak.store (load, std::memory_order_relaxed);
+        // last, and released: a reader that sees this count sees the loads of every block in it
+        blocks.store (blocks.load (std::memory_order_relaxed) + 1, std::memory_order_release);
     }
+
+    void clear() noexcept
+    {
+        seconds = 0.0;
+        loadSum.store (0.0, std::memory_order_relaxed);
+        loadPeak.store (0.0, std::memory_order_relaxed);
+        blocks.store (0, std::memory_order_relaxed);
+    }
+
+    // Any thread that may read the node. A block recorded meanwhile can be in the sum and not yet in the count: one block's error, for a read-out.
+    EngineLoad read() const noexcept
+    {
+        EngineLoad r;
+        r.blocks = blocks.load (std::memory_order_acquire);
+        r.loadAverage = r.blocks > 0 ? loadSum.load (std::memory_order_relaxed) / (double) r.blocks : 0.0;
+        r.loadPeak = loadPeak.load (std::memory_order_relaxed);
+        return r;
+    }
+};
+
+// What the window's engine report says of the session (Session::engineFigures): the whole block's load, and which node is the slowest.
+struct EngineFigures : EngineLoad
+{
+    juce::int64 overBudget = 0;
+    juce::String slowestNode;
+};
+
+// The engine stats of the session (Session::engineStats); each track holds its own node.
+struct EngineStats
+{
+    EngineNode whole;                             // the blocks timed: whole.blocks is their count
+    EngineNode master;                            // the master chain's share
+    std::atomic<juce::int64> overBudget { 0 };    // blocks whose time is longer than the time they last; written as the nodes are
+    // A clear that the next locked block makes (Session::requestEngineStatsReset). Released false after the fields are cleared, so a reader
+    // that finds it false (acquire) never sees the figures from before the clear.
+    std::atomic<bool> resetPending { false };
 };
 
 // Audio thread: adds the time its scope takes to `seconds`. It reads the clock twice and allocates nothing, takes no lock.

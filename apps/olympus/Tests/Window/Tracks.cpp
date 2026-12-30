@@ -1009,7 +1009,8 @@ void section66()
 void section68()
 {
     // [68] The window's engine report (engine.json): a run is written when its first tick sees it, once a second while it runs, and at its stop;
-    // a run that starts less than a second after the last report is written at once; nothing is written when the log has no folder.
+    // a run that starts less than a second after the last report is written at once; nothing is written when the log has no folder. A run whose
+    // every tick finds Session::lock held by another thread is written like any other.
     std::printf ("[68] Engine report (engine.json): a run is written at its start, each second while it runs and at its stop; a short second run is written at once\n");
     {
         const auto dir = tempFolder().getChildFile ("engine-window");
@@ -1039,6 +1040,37 @@ void section68()
         test::check (gui::readEngineReport (file, rep, note) && rep.project.isEmpty() && rep.droppedSamples == 0 && rep.ringFillPercent == 0.0,
                      "the stop report reads back: no project yet, nothing dropped, no fill");
         test::check (rep.missedBlocks == 0 && rep.overruns == 0, "the counts of the run start at 0: the baselines are taken when it begins");
+
+        // The report takes no lock: held by another thread for a whole run, Session::lock keeps no report back, and the block the callback
+        // missed meanwhile is in the count.
+        {
+            juce::WaitableEvent held, release;
+            std::thread holder ([&]
+            {
+                const juce::ScopedLock sl (w->session.lock);
+                held.signal();
+                release.wait();
+            });
+            held.wait();
+            const bool first = tick (true, 12000.0);
+            juce::AudioBuffer<float> block (2, 512);
+            w->session.processBlock (block, 0);   // on this thread, so its try-lock fails
+            const bool second = tick (true, 13000.0);
+            gui::EngineReport during;
+            const bool read = gui::readEngineReport (file, during, note);
+            const bool last = tick (false, 13200.0);
+            release.signal();
+            holder.join();
+            test::check (first, "another thread holds the session's lock: the run's first report is written at its tick");
+            test::check (second, "the lock still held: the report a second later is written at its tick");
+            test::check (read && during.missedBlocks == 1 && during.blocksTimed == 0, "that report counts the one block that missed the lock, and none timed");
+            test::check (last, "the lock still held: the stop report is written at its tick");
+        }
+        w->session.renderBusy.store (true);
+        test::check (! tick (true, 14000.0), "while a render runs nothing is written");
+        w->session.renderBusy.store (false);
+        test::check (tick (true, 14033.0) && tick (false, 14100.0), "the first tick after the render writes the run's report");
+
         w->setDiagnosticsFileForChecks (juce::File());
         w->setPlayingForChecks (true);
         file.deleteFile();

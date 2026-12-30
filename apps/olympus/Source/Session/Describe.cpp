@@ -71,8 +71,9 @@ juce::var Session::describe() const
     // what the playback has counted: the lock's misses, the timed blocks and those over budget (the engine stats, measureEngine)
     auto* diagnostics = new juce::DynamicObject();
     diagnostics->setProperty ("missed_blocks", (juce::int64) missedBlocks.load());
-    diagnostics->setProperty ("blocks_timed", engineStats.whole.blocks);
-    diagnostics->setProperty ("over_budget_blocks", engineStats.overBudget);
+    const auto engine = engineFigures();
+    diagnostics->setProperty ("blocks_timed", engine.blocks);
+    diagnostics->setProperty ("over_budget_blocks", engine.overBudget);
     diagnostics->setProperty ("parallel_tracks", parallelTracks());
     diagnostics->setProperty ("track_workers", trackWorkers());
     root->setProperty ("playback_diagnostics", juce::var (diagnostics));
