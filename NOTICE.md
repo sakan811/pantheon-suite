@@ -13,6 +13,17 @@ warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the licence
 measures audio and gives advice from those measurements; it is a monitoring aid, not a certification or a guarantee that a
 master will pass any delivery specification, and you are responsible for the decisions you take with any of these tools.
 
+## Forks must give credit
+
+You may fork this repository, change it and share it, under the AGPL. Under section 7(b) and (c) of that licence the copyright holders add these terms
+for the original work here. Whoever passes on this work, or a work based on it, changed or not, as source or as a build, must preserve this author attribution:
+
+> Based on Pantheon by sakan811 (<https://github.com/sakan811/pantheon-suite>)
+
+A reasonable place is this file or another notice file that comes with the work and, where the work shows legal notices in its interface, those too. Do
+not misrepresent where the work comes from. The licence itself also asks you to keep the copyright lines of the source files, and to say that you
+changed the work and when (sections 4 and 5). These terms do not cover third-party software, which keeps its own.
+
 ## This repository is source only
 
 No compiled plugin is published from this repository. Releases (version tags such as v1.0.0, with notes) are source only: the
