@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <pantheon/dsp/Biquad.h>
+#include <pantheon/dsp/KWeighting.h>
 
 // Loudness as ITU-R BS.1770-4 and EBU R128 define it: K-weighting, momentary (400 ms), short-term (3 s), integrated (gated) and loudness range. Plain C++, no JUCE, nothing
 // allocated after construction (the histograms are fixed), so the audio thread can run it and a loader can run it on a file with the same code.
@@ -22,23 +22,6 @@ inline constexpr int kSubBlocksMomentary = 4, kSubBlocksShortTerm = 30; // 100 m
 inline double toLufs (double power) noexcept { return power > 1e-14 ? -0.691 + 10.0 * std::log10 (power) : -200.0; }
 inline double fromLufs (double lufs) noexcept { return std::pow (10.0, (lufs + 0.691) / 10.0); }
 
-// The two filters of BS.1770's K-weighting for any sample rate (the analog prototypes through the bilinear transform; the coefficients of the standard at 48 kHz).
-inline void kWeighting (double fs, pdsp::Biquad& shelf, pdsp::Biquad& highpass) noexcept
-{
-    {
-        const double f0 = 1681.974450955533, gain = 3.999843853973347, q = 0.7071752369554196;
-        const double k = std::tan (M_PI * f0 / fs), vh = std::pow (10.0, gain / 20.0), vb = std::pow (vh, 0.4996667741545416);
-        const double a0 = 1.0 + k / q + k * k;
-        shelf.set (vh + vb * k / q + k * k, 2.0 * (k * k - vh), vh - vb * k / q + k * k, a0, 2.0 * (k * k - 1.0), 1.0 - k / q + k * k);
-    }
-    {
-        const double f0 = 38.13547087602444, q = 0.5003270373238773;
-        const double k = std::tan (M_PI * f0 / fs);
-        const double a0 = 1.0 + k / q + k * k;
-        highpass.set (1.0, -2.0, 1.0, a0, 2.0 * (k * k - 1.0), 1.0 - k / q + k * k);
-    }
-}
-
 class LoudnessMeter
 {
 public:
@@ -47,17 +30,14 @@ public:
         fs = sampleRate;
         subLength = std::max (1, (int) std::lround (0.1 * fs));
         for (auto& c : ch)
-            kWeighting (fs, c.shelf, c.highpass);
+            c.prepare (fs);
         reset();
     }
 
     void reset() noexcept
     {
         for (auto& c : ch)
-        {
-            c.shelf.reset();
-            c.highpass.reset();
-        }
+            c.reset();
         ring.fill (0.0);
         filled = 0;
         head = 0;
@@ -71,7 +51,7 @@ public:
     // One stereo sample. (Left and right weigh 1.0 each; a mono sound is both.)
     inline void push (double l, double r) noexcept
     {
-        const double a = ch[0].highpass.process (ch[0].shelf.process (l)), b = ch[1].highpass.process (ch[1].shelf.process (r));
+        const double a = ch[0].process (l), b = ch[1].process (r);
         accumulated += a * a + b * b;
         if (++counted < subLength)
             return;
@@ -166,11 +146,6 @@ private:
     {
         std::array<double, kHistogramBins> count {}, power {};
     };
-    struct Channel
-    {
-        pdsp::Biquad shelf, highpass;
-    };
-
     static double centre (int bin) noexcept { return kHistogramBottom + kHistogramStep * bin; }
 
     double meanOfLast (int blocks) const noexcept
@@ -194,7 +169,7 @@ private:
     double fs = 48000.0, accumulated = 0.0, momentaryNow = -200.0, shortTermNow = -200.0, maxMomentaryNow = -200.0, maxShortTermNow = -200.0;
     int subLength = 4800, counted = 0, filled = 0, head = 0;
     std::array<double, kSubBlocksShortTerm> ring {};
-    std::array<Channel, 2> ch;
+    std::array<pdsp::KWeighting, 2> ch;
     Histogram gated, ranged;
 };
 } // namespace hermes

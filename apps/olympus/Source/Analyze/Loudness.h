@@ -5,6 +5,7 @@
 
 // Loudness, true peak and dynamics of a buffer.
 #include "Helpers.h"
+#include <pantheon/dsp/KWeighting.h>
 #include <pantheon/dsp/TruePeak.h>
 
 #include <algorithm>
@@ -50,7 +51,7 @@ inline LoudnessAndPeaks computeLoudnessAndPeaks (const juce::AudioBuffer<float>&
     if (numChannels == 4) { kWeight[2] = kWeight[3] = 1.41; }
     else if (numChannels == 5) { kWeight[3] = kWeight[4] = 1.41; }
     else if (numChannels == 6) { kWeight[3] = 0.0; kWeight[4] = kWeight[5] = 1.41; }
-    std::vector<KWeightingFilter> kFilters (static_cast<size_t> (numChannels));
+    std::vector<pdsp::KWeighting> kFilters (static_cast<size_t> (numChannels));
     for (auto& f : kFilters)
         f.prepare (sampleRate);
 

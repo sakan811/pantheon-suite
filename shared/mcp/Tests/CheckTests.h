@@ -86,6 +86,13 @@ inline void stems()
         test::check (*expected == 0 ? found.empty() : placed && kinds == expected, std::string (what) + ": " + (kinds.empty() ? "nothing found" : kinds));
     };
     const auto at = [] (double seconds) { return (size_t) (seconds * kRate); };
+    // The loudness every other check of level rests on: BS.1770 gives a 997 Hz tone at -20 dBFS on both sides as -20.0 LUFS.
+    for (const double rate : { 44100.0, 48000.0, 96000.0 })
+    {
+        const auto tone = [] (double t) { return 0.1 * std::sin (kTau * 997.0 * t); };
+        const double lufs = integratedLufs (make (4.0, tone, tone, rate));
+        test::check (std::fabs (lufs + 20.0) < 0.02, test::fmt ("the standard's tone reads %.3f LUFS, of -20.0", lufs));
+    }
     alone ("a clean plucked stem", clean(), "");
     alone ("a clean drum stem, with an attack every quarter second", drums(), "");
     alone ("a clean low sine at 60 Hz, a bass and no hum", make (8.0, [] (double t) { return 0.3 * std::sin (kTau * 60.0 * t) * std::min (1.0, std::min (t, 8.0 - t) / 0.1); }, [] (double t) { return 0.3 * std::sin (kTau * 60.0 * t + 0.2) * std::min (1.0, std::min (t, 8.0 - t) / 0.1); }), "");

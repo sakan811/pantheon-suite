@@ -96,27 +96,25 @@ int main()
     std::printf ("\n[1] Loudness\n");
     {
         const auto m = feed (sine (1000.0, -23.0, 20.0));
-        check (std::fabs (m.integrated() + 23.0) < 0.1 && std::fabs (m.momentary() + 23.0) < 0.1 && std::fabs (m.shortTerm() + 23.0) < 0.1,
+        check (std::fabs (m.integrated() + 23.0) < 0.02 && std::fabs (m.momentary() + 23.0) < 0.02 && std::fabs (m.shortTerm() + 23.0) < 0.02,
                fmt ("a stereo 1 kHz sine at -23 dBFS reads %.2f LUFS integrated, %.2f momentary, %.2f short-term (EBU Tech 3341: -23.0 +-0.1)", m.integrated(), m.momentary(), m.shortTerm()));
         double worst = 0.0;
         for (const double fs : { 44100.0, 88200.0, 96000.0, 192000.0 })
             worst = std::fmax (worst, std::fabs (feed (sine (1000.0, -23.0, 10.0, fs), fs).integrated() + 23.0));
-        check (worst < 0.1, fmt ("the same at 44.1, 88.2, 96 and 192 kHz, within %.3f LU: the K-weighting is made for each rate", worst));
-        // The K-weighting itself, against the analog prototypes of the standard (a shelf of +4 dB around 1.7 kHz and a high-pass at 38 Hz) at five frequencies.
+        check (worst < 0.02, fmt ("the same at 44.1, 88.2, 96 and 192 kHz, within %.3f LU: the K-weighting is made for each rate", worst));
+        // The K-weighting itself, against the coefficients that BS.1770-4 prints for 48 kHz (tables 1 and 2), at five frequencies.
         {
-            const auto analogDb = [] (double hz)
+            const auto tableDb = [] (double hz)
             {
-                const std::complex<double> s (0.0, 2.0 * M_PI * hz);
-                const double w1 = 2.0 * M_PI * 1681.974450955533, q1 = 0.7071752369554196, vh = std::pow (10.0, 3.999843853973347 / 20.0), vb = std::pow (vh, 0.4996667741545416);
-                const double w2 = 2.0 * M_PI * 38.13547087602444, q2 = 0.5003270373238773;
-                const auto shelf = (vh * s * s + vb * w1 / q1 * s + w1 * w1) / (s * s + w1 / q1 * s + w1 * w1);
-                const auto high = (s * s) / (s * s + w2 / q2 * s + w2 * w2);
+                const auto z = std::polar (1.0, -2.0 * M_PI * hz / 48000.0);
+                const auto shelf = (1.53512485958697 - 2.69169618940638 * z + 1.19839281085285 * z * z) / (1.0 - 1.69065929318241 * z + 0.73248077421585 * z * z);
+                const auto high = (1.0 - 2.0 * z + z * z) / (1.0 - 1.99004745483398 * z + 0.99007225036621 * z * z);
                 return 20.0 * std::log10 (std::abs (shelf * high));
             };
             double worstDb = 0.0;
             for (const double hz : { 30.0, 100.0, 500.0, 1000.0, 4000.0 })
-                worstDb = std::fmax (worstDb, std::fabs ((feed (sine (hz, -23.0, 10.0)).integrated() + 23.0 + 0.691) - analogDb (hz))); // the reading is the weighting less the standard's 0.691 offset
-            check (worstDb < 0.1, fmt ("the K-weighting: the loudness of a -23 dBFS sine at 30, 100, 500 Hz, 1 and 4 kHz follows the standard's analog prototypes within %.3f dB (100 Hz %+.2f, 4 kHz %+.2f dB)", worstDb, analogDb (100.0), analogDb (4000.0)));
+                worstDb = std::fmax (worstDb, std::fabs ((feed (sine (hz, -23.0, 10.0)).integrated() + 23.0 + 0.691) - tableDb (hz))); // the reading is the weighting less the standard's 0.691 offset
+            check (worstDb < 0.02, fmt ("the K-weighting: the loudness of a -23 dBFS sine at 30, 100, 500 Hz, 1 and 4 kHz follows the standard's table within %.3f dB (100 Hz %+.2f, 4 kHz %+.2f dB)", worstDb, tableDb (100.0), tableDb (4000.0)));
         }
         // Gating: a quiet passage does not count, nor does silence.
         const auto quiet = feed (join ({ sine (1000.0, -23.0, 10.0), sine (1000.0, -36.0, 5.0), sine (1000.0, -23.0, 10.0) }));
@@ -130,8 +128,8 @@ int main()
                fmt ("a step from silence to -20: after 0.5 s the momentary is %.2f and the short-term %.1f; after 3 s the short-term is %.2f", step.momentary(), step.shortTerm(), longer.shortTerm()));
         // The maxima since the reset (EBU Tech 3341): a loud passage then a quiet one keeps the loud one's reading; a window that is not full does not count.
         const auto peaks = feed (join ({ sine (1000.0, -20.0, 5.0), sine (1000.0, -30.0, 5.0) }));
-        check (std::fabs (peaks.maxMomentary() + 20.04) < 0.1 && std::fabs (peaks.maxShortTerm() + 20.04) < 0.1 && peaks.momentary() < -29.0,
-               fmt ("5 s at -20 then 5 s at -30: max momentary %.2f and max short-term %.2f (-20.04 expected) while the momentary now reads %.2f", peaks.maxMomentary(), peaks.maxShortTerm(), peaks.momentary()));
+        check (std::fabs (peaks.maxMomentary() + 20.0) < 0.02 && std::fabs (peaks.maxShortTerm() + 20.0) < 0.02 && peaks.momentary() < -29.0,
+               fmt ("5 s at -20 then 5 s at -30: max momentary %.2f and max short-term %.2f (-20.0 expected) while the momentary now reads %.2f", peaks.maxMomentary(), peaks.maxShortTerm(), peaks.momentary()));
         check (feed (sine (1000.0, -20.0, 0.3)).maxMomentary() < -150.0 && feed (sine (1000.0, -20.0, 2.0)).maxShortTerm() < -150.0, "a window that is not full yet (0.3 s, 2 s) gives no maximum");
         {
             auto m = feed (sine (1000.0, -20.0, 5.0));

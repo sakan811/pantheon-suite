@@ -118,16 +118,15 @@ namespace liveLoudnessTests
         std::printf ("[118] Live loudness: momentary, short-term and integrated against the offline BS.1770 measure (tone, noise), the gate, reset, no allocation, non-finite input, the session's master\n");
         const double rate = 48000.0;
 
-        // (a) a 1 kHz stereo sine at -20 dBFS for 5 s: a steady tone, -20.7 LUFS (K-weighting is flat at 1 kHz)
+        // (a) a 1 kHz stereo sine at -20 dBFS for 5 s: a steady tone, -20.0 LUFS (BS.1770: 0 dBFS at 997 Hz on one channel is -3.01)
         const auto tone = sine (rate, (int) (5.0 * rate), 0.1f, 1000.0);
         compareWithOffline ("the 1 kHz tone", tone, rate, 0.1);
         {
             LiveLoudness meter;
             meter.prepare (rate);
             feed (meter, tone);
-            // -20.69 LUFS before K-weighting; the K curve adds about 0.65 dB at 1 kHz, so the tone reads -20.04
-            test::check (std::abs (meter.integratedLufs() - (-20.04)) < 0.1,
-                         test::fmt ("the tone at -20 dBFS reads %.2f LUFS integrated (-20.04 expected: -20.69 plus the K curve at 1 kHz)", meter.integratedLufs()));
+            test::check (std::abs (meter.integratedLufs() - (-20.0)) < 0.02,
+                         test::fmt ("the tone at -20 dBFS reads %.2f LUFS integrated (-20.00 expected, as BS.1770 defines it)", meter.integratedLufs()));
         }
 
         // (b) a pink-ish noise at about -20 dB: the statistics of the blocks differ from the tone's, the same tolerance
@@ -276,8 +275,8 @@ namespace liveLoudnessTests
                     other.join();
                 }
                 m.processBlock (out, to);
-                test::check (silent == -120.0 && m.missedBlocks.load() == (to - from) / block && std::abs (m.liveLoudness.momentaryLufs() + 20.04) < 0.05,
-                             test::fmt ("%d blocks missed the lock and are measured by the next: momentary %.3f LUFS (-20.04 expected, %.0f before)", (int) m.missedBlocks.load(), m.liveLoudness.momentaryLufs(), silent));
+                test::check (silent == -120.0 && m.missedBlocks.load() == (to - from) / block && std::abs (m.liveLoudness.momentaryLufs() + 20.0) < 0.02,
+                             test::fmt ("%d blocks missed the lock and are measured by the next: momentary %.3f LUFS (-20.0 expected, %.0f before)", (int) m.missedBlocks.load(), m.liveLoudness.momentaryLufs(), silent));
             }
 
             // a stopped pass does not feed it: the same session, stopped for a second, keeps its numbers

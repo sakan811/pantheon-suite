@@ -3,7 +3,7 @@
 
 #pragma once
 
-// The small calculations the analysis shares: band frequencies, target curves, the K-weighting filter, percentiles and slopes.
+// The small calculations the analysis shares: band frequencies, target curves, percentiles and slopes.
 #include "Types.h"
 
 #include <algorithm>
@@ -68,57 +68,6 @@ inline void normalizeMidBand (std::array<double, kNumSpectrumBands>& db) noexcep
             v -= offset;
     }
 }
-
-// ITU-R BS.1770-4 K-weighting two-stage biquad pre-filter via bilinear transform for any sample rate.
-struct KWeightingFilter
-{
-    pdsp::Biquad stage1;
-    pdsp::Biquad stage2;
-
-    void prepare (double fs) noexcept
-    {
-        const double safeFs = std::max (8000.0, fs);
-
-        // Stage 1: High-shelf (+4 dB around 1682 Hz)
-        {
-            const double f0 = 1681.974450955533;
-            const double g = 3.999843853973347;
-            const double q = 0.7071752369554196;
-            const double k = std::tan (M_PI * f0 / safeFs);
-            const double vh = std::pow (10.0, g / 20.0);
-            const double vb = std::pow (vh, 0.4996667741545416);
-            const double a0 = 1.0 + k / q + k * k;
-            stage1.set (vh + vb * k / q + k * k,
-                        2.0 * (k * k - vh),
-                        vh - vb * k / q + k * k,
-                        a0,
-                        2.0 * (k * k - 1.0),
-                        1.0 - k / q + k * k);
-        }
-
-        // Stage 2: 2nd-order RLB high-pass (~38 Hz)
-        {
-            const double f0 = 38.13547087602444;
-            const double q = 0.5003270373238773;
-            const double k = std::tan (M_PI * f0 / safeFs);
-            const double a0 = 1.0 + k / q + k * k;
-            stage2.set (1.0, -2.0, 1.0, a0, 2.0 * (k * k - 1.0), 1.0 - k / q + k * k);
-        }
-
-        reset();
-    }
-
-    void reset() noexcept
-    {
-        stage1.reset();
-        stage2.reset();
-    }
-
-    inline double process (double x) noexcept
-    {
-        return stage2.process (stage1.process (x));
-    }
-};
 
 inline double percentileSorted (const std::vector<double>& sorted, double p) noexcept
 {

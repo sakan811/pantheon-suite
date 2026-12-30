@@ -5,6 +5,8 @@
 
 #include "Analyze.h"
 
+#include <pantheon/dsp/KWeighting.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -204,7 +206,7 @@ private:
     bool clearBeforeLater = false;       // a reset came before what is kept there
     bool prepared = false;
     int blockSamples = 1;
-    analyze::detail::KWeightingFilter filterL, filterR;
+    pdsp::KWeighting filterL, filterR;
     double blockEnergy = 0.0;
     int blockFill = 0;
     std::array<double, kRingBlocks> ring {};
