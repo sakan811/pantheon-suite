@@ -40,15 +40,24 @@ Olympus ([its rules](apps/olympus/docs/RULES.md)) takes the design of its engine
 
 ## Third-party plugins hosted by Olympus
 
-*Status: pending the maintainer's decision. The licence review is still open.*
-
 Olympus Studio (`apps/olympus`) hosts VST3 plugins and, on macOS, Audio Units, through the plugin host code of JUCE. It loads the
 plugins found on the machine it runs on, at run time, from the system's plugin folders and the folders the user chooses. Nothing of them is
 bundled: this repository does not contain, download or redistribute any third-party plugin, and Olympus links none of their code. The
 plugins stay under their own licences. The scan reads them on the user's machine (see [apps/olympus/README.md](apps/olympus/README.md)).
 
-The VST3 and Audio Unit SDK code that JUCE uses for this hosting is under the licences described above for JUCE's bundled components. Whether
-it can be used this way with this repository's licence has not been reviewed; that review is an item of [docs/TODO.md](docs/TODO.md).
+The code that does the hosting may be used and combined with this repository's licence. This is the maintainer's reading of the licence texts that
+come with the JUCE version of [cmake/Juce.cmake](cmake/Juce.cmake), not legal advice:
+
+- **JUCE's own host code** is used under the AGPLv3, like the rest of JUCE (see Third-party software above).
+- **VST3:** the VST3 SDK in JUCE is under the MIT licence (copyright Steinberg Media Technologies GmbH), and the JSON reader inside it is in the public
+  domain. Both are compatible with the AGPLv3.
+- **Audio Units:** hosting uses the frameworks of macOS and no SDK code. Apple's Audio Unit SDK (Apache License 2.0, compatible with version 3 of the
+  GPL and the AGPL) is compiled only into the Audio Units built from this repository.
+
+**If you give a build to somebody else,** include the copyright and licence notices of these components with it, besides the source code the AGPL asks
+for. Do not bundle plugins whose licence is not compatible with the AGPL: the Free Software Foundation regards a program and the plugins it loads, when they
+call each other and share data, as [one combined program](https://www.gnu.org/licenses/gpl-faq.html#GPLPlugins). Loading such a plugin on your own
+machine, without passing the combination on, is not restricted by the AGPL (section 2 of [LICENSE](LICENSE)); the plugin's own licence still applies.
 
 VST is a trademark of Steinberg Media Technologies GmbH, and Audio Units is a trademark of Apple Inc. (see Trademarks below).
 
