@@ -684,6 +684,97 @@ void section61()
         w.reset();
         juce::MessageManager::getInstance()->runDispatchLoopUntil (40);
     }
+
+    // The same with nothing made up: a device that calls back in real time from a thread of its own, and the window's own timer. The fader is held over the
+    // loop's wrap. What is read back is checked 100 ms (three ticks) away from each change, because a tick comes when it comes. The device waits when the
+    // timer has not ticked for 60 ms, so that on a slow machine the song is slower and not the ticks further apart in it.
+    std::printf ("     A pass with the window's own timer and a playing transport, over a loop's wrap\n");
+    {
+        const auto folder = tempFolder().getChildFile ("automation-live");
+        folder.deleteRecursively();
+        folder.createDirectory();
+        auto w = makeWindow (true, folder.getChildFile ("settings.xml"));
+        w->addTracks ({ makeWav ("auto-live.wav").getFullPathName() });
+        w->setDeviceForTest (fakeDevice());
+        w->refreshNow();
+        press (*w->arrange.automationButton (0));
+        juce::String error;
+        test::check (w->editor.setAutomationMode (0, "volume", AutoMode::Touch, error), "the volume lane is in Touch: " + error);
+        constexpr juce::int64 kFrom = 12000, kTo = 84000, kStart = 48000, kSlack = 4800;
+        w->editor.setLoop (kFrom, kTo, true);
+        w->refreshNow();
+        auto* fader = w->arrange.faderSlider (0);
+        const AutomationLane before = w->session.tracks[0]->automation[0];
+        w->seek (kStart);
+
+        std::atomic<bool> run { true };
+        std::thread device ([&]
+        {
+            double next = juce::Time::getMillisecondCounterHiRes();
+            while (run.load())
+            {
+                const double now = juce::Time::getMillisecondCounterHiRes();
+                if (now < next || now - w->lastTickForChecks() > 60.0)
+                {
+                    juce::Thread::sleep (1);
+                    continue;
+                }
+                deviceOut (*w, 256);
+                next = juce::jmax (next, now - 10.0) + 256.0 / 48.0;   // what a stall cost is not made up for in a burst
+            }
+        });
+        // the message loop runs, and with it the window's timer, until the playhead is where `there` wants it (20 seconds at most)
+        const auto runUntil = [&w] (const std::function<bool (juce::int64)>& there)
+        {
+            for (int k = 0; k < 4000; ++k)
+            {
+                if (there (w->position()))
+                    return true;
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (5);
+            }
+            return false;
+        };
+        const auto near = [&w] (juce::int64 from, juce::int64 to, const std::function<float (juce::int64)>& wanted)
+        {
+            const auto& lane = w->session.tracks[0]->automation[0];
+            float worst = from < to ? 0.0f : 1.0f;   // a range with nothing in it proves nothing
+            for (juce::int64 at = from; at <= to; at += 100)
+                worst = juce::jmax (worst, std::abs (lane.evaluateAt (at) - wanted (at)));
+            return worst;
+        };
+        w->togglePlay();
+        bool came = runUntil ([] (juce::int64 p) { return p >= 52000; });
+        const auto held = w->position();
+        fader->onDragStart();
+        fader->setValue (-20.0, juce::sendNotificationSync);
+        came = came && runUntil ([held] (juce::int64 p) { return p >= held + 10000; });
+        test::check (came && w->automation.isWriting (0, "volume"), "the timer writes the lane while the fader is held and the transport plays");
+        came = came && runUntil ([] (juce::int64 p) { return p < kStart; });   // over the wrap
+        const auto wrapped = w->position();
+        fader->setValue (-30.0, juce::sendNotificationSync);
+        came = came && runUntil ([] (juce::int64 p) { return p >= 30000; });
+        test::check (came && w->automation.isWriting (0, "volume"), "it goes on writing after the loop's wrap");
+        const auto released = w->position();
+        fader->onDragEnd();
+        came = came && runUntil ([&] (juce::int64 p) { return p >= released + kSlack; });
+        test::check (came && ! w->automation.isWriting (0, "volume") && ! w->session.tracks[0]->automation[0].overriding, "the release ends it, and the lane plays again");
+        w->togglePlay();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (100);   // the tick that sees the stop closes the pass
+        run = false;
+        device.join();
+
+        const auto level = [] (float db) { return [db] (juce::int64) { return dbToAutoNorm (db); }; };
+        const auto old = [&before] (juce::int64 at) { return before.evaluateAt (at); };
+        const auto where = test::fmt (" (held at %d, over the wrap at %d, let go at %d)", (int) held, (int) wrapped, (int) released);
+        test::check (std::abs (old (60000) - level (-20.0f) (0)) > 0.05f, "the old curve is another one");
+        test::check (near (held + kSlack, kTo - kSlack, level (-20.0f)) < 0.005f, "from where the fader was taken to the loop's end the lane has its value" + where);
+        test::check (near (wrapped + kSlack, released - kSlack, level (-30.0f)) < 0.005f, "and from the loop's start to the release the value it had there" + where);
+        test::check (near (released + kSlack, held - kSlack, old) < 0.005f, "between the release and where the fader was taken the old curve stands" + where);
+        test::check (near (kTo + kSlack, kTo + 48000, old) < 0.005f && near (0, kFrom - kSlack, old) < 0.005f, "and outside the loop");
+        test::check (w->editor.undo() && near (0, kTo + 48000, old) < 1.0e-6f, "one undo takes back both sides of the wrap");
+        w.reset();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (40);
+    }
 }
 
 void section66()

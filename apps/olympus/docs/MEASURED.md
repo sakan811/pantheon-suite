@@ -102,7 +102,7 @@ One claim per line; `[n]` is the group (`OlympusTests`) or section (`OlympusUiCh
   - solo isolate and safe, the mute point, width, the insert point, copied plugins, scenes and parallel tracks
   - playlists, conform, stretch, silence, ripple, clip effects, beat-locked markers, automation lanes and strumming
 - Moving a track by its header or its menu; tempos and time signatures from the ruler's menu.
-- Piano Roll (`Steps...`, `CTRL` and Velocity Lane), automation lane UI and the automation mode button.
+- Piano Roll (`Steps...`, `CTRL` and Velocity Lane), automation lane UI and the automation mode button. [61] A Touch pass with the window's own timer, the device in real time and a loop's wrap: each side of the wrap has the fader's value, the rest keeps its curve, and it is one undo step.
 - Track colours, groups and the VCA strip, and layered clips.
 
 ### Recording and monitoring
