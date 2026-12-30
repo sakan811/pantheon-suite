@@ -103,7 +103,7 @@ def main():
                 stop("Never commit on main (CLAUDE.md, Branches): `git switch -c <topic>` first, the changes come along.")
             if verb == "commit" and os.path.isfile(os.path.join(root, "scripts/todo.py")):
                 todo = subprocess.run([sys.executable, "-I", os.path.join(root, "scripts/todo.py"), "check"] + ["--new-branch"] * made, capture_output=True, text=True)
-                if todo.returncode == 1:
+                if todo.returncode == 1 and todo.stdout:   # with nothing said, the script itself is broken
                     stop("The to-do list is not in order (CLAUDE.md, One to-do list):\n" + todo.stdout)
             if verb == "push":
                 if any(re.fullmatch(r"\+?(.*:)?(refs/heads/)?main", n) for n in named) or (branch == "main" and here_too):
@@ -118,6 +118,13 @@ def main():
         stop(rel + " is generated: edit scripts/agents/ (or, for a worker's mirror, .claude/agents/), then run scripts/agents.sh gen.")
     if branch == "main" and subprocess.run(["git", "-C", root, "check-ignore", "-q", rel]).returncode != 0:
         stop("Never edit on main (CLAUDE.md, Branches): `git switch -c <topic>` from an up-to-date main first.")
+    # code is changed for an item of the list; documents and pictures need none, as in todo.py's rule for a branch (no branch: a rebase runs)
+    todo = os.path.join(root, "scripts/todo.py")
+    if branch not in ("", "main") and not re.search(r"\.(md|png|gif|svg|jpe?g|webp|pdf)$", rel, re.I) and os.path.isfile(todo):
+        if subprocess.run([sys.executable, "-I", todo, "doing"], capture_output=True).returncode == 3 and subprocess.run(["git", "-C", root, "check-ignore", "-q", rel]).returncode != 0:
+            stop("No item of docs/TODO.md is in hand on this branch (CLAUDE.md, One to-do list). A sub-agent reports this to the session that started it. Else:\n"
+                 "  scripts/todo.py start <id> [\"<proof>\"]                      an item of the list, a ticked one too\n"
+                 "  scripts/todo.py start <area> <kind> \"what\" \"<proof>\"       a new one; the proof is what will show it done")
 
 
 try:

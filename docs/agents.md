@@ -20,9 +20,13 @@ The agents in [.claude/agents/](../.claude/agents) form a hierarchy by scope (mi
 
 ## The to-do list
 
-[TODO.md](TODO.md) is the only place for what is left; `scripts/todo.py` writes it, and two checks hold every agent to it:
+[TODO.md](TODO.md) is the only place for what is left, what is in hand and where that stands; `scripts/todo.py` writes it (its header lists the verbs). An item goes `add` → `start` (this branch, its proof named) → `note` (as often as something would be lost) → `prove`, or `park` with what it waits for. The skill `work-the-list` goes from item to item by itself. These hold every agent to it:
 
 - `scripts/facts.sh repo` (the `todo` line; also in CI and before an agent ends its turn with uncommitted changes) fails on a checkbox, a to-do heading or file, or a marker in the source anywhere else, on an item without the one form, and on a branch that changes code but no item.
+- `scripts/hooks/guard.py` refuses an edit of code (Edit and Write; not of documents) on a branch with no item in hand. A change after the tick needs `start <id>` again, and so its proof again.
+- `scripts/hooks/start.sh` tells a session that begins, resumes or was compacted the item in hand, its proof and its note.
+- `scripts/hooks/finish.sh` asks for a note when files changed after the last one, and in a run gives the session that began it the next item instead of ending the turn. It lets an agent wait for its background tasks, and ends the run when nothing moved since it last asked, or after `MOST_ASKS` times without a commit, a tick or an item set aside.
+- `scripts/todo.py done` refuses a `fix` or `work`: only a proof that ran ticks one, and `check` finds one ticked by hand. After two failures only `again`, with what the user decided, starts it. Whether the proof covers the item is the reviewer's to judge.
 - `scripts/hooks/guard.py` refuses a commit with the same faults (for an agent that runs this repository's hooks; the others meet the check in CI).
 
 **What a program can test, a person is not asked to.** Before you leave a `hand` item, look for a proof: a group of a check program, or a script in `scripts/proofs/` that measures what one would listen for. `scripts/todo.py proof <id> "<proof>"` names it, and `scripts/todo.py prove` runs what is named and ticks only what passes. A proof covers the whole sentence of its item: what it leaves out becomes an item of its own. Like a test, it is seen to fail first. How a sound pleases, a real device, a native dialog and a DAW stay with a person.
@@ -38,7 +42,7 @@ Agents judge their own work kindly and stop early; a list agreed before the code
 `3. Removing the reference frees its memory and turns REF off; undo is not offered. - ThemisSmoke: "the reference is gone"`
 
 - The same lines go, word for word, to `builder` (builds to them, reports each) and to the owner's `check diff` (judges each: met with proof, or NOT MET). A line changes only by the orchestrator's decision, never to fit what was built.
-- Work of several slices, or longer than one session, keeps its contract lines in [TODO.md](TODO.md) as `work` items (`scripts/todo.py add <module> work "..."`), ticked with `done` only when the check has run and passed. A new session reads the list and `git log` first, then does one item at a time and commits it when asked. The last commit of the branch removes the ticked ones (`scripts/todo.py clear`); what is left undone stays in the list.
+- Work of several slices, or longer than one session, keeps its contract lines in [TODO.md](TODO.md) as `work` items (`scripts/todo.py add <module> work "..."`), ticked by `prove` only when the check has run and passed. A new session is told the item in hand; it reads `git log` too, then does one item at a time and commits it when asked. A ticked item lands with its branch, and a later branch removes it (`scripts/todo.py clear`); what is left undone stays in the list.
 - Proportion: a change one script or test fully checks needs no contract and no reviewer (a typo, a link, a comment); the audio thread, locks, files and saved sessions always get both.
 - Every stage here stands for something a model could not do reliably alone. When one stops finding anything, drop it, one at a time, and see whether faults come through.
 

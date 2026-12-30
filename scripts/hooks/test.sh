@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 The Pantheon authors
 #
-# Tests guard.py, finish.sh and ../merge.sh in a throwaway repository (GitHub is a stand-in `gh`). CI runs it (.github/workflows/repo.yml).
+# Tests guard.py, finish.sh, start.sh and ../merge.sh in a throwaway repository (GitHub is a stand-in `gh`). CI runs it (.github/workflows/repo.yml).
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 git init -q -b main "$tmp"; echo 'build/' > "$tmp/.gitignore"; mkdir -p "$tmp/scripts"
-export CLAUDE_PROJECT_DIR="$tmp"
+export CLAUDE_PROJECT_DIR="$tmp"; unset CLAUDE_CODE_SESSION_ID
 fails=0
 expect() # wanted exit code, what it is, the command that ends with it
 {
@@ -104,6 +104,41 @@ expect 0 "... and with one"                     bash_call 'git add -A && git com
 echo "- [ ] later" > "$tmp/notes.md"
 expect 2 "a commit with a list elsewhere"       bash_call 'git add -A && git commit -m x'
 rm "$tmp/notes.md" "$tmp/scripts/a.sh"; git -C "$tmp" checkout -q -- docs/TODO.md
+# the item in hand: code needs one, and it is what a session is told as it begins
+begins() { [ "$("$here/start.sh" < /dev/null | grep -c "$1")" -gt 0 ]; }
+silent() { [ -z "$("$here/start.sh" < /dev/null)" ]; }
+expect 2 "an edit of code with no item in hand" edit_call "$tmp/scripts/a.sh"
+expect 0 "... of a document"                    edit_call "$tmp/docs/x.md"
+expect 0 "... of an ignored file"               edit_call "$tmp/build/a.cpp"
+id=$("$tmp/scripts/todo.py" add repo work "The script a.sh, proved by this test.")
+expect 0 "a session with nothing in hand is told nothing" silent
+"$tmp/scripts/todo.py" start "$id" "repo check" > /dev/null
+expect 0 "an edit of code with one"             edit_call "$tmp/scripts/a.sh"
+expect 0 "a stop with nothing changed"          stop_call false
+echo "x=1" > "$tmp/scripts/a.sh"; touch -t 203001010000 "$tmp/scripts/a.sh"
+expect 2 "a stop after a change nobody noted"   stop_call false
+expect 0 "... asks once only"                   stop_call true
+touch -t 202001010000 "$tmp/scripts/a.sh"
+"$tmp/scripts/todo.py" note "$id" "a.sh is written; next: its test" > /dev/null
+expect 0 "a stop after a note"                  stop_call false
+expect 0 "a session is told the item"           begins "The script a.sh"
+expect 0 "... and where it stands"              begins "next: its test"
+CLAUDE_CODE_SESSION_ID=s1 "$tmp/scripts/todo.py" run > /dev/null
+told() { [ "$(printf '{"session_id": "%s"}' "$1" | "$here/start.sh" | grep -c "$2")" -gt 0 ]; }
+expect 0 "the session of a run is told to go on" told s1 "A run is on"
+expect 0 "... another one to leave it"          told s2 "Another session's run"
+"$tmp/scripts/todo.py" run > /dev/null
+expect 2 "a stop in a run"                      stop_call true
+expect 0 "... when nothing moved since"         stop_call true
+"$tmp/scripts/todo.py" run > /dev/null
+expect 0 "a stop that waits for an agent"       bash -c 'echo "{\"stop_hook_active\": true, \"background_tasks\": [{\"id\": \"a\"}], \"session_crons\": []}" | "$1"' _ "$here/finish.sh"
+expect 2 "... and the run is still on"          stop_call true
+"$tmp/scripts/todo.py" run off
+rm "$tmp/scripts/a.sh"; git -C "$tmp" checkout -q -- docs/TODO.md
+cp "$tmp/scripts/todo.py" "$tmp/kept"; echo "def (" >> "$tmp/scripts/todo.py"
+expect 0 "a broken todo.py can be repaired"     edit_call "$tmp/scripts/todo.py"
+expect 0 "... and committed"                    bash_call 'git commit -m x'
+mv "$tmp/kept" "$tmp/scripts/todo.py"
 printf '#!/bin/sh\necho "FAIL x - y"\n' > "$tmp/scripts/facts.sh"; chmod +x "$tmp/scripts/facts.sh"
 expect 2 "a stop with a FAIL"                   stop_call false
 expect 0 "... asks once only"                   stop_call true
