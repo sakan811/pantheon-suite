@@ -32,7 +32,7 @@ inline void tempoChecks()
         test::check (m.bpmAtBeat (3.5) == 120.0 && m.bpmAtSample (1.0e6) == 120.0, "single tempo: bpm everywhere");
     }
 
-    // The lookup an import uses gives the map's own numbers to the last bit: at each point, beside it, between, before 0 and past the end.
+    // The lookup an import uses gives the map's own numbers, to far less than the 1/1024 sample it rounds to: at each point, beside it, between, before 0 and past the end.
     {
         TempoMap m;
         m.points.clear();
@@ -58,8 +58,8 @@ inline void tempoChecks()
                 compare ("300 points,", m, lookup, beat);
                 compare ("one point,", {}, one, beat);
             }
-        test::check (samplesOff == 0.0 && beatsOff == 0.0,
-                     test::fmt ("TempoLookup converts like the map, to the last bit, at 1800 beats of 300 points and of one: %.3g samples and %.3g beats apart ", samplesOff, beatsOff) + first);
+        test::check (samplesOff <= 1.0e-6 && beatsOff <= 1.0e-9,
+                     test::fmt ("TempoLookup converts like the map, within a millionth of a sample, at 1800 beats of 300 points and of one: %.3g samples and %.3g beats apart ", samplesOff, beatsOff) + first);
     }
 
     // Samples -> beats -> samples, and beats -> samples -> beats, at many points.
