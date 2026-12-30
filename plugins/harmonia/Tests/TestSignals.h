@@ -131,7 +131,32 @@ struct PitchSample
     float conf;
 };
 
-// Independent pitch measurement of a rendered signal.
+// Prepares the engine's detector for a range asked by hand. It returns nullptr, or why the detector cannot search that range:
+// detect() itself says nothing, it clamps the range to what it can do or finds no pitch at all.
+// A lowest pitch above `usualMinHz` keeps the usual window, because the window decides the result too.
+inline const char* prepareForRange (harmonia::PitchDetector& det, double fs, float usualMinHz, float minHz, float maxHz)
+{
+    if (! std::isfinite (minHz) || ! std::isfinite (maxHz) || minHz <= 0.0f || maxHz <= 0.0f)
+        return "the lowest and highest pitch must be numbers above 0 Hz";
+    if (minHz >= maxHz)
+        return "the lowest pitch must be below the highest";
+    // The window is one period of the lowest pitch and the search costs its square: 0.1 s is far below any voice and still faster than real time.
+    if (minHz < 10.0f)
+        return "the lowest pitch must be at least 10 Hz";
+
+    // As in PitchDetector: it searches whole lags at about 24 kHz, from 2 up, and needs more than two steps between the ends.
+    const double searchRate = fs / std::max (1, (int) std::lround (fs / 24000.0));
+    if (maxHz > searchRate / 2.0)
+        return "the highest pitch is above what the detector can search at this sample rate (about 12 kHz, or half a lower sample rate)";
+    if (std::ceil (searchRate / minHz) <= std::floor (searchRate / maxHz) + 2.0)
+        return "the lowest and highest pitch are too close together for the detector to search between them";
+
+    det.prepare (fs, std::min (usualMinHz, minHz));
+    return nullptr;
+}
+
+// Pitch of a rendered signal, measured with the engine's own detector: it checks what the corrector and the
+// re-synthesis did, and cannot show a mistake of that detector. Nothing under 60 Hz is searched, whatever `minHz` says.
 inline std::vector<PitchSample> measurePitch (const std::vector<float>& x, double fs, float minHz = 70, float maxHz = 1000)
 {
     harmonia::PitchDetector det;
