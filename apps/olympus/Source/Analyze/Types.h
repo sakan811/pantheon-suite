@@ -6,6 +6,7 @@
 // What the analysis takes and answers: targets, bands, resonances, recommendations and masking conflicts.
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
+#include <pantheon/dsp/BandGrid.h>
 #include <pantheon/dsp/MusicBands.h>
 
 #include <array>
@@ -13,7 +14,7 @@
 
 namespace olympus::analyze
 {
-inline constexpr int kNumSpectrumBands = 61;
+inline constexpr int kNumSpectrumBands = pdsp::BandGrid::kNum;
 
 struct AnchorPoint
 {

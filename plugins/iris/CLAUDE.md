@@ -27,7 +27,7 @@ Source/DSP/        no GUI dependencies; everything here is covered by Tests/Case
 Source/Parameters.h  band helpers
 Source/Presets.h  the factory presets
 Source/UI/           `UI/IrisUi.h` (Iris' own words/colours), `UI/EqView.h` (the display: the class; its code is in EqViewPaint, EqViewInput, EqViewAnalyser, EqViewReference and EqViewMasking.cpp)
-../../shared/dsp/    Biquad.h (with the EQ designs), AnalyzerTap.h, SpectrumAnalyzer.h, BandLink.h (PASTE), MusicBands.h (the six bands and their splitter): shared with Hephaestus and Themis, namespace `pdsp`
+../../shared/dsp/    Biquad.h (with the EQ designs), AnalyzerTap.h, SpectrumAnalyzer.h, BandLink.h (PASTE), MusicBands.h (the six bands and their splitter): shared with Hephaestus and Themis; BandGrid.h (ReferenceMatch.h's grid): with Themis and Olympus, namespace `pdsp`
 Tests/               Tests.cpp (the table of groups; `IrisTests masking` runs one), Cases/ (the DSP tests, one file per topic; Support.h is what they share), HostCheck.cpp (loads the VST3), TestSignals.h
 ```
 

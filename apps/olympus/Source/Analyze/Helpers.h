@@ -6,6 +6,8 @@
 // The small calculations the analysis shares: band frequencies, target curves, percentiles and slopes.
 #include "Types.h"
 
+#include <pantheon/dsp/BandGrid.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -22,7 +24,7 @@ inline double sanitize (float x) noexcept
 
 inline double bandCentreHz (int index) noexcept
 {
-    return 20.0 * std::pow (2.0, static_cast<double> (index) / 6.0);
+    return pdsp::BandGrid::centreHz (index);
 }
 
 inline double interpolateAnchors (const AnchorPoint* pts, size_t count, double freqHz) noexcept
@@ -54,8 +56,7 @@ inline void normalizeMidBand (std::array<double, kNumSpectrumBands>& db) noexcep
     int count = 0;
     for (int i = 0; i < kNumSpectrumBands; ++i)
     {
-        const double f = bandCentreHz (i);
-        if (f >= 200.0 && f <= 5000.0)
+        if (pdsp::BandGrid::inAnchor (i))
         {
             sum += db[static_cast<size_t> (i)];
             ++count;

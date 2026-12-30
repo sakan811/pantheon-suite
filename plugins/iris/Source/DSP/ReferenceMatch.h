@@ -5,6 +5,7 @@
 
 #include "Band.h"
 
+#include <pantheon/dsp/BandGrid.h>
 #include <pantheon/dsp/BandLink.h>
 
 #include <algorithm>
@@ -21,22 +22,12 @@ namespace iris
 // A SpectrumProfile averages what the display's analyzer sees (on the display's timer, never the audio thread); a Shape is
 // that average with the level taken out (0 dB = the mean over 200 Hz to 5 kHz), which is what two tracks can be compared by.
 // `matchBands` turns the difference between two shapes into a few equaliser bands. Every limit is a rule of thumb.
-struct ProfileGrid
-{
-    static constexpr int kBands = 61;
-    static constexpr int kPerOctave = 6;
-    static constexpr double kF0 = 20.0;
-    static constexpr double kAnchorLoHz = 200.0, kAnchorHiHz = 5000.0; // the level of a Shape is taken here
-
-    static double centreHz (int i) { return kF0 * std::pow (2.0, static_cast<double> (i) / kPerOctave); }
-    static double edgeHz (int i, int side) { return centreHz (i) * std::pow (2.0, 0.5 * side / kPerOctave); } // side: -1 low edge, +1 high edge
-    static bool inAnchor (int i) { return centreHz (i) >= kAnchorLoHz && centreHz (i) <= kAnchorHiHz; }
-};
+using ProfileGrid = pdsp::BandGrid;
 
 // A band with nothing in it (silent, or above what the sample rate carries) is stored as kNoLevelDb in a Shape.
 inline constexpr float kNoLevelDb = -99.0f;
-using Shape = std::array<float, ProfileGrid::kBands>;
-using ShapeMask = std::array<bool, ProfileGrid::kBands>;
+using Shape = std::array<float, ProfileGrid::kNum>;
+using ShapeMask = std::array<bool, ProfileGrid::kNum>;
 
 class SpectrumProfile
 {
@@ -56,9 +47,9 @@ public:
     // `db` holds numBins levels of the input without the display's tilt, bin k at k * binHz.
     void update (const float* db, int numBins, double binHz, float dtSeconds)
     {
-        std::array<float, ProfileGrid::kBands> now {};
+        std::array<float, ProfileGrid::kNum> now {};
         float loudest = -200.0f;
-        for (int b = 0; b < ProfileGrid::kBands; ++b)
+        for (int b = 0; b < ProfileGrid::kNum; ++b)
         {
             now[static_cast<size_t> (b)] = bandLevelDb (db, numBins, binHz, b);
             loudest = std::max (loudest, now[static_cast<size_t> (b)]);
@@ -81,7 +72,7 @@ public:
     {
         double sum = 0.0;
         int n = 0;
-        for (int b = 0; b < ProfileGrid::kBands; ++b)
+        for (int b = 0; b < ProfileGrid::kNum; ++b)
             if (ProfileGrid::inAnchor (b))
             {
                 sum += levelDb (b);
@@ -97,7 +88,7 @@ public:
         if (!hasData())
             return false;
         const float anchor = anchorLevelDb();
-        for (int b = 0; b < ProfileGrid::kBands; ++b)
+        for (int b = 0; b < ProfileGrid::kNum; ++b)
         {
             const auto i = static_cast<size_t> (b);
             valid[i] = ProfileGrid::centreHz (b) <= usableMaxHz && levelDb (b) > kSilenceDb;
@@ -110,7 +101,7 @@ private:
     // The mean power of the bins inside a band; a band narrower than a bin (the lowest ones) reads the level between the nearest two.
     static float bandLevelDb (const float* db, int numBins, double binHz, int band)
     {
-        const double lo = ProfileGrid::edgeHz (band, -1) / binHz, hi = ProfileGrid::edgeHz (band, +1) / binHz;
+        const double lo = ProfileGrid::lowEdgeHz (band) / binHz, hi = ProfileGrid::highEdgeHz (band) / binHz;
         const int a = std::clamp (static_cast<int> (std::ceil (lo)), 1, numBins - 1), b = static_cast<int> (std::floor (hi));
         if (b < a)
         {
@@ -124,7 +115,7 @@ private:
         return static_cast<float> (10.0 * std::log10 (sum / (std::min (b, numBins - 1) - a + 1) + 1.0e-30));
     }
 
-    std::array<double, ProfileGrid::kBands> power {};
+    std::array<double, ProfileGrid::kNum> power {};
     double seconds_ = 0.0;
 };
 
@@ -166,7 +157,7 @@ inline bool shapeFromCurve (const pdsp::LinkCurve& c, Shape& out)
         return false;
     double sum = 0.0;
     int n = 0;
-    for (int b = 0; b < ProfileGrid::kBands; ++b)
+    for (int b = 0; b < ProfileGrid::kNum; ++b)
     {
         out[static_cast<size_t> (b)] = static_cast<float> (c.at (ProfileGrid::centreHz (b)));
         if (ProfileGrid::inAnchor (b))
@@ -212,7 +203,7 @@ inline bool hasLevel (float shapeDb) { return shapeDb > kNoLevelDb + 1.0f; }
 
 inline std::vector<Band> matchBands (const Shape& live, const Shape& reference, const ShapeMask& valid, double sampleRate, int maxBands = kMaxBands)
 {
-    constexpr int n = ProfileGrid::kBands;
+    constexpr int n = ProfileGrid::kNum;
     std::array<bool, n> use {};
     std::array<float, n> diff {};
     int first = -1, last = -1;
@@ -303,7 +294,7 @@ inline float remainingDb (const Shape& live, const Shape& reference, const Shape
 {
     double sum = 0.0;
     int count = 0;
-    for (int i = 0; i < ProfileGrid::kBands; ++i)
+    for (int i = 0; i < ProfileGrid::kNum; ++i)
     {
         const double f = ProfileGrid::centreHz (i);
         if (!valid[static_cast<size_t> (i)] || !hasLevel (reference[static_cast<size_t> (i)]) || f < kLoHz || f > std::min (kHiHz, sampleRate * 0.45))
