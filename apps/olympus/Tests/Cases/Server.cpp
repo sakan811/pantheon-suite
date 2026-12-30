@@ -577,14 +577,16 @@ void analyzeChecks()
         // Pink noise that repeats after `period` samples (every line of its spectrum 1 / f in power, random phase). The file is one period and three quarters
         // of an analysis frame, so the frames cover each part of the period equally often and no error of a short random sample is left: what is off is the method.
         // It was at most 0.22 dB off with bands of their true width and 1.4 to 7.6 dB with whole bins summed, so 0.5 dB tells the two apart at every rate.
-        const auto pinkFile = [] (int order)
+        // `shapeDb`, if given, is a filter: how many dB a line of the spectrum gets, by its frequency at `rate`.
+        const auto pinkFile = [] (int order, const std::function<double (double)>& shapeDb = {}, double rate = 48000.0)
         {
             const int period = 1 << order;
             juce::Random random (1);
             std::vector<float> data (static_cast<size_t> (2 * period), 0.0f);
             for (int k = 1; k < period / 2; ++k)
             {
-                const double phase = juce::MathConstants<double>::twoPi * random.nextDouble(), amp = 1.0 / std::sqrt (static_cast<double> (k));
+                const double phase = juce::MathConstants<double>::twoPi * random.nextDouble(), shape = shapeDb ? shapeDb (rate * k / period) : 0.0,
+                             amp = std::pow (10.0, shape / 20.0) / std::sqrt (static_cast<double> (k));
                 data[static_cast<size_t> (2 * k)] = data[static_cast<size_t> (2 * (period - k))] = static_cast<float> (amp * std::cos (phase));
                 data[static_cast<size_t> (2 * k + 1)] = static_cast<float> (amp * std::sin (phase));
                 data[static_cast<size_t> (2 * (period - k) + 1)] = -data[static_cast<size_t> (2 * k + 1)];
@@ -615,6 +617,63 @@ void analyzeChecks()
         // The 0 dB range reaches 5 kHz: the bands that an 8 kHz file cannot hold must not move the ones it does
         const auto [off, hz] = worstOff (analyze::analyzeBuffer (pinkFile (16), 8000.0, "flat"), 3600.0);
         test::check (std::abs (off) <= 0.5, test::fmt ("pink noise at 8000 Hz reads flat up to 3.6 kHz within 0.5 dB (worst %.2f dB, at %.0f Hz)", off, hz));
+
+        // 1d. A band above what the file's rate carries was not measured: it is not "ok" at 0 dB, and nothing is advised for it
+        const auto low = analyze::analyzeBuffer (pinkFile (16), 8000.0, "flat");
+        const auto lowJson = low.toVar();
+        const auto high = lowJson["spectrum"]["bands"][5];
+        test::check (low.bands[5].status == "not_measured" && high["status"].toString() == "not_measured" && high["measured_db"].isVoid() && high["delta_db"].isVoid() && high["target_db"].isVoid()
+                         && lowJson["stereo"]["band_correlation"]["High"].isVoid(),
+                     "the High band of an 8 kHz file is not measured: null numbers, no correlation");
+        test::check (low.bands[4].status == "ok" && low.bands[3].status == "ok" && ! lowJson["spectrum"]["bands"][4]["measured_db"].isVoid(),
+                     "the bands an 8 kHz file does reach are still judged");
+        test::check (std::none_of (low.recommendations.begin(), low.recommendations.end(), [] (const auto& rec) { return rec.category == "tonal_balance"; }),
+                     "no advice is given on a band that was not measured");
+        const auto harshOf = [] (const juce::var& json) { return json["spectrum"]["harshness"]; };
+        test::check (harshOf (lowJson)["detected"].isVoid() && harshOf (lowJson)["jump_db"].isVoid() && harshOf (lowJson)["worst_freq_hz"].isVoid(),
+                     "harshness, 4 to 10 kHz, is not measured in an 8 kHz file either: null numbers");
+
+        // 1e. Harsh is what stands above both sides of 4 to 10 kHz. A steep fall or rise there is a dull or a thin sound, and no cut mends it
+        const auto harsh = [&] (const std::function<double (double)>& shapeDb, double sr = 48000.0) { return analyze::analyzeBuffer (pinkFile (16, shapeDb, sr), sr, "flat"); };
+        const auto lowPass = [] (double at) { return [at] (double hz) { return -10.0 * std::log10 (1.0 + std::pow (hz / at, 8.0)); }; };   // 24 dB per octave
+        const auto highPass = [] (double at) { return [at] (double hz) { return -10.0 * std::log10 (1.0 + std::pow (at / hz, 8.0)); }; };
+        const auto bump = [] (double at, double db, double tilt) { return [=] (double hz) { return tilt * std::log2 (hz / 1000.0) + db * std::exp (-std::pow (std::log2 (hz / at) / 0.25, 2.0)); }; };
+        const auto advised = [] (const analyze::AnalysisResult& r) { return std::any_of (r.recommendations.begin(), r.recommendations.end(), [] (const auto& rec) { return rec.category == "harshness"; }); };
+        for (const double at : { 3000.0, 4000.0, 5000.0, 7000.0 })
+        {
+            const auto dull = harsh (lowPass (at));
+            test::check (! dull.harshness.detected && ! advised (dull) && dull.harshness.jumpDb < 2.0, test::fmt ("a low-pass at %.0f Hz is not harsh (%.1f dB)", at, dull.harshness.jumpDb));
+        }
+        // Without the whole upper side a spike and a rise look alike, so nothing is said: not "not harsh" either
+        for (const double sr : { 16000.0, 22050.0, 24000.0 })
+        {
+            const auto unknown = harsh (highPass (10000.0), sr);
+            test::check (! unknown.harshness.measured && ! advised (unknown) && harshOf (unknown.toVar())["detected"].isVoid(), test::fmt ("a file at %.0f Hz does not say whether it is harsh", sr));
+        }
+        for (const double sr : { 32000.0, 44100.0, 96000.0 })
+        {
+            const auto rise = harsh (highPass (10000.0), sr), spike = harsh (bump (6500.0, 17.0, 0.0), sr);
+            test::check (rise.harshness.measured && ! rise.harshness.detected && spike.harshness.detected, test::fmt ("at %.0f Hz a rise is not harsh and a spike is", sr));
+        }
+        // High reaches 20 kHz, this file 8: what is advised for it must lie in the file
+        const auto dark = harsh (lowPass (5000.0), 16000.0);
+        bool advisedHigh = false, inFile = true;
+        for (const auto& rec : dark.recommendations)
+            if (rec.category == "tonal_balance" && rec.action.startsWith ("High"))
+            {
+                advisedHigh = true;
+                inFile = rec.action.fromLastOccurrenceOf ("around ", false, false).getDoubleValue() < 7200.0;
+            }
+        test::check (advisedHigh && inFile, "the advice for a band the file reaches in part names a frequency the file has");
+        const auto thin = harsh (highPass (10000.0));
+        test::check (! thin.harshness.detected && thin.harshness.jumpDb < 2.0, test::fmt ("nor is a high-pass at 10 kHz (%.1f dB)", thin.harshness.jumpDb));
+        for (const double tilt : { 0.0, -3.0 })
+            for (const double at : { 5000.0, 6500.0, 8000.0 })
+            {
+                const auto spiky = harsh (bump (at, 17.0, tilt));
+                test::check (spiky.harshness.detected && advised (spiky) && std::abs (std::log2 (spiky.harshness.worstFreqHz / at)) < 0.2,
+                             test::fmt ("a 17 dB spike at %.0f Hz on a tilt of %.0f dB per octave is harsh (%.1f dB, at %.0f Hz)", at, tilt, spiky.harshness.jumpDb, spiky.harshness.worstFreqHz));
+            }
     }
 
     // 2. Out-of-phase stereo sine (L = +sin, R = -sin)

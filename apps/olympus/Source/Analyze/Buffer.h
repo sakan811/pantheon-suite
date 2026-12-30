@@ -442,7 +442,9 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
                 }
             }
             auto& out = res.bands[static_cast<size_t> (mb)];
-            if (cnt > 0)
+            if (cnt == 0)
+                out.status = "not_measured"; // the file's rate does not reach it
+            else
             {
                 out.measuredDb = mSum / static_cast<double> (cnt);
                 out.targetDb = tSum / static_cast<double> (cnt);
@@ -522,11 +524,14 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
         if (res.resonanceRings.size() > 5)
             res.resonanceRings.resize (5);
 
-        // Harshness / sibilance (4..10 kHz, p90 - mean >= 6.0 dB)
+        // Harshness / sibilance (4..10 kHz, >= 6.0 dB): p90 - mean, but no more than the peak stands above the higher of the two sides (half an octave each).
+        // Without the sides, a low-pass or a high-pass in this range counts as a jump, and a dull sound is called harsh.
         std::vector<double> harshVals;
         double harshMean = 0.0;
         double worstVal = -1e9;
         double worstHz = 0.0;
+        double belowSum = 0.0, aboveSum = 0.0;
+        int belowCount = 0, aboveCount = 0;
         for (int b = 0; b < kNumSpectrumBands; ++b)
         {
             const double f = res.bandFreqsHz[static_cast<size_t> (b)];
@@ -541,13 +546,25 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
                     worstHz = f;
                 }
             }
+            else if (f >= 4000.0 / std::sqrt (2.0) && f < 4000.0)
+            {
+                belowSum += res.measuredDb[static_cast<size_t> (b)];
+                ++belowCount;
+            }
+            else if (f > 10000.0 && f <= 10000.0 * std::sqrt (2.0) && f <= maxAnalyzedHz)
+            {
+                aboveSum += res.measuredDb[static_cast<size_t> (b)];
+                ++aboveCount;
+            }
         }
-        if (harshVals.size() >= 3)
+        if (aboveCount >= 3) // the whole upper side (from some 29 kHz of sample rate): with less of it, a rise towards 10 kHz cannot be told from a spike
         {
             harshMean /= static_cast<double> (harshVals.size());
             std::sort (harshVals.begin(), harshVals.end());
             const double p90 = detail::percentileSorted (harshVals, 0.90);
-            const double jump = p90 - harshMean;
+            const double side = std::max (belowSum / static_cast<double> (belowCount), aboveSum / static_cast<double> (aboveCount));
+            const double jump = std::max (0.0, std::min (p90 - harshMean, worstVal - side));
+            res.harshness.measured = true;
             res.harshness.worstFreqHz = worstHz;
             res.harshness.jumpDb = jump;
             res.harshness.detected = (jump >= 6.0);
@@ -645,10 +662,10 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
     {
         for (const auto& b : res.bands)
         {
-            if (b.status == "ok")
+            if (b.status == "ok" || b.status == "not_measured")
                 continue;
             const double moveDb = -b.deltaDb * 0.65;
-            const double centerHz = std::sqrt (b.loHz * b.hiHz);
+            const double centerHz = std::sqrt (b.loHz * std::min (b.hiHz, 0.45 * sampleRate)); // of the part that was measured
             // Past a few dB an equaliser is the wrong tool: the band is empty because no part plays there, or full because a part is too loud.
             constexpr double kMostEqDb = 4.0;
             const juce::String found = b.name + " (" + juce::String (static_cast<int> (b.loHz)) + "-" + juce::String (static_cast<int> (b.hiHz))

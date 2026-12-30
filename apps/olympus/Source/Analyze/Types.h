@@ -53,6 +53,7 @@ struct ResonanceRing
 
 struct HarshnessInfo
 {
+    bool measured = false; // the file's rate reaches 4 to 10 kHz and half an octave above
     bool detected = false;
     double worstFreqHz = 0.0;
     double jumpDb = 0.0;
