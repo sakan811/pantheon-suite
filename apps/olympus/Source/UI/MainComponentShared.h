@@ -130,7 +130,7 @@ inline void styleField (juce::TextEditor& field)
     field.setSelectAllWhenFocused (true);
 }
 
-// Audio thread. The gain of a pending fade in at `age` frames from its start: 0 for the `delay` frames the lines hold, then linear over
+// Audio thread. The gain of a pending fade in at `age` frames from its start: 0 for the `delay` frames a sound takes through the chains, then linear over
 // kDeclickSamples (frame k of the ramp has gain k / kDeclickSamples), then 1.
 inline float fadeInGain (int age, int delay)
 {

@@ -188,7 +188,7 @@ void MainComponent::Source::rampOutput (const juce::AudioSourceChannelInfo& info
 // Audio thread. A start or a locate begins a fade in. The latency is read now, from the copy syncTransport keeps (0 when there is none).
 void MainComponent::Source::beginFade()
 {
-    fadeDelay = juce::jmax (0, declickLatency.load());
+    fadeDelay = juce::jmax (0, joinDelay.load() + monitorDelay.load());
     fadeAge = 0;
     fading = true;
 }

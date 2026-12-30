@@ -570,7 +570,7 @@ private:
         int renderRolling (const juce::AudioSourceChannelInfo& info, int at, int count, juce::int64& pos, const Span& span, bool& ended);
         void rampOutput (const juce::AudioSourceChannelInfo& info, int from, int count) const;
         // Audio thread: a start or a locate begins a fade in that runs on across blocks (fadeInFrames). The output is 0 for fadeDelay frames
-        // (the latency the delay lines were cleared to, read when it begins), then ramps over kDeclickSamples. Without latency that is the
+        // (the time a sound takes through the chains, read when it begins), then ramps over kDeclickSamples. Without latency that is the
         // same ramp over the first kDeclickSamples frames, which may span blocks.
         void beginFade();
         void fadeInFrames (const juce::AudioSourceChannelInfo& info, int from, int count);
@@ -594,10 +594,9 @@ private:
         std::atomic<bool> loopOn { false };
         std::atomic<bool> metronomeOn { false };
         std::atomic<juce::int64> loopStart { 0 }, loopEnd { 0 }, endOfAudio { 0 };
-        // The longest route's latency (Session::maxLatency), written by syncTransport: the frames a fade in holds at 0.
-        std::atomic<int> declickLatency { 0 };
-        // The loop's wrap and the end of the audio are smoothed in the output. The wrap leaves the chains later than it is rendered: by the longest
-        // route's and the master's latency (syncTransport), and by the monitor chain's (the timer).
+        // How much later than it is rendered a sound leaves the chains: the longest route's and the master's latency (joinDelay, from syncTransport), and
+        // the monitor chain's (monitorDelay, from syncTransport and the timer). A fade in holds its first frames at 0 for that long, and the loop's
+        // wrap and the end of the audio are smoothed in the output where they come out.
         std::atomic<int> joinDelay { 0 }, monitorDelay { 0 };
         JoinSmoother joins;   // audio thread only
         // The pending fade in, audio thread only: fadeAge counts the transport's frames since it began, capped at fadeDelay + kDeclickSamples.
@@ -684,7 +683,7 @@ private:
         arrange.playhead = pos;
         pianoRoll.playhead = pos;
     }
-    juce::int64 endOfPlay() const { return session.length() + session.mixLatency(); }
+    juce::int64 endOfPlay() const { return session.length() + session.mixLatency() + session.monitorLatency(); }   // until the last sample has left the chains
     void readDevice();                              // the device as it is now, into `device`
     void adoptDeviceRate();                         // the session takes the device's rate (converting a project opened at another one); message thread
     void deviceChanged();                           // a change of the device: read it, save its state, end a take that cannot go on

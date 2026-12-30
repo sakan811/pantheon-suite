@@ -820,6 +820,46 @@ void section66()
             test::check (f.getSample (0, 0) == 0.0f && std::abs (f.getSample (0, 127) - S * 127.0f / 128.0f) < kTol && w->position() == 20512,
                          "the next block starts from the target with a fade in, and the playhead is at target + 512");
         }
+        for (const char* where : { "track", "master", "monitor", "all" })
+        {
+            // a chain that is late by more than the ramp, wherever it is: the ramp waits for the sound, and what the plugin holds from before is not heard
+            constexpr int kLate = 300;
+            const juce::String at (where);
+            const auto folder = tempFolder().getChildFile ("late-start-" + at);
+            folder.deleteRecursively();
+            folder.createDirectory();
+            auto w = makeWindow (true, folder.getChildFile ("settings.xml"));
+            w->addTracks ({ makeDcWav ("declick-latency.wav", 0.5f, 48000).getFullPathName() });
+            test::addStandIn (w->session.catalog, "Late Chain", kLate);
+            juce::String error;
+            bool built = true;
+            if (at == "track" || at == "all") built = built && w->session.addPlugin (0, "Late Chain", -1, error);
+            if (at == "master" || at == "all") built = built && w->session.addMasterPlugin ("Late Chain", -1, error);
+            if (at == "monitor" || at == "all") built = built && w->session.addMonitorPlugin ("Late Chain", -1, error);
+            test::check (built, "a late chain on the " + at + ": " + error);
+            const int late = at == "all" ? 3 * kLate : kLate;
+            // from `from` in `b`: silence for the latency, then one ramp to the level
+            const auto rampsLate = [&] (const juce::AudioBuffer<float>& b, int from, float level)
+            {
+                float worst = 0.0f;
+                for (int i = from; i < b.getNumSamples(); ++i)
+                    worst = juce::jmax (worst, std::abs (b.getSample (0, i) - level * juce::jlimit (0.0f, 1.0f, (float) (i - from - late) / 128.0f)));
+                return worst;
+            };
+            w->seek (5000);
+            w->togglePlay();
+            const auto start = deviceOut (*w, 2048);
+            const float S = start.getSample (0, 2047);
+            test::check (S > 0.1f && rampsLate (start, 0, S) < kTol, test::fmt ("a start in a sound, %d samples late on the %s: silence, then the ramp (%.4f off)", late, where, rampsLate (start, 0, S)));
+            w->seek (20000);
+            const auto locate = deviceOut (*w, 2048);
+            test::check (rampsLate (locate, 128, S) < kTol, test::fmt ("and a locate (%.4f off)", rampsLate (locate, 128, S)));
+            w->togglePlay();
+            deviceOut (*w, 512);
+            w->togglePlay();
+            const auto again = deviceOut (*w, 2048);
+            test::check (rampsLate (again, 0, S) < kTol, test::fmt ("and a play after a stop, with nothing left over from before (%.4f off)", rampsLate (again, 0, S)));
+        }
         {
             // a play after a stop replays no stale audio from a delayed route: the silent track's chain is 64 samples late, so the track that
             // plays is delayed to line up with it, and its line keeps the audio of the last block (a play clears it)
