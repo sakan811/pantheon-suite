@@ -59,7 +59,7 @@ See [Quick launch](../../README.md#quick-launch) to build and run Olympus (optio
 > **Tempo, stretch & local monitor:** Changing tempo (`20–300 bpm`) moves the grid, never the audio; a beat-locked clip, MIDI clip or marker moves to its beat. An audio clip keeps its length in seconds, a MIDI clip, locked or not, its length in beats (stretching is a separate, explicit step: `stretch_clip`, `conform_to_tempo`); `monitor.xml` stays per-machine beside `settings.xml` and independent of `.olympus` projects.
 
 > [!IMPORTANT]
-> **Latency & sample-rate adopt:** Opening a project at a different device sample rate resamples buffers once, scales clips/markers/loop, and clears undo; takes subtract round-trip + monitor + longest track chain latency.
+> **Latency & sample-rate adopt:** Opening a project at a different device sample rate resamples buffers once, scales clips/markers/loop, and clears undo; takes subtract round-trip + monitor + longest track chain + master chain latency.
 
 > [!WARNING]
 > **Unverified hardware & crash guards:** Playback/recording on a real interface has not been checked by ear (`MONITOR` tested with stand-in `Test Gain`); `.pedal` files guard scans/startup (**PLUGINS > Forget blacklisted plugins**).

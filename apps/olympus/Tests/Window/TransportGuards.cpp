@@ -388,12 +388,16 @@ static void checkArrangementGuardsWhileATakeRuns()
 // heard, and turning it off stops the playback at the empty audio's end. With audio, the click does not move the end.
 static void checkClickPlaysWithNoAudio()
 {
+    for (const bool late : { false, true })   // a late plugin on the empty track and on the master moves no end, as there is none
     {
         const auto dir44 = tempFolder().getChildFile ("click-only");
         dir44.deleteRecursively();
         dir44.createDirectory();
         auto w = makeWindow (true, dir44.getChildFile ("settings.xml"));
         w->session.addEmptyTrack ("Click");
+        juce::String error;
+        if (late)
+            test::check (w->session.addPlugin (0, "test delay", -1, error) && w->session.addMasterPlugin ("test delay", -1, error), "with late plugins: " + error);
         press (w->metronomeButton);
         test::check (w->session.metronomeOn, "the click is on");
         w->togglePlay();

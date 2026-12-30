@@ -259,6 +259,35 @@ int MainComponent::Source::renderRolling (const juce::AudioSourceChannelInfo& in
     return done;
 }
 
+// Audio thread. The rest of the count-in's clicks over `count` rolled frames from `from`: they come out late (countInDelay), so the last one may
+// still sound, or only begin, when the take has begun. They go on top of what is rendered, after its fade in.
+void MainComponent::Source::addCountInTail (const juce::AudioSourceChannelInfo& info, int from, int count)
+{
+    if (countInTail.load() <= 0 || info.buffer == nullptr)
+        return;
+    countInReading.store (true);
+    // Both again, inside countInReading: a stop may have ended the tail, and a REC pressed while this block rolls may have just begun its count-in
+    // (countInLeft is stored before countInTail), whose tail is not due before its clicks are.
+    juce::int64 left = countInTail.load();
+    if (countInLeft.load() > 0)
+        left = 0;
+    const int due = (int) juce::jmin (left, (juce::int64) count);
+    for (int at = 0; at < due; at += kBlockSize)
+    {
+        const int m = juce::jmin (kBlockSize, due - at);
+        chunk.setSize (2, m, false, false, true);
+        chunk.clear();
+        Session::addMetronomeWith (chunk, countInTotal - left + at, countInMap, true);
+        const int channels = juce::jmin (2, info.buffer->getNumChannels());
+        for (int ch = 0; ch < channels; ++ch)   // the click is the same in both channels, so a mono output takes it as it is
+            if (info.buffer->getWritePointer (ch) != nullptr)
+                info.buffer->addFrom (ch, info.startSample + from + at, chunk, ch, 0, m);
+    }
+    if (due > 0)
+        countInTail.compare_exchange_strong (left, left - due);   // a stop that set it to 0 meanwhile stands
+    countInReading.store (false);
+}
+
 // Audio thread. The transport's state machine (Transport.h) decides this block: a tail that fades out the last rendered frames (a stop, or the
 // start of a locate), the clicks of a count-in, a start with a fade in or a locate's rest with one, and what is left is the monitoring tracks
 // or silence. The playhead moves only when the transport renders, and then with the compare-exchange (a seek that landed meanwhile stands).
@@ -369,7 +398,7 @@ void MainComponent::Source::getNextAudioBlock (const juce::AudioSourceChannelInf
                     owner.session.processMonitoringOnly (chunk, loaded);
                     owner.session.processMonitor (chunk);
                 }
-                Session::addMetronomeWith (chunk, countInTotal - clickLeft + at, countInMap, true);
+                Session::addMetronomeWith (chunk, countInTotal - clickLeft + at - countInDelay, countInMap, true);
                 copyStereoToOutput (info, info.startSample + done + at, chunk, m);
             }
             clicked = true;
@@ -392,6 +421,7 @@ void MainComponent::Source::getNextAudioBlock (const juce::AudioSourceChannelInf
     if (rolls && done < n)
     {
         const int got = renderRolling (info, done, n - done, pos, span, ended);   // the fade in is applied to the frames it renders
+        addCountInTail (info, done, got);
         done += got;
         rolledTo = pos;   // what was rendered: a seek that lands from here on is a jump for the next block
         if (ended)

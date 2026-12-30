@@ -101,6 +101,7 @@ void Session::clearDelayRingsLocked()
         if (t->synth != nullptr)
             t->synth->reset();
     }
+    clickDelay.clear();
 }
 
 bool Session::wouldCreateCycleIn (const std::vector<std::unique_ptr<Track>>& trackList, int fromTrack, int toTrack)
@@ -306,6 +307,7 @@ void Session::updateLatenciesLocked()
     int most = 0;
     for (int lat : cachedOutLat) most = juce::jmax (most, lat);
     cachedMaxLatency = most;
+    clickDelay.setDelay (most + masterLatencyLocked());
     computeScheduleLocked();
 
     for (size_t i = 0; i < tracks.size(); ++i)

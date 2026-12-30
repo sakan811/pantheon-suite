@@ -105,6 +105,7 @@ void Session::processBlock (juce::AudioBuffer<float>& out, juce::int64 start)
             if (resetSynths && t->synth != nullptr)
                 t->synth->reset();
         }
+        clickDelay.clear();
     }
     const bool wasFallback = rolling && lastBlockWasFallback;
     if (rolling)
@@ -302,6 +303,24 @@ void Session::publishHead (juce::int64 start, bool playing)
     head.setIsLooping (loopOn);
     if (loopOn)
         head.setLoopPoints (tempo.samplesToBeats ((double) loopStart), tempo.samplesToBeats ((double) loopEnd));
+}
+
+void Session::addMetronome (juce::AudioBuffer<float>& out, juce::int64 start)
+{
+    if (clickDelay.delay() <= 0)
+    {
+        addMetronomeWith (out, start, tempo, metronomeOn);
+        return;
+    }
+    // the line runs with the metronome off as well: what it holds is played out, and nothing old is left in it for the next time
+    for (int done = 0; done < out.getNumSamples(); done += kBlockSize)
+    {
+        const int count = juce::jmin (kBlockSize, out.getNumSamples() - done);
+        juce::AudioBuffer<float> clicks (masterScratch.getArrayOfWritePointers(), 2, count);   // the master chain is done with its scratch
+        clicks.clear();
+        addMetronomeWith (clicks, start + done, tempo, metronomeOn);
+        clickDelay.pushAndAdd (clicks, count, out, done, out.getNumChannels(), 1.0f);
+    }
 }
 
 void Session::addMetronomeWith (juce::AudioBuffer<float>& out, juce::int64 start, const TempoMap& map, bool on)
