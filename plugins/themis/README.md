@@ -2,7 +2,7 @@
 
 A mastering check suite in one plugin that weighs tonal balance, translation, phase, clipping, loudness, and dynamics into a prioritised Master Plan.
 
-**Format:** VST3 · AU (`2 in / 2 out`)
+**Format:** VST®3 · AU (`2 in / 2 out`)
 
 ![Themis Verdict Showcase](docs/showcase.gif)
 
@@ -140,4 +140,4 @@ auval -v aufx Thms Thmi
 
 ## Licence
 
-AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md).
+AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md). [Trademarks](../../NOTICE.md#trademarks) belong to their owners.

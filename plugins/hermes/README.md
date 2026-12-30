@@ -2,7 +2,7 @@
 
 A gain-staging, ITU-R BS.1770-4 / EBU R128 loudness, true-peak, and level-matched reference tool that changes nothing except level and what you monitor.
 
-**Formats:** VST3 + AU + Standalone
+**Formats:** VST®3 + AU + Standalone
 
 ![Hermes Level Showcase](docs/showcase.gif)
 
@@ -142,4 +142,4 @@ cmake --build build --target HermesSnapshot && ./build/HermesSnapshot_artefacts/
 
 ## Licence
 
-AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md).
+AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md). [Trademarks](../../NOTICE.md#trademarks) belong to their owners.

@@ -2,7 +2,7 @@
 
 Algorithmic reverb with four spaces, a decay time that is measured rather than named, separate bass and treble decay, early reflections, pre-delay, and ducking.
 
-`VST3 + AU + Standalone`
+`VST®3 + AU + Standalone`
 
 ![Aether Hall Showcase](docs/showcase.gif)
 
@@ -129,4 +129,4 @@ cmake --build build --target AetherSnapshot && ./build/AetherSnapshot_artefacts/
 
 ## Licence
 
-AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md).
+AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md). [Trademarks](../../NOTICE.md#trademarks) belong to their owners.

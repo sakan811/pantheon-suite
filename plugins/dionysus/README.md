@@ -2,7 +2,7 @@
 
 Six-curve harmonic saturator for mixing and mastering with asymmetric bias, wet-only low cut, tone tilt, auto gain, ADAA, and 8x oversampling.
 
-`VST3 + AU + Standalone`
+`VST®3 + AU + Standalone`
 
 ![Dionysus Warmth Showcase](docs/showcase.gif)
 
@@ -149,4 +149,4 @@ cmake --build build --target DionysusSnapshot && ./build/DionysusSnapshot_artefa
 
 ## Licence
 
-AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md).
+AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md). [Trademarks](../../NOTICE.md#trademarks) belong to their owners.

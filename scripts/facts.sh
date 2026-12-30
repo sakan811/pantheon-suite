@@ -149,6 +149,21 @@ if missing: print(" ".join(missing))
     bad=$(python3 -I scripts/chains.py 2>&1)
     if [ -z "$bad" ]; then say ok chains "every plugin has its place, the same in README.md, docs/MODULES.md, the skill and Olympus' prompts"; else say FAIL chains "$bad"; fi
 
+    # the trademark notice: text only, no logo (docs/conventions.md, Licence and CI in detail)
+    bad=$(git ls-files --cached --others --exclude-standard -- NOTICE.md README.md 'plugins/*/README.md' 'apps/*/README.md' | python3 -I -c '
+import os, re, sys
+sentence = "VST is a registered trademark of Steinberg Media Technologies GmbH."
+if not os.path.isfile("NOTICE.md") or sentence not in open("NOTICE.md", encoding="utf-8").read(): print("NOTICE.md: lacks the sentence the owner of VST asks for")
+for f in sys.stdin.read().split():
+    if not os.path.isfile(f): continue
+    text = open(f, encoding="utf-8").read()
+    first = re.search(r"\bVST(.?)", text)
+    if not first: continue
+    if first.group(1) != "\u00ae": print("%s:%d: the first VST has no (R) sign" % (f, text.count("\n", 0, first.start()) + 1))
+    if f != "NOTICE.md" and "NOTICE.md#trademarks)" not in text: print(f + ": no link to NOTICE.md#trademarks")
+' 2>&1)
+    if [ -z "$bad" ]; then say ok vst-notice "every README that names VST marks it and links the trademark notice"; else say FAIL vst-notice "$(echo "$bad" | head -12 | tr '\n' ';')"; fi
+
     # numbers and names in prose against the code
     bad=$(python3 -I scripts/claims.py 2>&1)
     if [ -z "$bad" ]; then say ok claims "the counts, roles, names, files and headings the documents give are the code's"; else say FAIL claims "$(echo "$bad" | head -12 | tr '\n' ';')"; fi

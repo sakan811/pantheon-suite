@@ -2,7 +2,7 @@
 
 A 16-voice polyphonic analog-style synthesizer voiced for 80s City Pop: BBD chorus pads, FM electric pianos, slap bass, and tape-echo leads, with plucked and bowed strings by physical model: guitars, basses, and violin to double bass.
 
-**Format:** VST3 · AU · Standalone (`0 in / 2 out`)
+**Format:** VST®3 · AU · Standalone (`0 in / 2 out`)
 
 ![Selene Poly Showcase](docs/showcase.gif)
 
@@ -139,4 +139,4 @@ cmake --build build --target SeleneSnapshot && ./build/SeleneSnapshot_artefacts/
 
 ## Licence
 
-AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md).
+AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md). [Trademarks](../../NOTICE.md#trademarks) belong to their owners.

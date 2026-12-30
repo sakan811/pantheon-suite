@@ -2,7 +2,7 @@
 
 A zero-latency stem spacer for mixing that dynamically carves room across thirty third-octave bands and places stems in depth without reverb tails.
 
-**Formats:** VST3 + AU + Standalone
+**Formats:** VST®3 + AU + Standalone
 
 ![Hestia Space Showcase](docs/showcase.gif)
 
@@ -143,4 +143,4 @@ cmake --build build --target HestiaSnapshot && ./build/HestiaSnapshot_artefacts/
 
 ## Licence
 
-AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md).
+AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md). [Trademarks](../../NOTICE.md#trademarks) belong to their owners.

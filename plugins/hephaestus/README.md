@@ -2,7 +2,7 @@
 
 Six-band mastering harmonic forge that either saturates inside a band or adaptively fills only the harmonics missing above it.
 
-`VST3 + AU + Standalone`
+`VST®3 + AU + Standalone`
 
 ![Hephaestus Forge Showcase](docs/showcase.gif)
 
@@ -172,4 +172,4 @@ CI ([hephaestus.yml](../../.github/workflows/hephaestus.yml)) runs these checks 
 
 ## Licence
 
-AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md).
+AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md). [Trademarks](../../NOTICE.md#trademarks) belong to their owners.

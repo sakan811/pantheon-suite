@@ -2,7 +2,7 @@
 
 Eight-band parametric equaliser for mixing and mastering with Minimum or Linear phase, Stereo/Mid/Side routing, pre/post analyser, Gain Match, Delta, and Themis paste.
 
-`VST3 + AU + Standalone`
+`VST®3 + AU + Standalone`
 
 ![Apollo Curve Showcase](docs/showcase.gif)
 
@@ -142,4 +142,4 @@ cmake --build build --target ApolloSnapshot && ./build/ApolloSnapshot_artefacts/
 
 ## Licence
 
-AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md).
+AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md). [Trademarks](../../NOTICE.md#trademarks) belong to their owners.
