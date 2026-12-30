@@ -38,20 +38,28 @@ inline void tempoChecks()
         m.points.clear();
         for (int i = 0; i < 300; ++i) m.points.push_back ({ i * 1.37, 60.0 + (i * 37) % 160, i % 3 != 0 });
         const olympus::TempoLookup lookup (m), one { TempoMap {} };
-        bool same = true;
-        const auto compare = [&same] (const TempoMap& a, const olympus::TempoLookup& b, double beat)
+        double samplesOff = 0.0, beatsOff = 0.0;
+        juce::String first;   // the first input that differs, for whoever reads a failure on another machine
+        const auto compare = [&] (const char* which, const TempoMap& a, const olympus::TempoLookup& b, double beat)
         {
+            const auto differ = [&] (const char* what, double at, double x, double y, double& most)
+            {
+                if (x == y) return;
+                most = std::isfinite (x - y) ? juce::jmax (most, std::abs (x - y)) : 1.0e300;
+                if (first.isEmpty()) first = juce::String (which) + test::fmt (" %s of %.17g: %.17g and %.17g", what, at, x, y);
+            };
             const double s = a.beatsToSamples (beat);
-            same = same && s == b.beatsToSamples (beat);
-            for (const double at : { s, std::nextafter (s, -1.0e18), std::nextafter (s, 1.0e18) }) same = same && a.samplesToBeats (at) == b.samplesToBeats (at);
+            differ ("samples", beat, s, b.beatsToSamples (beat), samplesOff);
+            for (const double at : { s, std::nextafter (s, -1.0e18), std::nextafter (s, 1.0e18) }) differ ("beats", at, a.samplesToBeats (at), b.samplesToBeats (at), beatsOff);
         };
         for (const auto& p : m.points)
             for (const double beat : { p.beat, std::nextafter (p.beat, -1.0e9), std::nextafter (p.beat, 1.0e9), p.beat + 0.61, p.beat - 500.0, p.beat + 500.0 })
             {
-                compare (m, lookup, beat);
-                compare ({}, one, beat);
+                compare ("300 points,", m, lookup, beat);
+                compare ("one point,", {}, one, beat);
             }
-        test::check (same, "TempoLookup converts like the map, to the last bit, at 1800 beats of 300 points and of one");
+        test::check (samplesOff == 0.0 && beatsOff == 0.0,
+                     test::fmt ("TempoLookup converts like the map, to the last bit, at 1800 beats of 300 points and of one: %.3g samples and %.3g beats apart ", samplesOff, beatsOff).c_str() + first);
     }
 
     // Samples -> beats -> samples, and beats -> samples -> beats, at many points.
