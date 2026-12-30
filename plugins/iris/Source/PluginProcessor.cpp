@@ -94,7 +94,7 @@ void IrisProcessor::setStateInformation (const void* data, int size)
             auto tree = juce::ValueTree::fromXml (*xml);
             programs.loadFrom (tree);
             ab.loadFrom (tree);
-            apvts.replaceState (tree);
+            ui::loadSession (apvts, tree);
         }
 }
 

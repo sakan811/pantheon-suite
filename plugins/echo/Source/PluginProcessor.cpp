@@ -86,7 +86,7 @@ void EchoProcessor::setStateInformation (const void* data, int size)
     if (auto xml = getXmlFromBinary (data, size))
         if (xml->hasTagName (apvts.state.getType()))
         {
-            apvts.replaceState (juce::ValueTree::fromXml (*xml));
+            ui::loadSession (apvts, juce::ValueTree::fromXml (*xml));
             ab.loadFrom (apvts.state);
             programs.loadFrom (apvts.state);
         }

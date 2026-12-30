@@ -105,7 +105,7 @@ void AtlasProcessor::setStateInformation (const void* data, int size)
             restored = true;
             programs.loadFrom (tree);
             ab.loadFrom (tree); // a session from before A / B has no abSlot: it opens on slot 0
-            apvts.replaceState (tree);
+            ui::loadSession (apvts, tree);
         }
 }
 

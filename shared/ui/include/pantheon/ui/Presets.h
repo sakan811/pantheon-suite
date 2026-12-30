@@ -21,7 +21,7 @@ namespace ui
 //               int getNumPrograms() override { return programs.count(); }   int getCurrentProgram() override { return programs.current(); }
 //               void setCurrentProgram (int i) override { programs.set (i); }   const juce::String getProgramName (int i) override { return programs.name (i); }
 //               void setCurrentProgram begins an undo step first when the plugin has UNDO.   programs.user holds the user's own presets (UserPresets.h).
-//               getStateInformation: programs.saveTo (state) on the copy apvts.copyState() gives (the host may save on any thread: never write into the live tree);   setStateInformation: programs.loadFrom (apvts.state) after replaceState().
+//               getStateInformation: programs.saveTo (state) on the copy apvts.copyState() gives (the host may save on any thread: never write into the live tree);   setStateInformation: ui::loadSession (apvts, tree), then programs.loadFrom (apvts.state).
 //   editor:     ui::PresetBox presetBox { processor, processor.programs.user, myPresets(), "what is kept" };   call presetBox.sync() from the timer.
 struct Preset
 {
@@ -46,6 +46,17 @@ inline void writeSettings (juce::AudioProcessorValueTreeState& state, const std:
             else if (! (keeps && keeps (ranged->paramID)))
                 writeParameter (*ranged, ranged->getDefaultValue());
         }
+}
+
+// Loads a saved session into the parameters: what setStateInformation calls in place of replaceState(). A switch holds the very number a host wrote to it, 0.8 say, and
+// replaceState() leaves it there when the session's 1 means the same; the host would then show a number that was not saved.
+inline void loadSession (juce::AudioProcessorValueTreeState& state, const juce::ValueTree& saved)
+{
+    state.replaceState (saved);
+    for (auto* param : state.processor.getParameters())
+        if (param->isBoolean())
+            if (const float value = param->getValue(), whole = value >= 0.5f ? 1.0f : 0.0f; value < whole || value > whole)
+                param->setValueNotifyingHost (whole);
 }
 
 inline void applyPreset (juce::AudioProcessorValueTreeState& state, const std::vector<Preset>& list, int index, const Keeps& keeps = {})

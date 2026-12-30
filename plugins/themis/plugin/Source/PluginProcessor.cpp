@@ -347,7 +347,7 @@ void ThemisProcessor::setStateInformation (const void* data, int sizeInBytes)
             if (aliveFlag->load() && session == sessionLoads.load())
                 clearReference();
         });
-    apvts.replaceState (tree);
+    ui::loadSession (apvts, tree);
     programs.loadFrom (tree); // a session from before the presets names none: it opens on Default, with its own settings
     ab.loadFrom (tree); // a session from before A / B has no abSlot: it opens on slot 0
 

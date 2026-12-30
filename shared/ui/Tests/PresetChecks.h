@@ -213,6 +213,30 @@ void userPresets (const Check& check, const std::function<UserPresets& (Processo
         check (presetsOf (other).current().isEmpty() && boxOf (there).getSelectedId() == 1, "choosing a factory preset clears it");
     }
 
+    // A host may write any number to a switch, and shows it. A session brings back the 0 or 1 it was saved with, not a number that only means the same.
+    {
+        const auto fresh = std::make_unique<Processor>();
+        juce::Array<juce::AudioProcessorParameter*> switches;
+        for (auto* param : fresh->getParameters())
+            if (param->isBoolean())
+                switches.add (param);
+        juce::StringArray left;
+        for (const float saved : { 1.0f, 0.0f })
+        {
+            for (auto* param : switches)
+                param->setValueNotifyingHost (saved);
+            juce::MemoryBlock session;
+            fresh->getStateInformation (session);
+            for (auto* param : switches)
+                param->setValueNotifyingHost (saved > 0.5f ? 0.8f : 0.2f);
+            fresh->setStateInformation (session.getData(), (int) session.getSize());
+            for (auto* param : switches)
+                if (param->getValue() < saved || param->getValue() > saved)
+                    left.add (param->getName (40) + " " + juce::String (param->getValue(), 2));
+        }
+        check (left.isEmpty(), "a session brings back all " + juce::String (switches.size()) + " switches as the 0 or 1 it was saved with" + (left.isEmpty() ? juce::String() : ": " + left.joinIntoString (", ")));
+    }
+
     // A file that is damaged or gone.
     juce::File file;
     for (auto& f : mine.folder().findChildFiles (juce::File::findFiles, false, "*.xml"))

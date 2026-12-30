@@ -122,7 +122,7 @@ void SeleneProcessor::setStateInformation (const void* data, int size)
         {
             auto tree = juce::ValueTree::fromXml (*xml);
             ab.loadFrom (tree);
-            apvts.replaceState (tree);
+            ui::loadSession (apvts, tree);
             programs.loadFrom (apvts.state);
         }
 }

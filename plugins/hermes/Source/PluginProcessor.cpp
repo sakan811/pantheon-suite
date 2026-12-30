@@ -88,7 +88,7 @@ void HermesProcessor::setStateInformation (const void* data, int size)
             auto tree = juce::ValueTree::fromXml (*xml);
             const auto path = tree.getProperty ("refPath").toString();
             ab.loadFrom (tree); // a session from before A / B has no abSlot: it opens on slot 0
-            apvts.replaceState (tree);
+            ui::loadSession (apvts, tree);
             programs.loadFrom (apvts.state);
             const bool there = path.isNotEmpty() && juce::File (path).existsAsFile(); // before the lock: a disk that sleeps would hold the window up
             const juce::ScopedLock sl (referenceLock);
