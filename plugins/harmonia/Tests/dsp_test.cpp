@@ -814,6 +814,49 @@ int main()
         check (worst < 0.01, "a second later the voice is what it would have been", worst, "max difference");
     }
 
+    // ------------------------------------------------------------------ 10. the range pitch_track is asked for
+    std::printf ("10. A pitch range asked by hand (pitch_track)\n");
+    {
+        harmonia::PitchDetector det;
+        const char* problem = prepareForRange (det, fs, 75.0f, 50.0f, 400.0f);
+        check (problem == nullptr, "50 to 400 Hz is accepted", problem == nullptr);
+        int voiced = 0;
+        double worst = 0.0;
+        for (int i = 0; i < 48000; ++i)
+        {
+            double x = 0.0;
+            for (int k = 1; k <= 8; ++k)
+                x += 0.2 * std::sin (2.0 * kPi * 60.0 * k * i / fs) / k;
+            det.push ((float) x);
+            if ((i + 1) % 240 == 0)
+            {
+                // Asked from the start, as the tool does: the detector's low-pass moves to suit the pitch in the first hops.
+                const auto r = det.detect (50.0f, 400.0f, 0.0f, false);
+                if (i < 24000)
+                    continue;
+                voiced += r.voiced;
+                if (r.voiced)
+                    worst = std::max (worst, std::fabs (hzToMidi (fs / r.period) - hzToMidi (60.0)) * 100.0);
+            }
+        }
+        check (voiced == 100, "a 60 Hz tone is found below the usual 75 Hz", voiced, "of 100");
+        check (worst < 2.0, "and measured right", worst, "cents");
+
+        harmonia::PitchDetector usual, asked;
+        usual.prepare (fs, 75.0f);
+        prepareForRange (asked, fs, 75.0f, 200.0f, 400.0f);
+        check (asked.windowSamples() == usual.windowSamples(), "a higher lowest pitch keeps the usual window", asked.windowSamples(), "samples");
+
+        const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+        const float refused[][2] = { { nan, 400 }, { 50, nan }, { 50, inf }, { 0, 400 }, { -50, 400 }, { 400, 50 }, { 400, 400 },
+                                     { 9, 400 }, { 50, 12001 }, { 950, 1000 } };
+        int accepted = 0;
+        for (const auto& r : refused)
+            accepted += prepareForRange (det, fs, 75.0f, r[0], r[1]) == nullptr;
+        check (accepted == 0, "ranges the detector cannot search are refused", accepted, "accepted");
+        check (prepareForRange (det, fs, 75.0f, 10.0f, 12000.0f) == nullptr, "10 to 12000 Hz is the widest range at 48 kHz", 1.0);
+    }
+
     std::printf ("\n%s (%d failure%s)\n", failures == 0 ? "ALL TESTS PASSED" : "SOME TESTS FAILED", failures, failures == 1 ? "" : "s");
     return failures == 0 ? 0 : 1;
 }

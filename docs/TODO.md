@@ -15,7 +15,7 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 ## harmonia
 
 - [ ] **4cc1** hand: Listen to it on a real voice: the tests use a synthetic one (`tune_wav` and `pitch_track` are the tools for it).
-- [ ] **be10** fix: `pitch_track` ignores a lowest pitch under 75 Hz without a word, and calls itself independent although it uses the plugin's own detector.
+- [x] **be10** fix: `pitch_track` ignores a lowest pitch under 75 Hz without a word, and calls itself independent although it uses the plugin's own detector. Proof: `harmonia check` Done: `harmonia check` passes at d9459ba with uncommitted changes (darwin): PROCESSOR TESTS PASSED (log: plugins/harmonia/build-fast/logs/HarmoniaDevTool.log)
 
 ## selene
 

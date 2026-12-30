@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The Pantheon authors
 
-// Independent pitch tracker for checking results: pitch_track in.wav out.csv [minHz maxHz]
-// Writes "t,midi" every 5 ms (midi = 0 when unvoiced), using the same YIN detector as the engine.
+// Writes the pitch of a WAV file as a table: pitch_track in.wav out.csv [minHz maxHz], 75 to 1000 Hz unless asked otherwise.
+// One "t,midi" line every 5 ms (midi = 0 when unvoiced). It uses the engine's own detector, so it cannot show a mistake
+// of that detector: compare with another tracker for that.
 
-#include "../Source/dsp/PitchDetector.h"
+#include "TestSignals.h"
 #include "WavIO.h"
 
 #include <cstdlib>
+
+// The whole text has to be a number; anything else is NaN, which prepareForRange() refuses.
+static float parseHz (const char* text)
+{
+    char* end = nullptr;
+    const float hz = std::strtof (text, &end);
+    return end != text && *end == 0 ? hz : NAN;
+}
 
 int main (int argc, char** argv)
 {
@@ -16,16 +25,26 @@ int main (int argc, char** argv)
         std::fprintf (stderr, "usage: pitch_track in.wav out.csv [minHz maxHz]\n");
         return 1;
     }
-    const float minHz = argc > 3 ? (float) std::atof (argv[3]) : 75.0f;
-    const float maxHz = argc > 4 ? (float) std::atof (argv[4]) : 1000.0f;
+    constexpr float usualMinHz = 75.0f;
+    const float minHz = argc > 3 ? parseHz (argv[3]) : usualMinHz;
+    const float maxHz = argc > 4 ? parseHz (argv[4]) : 1000.0f;
 
     wavio::Wav in;
     if (! wavio::read (argv[1], in))
         return 1;
 
     harmonia::PitchDetector det;
-    det.prepare (in.sampleRate, 75.0f);
+    if (const char* problem = testsig::prepareForRange (det, in.sampleRate, usualMinHz, minHz, maxHz))
+    {
+        std::fprintf (stderr, "pitch_track: %s (asked for %g to %g Hz)\n", problem, (double) minHz, (double) maxHz);
+        return 1;
+    }
     FILE* f = std::fopen (argv[2], "w");
+    if (f == nullptr)
+    {
+        std::fprintf (stderr, "pitch_track: cannot write %s\n", argv[2]);
+        return 1;
+    }
     std::fprintf (f, "t,midi\n");
 
     const int hop = in.sampleRate / 200;
