@@ -7,6 +7,7 @@
 
 #include <juce_core/juce_core.h>
 
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -21,6 +22,8 @@ namespace olympus::dawproject
 constexpr juce::int64 kMaxProjectXmlBytes = 64LL * 1024 * 1024;
 // A name (and a unit) is cut to the first, and a clip whose audio file has a longer path than the second is left out: every clip and message repeats them.
 constexpr int kMostNameLength = 200, kMostPathLength = 1000;
+// The most markers of one import: each is a step that answers with the whole session.
+constexpr int kMostMarkers = 1000;
 constexpr juce::int64 kMaxAudioBytes = 4LL * 1024 * 1024 * 1024;
 
 // One clip of the file, as it stands in the timeline around it (the arrangement, or the clip that holds it). Each number keeps the unit the file
@@ -116,7 +119,20 @@ bool parse (const juce::File& file, Parsed& out, juce::String& error);
 // Reads the file's tempo and meter, with their changes, into `out` (DawprojectTempo.cpp). What Olympus cannot hold is named in `out.skipped`.
 void readTempo (const juce::XmlElement* transport, const juce::XmlElement* arrangement, Parsed& out);
 
-// Extracts one audio file of the zip into `folder` under its own file name (never a path from inside the zip), keeping an earlier file of another
-// source: a name in use gets a number. Returns the file written, or an empty File with `error` set.
-juce::File extract (const juce::File& zipFile, const juce::String& entryPath, const juce::File& folder, juce::String& error);
+// The audio files of a DAWproject. The zip is read once: it can hold 65535 entries, and an import can ask for 2000 of them.
+class AudioArchive
+{
+public:
+    explicit AudioArchive (const juce::File& zipFile);
+
+    // Extracts one audio file into `folder` under its own file name (never a path from inside the zip), keeping an earlier file of another
+    // source: a name in use gets a number. Returns the file written, or an empty File with `error` set.
+    juce::File extract (const juce::String& entryPath, const juce::File& folder, juce::String& error);
+
+private:
+    juce::String name;                       // the zip's own
+    juce::ZipFile zip;
+    std::map<juce::String, int> entries;     // by path: the first entry of it
+    std::map<juce::String, int> nextNumber;  // by the file written: the number the next one of that name, in any case, tries first
+};
 } // namespace olympus::dawproject

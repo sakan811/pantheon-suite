@@ -367,7 +367,7 @@ inline void importSessionChecks()
         {
             // an audio entry whose name is a dot path is refused and writes nothing
             juce::String why;
-            const auto dots = olympus::dawproject::extract (file, "audio/..", root.getChildFile ("dots-out"), why);
+            const auto dots = olympus::dawproject::AudioArchive (file).extract ("audio/..", root.getChildFile ("dots-out"), why);
             test::check (dots == juce::File() && root.getChildFile ("dots-out").getNumberOfChildFiles (juce::File::findFiles) == 0, "an entry named .. is not extracted");
         }
         test::check (root.getChildFile ("none-out").getNumberOfChildFiles (juce::File::findFiles) == 0, "a missing audio file leaves no file behind");

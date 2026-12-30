@@ -7,14 +7,14 @@
 
 #include <cstdio>
 
-// [146] import_session, DAWproject files made to hold the window up: hundreds of thousands of points and tens of thousands of notes in seconds
-// under 1000 tempo points, names of megabytes, and thousands of long paths. Each is answered in seconds, with the right content.
+// [146] import_session, DAWproject files made to hold the window up: hundreds of thousands of points and notes in seconds under 1000
+// tempo points, names of megabytes, thousands of long paths and of markers, and a zip of 60000 entries. Each is answered in seconds, with the right content.
 inline void importSessionLimitChecks()
 {
     constexpr int kNameLength = 5000000, kPathLength = 8000;
     using namespace importcheck;
     using olympus::Session;
-    std::printf ("[146] import_session, large DAWproject files: 300000 points and 20000 notes in seconds under 1000 tempo points come in at their places; a name of 5 MB is cut, a path past 1000 characters is named; each in seconds\n");
+    std::printf ("[146] import_session, large DAWproject files: 300000 points and 200000 notes in seconds under 1000 tempo points come in at their places; a name of 5 MB is cut, a path past 1000 characters and markers past the first 1000 are named; each in seconds\n");
     const auto root = tempFolder().getChildFile ("import-limits");
     root.deleteRecursively();
     root.createDirectory();
@@ -62,9 +62,9 @@ inline void importSessionLimitChecks()
 
     // 2. notes
     {
-        constexpr int kNotes = 20000;
+        constexpr int kNotes = 200000;
         juce::MemoryOutputStream notes;
-        for (int i = 0; i < kNotes; ++i) notes << "<Note time=\"" << juce::String (i * 0.03, 3) << "\" duration=\"0.02\" key=\"" << (36 + i % 48) << "\" vel=\"0.5\"/>";
+        for (int i = 0; i < kNotes; ++i) notes << "<Note time=\"" << juce::String (i * 0.003, 3) << "\" duration=\"0.02\" key=\"" << (36 + i % 48) << "\" vel=\"0.5\"/>";
         const auto file = makeFile (root, "notes", tempo (120), "<Track contentType=\"notes\" id=\"t1\" name=\"Keys\"><Channel role=\"regular\"/></Track>",
             steps + "<Lanes timeUnit=\"beats\">" + lane ("t1", "<Clips><Clip time=\"0\" duration=\"900\"><Notes timeUnit=\"seconds\">" + notes.toString() + "</Notes></Clip></Clips>") + "</Lanes>", {});
         Session s;
@@ -74,7 +74,7 @@ inline void importSessionLimitChecks()
         const double took = seconds (t0);
         const auto* c = s.tracks.empty() || s.tracks[0]->midiClips.empty() ? nullptr : &s.tracks[0]->midiClips[0];
         bool placed = c != nullptr && (int) c->notes.size() == kNotes;
-        for (int i = 0; placed && i < kNotes; ++i) placed = std::abs (s.tempo.beatsToSamples (c->notes[(size_t) i].startBeat) - i * 0.03 * s.sampleRate) <= 2.0 && c->notes[(size_t) i].pitch == 36 + i % 48;
+        for (int i = 0; placed && i < kNotes; ++i) placed = std::abs (s.tempo.beatsToSamples (c->notes[(size_t) i].startBeat) - i * 0.003 * s.sampleRate) <= 2.0 && c->notes[(size_t) i].pitch == 36 + i % 48;
         test::check (placed, test::fmt ("%d notes in seconds come in, each at its second: %d, ", kNotes, c != nullptr ? (int) c->notes.size() : 0).c_str() + toolText (r).substring (0, 160));
         test::check (took < 10.0, test::fmt ("in under 10 s: %.2f s", took));
     }
@@ -105,7 +105,48 @@ inline void importSessionLimitChecks()
         test::check (named.contains ("automation of volume in " + juce::String::repeatedString ("u", 200) + " units"), "a unit of 100000 characters is named by its first 200: " + named.substring (0, 60));
     }
 
-    // 5. paths
+    // 5. markers past the first 1000
+    {
+        juce::MemoryOutputStream markers;
+        for (int i = 0; i < 20000; ++i) markers << "<Marker time=\"" << i << "\" name=\"m" << i << "\"/>";
+        const auto file = makeFile (root, "markers", tempo (120), audioTrack ("t1", "A"), "<Markers timeUnit=\"beats\">" + markers.toString() + "</Markers>", {});
+        Session s;
+        olympus::McpServer server (s);
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
+        const auto r = toolCall (server, "import_session", importArgs (file));
+        const double took = seconds (t0);
+        test::check (s.markers.size() == 1000 && s.markers.back().name == "m999" && skippedText (toolJson (r)).contains ("19000 markers after the first 1000"),
+                     test::fmt ("of 20000 markers the first 1000 come in and the others are named: %d, ", (int) s.markers.size()).c_str() + skippedText (toolJson (r)).substring (0, 100));
+        test::check (took < 10.0, test::fmt ("in under 10 s: %.2f s", took));
+    }
+
+    // 6. files of one name in many folders of a zip with 60000 other entries, each its own on the disk
+    {
+        constexpr int kFiles = 400;
+        const auto wav = clickFile (root, "one.wav", 480, {});
+        const auto none = root.getChildFile ("none.txt");
+        none.replaceWithText ("x");
+        std::vector<ZipItem> items;
+        for (int i = 0; i < 60000; ++i) items.push_back ({ "other/" + juce::String (i) + ".txt", none });
+        juce::MemoryOutputStream clips;
+        for (int i = 0; i < kFiles; ++i)
+        {
+            items.push_back ({ "f" + juce::String (i) + "/a.wav", wav });
+            clips << plain ("f" + juce::String (i) + "/a.wav", i);
+        }
+        const auto file = makeFile (root, "files", tempo (120), audioTrack ("t1", "A"), "<Lanes timeUnit=\"beats\">" + lane ("t1", "<Clips>" + clips.toString() + "</Clips>") + "</Lanes>", items);
+        Session s;
+        olympus::McpServer server (s);
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
+        const auto r = toolCall (server, "import_session", importArgs (file));
+        const double took = seconds (t0);
+        bool numbered = s.tracks.size() == 1 && (int) s.tracks[0]->clips.size() == kFiles;
+        for (int i = 0; numbered && i < kFiles; ++i) numbered = s.tracks[0]->clips[(size_t) i].file.getFileName() == (i == 0 ? juce::String ("a.wav") : "a " + juce::String (i + 1) + ".wav");
+        test::check (numbered && filesIn (audioFolderOf (file)) == kFiles, test::fmt ("%d files of one name in a zip of 60400 come in, each clip with its own, numbered: ", kFiles).c_str() + toolText (r).substring (0, 120));
+        test::check (took < 10.0, test::fmt ("in under 10 s, the zip read once: %.2f s", took));
+    }
+
+    // 7. paths
     for (const int length : { 1000, kPathLength })
     {
         juce::MemoryOutputStream clips;
