@@ -649,8 +649,9 @@ private:
     }
 };
 
-// A tempo map that stays as it is, for very many conversions (an import can ask for millions under 1000 points): it converts as TempoMap does, to
-// the last bit, but looks the sample of each point up instead of walking the map.
+// A tempo map that stays as it is, for very many conversions (an import can ask for millions under 1000 points): it converts as TempoMap does
+// but looks the sample of each point up instead of walking the map. The two are the same sums, yet a compiler may round them apart in the last
+// bits (4e-9 samples at 12 million, measured), so what must be equal is converted by one of them.
 class TempoLookup
 {
 public:
