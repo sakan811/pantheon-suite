@@ -2,7 +2,7 @@
 
 One-to-six-band dynamic processor on a live spectrogram with PEAK/JUMPS detection, upward/downward compression, Zero Latency or Linear phase, oversampling, and sidechain.
 
-`VST3 + AU + Standalone`
+`VST®3 + AU + Standalone`
 
 ![Atlas Span Showcase](docs/showcase.gif)
 
@@ -146,4 +146,4 @@ cmake --build build --target AtlasSnapshot && ./build/AtlasSnapshot_artefacts/Re
 
 ## Licence
 
-AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md).
+AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md). [Trademarks](../../NOTICE.md#trademarks) belong to their owners.

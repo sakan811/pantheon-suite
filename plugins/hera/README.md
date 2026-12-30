@@ -2,7 +2,7 @@
 
 Track and bus compressor with peak or RMS detection, feed-forward or feedback topology, soft knee, hold, auto setup, and external sidechain.
 
-`VST3 + AU + Standalone`
+`VST®3 + AU + Standalone`
 
 ![Hera Bond Showcase](docs/showcase.gif)
 
@@ -141,4 +141,4 @@ cmake --build build --target HeraSnapshot && ./build/HeraSnapshot_artefacts/Rele
 
 ## Licence
 
-AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md).
+AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md). [Trademarks](../../NOTICE.md#trademarks) belong to their owners.

@@ -2,7 +2,7 @@
 
 Stereo delay with tempo sync, ping-pong, filters and drive inside the loop, modulation, and ducking that keeps the echoes out of the way of the sound.
 
-`VST3 + AU + Standalone`
+`VST®3 + AU + Standalone`
 
 ![Echo Repeat Showcase](docs/showcase.gif)
 
@@ -128,4 +128,4 @@ cmake --build build --target EchoSnapshot && ./build/EchoSnapshot_artefacts/Rele
 
 ## Licence
 
-AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md).
+AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md). [Trademarks](../../NOTICE.md#trademarks) belong to their owners.

@@ -2,7 +2,7 @@
 
 Natural-sounding pitch correction for solo vocals that snaps a voice to a key while preserving vibrato, expression, consonants, and formants.
 
-`VST3 + AU + Standalone`
+`VST®3 + AU + Standalone`
 
 ![Harmonia Pitch Showcase](docs/showcase.gif)
 
@@ -160,4 +160,4 @@ CI ([harmonia.yml](../../.github/workflows/harmonia.yml)) runs these checks and 
 
 ## Licence
 
-AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md).
+AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md). [Trademarks](../../NOTICE.md#trademarks) belong to their owners.

@@ -2,7 +2,7 @@
 
 A transparent de-esser for vocals and bright instruments with split-band/wideband modes, absolute/relative detection, look-ahead, and one-click calibration.
 
-**Formats:** VST3 + AU + Standalone
+**Formats:** VST®3 + AU + Standalone
 
 ![Nemesis Hush Showcase](docs/showcase.gif)
 
@@ -134,4 +134,4 @@ cmake --build build --target NemesisSnapshot && ./build/NemesisSnapshot_artefact
 
 ## Licence
 
-AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md).
+AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md). [Trademarks](../../NOTICE.md#trademarks) belong to their owners.

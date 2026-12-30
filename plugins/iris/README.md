@@ -2,7 +2,7 @@
 
 An 8-band dynamic equaliser with per-band Stereo/L/R/M/S placement, self/sidechain dynamics, boost saturation, linear-phase modes, masking overlays, and reference matching.
 
-**Formats:** VST3 + AU + Standalone
+**Formats:** VST®3 + AU + Standalone
 
 ![Iris Prism Showcase](docs/showcase.gif)
 
@@ -160,4 +160,4 @@ auval -v aufx Irsp Irsa
 
 ## Licence
 
-AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md).
+AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md). [Trademarks](../../NOTICE.md#trademarks) belong to their owners.

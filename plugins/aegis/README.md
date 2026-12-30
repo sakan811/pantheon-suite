@@ -2,7 +2,7 @@
 
 True-peak look-ahead limiter for mastering: raises loudness and holds every sample and inter-sample peak under the ceiling without stereo shift.
 
-`VST3 + AU + Standalone`
+`VST®3 + AU + Standalone`
 
 ![Aegis Ceiling Showcase](docs/showcase.gif)
 
@@ -139,4 +139,4 @@ cmake --build build --target AegisSnapshot && ./build/AegisSnapshot_artefacts/Re
 
 ## Licence
 
-AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md).
+AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md). [Trademarks](../../NOTICE.md#trademarks) belong to their owners.

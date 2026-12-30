@@ -2,7 +2,7 @@
 
 Six-band stereo imager for mixing and mastering with per-band side width, Mid/Side trims, Mono Below, parallel Mix, goniometer, and correlation meter.
 
-`VST3 + AU + Standalone`
+`VST®3 + AU + Standalone`
 
 ![Castor Pair Showcase](docs/showcase.gif)
 
@@ -129,4 +129,4 @@ cmake --build build --target CastorSnapshot && ./build/CastorSnapshot_artefacts/
 
 ## Licence
 
-AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md).
+AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md). [Trademarks](../../NOTICE.md#trademarks) belong to their owners.

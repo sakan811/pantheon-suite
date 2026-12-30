@@ -2,7 +2,7 @@
 
 A monorepo of 16 plugins (15 effects and 1 instrument) for mixing, mastering and making music, plus 2 standalone apps named after Greek gods, built with [JUCE](https://juce.com) under AGPL-3.0-or-later.
 
-**Format:** Source-only C++ monorepo (VST3 · AU · Standalone; macOS & Linux; CI runs the tests on Linux — no binaries ship)
+**Format:** Source-only C++ monorepo (VST®3 · AU · Standalone; macOS & Linux; CI runs the tests on Linux — no binaries ship)
 
 ## Theme
 
@@ -246,4 +246,4 @@ See [CLAUDE.md](CLAUDE.md) for cross-repo rules; CI runs per plugin and app in [
 
 ## Licence
 
-AGPL-3.0-or-later, source only. You may fork it, and a fork [must give credit](NOTICE.md#forks-must-give-credit). See [LICENSE](LICENSE), [NOTICE.md](NOTICE.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md).
+AGPL-3.0-or-later, source only. You may fork it, and a fork [must give credit](NOTICE.md#forks-must-give-credit). See [LICENSE](LICENSE), [NOTICE.md](NOTICE.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [SECURITY.md](SECURITY.md). [Trademarks](NOTICE.md#trademarks) belong to their owners.

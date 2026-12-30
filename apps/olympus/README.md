@@ -1,6 +1,6 @@
 # Olympus Studio
 
-A multitrack studio for the Pantheon plugins with audio and MIDI tracks, VST3/AU hosting, live recording, stem rendering, and a 120-tool MCP server with which an agent that cannot hear can read, measure, and compare the sound.
+A multitrack studio for the Pantheon plugins with audio and MIDI tracks, VST®3/AU hosting, live recording, stem rendering, and a 120-tool MCP server with which an agent that cannot hear can read, measure, and compare the sound.
 
 **Format:** Standalone app (macOS · Linux CI; hosts VST3 + AU on macOS) + `OlympusMcp` stdio server
 
@@ -199,4 +199,4 @@ Three columns: **Adopted** is the idea taken from Ardour and re-implemented; **B
 
 ## Licence
 
-AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md).
+AGPL-3.0-or-later, source only — see [root Licence](../../README.md#licence) and [NOTICE](../../NOTICE.md). [Trademarks](../../NOTICE.md#trademarks) belong to their owners.

@@ -41,7 +41,7 @@ hand-authored. Where a plugin's README cites a source for an idea, it is a refer
 [cmake/Juce.cmake](cmake/Juce.cmake)) and is **not** redistributed in this repository. JUCE is dual-licensed under the AGPLv3
 and a commercial licence; the plugins use it under the AGPLv3, which is why they are themselves licensed under the AGPLv3. If
 you want to use this code in a closed-source product you need a JUCE commercial licence and the permission of the copyright
-holders. JUCE bundles further components (the VST3 SDK, the Audio Unit SDK, FLAC, Ogg Vorbis, zlib, HarfBuzz and others) under
+holders. JUCE bundles further components (the VST®3 SDK, the Audio Unit SDK, FLAC, Ogg Vorbis, zlib, HarfBuzz and others) under
 their own licences; they are listed in JUCE's own [LICENSE.md](https://github.com/juce-framework/JUCE/blob/master/LICENSE.md)
 and apply to any binary you build.
 
@@ -70,14 +70,14 @@ for. Do not bundle plugins whose licence is not compatible with the AGPL: the Fr
 call each other and share data, as [one combined program](https://www.gnu.org/licenses/gpl-faq.html#GPLPlugins). Loading such a plugin on your own
 machine, without passing the combination on, is not restricted by the AGPL (section 2 of [LICENSE](LICENSE)); the plugin's own licence still applies.
 
-VST is a trademark of Steinberg Media Technologies GmbH, and Audio Units is a trademark of Apple Inc. (see Trademarks below).
+VST is a registered trademark of Steinberg Media Technologies GmbH, and Audio Units is a trademark of Apple Inc. (see Trademarks below).
 
 ## Trademarks
 
 Product and company names are the property of their owners and are used here only to describe what the plugins work with or
 what a statement is about. This project is **not affiliated with, endorsed by or sponsored by** any of them.
 
-- VST is a trademark of Steinberg Media Technologies GmbH, registered in Europe and other countries.
+- VST is a registered trademark of Steinberg Media Technologies GmbH.
 - Audio Units, macOS and Apple Silicon are trademarks of Apple Inc.
 - JUCE is a trademark of Raw Material Software Limited.
 - FL Studio, FabFilter and Pro-Q, iZotope and Ozone, and Ableton and Ableton Live, where a README names them, are trademarks
