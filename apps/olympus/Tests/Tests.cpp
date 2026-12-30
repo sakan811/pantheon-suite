@@ -33,6 +33,7 @@
 #include "ImportSessionTests.h"
 #include "ImportSessionClipTests.h"
 #include "ImportSessionMixTests.h"
+#include "ImportSessionLimitTests.h"
 #include "ImportSessionTempoTests.h"
 #include "LiveLoudnessTests.h"
 #include "RetireTests.h"
@@ -301,6 +302,7 @@ int main (int argc, char* argv[])
         { "importSessionClipChecks", importSessionClipChecks },
         { "importSessionMixChecks", importSessionMixChecks },
         { "importSessionTempoChecks", importSessionTempoChecks },
+        { "importSessionLimitChecks", importSessionLimitChecks },
         { "takeControllerChecks", takeControllerChecks },
         { "controllerEditChecks", controllerEditChecks },
         { "reaperImportChecks", reaperImportChecks },

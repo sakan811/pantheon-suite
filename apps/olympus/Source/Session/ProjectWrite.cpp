@@ -7,11 +7,35 @@
 
 namespace olympus
 {
+namespace
+{
+// The children of an element that has none yet, in the order they are added, put in at the end of the scope. XmlElement walks all the children it
+// has to add one, so a lane of 300000 points took minutes to write.
+class Children
+{
+public:
+    explicit Children (juce::XmlElement& e) : parent (e) {}
+    ~Children() { for (auto c = all.rbegin(); c != all.rend(); ++c) parent.prependChildElement (c->release()); }
+
+    juce::XmlElement* add (const char* tag)
+    {
+        all.push_back (std::make_unique<juce::XmlElement> (tag));
+        return all.back().get();
+    }
+
+private:
+    juce::XmlElement& parent;
+    std::vector<std::unique_ptr<juce::XmlElement>> all;
+    JUCE_DECLARE_NON_COPYABLE (Children)
+};
+} // namespace
+
 void Session::writeClipsXml (juce::XmlElement* e, const std::vector<Clip>& clips, const std::vector<MidiClip>& midiClips, const juce::File& relativeTo, bool forUndo)
 {
     for (auto& c : clips)
     {
         auto* k = e->createNewChildElement ("Clip");
+        Children inside (*k);
         k->setAttribute ("name", c.name);
         k->setAttribute ("file", c.file != juce::File() && relativeTo != juce::File()
                                       ? c.file.getRelativePathFrom (relativeTo.getParentDirectory())
@@ -34,7 +58,7 @@ void Session::writeClipsXml (juce::XmlElement* e, const std::vector<Clip>& clips
         }
         for (const auto& p : c.gainEnv)
         {
-            auto* pe = k->createNewChildElement ("GainPoint");
+            auto* pe = inside.add ("GainPoint");
             pe->setAttribute ("at", juce::String (p.at));
             pe->setAttribute ("db", (double) p.db);
         }
@@ -45,7 +69,7 @@ void Session::writeClipsXml (juce::XmlElement* e, const std::vector<Clip>& clips
             k->setAttribute ("stretchFast", c.stretchFast);
             for (const auto& w : c.warp)
             {
-                auto* we = k->createNewChildElement ("Warp");
+                auto* we = inside.add ("Warp");
                 we->setAttribute ("source", juce::String (w.source));
                 we->setAttribute ("out", juce::String (w.out));
             }
@@ -58,7 +82,7 @@ void Session::writeClipsXml (juce::XmlElement* e, const std::vector<Clip>& clips
             k->setAttribute ("originalPath", c.fxOriginal.getFullPathName());
             for (const auto& fx : c.fx)
             {
-                auto* fe = k->createNewChildElement ("Effect");
+                auto* fe = inside.add ("Effect");
                 fe->setAttribute ("plugin", fx.plugin);
                 fe->setAttribute ("state", fx.state.toBase64Encoding());
             }
@@ -67,6 +91,7 @@ void Session::writeClipsXml (juce::XmlElement* e, const std::vector<Clip>& clips
     for (auto& mc : midiClips)
     {
         auto* k = e->createNewChildElement ("MidiClip");
+        Children inside (*k);
         k->setAttribute ("name", mc.name);
         if (forUndo) k->setAttribute ("identity", juce::String (mc.identity.value));
         k->setAttribute ("start", juce::String (mc.start));
@@ -75,7 +100,7 @@ void Session::writeClipsXml (juce::XmlElement* e, const std::vector<Clip>& clips
         if (mc.beatLocked) k->setAttribute ("beatTicks", juce::String (mc.beatTicks));
         for (auto& note : mc.notes)
         {
-            auto* ne = k->createNewChildElement ("Note");
+            auto* ne = inside.add ("Note");
             ne->setAttribute ("startBeat", note.startBeat);
             ne->setAttribute ("durationBeats", note.durationBeats);
             ne->setAttribute ("pitch", note.pitch);
@@ -84,7 +109,7 @@ void Session::writeClipsXml (juce::XmlElement* e, const std::vector<Clip>& clips
         }
         for (auto& c : mc.controllers)
         {
-            auto* ce = k->createNewChildElement ("Controller");
+            auto* ce = inside.add ("Controller");
             ce->setAttribute ("beat", c.beat);
             ce->setAttribute ("kind", MidiController::kindName (c.kind));
             if (c.kind == MidiController::Kind::Cc || c.kind == MidiController::Kind::KeyPressure) ce->setAttribute ("number", c.number);
@@ -218,6 +243,7 @@ std::unique_ptr<juce::XmlElement> Session::toXml (const juce::File& relativeTo, 
         for (const auto& lane : t->automation)
         {
             auto* ae = e->createNewChildElement ("AutomationLane");
+            Children inside (*ae);
             ae->setAttribute ("targetId", lane.targetId);
             ae->setAttribute ("slotIndex", lane.slotIndex);
             ae->setAttribute ("paramIndex", lane.paramIndex);
@@ -225,7 +251,7 @@ std::unique_ptr<juce::XmlElement> Session::toXml (const juce::File& relativeTo, 
             ae->setAttribute ("mode", autoModeName (lane.mode));
             for (const auto& pt : lane.points)
             {
-                auto* pe = ae->createNewChildElement ("Point");
+                auto* pe = inside.add ("Point");
                 pe->setAttribute ("sample", juce::String (pt.sample));
                 pe->setAttribute ("value", (double) pt.value);
                 pe->setAttribute ("curve", (int) pt.curve);

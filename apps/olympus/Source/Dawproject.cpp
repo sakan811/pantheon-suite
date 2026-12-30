@@ -19,6 +19,8 @@ namespace
 {
 const juce::XmlElement* child (const juce::XmlElement& e, const char* tag) { return e.getChildByName (tag); }
 
+juce::String nameAttr (const juce::XmlElement& e, const juce::String& fallback) { return e.getStringAttribute ("name", fallback).substring (0, kMostNameLength); }
+
 // The unit of an element: its own attribute, else the one it inherits.
 bool inBeats (const juce::XmlElement& e, const char* attribute, bool inherited)
 {
@@ -63,8 +65,10 @@ public:
         const auto* arrangement = child (project, "Arrangement");
         // the tempo first: a lane in seconds is placed by it
         readTempo (child (project, "Transport"), arrangement, out);
-        tempo.sampleRate = 1.0;   // a sample is a second here
-        if (! out.tempo.empty()) tempo.points = out.tempo;
+        TempoMap own;
+        own.sampleRate = 1.0;   // a sample is a second here
+        if (! out.tempo.empty()) own.points = out.tempo;
+        tempo = TempoLookup (own);
         if (const auto* st = child (project, "Structure")) readTracks (*st);
         if (arrangement == nullptr) return;
 
@@ -77,7 +81,7 @@ public:
         {
             const bool markerBeats = inBeats (*markers, "timeUnit", beats);
             for (const auto* m : markers->getChildWithTagNameIterator ("Marker"))
-                out.markers.push_back ({ numberAttr (*m, "time", 0.0), m->getStringAttribute ("name", "Marker"), markerBeats });
+                out.markers.push_back ({ numberAttr (*m, "time", 0.0), nameAttr (*m, "Marker"), markerBeats });
         }
         if (child (*arrangement, "Points") != nullptr) out.skipped.add ("automation of the arrangement");
     }
@@ -93,7 +97,7 @@ private:
     {
         for (const auto* t : parent.getChildWithTagNameIterator ("Track"))
         {
-            const auto name = t->getStringAttribute ("name", "Track");
+            const auto name = nameAttr (*t, "Track");
             const auto id = t->getStringAttribute ("id");
             const auto* ch = child (*t, "Channel");
             if (t->getChildByName ("Track") != nullptr)
@@ -158,16 +162,16 @@ private:
             Parameter p;
             const bool own = parent.hasTagName ("Channel");
             p.kind = own && tag == "Volume" ? Parameter::Kind::volume : own && tag == "Pan" ? Parameter::Kind::pan : Parameter::Kind::other;
-            p.name = "'" + e->getStringAttribute ("name", tag) + "'" + holder;
+            p.name = "'" + nameAttr (*e, tag) + "'" + holder;
             p.track = track;
             p.owner = owner;
             p.notCarried = notCarried;
-            p.unit = e->getStringAttribute ("unit");
+            p.unit = e->getStringAttribute ("unit").substring (0, kMostNameLength);
             p.min = numberAttr (*e, "min", 0.0);
             p.max = numberAttr (*e, "max", 1.0);
             if (const auto id = e->getStringAttribute ("id"); id.isNotEmpty()) parameters[id] = p;
             auto within = holder;
-            if (parent.hasTagName ("Devices")) within = " of '" + e->getStringAttribute ("deviceName", e->getStringAttribute ("name", tag)) + "'";
+            if (parent.hasTagName ("Devices")) within = " of '" + e->getStringAttribute ("deviceName", nameAttr (*e, tag)).substring (0, kMostNameLength) + "'";
             else if (tag == "Send") within = " of a send";
             registerParameters (*e, within, track, owner, notCarried);
         }
@@ -203,7 +207,7 @@ private:
     // A clip of the arrangement, or one inside the clips `around` it: down to the audio file it plays.
     void readClip (const juce::XmlElement& c, bool beats, Track& tr, std::vector<ClipLevel> around, const juce::String& nameAround)
     {
-        const auto name = c.getStringAttribute ("name", nameAround.isNotEmpty() ? nameAround : tr.name);
+        const auto name = nameAttr (c, nameAround.isNotEmpty() ? nameAround : tr.name);
         const auto label = "'" + name + "' on '" + tr.name + "'";
         if (! c.getBoolAttribute ("enable", true)) { out.skipped.add ("clip " + label + " (switched off in the file, left out)"); return; }
 
@@ -248,6 +252,11 @@ private:
         Clip clip;
         clip.name = name;
         clip.entry = file->getStringAttribute ("path");
+        if (clip.entry.length() > kMostPathLength)
+        {
+            out.skipped.add ("clip " + label + " (its audio file has a path of more than " + juce::String (kMostPathLength) + " characters, left out)");
+            return;
+        }
         if (file->getBoolAttribute ("external", false))
         {
             out.skipped.add ("the audio file '" + clip.entry + "' outside the project file (its clips on '" + tr.name + "' are left out)");
@@ -290,7 +299,7 @@ private:
     {
         const bool contentBeats = inBeats (c, "contentTimeUnit", beats), noteBeats = inBeats (notes, "timeUnit", contentBeats);
         NoteClip nc;
-        nc.name = c.getStringAttribute ("name", tr.name);
+        nc.name = nameAttr (c, tr.name);
         nc.beat = beatsOf (0.0, numberAttr (c, "time", 0.0), beats);
         const double playStart = numberAttr (c, "playStart", 0.0);
         if (c.hasAttribute ("duration")) nc.durationBeats = beatsOf (nc.beat, numberAttr (c, "duration", 0.0), beats);
@@ -344,13 +353,13 @@ private:
         }
         else if (owner.track < 0 || (id != "volume" && id != "pan"))
         {
-            const auto what = id.isNotEmpty() ? id : target != nullptr ? target->getStringAttribute ("expression", "a parameter") : juce::String ("a parameter");
+            const auto what = id.isNotEmpty() ? id.substring (0, kMostNameLength) : target != nullptr ? target->getStringAttribute ("expression", "a parameter") : juce::String ("a parameter");
             out.skipped.add ("automation of '" + what + "' on '" + owner.name + "' (only volume and pan are carried over)");
             return;
         }
 
         auto& tr = out.tracks[(size_t) track];
-        const auto unit = pts.getStringAttribute ("unit", p.unit.isNotEmpty() ? p.unit : "linear");
+        const auto unit = pts.getStringAttribute ("unit", p.unit.isNotEmpty() ? p.unit : "linear").substring (0, kMostNameLength);
         const bool decibel = byId && unit == "decibel";
         if (volume && unit != "linear" && ! decibel)
         {
@@ -385,7 +394,7 @@ private:
     }
 
     Parsed& out;
-    TempoMap tempo;                              // the file's own, 120 bpm when it gives none
+    TempoLookup tempo { TempoMap {} };           // the file's own, 120 bpm when it gives none
     std::map<juce::String, Owner> owners;        // by the track's id
     std::map<juce::String, Parameter> parameters;
 };

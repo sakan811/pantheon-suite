@@ -19,6 +19,8 @@ namespace olympus::dawproject
 {
 // What an import reads or writes from a zip, by the size the zip's own table declares.
 constexpr juce::int64 kMaxProjectXmlBytes = 64LL * 1024 * 1024;
+// A name (and a unit) is cut to the first, and a clip whose audio file has a longer path than the second is left out: every clip and message repeats them.
+constexpr int kMostNameLength = 200, kMostPathLength = 1000;
 constexpr juce::int64 kMaxAudioBytes = 4LL * 1024 * 1024 * 1024;
 
 // One clip of the file, as it stands in the timeline around it (the arrangement, or the clip that holds it). Each number keeps the unit the file
