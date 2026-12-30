@@ -11,6 +11,8 @@
 #include "Fundamental.h"
 #include "Spectrogram.h"
 
+#include <pantheon/dsp/TonalTargets.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -55,18 +57,7 @@ struct PhaseBands
 // above the Nyquist frequency of the analysed signal (published as about -200 dB) or are digital silence.
 inline constexpr float kNoDataDb = -150.0f;
 
-// Shifts a dB curve so its mean across the anchor region is 0.
-inline void normaliseAnchor (BandArray& db)
-{
-    const int lo = static_cast<int> (std::ceil (BandGrid::indexForHz (BandGrid::kAnchorLoHz)));
-    const int hi = static_cast<int> (std::floor (BandGrid::indexForHz (BandGrid::kAnchorHiHz)));
-    double sum = 0.0;
-    for (int i = lo; i <= hi; ++i)
-        sum += db[static_cast<size_t> (i)];
-    const float mean = static_cast<float> (sum / (hi - lo + 1));
-    for (auto& v : db)
-        v -= mean;
-}
+using pdsp::normaliseAnchor;
 
 // Moving average over +/- `radius` bands (shorter at the edges).
 inline void smoothBands (BandArray& v, int radius)

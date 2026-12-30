@@ -25,6 +25,44 @@ TEST (band_grid_is_the_suites)
     CHECK (&BandGrid::kPerOctave == &Grid::kPerOctave && &BandGrid::kF0 == &Grid::kF0 && &BandGrid::kAnchorLoHz == &Grid::kAnchorLoHz && &BandGrid::kAnchorHiHz == &Grid::kAnchorHiHz);
 }
 
+TEST (built_in_curves_are_the_suites_in_their_saved_order)
+{
+    // pdsp::tonalTargets is also what Olympus judges by. A saved session holds a curve's index, and Custom's is the number of curves.
+    struct Known
+    {
+        const char* name;
+        double at[4]; // the median at 20 Hz, 63 Hz, 640 Hz and 20 kHz
+        double medianSum, widthSum; // over all bands: any anchor that moves shows here
+    };
+    const Known known[] = {
+        { "Flat (pink)", { 0.000, 0.000, 0.000, 0.000 }, 0.000, 183.000 },
+        { "Modern Pop / Streaming", { -12.873, 2.766, 0.864, -18.873 }, -117.980, 156.162 },
+        { "Hip-Hop / Trap", { -8.491, 6.799, 0.641, -17.491 }, -41.303, 156.162 },
+        { "EDM / Club", { -10.970, 5.391, 0.125, -16.970 }, -52.011, 156.162 },
+        { "Rock", { -15.731, 0.479, 0.412, -19.731 }, -159.196, 156.162 },
+        { "Acoustic / Jazz", { -19.290, -2.371, 0.947, -21.290 }, -229.753, 156.162 },
+        { "Orchestral", { -16.698, -0.349, 1.134, -24.698 }, -208.469, 156.162 },
+    };
+    const auto& own = TargetCurve::builtIns();
+    const auto& suite = pdsp::tonalTargets();
+    CHECK (own.size() == std::size (known) && suite.size() == std::size (known));
+    for (size_t k = 0; k < std::min (own.size(), std::size (known)); ++k)
+    {
+        CHECK (own[k].name == known[k].name && own[k].medianDb == suite[k].medianDb && own[k].halfWidthDb == suite[k].halfWidthDb);
+        const size_t bands[] = { 0, 10, 30, 60 };
+        for (size_t b = 0; b < std::size (bands); ++b)
+            CHECK_NEAR (own[k].medianDb[bands[b]], known[k].at[b], 0.002);
+        double median = 0.0, width = 0.0;
+        for (size_t b = 0; b < own[k].medianDb.size(); ++b)
+        {
+            median += own[k].medianDb[b];
+            width += own[k].halfWidthDb[b];
+        }
+        CHECK_NEAR (median, known[k].medianSum, 0.01);
+        CHECK_NEAR (width, known[k].widthSum, 0.01);
+    }
+}
+
 TEST (closest_built_in_is_the_one_whose_shape_the_curve_has)
 {
     // Each built-in plus a level offset (either sign) is nearest to itself at distance ~0: the mean offset is removed.

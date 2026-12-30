@@ -101,7 +101,7 @@ A tool that belongs to one capability (playlists, scenes, export, ...) is descri
 - `describe_chain`: what each plugin of a track, a bus or the master does to the song as it plays: dB turned down (typical, deepest, where, how often), what it follows, the band that moves, tone, level, peaks and width. It works with any plugin.
 - `measure_over_time`: one row per bar or per some seconds (loudness, true peak, crest, six bands, width, phase, attacks), then the moments that matter, such as the five highest true peaks.
 - `describe_rhythm`: each part's grid, how many ms it is early or late, its scatter, swing and pattern, and which parts hit together. MIDI is read from its notes, audio from its attacks.
-- These four, and `analyze_audio`, take `start_seconds` and `length_seconds`. `analyze_audio` with `spectrum_curve` also gives the spectrum in 1/6 octaves beside the target.
+- These four, and `analyze_audio`, take `start_seconds` and `length_seconds`. `analyze_audio` with `spectrum_curve` also gives the spectrum in 1/6 octaves beside the target. Its targets are the curves and tolerances Themis shows (`electronic` is its EDM / Club, `acoustic` its Acoustic / Jazz; test `[51]`).
 - `view_audio`: waveform and spectrogram as a PNG the client shows the model.
 - A sound or a plugin is measured on a fresh copy, and the tools never change the session or its history. Tests `[128]`, `[134]`, `[135]`.
 

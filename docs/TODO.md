@@ -51,7 +51,7 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 - [ ] **14c9** hand: Listen to the clicks `check_stems` suspects in real stems (11 of 95, 5 of them drums): whether a drum hit is taken for a click too often cannot be measured.
 - [x] **e4ed** fix: `pluginval` at strictness 10 (5 passes everywhere) finds that Apollo, Atlas, Aegis, Hera, Hermes and Hephaestus keep the 0.8 a host wrote to a switch when a session that saved it as 1 is loaded. It means the same, so nothing sounds different. Proof: `suite check` Done: `suite check` passes at b5a35ac with uncommitted changes (darwin): == themis: ok in 38s
 - [ ] **2b3a** later: When a second module needs one of these, move it to `shared/dsp`: Themis' `TonalAnalyzer`, Harmonia's real-time pitch tracking, Orpheus' offline one.
-- [ ] **7f6b** hand: Decide whether Olympus' target curves become Themis' (then both read them from `shared/dsp`): `modern_pop` is the same table already, but `rock`, `acoustic` and `electronic` differ from Themis' Rock, Acoustic / Jazz and EDM / Club, and `flat` has the tolerances of the genres where Themis' has 3 dB everywhere, so the two can judge one master differently.
+- [x] **7f6b** work: Olympus judges a tonal balance by Themis' target curves (decided by the user on 2026-12-31): the seven curves move to `shared/dsp` with their values unchanged and both read them there, so `rock`, `acoustic`, `electronic` and `flat` are compared with the curve and tolerance Themis shows. Proof: `suite check` Done: `suite check` passes at 9849d75 with uncommitted changes (darwin): == themis: ok in 59s
 
 ## repo
 

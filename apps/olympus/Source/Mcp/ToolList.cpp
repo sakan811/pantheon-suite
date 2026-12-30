@@ -153,7 +153,7 @@ juce::var McpServer::baseTools()
                     "DSP mixing and mastering analysis (BS.1770-4 LUFS, true peak, LRA, crest/PLR, 1/6-oct tonal balance vs target curve, resonance rings, 4-10 kHz harshness, stereo correlation/mono loss, inter-track masking, and plugin recommendations). Analyzes the session mix and stems by default, or a specific 'track' or audio 'file'.",
                     { { "track", trackRef },
                       { "file", prop ("string", "Optional absolute path of an audio file to analyze directly") },
-                      { "target", prop ("string", "Tonal target curve: modern_pop (default), electronic, rock, acoustic, flat") },
+                      { "target", prop ("string", "Tonal target curve, the ones Themis shows: modern_pop (default), electronic (its EDM / Club), rock, acoustic (its Acoustic / Jazz), flat") },
                       { "target_lufs", prop ("number", "Target integrated loudness in LUFS (default -14.0)") },
                       { "start_seconds", prop ("number", "Measure only from here (default 0), for one section of the song") },
                       { "length_seconds", prop ("number", "How much to measure, 0.1 s or more (default to the end)") },
