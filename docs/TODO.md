@@ -39,7 +39,7 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 ## orpheus
 
 - [ ] **6a58** fix: TRANSITION 1 sounds worse than TRANSITION 0 on two real women's voices with every note corrected (the user, 31 December 2026, by ear). Find what it does to the start of a note. Known done: the user finds it as good as 0, or its range ends where it still sounds right.
-- [ ] **63c1** fix: 50 Hz hum in a short gap between two notes gets a pitch in 11 of 54 synthetic cases (followSlide in PitchAnalysis.h; review of d309, 31 December 2026). Known done: a test with hum under the whole recording has no pitch in the gaps, and test [1]'s slides still have theirs. Proof: `orpheus check` Doing: `orpheus-hum`
+- [x] **63c1** fix: 50 Hz hum in a short gap between two notes gets a pitch in 11 of 54 synthetic cases (followSlide in PitchAnalysis.h; review of d309, 31 December 2026). Known done: a test with hum under the whole recording has no pitch in the gaps, and test [1]'s slides still have theirs. Proof: `orpheus check` Done: `orpheus check` passes at 82e2e04 with uncommitted changes (linux): OrpheusUiCheck PASSED (0 failures) (log: apps/orpheus/build-fast/logs/OrpheusUiCheck.log)
 
 ## suite
 
