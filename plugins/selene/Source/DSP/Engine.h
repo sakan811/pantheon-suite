@@ -493,6 +493,7 @@ public:
             // Release any previous held voices with same note? Allow retrigger by stealing or allocating a 4-voice group.
             const uint64_t group = nextGroupId++;
             static constexpr std::array<double, kUnisonCount> kDetuneOffsets { -1.0, -0.33, 0.33, 1.0 };
+            static constexpr std::array<double, kUnisonCount> kEntrySeconds { 0.0, 0.019, 0.008, 0.027 }; // of a bowed section
             static constexpr std::array<double, kUnisonCount> kPanPositions { -0.82, -0.28, 0.28, 0.82 };
             const double startNote = hasPlayedPoly && glideMs > 0.0f ? lastPolyNote : (double) clampedNote;
 
@@ -522,7 +523,7 @@ public:
                 v.triggerOrder = nextTriggerOrder++;
                 v.noteGroup = group;
                 v.ampEnv.gateOn (true);
-                v.string.trigger (vel, false);
+                v.string.trigger (vel, false, kEntrySeconds[(size_t) u]);
                 v.fltEnv.gateOn (true);
             }
             lastPolyNote = (double) clampedNote;

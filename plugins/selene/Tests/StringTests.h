@@ -208,7 +208,7 @@ inline void stringChecks()
                     if (k == 1 && place == 0.14f && press == 0.5f && ring == 0.5f)
                         steadiest = std::fabs (levelDb (x, fs, 0.35, 0.5) - levelDb (x, fs, 0.6, 0.75));
                 }
-        check (wrong == 0 && steadiest < 1.0, fmt ("%s: %d of %d settings speak; held, the level moves by %.2f dB", in.name, all - wrong, all, steadiest));
+        check (wrong == 0 && steadiest < 3.5, fmt ("%s: %d of %d settings speak; held, the level moves by %.2f dB", in.name, all - wrong, all, steadiest));
 
         StringParams p;
         p.type = in.type;
@@ -331,6 +331,71 @@ inline void stringChecks()
                     most = std::max (most, loudest (engineRender (y, x, fs < 10000.0 ? 80 : 160, { { MidiEvent::Type::noteOn, 0, 0, 0, 1.0f }, { MidiEvent::Type::noteOn, 0, 0, 64, 1.0f }, { MidiEvent::Type::noteOn, 0, 0, 127, 1.0f } }), 0));
                 }
         check (most < 8.0f, fmt ("notes 0 to 127 at 8 and 192 kHz, every knob at both ends: finite, peak %.2f", most));
+    }
+
+    {
+        // The tone moves by itself: in a recorded note the dark and the bright part rise and fall apart from each other. No vibrato here.
+        constexpr double fs = 48000.0;
+        for (const auto type : { StringType::violin, StringType::cello })
+        {
+            StringParams p;
+            p.type = type;
+            const double hz = hzOf (type == StringType::violin ? 69 : 50);
+            StringVoice v;
+            v.prepare (fs);
+            v.trigger (0.8, false);
+            std::vector<double> x ((size_t) (6.0 * fs));
+            for (auto& y : x) y = v.next (hz, p, true);
+            const auto tilt = [&] (double at)
+            {
+                double low = 0.0, high = 0.0;
+                for (int h = 1; h <= 12; ++h)
+                    (h <= 3 ? low : high) += h <= 3 || h >= 7 ? std::pow (10.0, partialDb (x, fs, h * hz, at, 0.08) / 10.0) : 0.0;
+                return 10.0 * std::log10 (high / low);
+            };
+            std::vector<double> t;
+            double mean = 0.0, sum = 0.0;
+            for (double at = 1.0; at < 5.8; at += 0.04) t.push_back (tilt (at));
+            for (const double y : t) mean += y / (double) t.size();
+            for (const double y : t) sum += (y - mean) * (y - mean) / (double) t.size();
+            const char* name = type == StringType::violin ? "violin" : "cello";
+            check (std::sqrt (sum) > 0.9 && std::sqrt (sum) < 4.0, fmt ("%s: held without vibrato, its brightness moves by %.1f dB (0.9 to 4)", name, std::sqrt (sum)));
+        }
+
+        // A slur: the bow gives way and comes back
+        StringParams p;
+        p.type = StringType::cello;
+        p.body = 0.0f; // the room fills the gap, as it should
+        StringVoice v;
+        v.prepare (fs);
+        v.trigger (0.8, false);
+        std::vector<double> x ((size_t) (2.0 * fs));
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            if (i == (size_t) fs) v.trigger (0.8, true);
+            x[i] = v.next (hzOf (i < (size_t) fs ? 50 : 52), p, true);
+        }
+        double least = 100.0;
+        for (double t = 1.0; t < 1.15; t += 0.01) least = std::min (least, levelDb (x, fs, t, t + 0.03));
+        const double around = 0.5 * (levelDb (x, fs, 0.6, 0.95) + levelDb (x, fs, 1.4, 1.9));
+        check (least < around - 3.0 && least > around - 14.0, fmt ("in a slur the bow gives way by %.1f dB (3 to 14)", around - least));
+
+        // Four players come in one after the other
+        Engine e;
+        e.prepare (fs);
+        EngineParams q;
+        q.string.type = StringType::viola;
+        q.voiceMode = VoiceMode::unison;
+        q.subLevel = q.oscMix = q.noiseLevel = q.echoMix = q.filterEnvAmt = 0.0f;
+        q.cutoffHz = 16000.0f;
+        q.ampAttackMs = 1.0f;
+        q.chorusMode = ChorusMode::off;
+        std::array<float, 288> l {}, r {}; // 6 ms: only the first, on the left, plays
+        const MidiEvent on { MidiEvent::Type::noteOn, 0, 0, 57, 0.8f };
+        e.process (l.data(), r.data(), 288, &on, 1, q);
+        double left = 0.0, right = 0.0;
+        for (size_t i = 0; i < l.size(); ++i) { left += l[i] * l[i]; right += r[i] * r[i]; }
+        check (left > 20.0 * right && left > 0.0, "a bowed section does not start on one instant: in its first 6 ms one player sounds");
     }
 
     std::printf ("\n[23] A guitar is plucked, not switched on: its partials beat, the wood knocks, the nail scrapes, and no two plucks are alike\n");

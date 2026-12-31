@@ -128,18 +128,23 @@ public:
         bareLevel = wetLevel = 0.0;
         evened = 1.0;
         vibratoPhase = vibratoAge = 0.0;
+        bite = weight = lean = shade = 0.0;
+        givesWay = 1.0;
         untilUpdate = 0;
         dcIn = dcOut = 0.0;
     }
 
     // A new note. `legato`: the string goes on sounding and the finger comes down on it (a hammer-on), or the bow goes on.
-    void trigger (double velocity, bool legato) noexcept
+    // `late`: seconds a player of a bowed section comes in after the first.
+    void trigger (double velocity, bool legato, double late = 0.0) noexcept
     {
+        wait = late;
         pending = true;
         strength = velocity * (legato ? 0.35 : 1.0);
         slurred = legato;
-        if (! legato)
-            vibratoAge = 0.0;
+        vibratoAge = legato ? std::min (vibratoAge, 0.12) : 0.0;
+        if (legato)
+            givesWay = 0.0;
     }
 
     // A player's vibrato, -1 to 1, one step a sample: it starts once the note stands and grows, and no two swings are alike. A slur goes on with it.
@@ -172,6 +177,11 @@ public:
         }
         if (type == StringType::off)
             return 0.0;
+        if (spec.bowed && wait > 0.0) // the players of a section never start on one instant
+        {
+            wait -= 1.0 / fs;
+            return 0.0;
+        }
         used = true;
         if (pending || --untilUpdate <= 0)
             update (freq, spec, p, held);
@@ -183,7 +193,8 @@ public:
         double wet = 0.0;
         if (spec.bowed)
         {
-            wet = (1.0 - amount) * out + amount * inRoom (box.next (out));
+            const double tone = leaned (out, spec);
+            wet = (1.0 - amount) * tone + amount * inRoom (box.next (tone));
             // A note that falls into a hole of the body is played louder: most of the difference between notes goes, slower than any vibrato.
             const double ear = 1.0 / (0.25 * fs);
             bareLevel += (out * out - bareLevel) * ear;
@@ -274,7 +285,7 @@ private:
             size = newSize;
             uint32_t dice = 0x9e3779b9u; // the same body every time: scattered, not random from note to note
             const auto roll = [&] { dice = dice * 1664525u + 1013904223u; return (double) (dice >> 8) / 16777216.0; };
-            const double from = 1.35 * spec.body[2].hz, octaves = std::log2 (3.6 * spec.body[4].hz / from);
+            const double from = 1.35 * spec.body[2].hz, octaves = std::log2 ((spec.bowed ? 4.4 : 3.6) * spec.body[4].hz / from);
             for (size_t i = 0; i < kModes; ++i)
             {
                 BodyMode m {};
@@ -285,7 +296,7 @@ private:
                     m.hz = from * std::exp2 (octaves * ((double) (i - spec.body.size()) + 0.7 * roll()) / (double) (kModes - spec.body.size()));
                     m.q = 22.0 + 22.0 * roll();
                     const double hill = std::log2 (m.hz / spec.body[4].hz) / 0.9;
-                    m.gain = (0.45 + 0.25 * std::max (0.0, hill) + 0.9 * spec.body[4].gain * std::exp (-hill * hill)) * (0.6 + 0.8 * roll()) * (roll() < 0.5 ? -1.0 : 1.0);
+                    m.gain = (0.45 + (spec.bowed ? kTop : 0.25) * std::max (0.0, hill) + 0.9 * spec.body[4].gain * std::exp (-hill * hill)) * (0.6 + 0.8 * roll()) * (roll() < 0.5 ? -1.0 : 1.0);
                 }
                 m.hz /= size;
                 const double g = std::tan (0.5 * kPi2 * std::min (m.hz, 0.42 * fs) / fs), k = 1.0 / m.q;
@@ -350,6 +361,23 @@ private:
         return sum;
     }
 
+    // A bow that leans harder is brighter, not only louder: the upper half of the tone rises and falls with its weight and with the bite of a new
+    // stroke. The friction alone moved it by less than a decibel. And in a slur the bow gives way while the finger comes down.
+    double leaned (double x, const StringSpec& spec) noexcept
+    {
+        const double wanted = kLean * std::clamp (weight, -2.0, 2.0) + kBright * bite;
+        lean += (wanted - lean) / (0.01 * fs);
+        shade += (1.0 - std::exp (-kPi2 * std::min (0.5 * spec.body[4].hz, 0.4 * fs) / fs)) * (x - shade);
+        double y = shade + std::exp2 (lean) * (x - shade);
+        if (givesWay < 1.0)
+        {
+            const double dip = std::sin (0.5 * kPi2 * givesWay);
+            y *= 1.0 - 0.5 * dip * dip;
+            givesWay += 1.0 / (0.10 * fs);
+        }
+        return y;
+    }
+
     // What the hand does to the wood when it plucks: the string's pull is let go within a few milliseconds and the top answers with its own low
     // notes, whatever the string plays. Without it a high note starts from nothing, as an oscillator does.
     double thump() noexcept
@@ -377,7 +405,8 @@ private:
     static constexpr double kPi2 = 6.28318530717958647692;
     static constexpr double kQuiet = 1.0e-3; // the mean square under which the player hears nothing to even out
     static constexpr double kAcross = 0.27, kAcrossFlat = 1.0007, kAcrossLoss = 0.6, kKnock = 1.9, kNail = 0.7;
-    static constexpr double kArm = 0.12, kFinger = 0.0007, kHair = 0.10; // how far the bow's speed and the pitch wander, and how rough the hair is
+    static constexpr double kTop = 0.8, kWeight = 0.35, kBite = 0.4, kRasp = 2.0, kLean = 0.30, kBright = 0.6;
+    static constexpr double kArm = 0.12, kFinger = 0.0007, kHair = 0.06; // how far the bow's speed and the pitch wander, and how rough the hair is
 
     double noise() noexcept
     {
@@ -444,8 +473,10 @@ private:
                 const double k1 = 1.0 - std::exp (-kPi2 * hz * kUpdateEvery / fs);
                 state += k1 * (noise() * std::sqrt (3.0 * (2.0 - k1) / k1) - state);
             };
+            biteFade = std::exp (-1.0 / (0.09 * fs));
             wander (slow, 1.0);
             wander (fast, 7.0);
+            wander (weight, 3.0);
         }
         else if (isGuitar (type))
         {
@@ -583,13 +614,18 @@ private:
                 position = place (wantedPlace);
                 press = wantedPress;
                 bowSpeed = 0.15 * stroke;
+                bite = 1.0;
                 startBow (total, std::max (2.0, position * total));
             }
         }
+        // The bow's weight wanders apart from its speed, so the highs come and go by themselves; and a stroke bites first. Not its place: moved
+        // under a sounding string, one setting in thirty squealed.
+        const double heavy = std::clamp (weight, -2.0, 2.0);
+        bite *= biteFade;
         position += (place (wantedPlace) - position) * smooth;
-        press += (wantedPress - press) * smooth;
+        press += (std::clamp (wantedPress + kWeight * heavy + kBite * bite, 0.0, 1.0) - press) * smooth;
         // a stroke gathers speed over 30 to 90 ms, sooner under a firm hand; lifted, the bow is gone at once
-        const double arm = 1.0 + kArm * std::clamp (0.8 * slow + 0.6 * fast, -2.5, 2.5);
+        const double arm = (1.0 + kArm * std::clamp (0.8 * slow + 0.6 * fast, -2.5, 2.5));
         bowSpeed += ((held ? stroke * arm : 0.0) - bowSpeed) * (1.0 - std::exp (-1.0 / ((held ? 0.030 - 0.020 * press : 0.004) * fs)));
 
         const double near = std::max (2.0, position * total);
@@ -597,7 +633,7 @@ private:
         double drag = 0.0;
         if (held)
         {
-            const double slip = bowSpeed * (1.0 + kHair * noise()) - (fromBridge + fromNut); // the hair is not even
+            const double slip = bowSpeed * (1.0 + kHair * (1.0 + kRasp * bite) * noise()) - (fromBridge + fromNut); // the hair is not even
             // How soon the hair lets go. The nearer to the bridge, the more force a string needs, so the range moves with the place: every setting of
             // the two knobs is one a player would use, and none is the squeal of too little or the crack of too much.
             const double grip = std::fabs (slip) / bowSpeed * position * (1.6 - 0.7 * press) + 0.75, g2 = grip * grip;
@@ -626,6 +662,7 @@ private:
     std::vector<float> air;
     int airWrite = 0;
     double size = 1.0, slow = 0.0, fast = 0.0, vibratoPhase = 0.0, vibratoAge = 0.0, bareLevel = 0.0, wetLevel = 0.0, evened = 1.0, evenedTo = 1.0, evenedStep = 0.0;
+    double wait = 0.0, weight = 0.0, bite = 0.0, biteFade = 0.0, lean = 0.0, shade = 0.0, givesWay = 1.0; // givesWay: 0 to 1 over a slur
     double dcIn = 0.0, dcOut = 0.0, dcCoeff = 0.998;
     uint32_t rng = 0x2545f491u;
 };
