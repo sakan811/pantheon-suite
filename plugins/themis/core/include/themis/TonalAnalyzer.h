@@ -12,6 +12,7 @@
 #include "Spectrogram.h"
 
 #include <pantheon/dsp/BandPower.h>
+#include <pantheon/dsp/TonalAverage.h>
 #include <pantheon/dsp/TonalTargets.h>
 
 #include <algorithm>
@@ -80,7 +81,8 @@ inline void smoothBands (BandArray& v, int radius)
 // average, so the result is the average spectral *shape*. Scaling the input by any gain, or having loud and
 // quiet passages in the same programme, does not move the curve (a loud chorus does not outweigh a quiet
 // verse). Frames that are silent, or far below the running level (fade tails, gaps, noise floor), are gated
-// out relative to that running level, never against a fixed dBFS threshold. The published curve is then
+// out relative to that running level, never against a fixed dBFS threshold. Which frames count and what each adds
+// is pdsp::TonalGate and pdsp::TonalAverage, by which Olympus averages a song too. The published curve is then
 // shifted so the anchor region averages 0 dB.
 //
 // Threading: the audio thread only calls push(), which copies the mid and side signals into lock-free rings and
@@ -103,9 +105,7 @@ inline void smoothBands (BandArray& v, int radius)
 class TonalAnalyzer
 {
 public:
-    static constexpr float kSilenceDb = -90.0f;      // frames below this RMS (dBFS, mean of L and R power) are digital silence / dither
-    static constexpr float kRelativeGateDb = -35.0f; // frames this far below the running mean power are ignored
-    static constexpr int kMinFrames = 8;             // frames averaged before a curve is reported (~1 s)
+    static constexpr int kMinFrames = 8; // frames averaged before a curve is reported (~1 s)
 
     TonalAnalyzer() = default;
 
@@ -234,7 +234,7 @@ public:
     void readNormalisedDb (BandArray& out) const { load (published.db, out); }
 
     // True once enough audio has been averaged for the mono-fold curve (~1 s). Unlike hasData() this also holds
-    // for a signal whose mid is silent (fully out-of-phase).
+    // for a signal without a mid (out of phase, see pdsp::TonalGate::hasMid).
     bool hasMonoFoldData() const { return published.foldFrames.load (std::memory_order_relaxed) >= kMinFrames; }
 
     // Latest mono-fold curve in dB (<= 0): the share of each band's power that survives a sum to mono.
@@ -361,7 +361,7 @@ private:
     {
         const size_t mask = static_cast<size_t> (ringSize - 1);
         const size_t s0 = static_cast<size_t> (start & mask);
-        double energy = 0.0;
+        double energy = 0.0, midEnergy = 0.0;
         for (int i = 0; i < fftSize; ++i)
         {
             const size_t pos = (s0 + static_cast<size_t> (i)) & mask;
@@ -369,10 +369,11 @@ private:
             frame[static_cast<size_t> (i)] = m * window[static_cast<size_t> (i)];
             sideFrame[static_cast<size_t> (i)] = sd * window[static_cast<size_t> (i)];
             energy += static_cast<double> (m) * m + static_cast<double> (sd) * sd; // = (L^2 + R^2) / 2
+            midEnergy += static_cast<double> (m) * m;
         }
         const ClipWindow clip = clipEnabled ? clip_.take() : ClipWindow {};
         const double meanPower = energy / fftSize;
-        if (powerToDb (meanPower) < kSilenceDb)
+        if (pdsp::TonalGate::isSilent (meanPower))
         {
             history_.push (silentFrame (clip));
             spectrum_.push (silentBands());
@@ -402,11 +403,7 @@ private:
         const double hopSec = static_cast<double> (hop) / fs;
         const double smoothing = emaWeight (hopSec, tau);
 
-        // Running mean power (every non-silent frame feeds it, so it follows the programme down as well as up).
-        const bool gated = refFrames > 0 && meanPower < refPower * std::pow (10.0, kRelativeGateDb / 10.0);
-        ++refFrames;
-        refPower += runningMeanWeight (smoothing, refFrames) * (meanPower - refPower);
-        if (gated)
+        if (!gate.accepts (meanPower, smoothing))
             return;
 
         const double totalBoth = total + totalSide;
@@ -428,17 +425,8 @@ private:
             foldCrossIm[b] += foldAlpha * (xIm[b] * invBoth - foldCrossIm[b]);
         }
 
-        if (total >= kPowerFloor) // a fully out-of-phase frame has no mid and nothing to add to the tonal curve
-        {
-            ++frameCount;
-            const double alpha = runningMeanWeight (smoothing, frameCount);
-            const double invTotal = 1.0 / total;
-            for (size_t b = 0; b < e.size(); ++b)
-            {
-                const double v = bands.carries (b) ? e[b] * invTotal : kPowerFloor; // this frame's spectral shape, level removed
-                avg[b] += alpha * (v - avg[b]);
-            }
-        }
+        if (pdsp::TonalGate::hasMid (midEnergy / fftSize, meanPower)) // an out-of-phase frame has nothing to add to the tonal curve
+            curve.add (bands, e, total, smoothing);
         publish();
     }
 
@@ -446,7 +434,7 @@ private:
     {
         BandArray db;
         for (size_t i = 0; i < db.size(); ++i)
-            db[i] = static_cast<float> (powerToDb (avg[i]));
+            db[i] = static_cast<float> (powerToDb (curve.shares()[i]));
         normaliseAnchor (db);
         for (size_t i = 0; i < db.size(); ++i)
         {
@@ -462,7 +450,7 @@ private:
         normaliseAnchor (level);
         for (size_t i = 0; i < level.size(); ++i)
             published.level[i].store (level[i], std::memory_order_relaxed);
-        published.frames.store (frameCount, std::memory_order_relaxed);
+        published.frames.store (curve.frames(), std::memory_order_relaxed);
         published.foldFrames.store (foldCount, std::memory_order_relaxed);
     }
 
@@ -486,7 +474,8 @@ private:
 
     void reset()
     {
-        avg.fill (0.0);
+        gate.reset();
+        curve.reset();
         foldMid.fill (0.0);
         foldSide.fill (0.0);
         foldCrossRe.fill (0.0);
@@ -494,10 +483,7 @@ private:
         history_.clear();
         spectrum_.clear();
         clip_.take(); // drop what was measured before the reset
-        frameCount = 0;
         foldCount = 0;
-        refFrames = 0;
-        refPower = 0.0;
         // Only audio pushed from now on counts. Frames end every `hop` samples once a full frame of new data exists.
         const uint64_t base = writeCount.load (std::memory_order_acquire);
         const uint64_t offset = static_cast<uint64_t> (hop - static_cast<int> (hopPhase * hop));
@@ -515,7 +501,8 @@ private:
     std::vector<float> midRe, midIm, sideRe, sideIm, crossRe, crossIm; // complex spectra of the mid / side frames, and Re / Im of M S*
     float powerNorm = 1.0f;
     pdsp::BandPower bands;
-    std::array<double, BandGrid::kNum> avg {};
+    pdsp::TonalGate gate;
+    pdsp::TonalAverage curve; // of the mid signal
     std::array<double, BandGrid::kNum> foldMid {}, foldSide {}; // per-band mid / side power as a share of the frame total
     std::array<double, BandGrid::kNum> foldCrossRe {}, foldCrossIm {}; // per-band Re / Im of M S*, on the same scale
     FrameHistory history_;
@@ -527,10 +514,7 @@ private:
     uint64_t ringSize = 0;
     std::atomic<uint64_t> writeCount { 0 }; // total samples pushed since prepare(); the ring index is count & (ringSize-1)
     uint64_t nextFrameEnd = 0;              // worker-side: absolute sample index where the next frame ends
-    int frameCount = 0;
     int foldCount = 0;
-    int refFrames = 0;     // non-silent frames seen, for the running level
-    double refPower = 0.0; // running mean frame power, the reference for the relative gate
     double hopPhase = 0.0;
 
     std::atomic<float> avgSeconds { kDefaultAveragingSeconds };

@@ -50,6 +50,7 @@ private:
     void paintVerdictPlate (juce::Graphics&) const;
     void setStatus (const juce::String& text, bool isError);
     void showIdleStatus();
+    juce::String noCurveText (const juce::String& untilHeard) const;
     void copyTonalEq();
     void chooseClosestTarget();
     void toggleHeldCurve();

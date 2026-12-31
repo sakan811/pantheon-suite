@@ -148,12 +148,19 @@ void ThemisEditor::timerCallback()
         showIdleStatus(); // nothing is being said: say how the plugin is being used, or the tip
 }
 
+// Why there is no curve to work with: too little was heard, or what was heard has no mid to read one from.
+juce::String ThemisEditor::noCurveText (const juce::String& untilHeard) const
+{
+    themis::BandArray fold {};
+    return proc.readMonoFold (fold) ? "No tonal curve: left and right are out of phase." : untilHeard;
+}
+
 void ThemisEditor::copyTonalEq()
 {
     themis::BandArray measured {};
     if (!proc.readSpectrum (measured))
     {
-        setStatus ("Nothing measured yet: play the track first.", true);
+        setStatus (noCurveText ("Nothing measured yet: play the track first."), true);
         return;
     }
     const auto moves = themis::tonalMoves (measured, proc.activeTarget(), proc.getSampleRate() > 0.0 ? proc.getSampleRate() : 48000.0);
@@ -173,9 +180,10 @@ void ThemisEditor::copyTonalEq()
 void ThemisEditor::chooseClosestTarget()
 {
     themis::BandArray measured {};
+    const auto playFirst = "Play at least " + juce::String (static_cast<int> (themis::master::kMinSeconds)) + " s first";
     if (proc.loudnessMonitor().seconds() < themis::master::kMinSeconds || !proc.readSpectrum (measured))
     {
-        setStatus ("Play at least " + juce::String (static_cast<int> (themis::master::kMinSeconds)) + " s first", true);
+        setStatus (proc.loudnessMonitor().seconds() < themis::master::kMinSeconds ? playFirst : noCurveText (playFirst), true);
         return;
     }
     const double sampleRate = proc.getSampleRate() > 0.0 ? proc.getSampleRate() : 48000.0;
@@ -199,7 +207,7 @@ void ThemisEditor::toggleHeldCurve()
     if (!proc.holdCurve())
     {
         holdButton.setToggleState (false, juce::dontSendNotification);
-        setStatus ("Nothing measured yet: play the track first, then hold the curve.", true);
+        setStatus (noCurveText ("Nothing measured yet: play the track first, then hold the curve."), true);
         return;
     }
     view.update();
