@@ -26,7 +26,7 @@ One claim per line; `[n]` is the group (`OlympusTests`) or section (`OlympusUiCh
 
 ### Stretch and pitch
 
-- [92] Time stretch and pitch: a `1 kHz` sine stays within `5 cents` at ratios `0.5` to `2.0` and clicks within `1 ms` of their new place. A made guitar of `16` plucks at `0.8` and `1.25` keeps each attack's rise within `1 dB` (`3.5 dB` in the fast setting) and its place within `10 ms`, and `25 ms` pieces of it are like the source to `0.975` (`0.94`) in the middle. At most a quarter of the onsets a sensitive detector finds in a held chord are protected as attacks. Two seconds after a stretched part, one at its own speed is the source again, `60 dB` down, and until then a `55 Hz` note bends by at most `25` cents (`60` in the fast setting).
+- [92] Time stretch and pitch: a `1 kHz` sine stays within `5 cents` at ratios `0.5` to `2.0` and clicks within `1 ms` of their new place. A made guitar of `16` plucks at `0.8` and `1.25` keeps each attack's rise within `1 dB` and its place within `10 ms`, and `25 ms` pieces of it are like the source to `0.975` in the middle, in both settings. At most a quarter of the onsets a sensitive detector finds in a held chord are protected as attacks. Two seconds after a stretched part, one at its own speed is the source again, `60 dB` down, and until then, as in the stretched part, no period of a `41.2 Hz` or `55 Hz` note is more than `25` cents off (`40` in the fast setting), at `48` and `96 kHz`. Both windows last at least `30 ms` at every sample rate from `44.1` to `384 kHz`. The fast setting makes half as many frames, and noise pulses with them by up to `1.5 dB` (`0.5 dB` in the high one).
 - [93] Stretched clips.
 - [94] The four stretch tools.
 
