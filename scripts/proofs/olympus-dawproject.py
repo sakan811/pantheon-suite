@@ -17,6 +17,7 @@ import os
 import shutil
 import sys
 import tempfile
+import zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 from host import Server, built
@@ -42,10 +43,16 @@ def lanes(olympus, track):
 
 
 def meant_to_sound(track, its_lanes):
-    """Whether the song itself lets the track be heard: not muted, and its fader (or the curve that moves it) not down all the time."""
-    if track["mute"] or not (track["clips"] or track["midi_clips"]): return False
+    """Whether the song itself lets the track be heard: not muted, with audio or a note in it, and its fader (or the curve that moves it) not down
+    all the time."""
+    if track["mute"] or not (track["clips"] or any(c["note_count"] for c in track["midi_clips"])): return False
     curve = [p[5] for l in its_lanes if l["target"] == "volume" and l["enabled"] for p in l["points"]]   # the sixth column is the point in dB
     return max(curve or [track["gain_db"]]) > FADER_DOWN
+
+
+def notes_written(song):
+    """Whether the song's timeline has a note; its scenes, which are not imported, do not count."""
+    with zipfile.ZipFile(song) as z: return b"<Note " in z.read("project.xml").split(b"<Scenes")[0]
 
 
 def free(path):
@@ -83,6 +90,9 @@ def one(olympus, song, folder, mixes, name):
         wrong.append("the project holds %d tracks, %d clips and %d markers, and the import said %d, %d and %d" % (len(tracks), held, len(project["markers"]), made["tracks"], made["clips"], made["markers"]))
     bpm = project["tempo"][0]["bpm"]
     if said["tempo_bpm"] and (not made["tempo_taken"] or abs(bpm - said["tempo_bpm"]) > 0.01): wrong.append("it starts at %g bpm, and the dry run said %g" % (bpm, said["tempo_bpm"]))
+    # an empty note clip is a song's own silence, unless the notes were lost on the way
+    note_clips = [c for t in tracks for c in t["midi_clips"]]
+    if note_clips and not any(c["note_count"] for c in note_clips) and notes_written(song) and not any("note" in s for s in made["skipped"]): wrong.append("the file has notes, and none came in")
     curves = [lanes(olympus, t) for t in tracks]
     lines += ["%d tracks, %d clips, %d markers, %d audio files" % (made["tracks"], made["clips"], made["markers"], len(made["audio_files"])),
               "%d notes, %d stretched clips, %d tempo points from %g bpm, %d fader and pan points" % (sum(c["note_count"] for t in tracks for c in t["midi_clips"]),
@@ -99,7 +109,7 @@ def one(olympus, song, folder, mixes, name):
             sounds = measured["sample_peak_db"] >= SILENT
             if sounds: lines.append("%.1f s, %.1f LUFS, true peak %.1f dBTP" % (mix["seconds"], measured["integrated_lufs"], measured["true_peak_dbtp"]))
             else: wrong.append("its mix is silent")
-    else: lines.append("LOOK: not rendered: no clip came in, or each track with one is muted or has its fader down")
+    else: lines.append("LOOK: not rendered: no audio and no note came in, or each track with some is muted or has its fader down")
     lines += ["left out: " + s for s in said["skipped"]] + ["left out, known only after reading the audio: " + s for s in more]
 
     olympus.call("undo")
