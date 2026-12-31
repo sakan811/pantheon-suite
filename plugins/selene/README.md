@@ -97,7 +97,7 @@ MIDI (Note, Vel, PB, CC1/CC64, C3–B4 Audition)
 
 ### Measured
 
-- **`SeleneTests` (`20` groups at `48 kHz` + `44.1 / 96 kHz`):**
+- **`SeleneTests` (`21` groups at `48 kHz` + `44.1 / 96 kHz`):**
   - `[1–3]` NoteOn/Off decays to `< 1e-6` with `0` active voices; `16`-voice polyphony & stealing; Mono glide (`523.25 Hz` within `3 Hz`); `4`-voice stereo Unison spread.
   - `[4–6]` LP24 rolls off `> 12 dB` steeper than LP12; HP12 vs LP12 separation; bipolar filter env (`±`); Osc 2 linear FM (`> 30 dB` 3rd harmonic lift), `-1 oct` Sub (`> 30 dB` lift), white Noise (`> 25 dB` floor).
   - `[7–10]` Chorus `Off` transparent (`< 1e-6` stereo diff) vs `Mode I` / `I+II` stereo motion (`diff > 20`); Stereo Tape Echo taps; `CC64` Sustain hold/release; Pitch Bend (`440 → 493.88 Hz` within `2.5 Hz`).
@@ -106,11 +106,12 @@ MIDI (Note, Vel, PB, CC1/CC64, C3–B4 Audition)
   - `[17]` Plucked: the 12th partial dies more than `6 dB` faster than the first; `Ring` at 0, 50 and 100% differ more than threefold; plucked at `50%` the 2nd partial is over `25 dB` weaker than at `14%`; steel's 14th partial is sharp, nylon's hardly; a plectrum and a hard note are brighter.
   - `[18]` Bowed: violin, viola, cello and double bass speak at all `144` settings of note, `Place`, `Touch` and `Ring` tried each, hold their level within `1 dB`, and die away when the bow is lifted.
   - `[19–20]` `Type Off` leaves the other string knobs without effect bit for bit; hammer-on, pull-off, slur, release, change of instrument under a held note; notes 0 to 127 at `8` and `192 kHz` finite.
+  - `[21]` No click where a voice is stolen: chord changes past the last voice, in `Unison` and `Poly`, and a change to `Mono` under a held chord are at most `2.5` times as sharp as the first chord's own start and the sound between.
 - **`SeleneUiCheck`:** Verifies `"Selene Poly"`, `43` parameters, `1280×800` (16:10) non-overlapping layout, `38` presets & `<`/`>` wrap, every string preset alone and at a playable level, A/B compare, Undo/Redo, audition keyboard trigger, advice notes (`≤ 108` chars), and state round-trip.
 
 ### Limits
 
-- **16 voices max:** Unison uses 4 voices per note, capping simultaneous unison notes at 4 before voice stealing engages.
+- **16 voices max:** Unison uses 4 voices per note, capping simultaneous unison notes at 4 before voice stealing engages. A stolen voice fades out in `5 ms`.
 - **Stereo synth only:** MIDI in, stereo out (`0 in / 2 out`); no external audio sidechain or audio-in filtering.
 - **A model, not a recording:** the bodies are six resonances of the right size, not measured instruments; no fret noise, no strum, no bow changes, and one bow stroke lasts as long as the key. The bow's place is held to where it speaks, so there is no *ponticello* scrape.
 - **Not judged by ear:** the strings are checked by measurement only.

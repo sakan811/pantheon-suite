@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 // Plain C++20 polyphonic synthesizer engine: no JUCE headers, no heap allocations in process().
@@ -16,6 +17,7 @@ namespace selene
 {
 inline constexpr int kMaxVoices = 16;
 inline constexpr int kUnisonCount = 4;
+inline constexpr double kStealFadeSeconds = 0.005; // a stolen voice is let fade this long beside the new one
 inline constexpr int kScopeSamples = 512;
 inline constexpr double kPi = 3.14159265358979323846;
 inline constexpr double kTwoPi = 2.0 * kPi;
@@ -334,8 +336,8 @@ public:
         const int echoSamples = (int) std::ceil (1.25 * sampleRate) + 8;
         echoBufL.assign ((size_t) echoSamples, 0.0f);
         echoBufR.assign ((size_t) echoSamples, 0.0f);
-        for (auto& v : voices)
-            v.string.prepare (sampleRate);
+        for (size_t i = 0; i < voices.size() + fading.size(); ++i)
+            voiceAt (i).string.prepare (sampleRate);
         reset();
     }
 
@@ -348,6 +350,11 @@ public:
             // Deterministic per-voice slow drift starting phases
             voices[i].driftPhaseA = detail::wrapPhase ((double) i * 0.1731 + 0.11);
             voices[i].driftPhaseB = detail::wrapPhase ((double) i * 0.3179 + 0.43);
+        }
+        for (size_t i = 0; i < fading.size(); ++i)
+        {
+            fading[i].reset();
+            fading[i].string.seed (0x2545f491u + 0x9e3779b9u * (uint32_t) (i + voices.size()));
         }
         monoHeldCount = 0;
         sustainPedal = false;
@@ -412,8 +419,8 @@ public:
     {
         sustainPedal = false;
         monoHeldCount = 0;
-        for (auto& v : voices)
-            v.reset();
+        for (size_t i = 0; i < voices.size() + fading.size(); ++i)
+            voiceAt (i).reset();
         activeVoices.store (0, std::memory_order_relaxed);
     }
 
@@ -442,9 +449,13 @@ public:
 
             //Silence any other voices if switched from poly/unison
             for (size_t i = 1; i < voices.size(); ++i)
-                voices[i].reset();
+                cut (i);
+            // So does one of poly or unison in the first place: carried on, its phase, its place and its level would jump.
+            if (! voices[0].mono)
+                cut (0);
 
             Voice& v = voices[0];
+            v.mono = true;
             const bool retrigger = ! v.active || v.ampEnv.stage == detail::Adsr::Stage::idle || (! wasHeld);
             if (! v.active || lastMonoNote < 0)
             {
@@ -488,8 +499,8 @@ public:
             for (int u = 0; u < kUnisonCount; ++u)
             {
                 const int idx = allocateVoiceForUnison (u);
+                cut ((size_t) idx);
                 Voice& v = voices[(size_t) idx];
-                v.reset();
                 v.active = true;
                 v.keyHeld = true;
                 v.sustained = false;
@@ -507,6 +518,7 @@ public:
                 v.panL = (float) std::cos (panAngle);
                 v.panR = (float) std::sin (panAngle);
                 v.unisonDetuneCents = kDetuneOffsets[(size_t) u] * 14.0;
+                v.gain = 0.22;
                 v.triggerOrder = nextTriggerOrder++;
                 v.noteGroup = group;
                 v.ampEnv.gateOn (true);
@@ -522,7 +534,7 @@ public:
         const int idx = allocateVoiceForPoly (channel, clampedNote);
         Voice& v = voices[(size_t) idx];
         const double startNote = hasPlayedPoly && glideMs > 0.0f ? lastPolyNote : (double) clampedNote;
-        v.reset();
+        cut ((size_t) idx);
         v.active = true;
         v.keyHeld = true;
         v.sustained = false;
@@ -694,15 +706,27 @@ public:
             const double driveAmt = std::clamp ((double) params.drive, 0.0, 1.0);
             const double preGain = 1.0 + driveAmt * 2.5;
             const double k = detail::svfDamping (params.filterMode, (double) params.resonance);
-            const double voiceGainScale = (params.voiceMode == VoiceMode::unison) ? 0.22 : 0.32;
 
             double sumL = 0.0;
             double sumR = 0.0;
 
-            for (auto& v : voices)
+            for (size_t n = 0; n < voices.size() + fading.size(); ++n)
             {
+                Voice& v = voiceAt (n);
                 if (! v.active)
                     continue;
+
+                double stealGain = 1.0;
+                if (n >= voices.size())
+                {
+                    v.fadeLeft -= 1.0 / (kStealFadeSeconds * fs);
+                    if (v.fadeLeft <= 0.0)
+                    {
+                        v.reset();
+                        continue;
+                    }
+                    stealGain = fadeGain (v.fadeLeft);
+                }
 
                 const double ampEnv = v.ampEnv.next (fs, params.ampAttackMs, params.ampDecayMs, params.ampSustain, params.ampReleaseMs);
                 if (v.ampEnv.stage == detail::Adsr::Stage::idle)
@@ -784,7 +808,7 @@ public:
                 }
 
                 const double velAmpScale = (1.0 - (double) params.velAmp) + (double) params.velAmp * (double) v.velocity;
-                const double vOut = filtered * ampEnv * velAmpScale * voiceGainScale;
+                const double vOut = filtered * ampEnv * velAmpScale * v.gain * stealGain;
                 sumL += vOut * (double) v.panL;
                 sumR += vOut * (double) v.panR;
             }
@@ -847,9 +871,12 @@ private:
         bool active = false;
         bool keyHeld = false;
         bool sustained = false;
+        bool mono = false;  // started by a mono note
+        double gain = 0.32; // of the mode it started in; a change of mode is not to jump under it
         int channel = 0;
         int note = 60;
         float velocity = 0.0f;
+        double fadeLeft = 1.0; // 1..0 of the fade, for a stolen voice
         uint64_t triggerOrder = 0;
         uint64_t noteGroup = 0;
         double currentMidiNote = 60.0;
@@ -874,9 +901,12 @@ private:
             active = false;
             keyHeld = false;
             sustained = false;
+            mono = false;
+            gain = 0.32;
             channel = 0;
             note = 60;
             velocity = 0.0f;
+            fadeLeft = 1.0;
             triggerOrder = 0;
             noteGroup = 0;
             currentMidiNote = 60.0;
@@ -904,6 +934,30 @@ private:
     };
 
     static constexpr int kChorusDelaySize = 8192;
+
+    Voice& voiceAt (size_t i) noexcept { return i < voices.size() ? voices[i] : fading[i - voices.size()]; }
+
+    // Without a corner at either end: a straight fade has two, which a low note does not cover.
+    static double fadeGain (double left) noexcept { return 0.5 - 0.5 * std::cos (kPi * left); }
+
+    // Frees a voice. One that sounds goes on fading in the bank beside, since a voice that stops in one sample is a click. The two swap places, so
+    // a string's delay lines change hands without a copy or an allocation. With no place left there, the quietest of all is dropped.
+    void cut (size_t index) noexcept
+    {
+        Voice& v = voices[index];
+        if (v.active && v.ampEnv.level > 0.0)
+        {
+            const auto loudness = [] (const Voice& f) { return f.active ? f.ampEnv.level * fadeGain (f.fadeLeft) : 0.0; };
+            Voice& place = *std::min_element (fading.begin(), fading.end(), [&] (const Voice& a, const Voice& b) { return loudness (a) < loudness (b); });
+            if (v.ampEnv.level > loudness (place))
+            {
+                std::swap (v, place);
+                v.driftPhaseA = place.driftPhaseA;
+                v.driftPhaseB = place.driftPhaseB;
+            }
+        }
+        v.reset();
+    }
 
     void eraseMonoHeldNote (int channel, int note) noexcept
     {
@@ -1021,10 +1075,10 @@ private:
             return false;
 
         const uint64_t victimGroup = foundRelease ? releaseGroup : anyGroup;
-        for (auto& v : voices)
+        for (size_t i = 0; i < voices.size(); ++i)
         {
-            if (v.active && v.noteGroup == victimGroup)
-                v.reset();
+            if (voices[i].active && voices[i].noteGroup == victimGroup)
+                cut (i);
         }
         return true;
     }
@@ -1225,6 +1279,7 @@ private:
 
     double sampleRate = 48000.0;
     std::array<Voice, kMaxVoices> voices {};
+    std::array<Voice, 2 * kMaxVoices> fading {}; // twice as many, for a chord played by hand that steals from itself: stolen voices on their way out; not counted, and no key reaches them
     std::array<HeldMonoNote, 128> monoHeldNotes {};
     int monoHeldCount = 0;
     bool sustainPedal = false;

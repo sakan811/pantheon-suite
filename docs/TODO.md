@@ -19,6 +19,8 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 ## selene
 
 - [ ] **1ef6** hand: Listen to the strings: they are checked by measurement only.
+- [x] **7684** fix: A stolen voice stops in one sample: every UNISON preset clicks at each chord change played legato (jumps to 0.22 of full scale, its steady sound has 0.02), as does POLY past 16 voices. Found while rendering for 1ef6. Known done: a stolen voice fades out, and no chord change is sharper than the sound around it. Proof: `selene check` Done: `selene check` passes at 0ea9c30 with uncommitted changes (linux): SeleneUiCheck PASSED (0 failures) (log: plugins/selene/build-fast/logs/SeleneUiCheck.log)
+- [x] **515a** check: The first MONO note after POLY, while a chord still sounds: Engine::noteOn sets the phases and filters of voice 0 to zero under it (lastMonoNote < 0), which may click. Find out with a test like SeleneTests [21]. Proof: `selene check` Done: `selene check` passes at f457c4c with uncommitted changes (linux): SeleneUiCheck PASSED (0 failures) (log: plugins/selene/build-fast/logs/SeleneUiCheck.log)
 
 ## themis
 
