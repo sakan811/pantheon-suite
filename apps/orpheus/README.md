@@ -134,7 +134,7 @@ Measured by `Tests/Tests.cpp` and `OrpheusUiCheck` (`Tests/UiCheck.cpp`, `Tests/
 - **Adding a missed note needs a pitch:** where the second look finds none (silence, plain breath, a voice `6 dB` or more under its own breath) nothing is added and the note panel says so; the note starts and ends where the pitch does, not where you point. A build from before this feature opens such a project without the added notes' sound, and loses them on **Save**.
 - **Unvoiced audio & shift cap:** Sibilants/breaths copy untouched; shifts clamp to `±24 st` (`Shift` knob `±12 st`; resynthesis refuses `> 4` octaves); beyond `5–7 st` timbre changes.
 - **Fast slides in older projects:** a project saved before slides had a pitch keeps its notes as they were cut, so its slides still stay unmoved until **Re-analyse**.
-- **Loud hum:** mains hum less than about `15 dB` under the voice can be taken for the note itself; filter it out first. A slide more than `13 dB` quieter than the notes around it is left where it was sung.
+- **Loud hum:** mains hum less than about `15 dB` under the voice can be taken for the note itself; filter it out first. A slide whose mean level is more than `13 dB` under the quieter of the two notes beside it is left where it was sung.
 - **TRANSITION (`40 ms`) is a design recipe:** Smoothstep acts on the first `40 ms` (reaching target at `35 ms`) of note starts only, not ends. By ear, `0` sounded better than `1` on two real voices.
 - **Segmentation & macOS listening:** Notes `< 100 ms` or phrase fall-offs can merge into neighbours (`S` splits); CI runs on Linux ([orpheus.yml](../../.github/workflows/orpheus.yml)) and real-singer audio has not been blind-tested.
 
