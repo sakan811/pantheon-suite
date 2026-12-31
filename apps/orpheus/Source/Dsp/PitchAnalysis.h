@@ -19,7 +19,9 @@
 //      better than staying put, which is what a single-frame decision cannot know;
 //   4. each voiced frame refined at the full sample rate: the normalised correlation at integer lags around the period,
 //      with a parabola through its peak (a few hundredths of a cent on a clean harmonic tone);
-//   5. a gap of a couple of frames inside a voiced stretch is bridged (glottal irregularity), a blip of two or three
+//   5. a short gap between two voiced stretches is looked at again with a window of about one period: a slide too fast for
+//      step 2, whose long window holds several pitches at once, has a pitch there after all;
+//   6. a gap of a couple of frames inside a voiced stretch is bridged (glottal irregularity), a blip of two or three
 //      voiced frames is dropped.
 namespace orpheus
 {
@@ -198,8 +200,21 @@ public:
             out.voiced[(size_t) f] = 1;
         }
 
-        // ---- 5: bridge short gaps, drop short blips -----------------------------------------------------------------------
+        // ---- 5: slides too fast for the long window -----------------------------------------------------------------------
         const int nf = numFrames;
+        for (int f = 1; f < nf; ++f)
+        {
+            if (out.voiced[(size_t) f] || ! out.voiced[(size_t) f - 1])
+                continue;
+            int e = f;
+            while (e < nf && ! out.voiced[(size_t) e])
+                ++e;
+            if (e < nf && e - f <= kSlideFrames)
+                followSlide (x, n, xp.data() + pad, (int) xd.size(), D, settings, f, e, out);
+            f = e;
+        }
+
+        // ---- 6: bridge short gaps, drop short blips -----------------------------------------------------------------------
         for (int f = 1; f < nf - 1; ++f)
         {
             if (out.voiced[(size_t) f])
@@ -236,6 +251,109 @@ public:
     }
 
 private:
+    static constexpr int kSlideFrames = 30; // 150 ms: a longer gap is not one slide
+
+    // How alike x is around `centre` to itself one lag later, over a window of a period and a quarter: 1 for a voice, near 0 for hiss.
+    // Each window without its mean: a constant offset is like itself at every lag.
+    static double likeness (const float* x, int n, int centre, int lag, int window)
+    {
+        const int a = centre - window / 2 - lag / 2, b = a + lag;
+        if (a < 0 || b + window > n)
+            return 0.0;
+        double meanA = 0.0, meanB = 0.0;
+        for (int j = 0; j < window; ++j)
+        {
+            meanA += (double) x[a + j] / window;
+            meanB += (double) x[b + j] / window;
+        }
+        double r = 0.0, ea = 0.0, eb = 0.0;
+        for (int j = 0; j < window; ++j)
+        {
+            const double u = x[a + j] - meanA, v = x[b + j] - meanB;
+            r += u * v;
+            ea += u * u;
+            eb += v * v;
+        }
+        return r / std::sqrt (ea * eb + 1.0e-18);
+    }
+
+    // Follows the pitch over the unvoiced frames [from, to), from the pitch before them to the pitch after them, and gives them a pitch if the
+    // voice repeats itself all the way: the path of lags with the most likeness, at most kStep semitones a frame. xd is x decimated by D.
+    static void followSlide (const float* x, int n, const float* xd, int nd, int D, const AnalysisSettings& settings, int from, int to, Contour& c)
+    {
+        constexpr double kStep = 1.0, kStepCost = 0.05, kBeyond = 3.0; // semitones a frame, its cost each, how far past both ends it may swing
+        constexpr double kMeanLikeness = 0.6, kLeastLikeness = 0.25;   // hiss reaches 0.4 in a frame by chance, never on average
+        const double sr = c.sampleRate, dsr = sr / D;
+        const double before = c.midi[(size_t) from - 1], after = c.midi[(size_t) to];
+        const int shortest = std::max (2, (int) std::floor (dsr / std::min (settings.maxHz, midiToHz (std::max (before, after) + kBeyond))));
+        const int longest = (int) std::ceil (dsr / std::max (settings.minHz, midiToHz (std::min (before, after) - kBeyond)));
+        const int lags = longest - shortest + 1, frames = to - from;
+        if (lags < 1)
+            return;
+        std::vector<double> pitch ((size_t) lags), like ((size_t) (frames * lags)), total ((size_t) (frames * lags), -1.0e9);
+        std::vector<int> back ((size_t) (frames * lags), -1);
+        for (int k = 0; k < lags; ++k)
+            pitch[(size_t) k] = hzToMidi (dsr / (shortest + k));
+        // one lag is over a semitone at the top of the range: a step always reaches the next lag
+        const auto near = [&] (int k, double midi) { return std::fabs (pitch[(size_t) k] - midi) <= std::max (kStep, 1.01 * std::fabs (pitch[0] - hzToMidi (dsr / (shortest + 1)))); };
+        for (int f = 0; f < frames; ++f)
+        {
+            if (c.levelDb[(size_t) (from + f)] < settings.silenceDb)
+                return;
+            for (int k = 0; k < lags; ++k)
+            {
+                const auto at = (size_t) (f * lags + k);
+                like[at] = likeness (xd, nd, (from + f) * c.hop / D, shortest + k, std::max (16, (shortest + k) * 5 / 4));
+                if (f == 0)
+                {
+                    if (near (k, before))
+                        total[at] = like[at] - kStepCost * std::fabs (pitch[(size_t) k] - before);
+                    continue;
+                }
+                for (int step = -1; step <= 1; step += 2)
+                    for (int p = step < 0 ? k : k + 1; p >= 0 && p < lags && near (k, pitch[(size_t) p]); p += step)
+                        if (const double t = total[(size_t) ((f - 1) * lags + p)] + like[at] - kStepCost * std::fabs (pitch[(size_t) k] - pitch[(size_t) p]); t > total[at])
+                        {
+                            total[at] = t;
+                            back[at] = p;
+                        }
+            }
+        }
+        int best = -1;
+        for (int k = 0; k < lags; ++k)
+            if (near (k, after) && total[(size_t) ((frames - 1) * lags + k)] > (best < 0 ? -1.0e8 : total[(size_t) ((frames - 1) * lags + best)]))
+                best = k;
+        if (best < 0)
+            return;
+        std::vector<int> path ((size_t) frames);
+        double sum = 0.0, least = 1.0;
+        for (int f = frames - 1; f >= 0; --f)
+        {
+            const auto at = (size_t) (f * lags + best);
+            path[(size_t) f] = best;
+            sum += like[at];
+            least = std::min (least, like[at]);
+            best = back[at];
+        }
+        if (sum / frames < kMeanLikeness || least < kLeastLikeness)
+            return;
+        for (int f = 0; f < frames; ++f)
+        {
+            // to a fraction of a sample at the full rate
+            const int coarse = (shortest + path[(size_t) f]) * D, window = coarse * 5 / 4, centre = (from + f) * c.hop;
+            int lag = coarse;
+            for (int l = coarse - D; l <= coarse + D; ++l)
+                if (likeness (x, n, centre, l, window) > likeness (x, n, centre, lag, window))
+                    lag = l;
+            const double l = likeness (x, n, centre, lag - 1, window), m = likeness (x, n, centre, lag, window), r = likeness (x, n, centre, lag + 1, window);
+            const double denom = l - 2.0 * m + r;
+            const double shift = denom < -1.0e-12 ? std::clamp (0.5 * (l - r) / denom, -0.5, 0.5) : 0.0;
+            c.midi[(size_t) (from + f)] = (float) hzToMidi (sr / (lag + shift));
+            c.confidence[(size_t) (from + f)] = (float) std::clamp (m, 0.0, 1.0);
+            c.voiced[(size_t) (from + f)] = 1;
+        }
+    }
+
     // Low-pass at 0.45 of the new Nyquist and keep every D-th sample. A windowed sinc, 8 D + 1 taps.
     static std::vector<float> decimate (const float* x, int n, int D)
     {

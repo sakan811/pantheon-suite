@@ -17,6 +17,11 @@ once, from the span's own frames only, so undo, redo and a reopened project give
 The limits of `missed::laxer` and `kMinConfidence` were set by measurement (test [11]: found with the breath 3 dB over the voice, nothing found in noise); do not loosen one without the other half of the test.
 `removeAddedNotes` drops a span only with the last note that overlaps it, and `addMissedNote` never replaces a span a note still uses: that note would lose its pitch.
 
+**A slide has a pitch.** The tracker's 32 ms window holds several pitches at once in a fast slide and finds none, and a frame without a pitch is never moved: the slide stayed where it
+was sung between two moved notes (a man's ornaments, 10 slides in 3 s). So `followSlide` looks at every gap of up to 150 ms between two voiced stretches again with a window of about one
+period. It fills the whole gap or none of it: the mean likeness from one period to the next (each window without its own mean, or a DC offset
+would be alike everywhere) has to be 0.6, which hiss does not reach (test [1]).
+
 **Untouched is bit-exact.** A frame is `active` (resynthesised) only if its planned shift is above `Plan::activeCents` or its formant moved; everything else is copied
 from the source. Do not "simplify" this to running the PSOLA everywhere with a ratio of 1: it would change every sample of the take and the tests [3] and the UiCheck
 would (rightly) fail. Gain is a separate multiplication (`applyGain`), not a reason to resynthesise.
