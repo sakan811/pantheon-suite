@@ -296,7 +296,7 @@ inline const std::vector<ui::Preset>& presets()
             { id::stringBody, 0.7f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 14000.0f },
             { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.2f },
             { id::ampAttack, 30.0f }, { id::ampSustain, 1.0f }, { id::voiceMode, 1.0f }, { id::glide, 22.0f }, { id::ampRelease, 140.0f },
-            { id::velAmp, 0.5f }, { id::lfoRate, 5.6f }, { id::lfoPitch, 11.0f }, { id::chorusMode, 0.0f }, { id::echoTime, 230.0f },
+            { id::velAmp, 0.5f }, { id::lfoRate, 5.6f }, { id::lfoPitch, 15.0f }, { id::chorusMode, 0.0f }, { id::echoTime, 230.0f },
             { id::echoFeedback, 0.2f }, { id::echoMix, 0.1f } },
           "Bowed violin, mono, with slurs and vibrato: hold a note and it goes on as long as the bow does." },
 
@@ -305,7 +305,7 @@ inline const std::vector<ui::Preset>& presets()
             { id::stringBody, 0.7f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 14000.0f },
             { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.2f },
             { id::ampAttack, 40.0f }, { id::ampSustain, 1.0f }, { id::voiceMode, 1.0f }, { id::glide, 26.0f }, { id::ampRelease, 160.0f },
-            { id::velAmp, 0.5f }, { id::lfoRate, 5.3f }, { id::lfoPitch, 10.0f }, { id::chorusMode, 0.0f }, { id::echoTime, 230.0f },
+            { id::velAmp, 0.5f }, { id::lfoRate, 5.3f }, { id::lfoPitch, 13.0f }, { id::chorusMode, 0.0f }, { id::echoTime, 230.0f },
             { id::echoFeedback, 0.2f }, { id::echoMix, 0.1f } },
           "Bowed viola, mono, darker and slower than the violin, with slurs and vibrato." },
 
@@ -314,7 +314,7 @@ inline const std::vector<ui::Preset>& presets()
             { id::stringBody, 0.75f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 14000.0f },
             { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.2f },
             { id::ampAttack, 45.0f }, { id::ampSustain, 1.0f }, { id::voiceMode, 1.0f }, { id::glide, 30.0f }, { id::ampRelease, 180.0f },
-            { id::velAmp, 0.5f }, { id::lfoRate, 5.0f }, { id::lfoPitch, 9.0f }, { id::chorusMode, 0.0f }, { id::echoTime, 250.0f },
+            { id::velAmp, 0.5f }, { id::lfoRate, 5.0f }, { id::lfoPitch, 12.0f }, { id::chorusMode, 0.0f }, { id::echoTime, 250.0f },
             { id::echoFeedback, 0.2f }, { id::echoMix, 0.1f } },
           "Bowed cello, mono, with slurs and a slow, wide vibrato for melodies and long bass notes." },
 
@@ -323,7 +323,7 @@ inline const std::vector<ui::Preset>& presets()
             { id::stringBody, 0.8f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 14000.0f },
             { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.2f },
             { id::ampAttack, 60.0f }, { id::ampSustain, 1.0f }, { id::voiceMode, 1.0f }, { id::glide, 30.0f }, { id::ampRelease, 200.0f },
-            { id::velAmp, 0.5f }, { id::lfoRate, 4.6f }, { id::lfoPitch, 5.0f }, { id::chorusMode, 0.0f }, { id::echoMix, 0.0f } },
+            { id::velAmp, 0.5f }, { id::lfoRate, 4.6f }, { id::lfoPitch, 7.0f }, { id::chorusMode, 0.0f }, { id::echoMix, 0.0f } },
           "Bowed double bass, mono: a grainy, heavy low line under a string part." },
 
         { "String Section",
@@ -331,7 +331,7 @@ inline const std::vector<ui::Preset>& presets()
             { id::stringBody, 0.75f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 14000.0f },
             { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.6f },
             { id::ampAttack, 130.0f }, { id::ampSustain, 1.0f }, { id::voiceMode, 2.0f }, { id::ampRelease, 420.0f },
-            { id::velAmp, 0.5f }, { id::lfoRate, 5.2f }, { id::lfoPitch, 7.0f }, { id::chorusMode, 1.0f }, { id::echoTime, 260.0f },
+            { id::velAmp, 0.5f }, { id::lfoRate, 5.2f }, { id::lfoPitch, 11.0f }, { id::chorusMode, 1.0f }, { id::echoTime, 260.0f },
             { id::echoFeedback, 0.25f }, { id::echoMix, 0.14f } },
           "Violins, violas and cellos in one: four bows on each note, spread over the stereo field." },
 

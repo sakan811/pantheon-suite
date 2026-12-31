@@ -746,7 +746,11 @@ public:
                 const double driftCents = driftSig * 10.0 * (double) params.drift;
                 const double driftCutoffOct = driftSig * 0.10 * (double) params.drift;
 
-                const double baseNote = v.currentMidiNote + (double) pitchBendSemis + lfoPitchSemis + (v.unisonDetuneCents + driftCents) / 100.0;
+                // Under a bow the sine is a player's vibrato, each voice its own
+                const bool played = specOf (params.string.type).bowed && params.lfoWave == LfoWave::sine;
+                const double swingSemis = played ? v.string.vibrato (std::clamp ((double) params.lfoRateHz, 0.05, 20.0)) * effectivePitchLfoCents / 100.0 : lfoPitchSemis;
+                v.string.setSize (1.0 + 0.002 * v.unisonDetuneCents);
+                const double baseNote = v.currentMidiNote + (double) pitchBendSemis + swingSemis + (v.unisonDetuneCents + driftCents) / 100.0;
                 const double freq1 = std::clamp (440.0 * std::pow (2.0, (baseNote - 69.0) / 12.0), 8.0, nyq);
                 const double freq2 = std::clamp (440.0 * std::pow (2.0, (baseNote + osc2OffsetSemis - 69.0) / 12.0), 8.0, nyq);
                 const double subFreq = freq1 * 0.5;

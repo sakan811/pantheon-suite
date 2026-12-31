@@ -331,5 +331,99 @@ inline void stringChecks()
                 }
         check (most < 8.0f, fmt ("notes 0 to 127 at 8 and 192 kHz, every knob at both ends: finite, peak %.2f", most));
     }
+
+    std::printf ("\n[22] A bowed note is alive: recorded ones move their partials by 2 to 5 dB and their level by 1 to 3\n");
+    for (const auto& in : kInstruments)
+    {
+        if (! in.bowed) continue;
+        constexpr double fs = 48000.0;
+        StringParams p;
+        p.type = in.type;
+        p.body = 0.7f;
+        const auto spread = [] (const std::vector<double>& v)
+        {
+            double mean = 0.0, sum = 0.0;
+            for (const double x : v) mean += x / (double) v.size();
+            for (const double x : v) sum += (x - mean) * (x - mean) / (double) v.size();
+            return std::sqrt (sum);
+        };
+        double moves = 0.0, level = 0.0, quietest = 100.0, loudestNote = -100.0;
+        for (int k = 0; k < 6; ++k)
+        {
+            const double hz = hzOf (in.low + 12 + (in.high - in.low - 24) * k / 5);
+            StringVoice v;
+            v.prepare (fs);
+            v.trigger (0.8, false);
+            std::vector<double> x ((size_t) (3.0 * fs));
+            for (auto& y : x)
+                y = v.next (hz * std::exp2 (0.01 * v.vibrato (5.5)), p, true); // 12 cents
+            const double window = std::max (0.05, 6.0 / hz);
+            for (int h = 1; h <= 6; ++h)
+            {
+                std::vector<double> track;
+                for (double t = 0.8; t < 2.8; t += 0.02)
+                    track.push_back (partialDb (x, fs, h * hz, t, window));
+                moves += spread (track) / 36.0;
+            }
+            std::vector<double> levels;
+            for (double t = 0.8; t < 2.8; t += 0.1)
+                levels.push_back (levelDb (x, fs, t, t + 0.1));
+            level += spread (levels) / 6.0;
+            const double whole = levelDb (x, fs, 0.8, 2.8);
+            quietest = std::min (quietest, whole);
+            loudestNote = std::max (loudestNote, whole);
+        }
+        check (moves > 1.0 && moves < 5.0, fmt ("%s: with vibrato the first six partials move by %.1f dB (1 to 5)", in.name, moves));
+        check (level > 0.4 && level < 3.0, fmt ("%s: the bow is not even, the level wanders by %.1f dB (0.4 to 3)", in.name, level));
+        check (loudestNote - quietest < 6.0, fmt ("%s: yet no note is lost in the body: %.1f dB from the weakest to the strongest (limit 6)", in.name, loudestNote - quietest));
+    }
+    {
+        StringParams p;
+        p.type = StringType::cello;
+        const auto sing = [&] (StringVoice& v)
+        {
+            v.trigger (0.8, false);
+            std::vector<double> x (24000);
+            for (auto& y : x)
+                y = v.next (147.0, p, true);
+            return x;
+        };
+        StringVoice fresh, moved;
+        moved.prepare (48000.0);
+        moved.seed (1);
+        sing (moved);
+        moved.prepare (96000.0);
+        moved.seed (1);
+        fresh.prepare (96000.0);
+        fresh.seed (1);
+        const auto a = sing (fresh), b = sing (moved);
+        double apart = 0.0;
+        for (size_t i = 0; i < a.size(); ++i)
+            apart = std::max (apart, std::fabs (a[i] - b[i]));
+        check (apart < 1.0e-12, fmt ("after a change of sample rate a string is as if it had been new (%.3f apart)", apart));
+    }
+    {
+        StringVoice one, two;
+        one.prepare (48000.0);
+        two.prepare (48000.0);
+        one.seed (1);
+        two.seed (99);
+        StringParams p;
+        p.type = StringType::violin;
+        one.trigger (0.8, false);
+        two.trigger (0.8, false);
+        double early = 0.0, late = 0.0, apart = 0.0;
+        for (int i = 0; i < 4 * 48000; ++i)
+        {
+            const double a = one.vibrato (5.5), b = two.vibrato (5.5);
+            one.next (440.0, p, true);
+            two.next (440.0, p, true);
+            (i < 7200 ? early : late) = std::max (i < 7200 ? early : late, std::fabs (a));
+            if (i > 3 * 48000)
+                apart = std::max (apart, std::fabs (a - b));
+        }
+        check (early < 0.1 && late > 0.8, fmt ("vibrato grows in: %.2f of its depth in the first 0.15 s, %.2f later", early, late));
+        check (apart > 0.5, fmt ("two players do not swing together (%.1f apart after 3 s)", apart));
+    }
 }
 } // namespace stringtests

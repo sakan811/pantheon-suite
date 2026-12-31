@@ -10,7 +10,7 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 
 ## selene
 
-- [ ] **d5f0** work: Solo Cello, Solo Violin and String Section sound clearly like a synth (the user, 31 December 2026, by ear). Known done: what a bowed string has and they lack is named by measurement against recordings (the body's resonances, the bow's noise, vibrato and level that move together, the attack), the presets have it, and the user hears a string.
+- [ ] **d5f0** work: Solo Cello, Solo Violin and String Section sound clearly like a synth (the user, 31 December 2026, by ear). Known done: what a bowed string has and they lack is named by measurement against recordings (the body's resonances, the bow's noise, vibrato and level that move together, the attack), the presets have it, and the user hears a string. Proof: `selene check` Waits: Do cello, violin and string section sound like strings in 'now' on the listening page? Partials move by 2 to 4 dB (were 0.1 to 0.4, recorded 2 to 4.6); checks pass, reviewed (it stood at: Built, uncommitted on selene-real-strings: a body of 40 resonances, early reflections, a wandering arm, own vibrato per voice, evened notes; Tests [22] fails on the old model. A review is running. Next: its findings, then before/now clips on the listening page (renders in scratchpad/strings-d5f0), then the user's ears)
 - [ ] **41d1** work: The nylon and steel guitar presets sound fine but with a synth's edge (the user, 31 December 2026, by ear). Known done: the edge is found by measurement against a recorded guitar and gone, and the user no longer hears it.
 
 ## themis
