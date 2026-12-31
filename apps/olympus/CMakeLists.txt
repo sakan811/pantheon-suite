@@ -101,6 +101,7 @@ target_sources(OlympusCore PRIVATE
     Source/SoundDetect.cpp
     Source/Dawproject.cpp
     Source/DawprojectTempo.cpp
+    Source/ImportAutomation.cpp
     Source/ImportClips.cpp
     Source/SessionImport.cpp
     Source/Mcp/Mix.cpp

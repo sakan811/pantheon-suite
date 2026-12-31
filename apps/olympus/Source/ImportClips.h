@@ -7,6 +7,8 @@
 #include "SessionTypes.h"
 #include "Tempo.h"
 
+#include <optional>
+
 // Where the audio clips of an imported session file lie on Olympus' timeline: the clips inside clips and their windows turned into one place, and the
 // warp markers into the stretch a clip takes, by the tempo the import is made at. It touches no session; SessionImport.cpp makes the clips.
 namespace olympus::sessionimport
@@ -37,6 +39,12 @@ public:
 private:
     TempoLookup map;
 };
+
+// The most bends of the tempo one clip or line follows: a glide needs a few hundred, and a file can ask for millions.
+constexpr size_t kMostBends = 4000;
+// The beats between two beats at which the tempo bends: its points, and inside a glide as many as keep straight lines between them within
+// `seconds` of it. Nothing when they are more than kMostBends.
+std::optional<std::vector<double>> bendsBetween (const TempoMap& map, double from, double to, double seconds);
 
 // A clip on the arrangement: the part of it that is heard, and the place of its content's zero (which may lie before it, or before the start).
 struct PlacedClip

@@ -5,6 +5,7 @@
 
 #include "SessionImport.h"
 
+#include "ImportAutomation.h"
 #include "ImportClips.h"
 #include "OlympusLimits.h"
 #include "ReaperProject.h"
@@ -383,6 +384,7 @@ Result run (Session& session, Editor& editor, const juce::File& file, const juce
     juce::StringArray skipped = parsed.skipped;
     if (hasTempo && ! takesTempo)
         skipped.add ("tempo and meter (the project already has tracks; open an empty project to take them)");
+    evenInBeats (parsed.tracks, map, skipped);
     int noteClips = 0;
     bool needsRate = ! parsed.markers.empty();
     for (const auto& t : parsed.tracks)

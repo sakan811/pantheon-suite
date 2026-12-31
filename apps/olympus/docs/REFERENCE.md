@@ -356,7 +356,7 @@ The MCP server's own tools and rules are in [MCP.md](MCP.md); what was measured 
 
 - `import_session` (`path`, `audio_folder`, `dry_run`) reads a `.dawproject` file or a REAPER `.rpp`, as ONE undo step.
 - It brings the audio tracks (fader, pan, mute) with their clips, and a DAWproject's note tracks as MIDI tracks with their note clips.
-- From a DAWproject it also brings the markers and the volume and pan automation, named by the fader's id or by name, in gain or decibels, with its holds and lines. A line of gain becomes a line in dB, equal at its points.
+- From a DAWproject it also brings the markers and the volume and pan automation, named by the fader's id or by name, in gain or decibels, with its holds and lines. A line of gain becomes a line in dB, equal at its points. Where the tempo changes under a line whose times are in beats, points are added so that it stays even in beats, within 0.1 dB, or 0.002 of the pan's way from left to right. One import adds at most 100000 such points and one line some 4000: a line that needs more stays even in time, and its lane is named.
 - A clip with no `duration` ends at its `playStop`. In a file where one such `playStop` is not after its `playStart`, they are all read as lengths, as some programs write them.
 - Clips inside clips come in as one clip each, cut to the clip that holds them. Warp markers become a stretch: the audio follows them within `5 ms`, and a map within `1 ms` of the file's own speed is no stretch.
 - A stretch is rendered once for all the clips that share it, before the import changes anything. A project that changes meanwhile is refused.

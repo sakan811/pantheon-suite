@@ -68,11 +68,12 @@ struct NoteClip
     std::vector<Note> notes;
 };
 
-// One point of an automation lane: its time in beats, its value (volume in dB, pan from 0, left, to 1) and whether it is held until the next point.
+// One point of an automation lane: its time in beats, its value (volume in dB, pan from 0, left, to 1), whether it is held until the next point, and
+// whether its lane gives its times in beats: only then does the line to the next point run evenly in beats.
 struct AutoPoint
 {
     double beat = 0.0, value = 0.0;
-    bool hold = false;
+    bool hold = false, inBeats = true;
 };
 
 // The automation of one track's parameter ("volume" or "pan"), its points sorted by beat.

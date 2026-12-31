@@ -41,31 +41,6 @@ private:
     }
 };
 
-// The most bends of the tempo one clip follows: a glide needs a few hundred, and a file can ask for millions.
-constexpr size_t kMostBends = 4000;
-
-// The beats between two beats at which the tempo bends: its points, and inside a glide as many as keep straight lines between them within half a
-// millisecond of it. Nothing when they are more than kMostBends.
-std::optional<std::vector<double>> bendsBetween (const TempoMap& map, double from, double to)
-{
-    std::vector<double> beats;
-    for (size_t i = 0; i < map.points.size(); ++i)
-    {
-        const auto& p = map.points[i];
-        if (p.beat > from && p.beat < to) beats.push_back (p.beat);
-        if (! map.rampsFrom (i)) continue;
-        const auto& q = map.points[i + 1];
-        const double a = juce::jmax (from, p.beat), b = juce::jmin (to, q.beat);
-        const double slope = std::abs (q.bpm - p.bpm) / (q.beat - p.beat), slowest = juce::jmin (p.bpm, q.bpm);
-        if (b <= a || slope <= 0.0) continue;
-        const double step = std::sqrt (8.0 * 0.0005 * slowest * slowest / (60.0 * slope));
-        const int parts = (int) juce::jlimit (1.0, (double) kMostBends + 1.0, std::ceil ((b - a) / step));
-        if (beats.size() + (size_t) parts > kMostBends) return {};
-        for (int k = 1; k < parts; ++k) beats.push_back (a + (b - a) * k / parts);
-    }
-    return beats;
-}
-
 // A stretch of the arrangement, or of a clip's content where its first pass lies on it.
 struct Span
 {
@@ -133,6 +108,28 @@ std::vector<pdsp::WarpAnchor> simplified (const std::vector<pdsp::WarpAnchor>& a
 juce::int64 wholeSample (double samples)
 {
     return (juce::int64) std::llround (std::round (samples * 1024.0) / 1024.0);
+}
+
+std::optional<std::vector<double>> bendsBetween (const TempoMap& map, double from, double to, double seconds)
+{
+    std::vector<double> beats;
+    // from the last point at or before `from`: a file can have many lines, and a walk of the whole map for each would add up
+    const auto after = std::upper_bound (map.points.begin(), map.points.end(), from, [] (double b, const TempoPoint& p) { return b < p.beat; });
+    for (auto i = (size_t) juce::jmax ((std::ptrdiff_t) 0, after - map.points.begin() - 1); i < map.points.size() && map.points[i].beat < to; ++i)
+    {
+        const auto& p = map.points[i];
+        if (p.beat > from) beats.push_back (p.beat);
+        if (! map.rampsFrom (i)) continue;
+        const auto& q = map.points[i + 1];
+        const double a = juce::jmax (from, p.beat), b = juce::jmin (to, q.beat);
+        const double slope = std::abs (q.bpm - p.bpm) / (q.beat - p.beat), slowest = juce::jmin (p.bpm, q.bpm);
+        if (b <= a || slope <= 0.0) continue;
+        const double step = std::sqrt (8.0 * seconds * slowest * slowest / (60.0 * slope));
+        const int parts = (int) juce::jlimit (1.0, (double) kMostBends + 1.0, std::ceil ((b - a) / step));
+        if (beats.size() + (size_t) parts > kMostBends) return {};
+        for (int k = 1; k < parts; ++k) beats.push_back (a + (b - a) * k / parts);
+    }
+    return beats;
 }
 
 Place ImportTimeline::after (const Place& from, double x, bool beats) const
@@ -212,7 +209,7 @@ ClipStretch stretchOf (const dawproject::Clip& clip, const PlacedClip& placed, c
     for (const auto& w : clip.warps) seconds.push_back (w.content);
     if (clip.warpsInBeats)
     {
-        const auto bends = bendsBetween (timeline.tempo(), placed.content.beat + line.timeAt (0.0), placed.content.beat + line.timeAt (end));
+        const auto bends = bendsBetween (timeline.tempo(), placed.content.beat + line.timeAt (0.0), placed.content.beat + line.timeAt (end), 0.0005);
         if (! bends) { r.problem = "the tempo glides under it for too long to follow"; return r; }
         if (tooMany (bends->size())) return r;
         for (const double beat : *bends) seconds.push_back (line.secondAt (beat - placed.content.beat));
