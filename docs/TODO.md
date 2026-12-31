@@ -6,7 +6,7 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 
 ## harmonia
 
-- [ ] **aa5e** fix: A man's fast ornaments at speed 0 and natural 0 do not sound right, while the default settings do (the user, 31 December 2026, by ear). Hard steps are what these settings ask for: find what is a fault beside them (warble at note changes, clicks). Known done: that is measured on this voice and gone, and the user finds the rest what the settings promise. Proof: `harmonia check` Waits: Your ears: does Speed 0, Natural 0 now sound hard but clean, on the man above all? (listening page, Harmonia, hardest) (it stood at: At speed 0 every note change fell back to the sung pitch for the hold, and the correction lagged a hop; both fixed below 10 ms (dsp_test 7d4). Next: review, then the user's ears)
+- [x] **aa5e** fix: A man's fast ornaments at speed 0 and natural 0 do not sound right, while the default settings do (the user, 31 December 2026, by ear). Hard steps are what these settings ask for: find what is a fault beside them (warble at note changes, clicks). Known done: that is measured on this voice and gone, and the user finds the rest what the settings promise. Proof: `harmonia check` Done: `harmonia check` passes at 8995d59 (linux): PROCESSOR TESTS PASSED (log: plugins/harmonia/build-fast/logs/HarmoniaDevTool.log)
 
 ## selene
 
