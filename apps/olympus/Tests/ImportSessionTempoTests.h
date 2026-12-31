@@ -7,11 +7,12 @@
 
 // [145] import_session, tempo and meter changes of a DAWproject: holds, glides and jumps come into an empty project with everything at its beat; a
 // change Olympus cannot hold is named and never refuses the import; a project with tracks keeps its tempo, and a warped clip follows that one.
+// A fader or pan line runs in beats under them.
 inline void importSessionTempoChecks()
 {
     using namespace importcheck;
     using olympus::Session;
-    std::printf ("[145] import_session, tempo and meter changes of a DAWproject: holds, ramps, jumps and meters on bar lines come in, clips, notes and markers at their beats; what cannot be held is named; a project with tracks keeps its tempo\n");
+    std::printf ("[145] import_session, tempo and meter changes of a DAWproject: holds, ramps, jumps and meters on bar lines come in, clips, notes and markers at their beats; what cannot be held is named; a project with tracks keeps its tempo; fader and pan lines run in beats\n");
     const auto root = tempFolder().getChildFile ("import-tempo");
     root.deleteRecursively();
     root.createDirectory();
@@ -188,5 +189,91 @@ inline void importSessionTempoChecks()
         const auto dry = toolJson (toolCall (server, "import_session", importArgs (file, true)));
         const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
         test::check (ms < 2000.0 && skippedText (dry).contains ("'Endless' on 'A'") && ! skippedText (dry).contains ("tempo changes") && (int) dry["clips"] == 0, test::fmt ("a clip over 999 long glides is left out and named within 2 s: %.0f ms, ", ms).c_str() + skippedText (dry));
+    }
+
+    // 8. a fader or pan line under tempo changes runs in beats, as the file has it, not evenly in time; a lane in seconds runs in seconds
+    {
+        const juce::String mixer = "<Track contentType=\"audio\" id=\"t1\" name=\"A\"><Channel role=\"regular\"><Pan id=\"pan1\" min=\"0\" max=\"1\" unit=\"normalized\" value=\"0.5\"/>"
+                                   "<Volume id=\"vol1\" min=\"-90\" max=\"6\" unit=\"decibel\" value=\"0\"/></Channel></Track>";
+        const auto points = [] (const juce::String& id, const juce::String& unit, const juce::String& inside, const juce::String& time = {})
+        { return "<Points unit=\"" + unit + "\"" + time + "><Target parameter=\"" + id + "\"/>" + inside + "</Points>"; };
+        const auto point = [] (double beat, double value, const char* between = "linear")
+        { return "<RealPoint time=\"" + juce::String (beat) + "\" value=\"" + juce::String (value) + "\" interpolation=\"" + between + "\"/>"; };
+        const auto arrangement = [&] (const juce::String& inside, const juce::String& tempoCurve) { return "<Lanes timeUnit=\"beats\">" + lane ("t1", inside) + "</Lanes>" + tempoCurve; };
+        const auto bring = [&] (const juce::String& name, const juce::String& inside, const juce::String& tempoCurve, Session& s)
+        {
+            olympus::McpServer server (s);
+            const auto file = makeFile (root, name, tempo (120), mixer, arrangement (inside, tempoCurve), {});
+            const auto dry = skippedText (toolJson (toolCall (server, "import_session", importArgs (file, true))));
+            const auto named = skippedText (toolJson (toolCall (server, "import_session", importArgs (file))));
+            test::check (dry == named, "the dry run of " + name + " names what the import names: " + dry.substring (0, 200) + "; " + named.substring (0, 200));
+            return named;
+        };
+        const auto laneOf = [] (const Session& s, const char* id) -> const olympus::AutomationLane*
+        {
+            if (! s.tracks.empty())
+                for (const auto& l : s.tracks[0]->automation) if (l.targetId == id) return &l;
+            return nullptr;
+        };
+        // the furthest the lane is, between two beats, from the line in beats from `a` to `b`
+        const auto furthest = [] (const Session& s, const olympus::AutomationLane* l, double from, double to, double a, double b, bool decibels)
+        {
+            double most = l != nullptr ? 0.0 : 1000.0;
+            for (int i = 0; l != nullptr && i <= 800; ++i)
+            {
+                const double x = i / 800.0, v = l->evaluateAt ((juce::int64) std::llround (s.tempo.beatsToSamples (from + (to - from) * x)));
+                most = juce::jmax (most, std::abs ((decibels ? -100.0 + v * 112.0 : v) - (a + (b - a) * x)));
+            }
+            return most;
+        };
+        const auto glide = curve (point (0, 150) + point (32, 100, "hold")), step = curve (point (0, 150, "hold") + point (8, 60, "hold"));
+
+        Session glided, stepped, seconds, own;
+        const auto lines = points ("vol1", "decibel", point (0, -15) + point (32, 0) + point (40, -30, "hold") + point (44, 0)) + points ("pan1", "normalized", point (4, 0) + point (28, 1));
+        bring ("lineglide", lines, glide, glided);
+        const auto *v = laneOf (glided, "volume"), *p = laneOf (glided, "pan");
+        const double volumeOff = furthest (glided, v, 0, 32, -15, 0, true), panOff = furthest (glided, p, 4, 28, 0, 1, false);
+        test::check (volumeOff <= 0.2 && panOff <= 0.005, test::fmt ("a fader line of 15 dB and a pan line from side to side, while 150 bpm falls to 100, are within 0.2 dB and 0.005 of the ones in beats: %.3f dB, %.4f", volumeOff, panOff));
+        test::check (v != nullptr && v->points.size() < 40 && furthest (glided, v, 32, 40, 0, -30, true) < 0.01 && furthest (glided, v, 40, 43.99, -30, -30, true) < 0.01, test::fmt ("with few points more (%d), a line after the glide and a hold as they were", v != nullptr ? (int) v->points.size() : 0));
+
+        bring ("linestep", points ("vol1", "decibel", point (0, -20) + point (16, 0)), step, stepped);
+        const double stepOff = furthest (stepped, laneOf (stepped, "volume"), 0, 16, -20, 0, true);
+        test::check (stepOff <= 0.2, test::fmt ("a line over a tempo that changes at once bends there: %.3f dB off", stepOff));
+
+        bring ("lineseconds", points ("vol1", "decibel", point (0, -15) + point (10, 0), " timeUnit=\"seconds\""), glide, seconds);
+        const auto* inSeconds = laneOf (seconds, "volume");
+        test::check (inSeconds != nullptr && inSeconds->points.size() == 2 && std::abs (-100.0 + 112.0 * inSeconds->evaluateAt ((juce::int64) (5.0 * seconds.sampleRate)) + 7.5) < 0.01, "a line whose times are seconds stays even in time");
+
+        // a project with tracks keeps its tempo: the line runs in its beats
+        {
+            olympus::Editor ed (own);
+            juce::String err;
+            ed.addTrack (sounds, "Own", err);
+            ed.setTempo (8.0, 60.0, err);
+            olympus::McpServer server (own, ed);
+            toolCall (server, "import_session", importArgs (makeFile (root, "lineown", tempo (120), mixer, arrangement (points ("vol1", "decibel", point (0, -20) + point (16, 0)), glide), {})));
+            const auto* l = own.tracks.size() == 2 && ! own.tracks[1]->automation.empty() ? &own.tracks[1]->automation[0] : nullptr;
+            const double off = furthest (own, l, 0, 16, -20, 0, true);
+            test::check (off <= 0.2, test::fmt ("in a project that keeps its own tempo it runs in that project's beats: %.3f dB off", off));
+        }
+
+        // made to cost time: 200000 steep lines under 999 glides
+        {
+            juce::MemoryOutputStream glides, steep;
+            for (int i = 0; i < 1000; ++i) glides << point (i * 200, i % 2 == 0 ? 20 : 300);
+            for (int i = 0; i < 200000; ++i) steep << point (i, i % 2 == 0 ? -100 : 12);
+            const auto file = makeFile (root, "linecost", tempo (120), mixer, arrangement (points ("vol1", "decibel", steep.toString()), curve (glides.toString())), {});
+            Session s;
+            olympus::McpServer server (s);
+            const auto dry = skippedText (toolJson (toolCall (server, "import_session", importArgs (file, true))));
+            const double t0 = juce::Time::getMillisecondCounterHiRes();
+            const auto named = skippedText (toolJson (toolCall (server, "import_session", importArgs (file))));
+            const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
+            const auto* l = laneOf (s, "volume");
+            const int count = l != nullptr ? (int) l->points.size() : 0;
+            test::check (ms < 3000.0 && count > 200000 && count <= 300000 && named.contains ("volume automation of 'A'") && named.contains ("evenly in time"),
+                         test::fmt ("200000 steep lines under 999 glides come in within 3 s, those past the limit even in time and named: %.0f ms, %d points; ", ms, count).c_str() + named);
+            test::check (dry == named, "and the dry run names the same: " + dry);
+        }
     }
 }

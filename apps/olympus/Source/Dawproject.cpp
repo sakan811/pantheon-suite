@@ -413,6 +413,7 @@ private:
             if (! std::isfinite (a.value)) a.value = 0.5;
             const auto between = e->getStringAttribute ("interpolation");
             a.hold = between == "hold" || (between.isEmpty() && e->hasTagName ("RealPoint"));   // the format's rule for a point that does not say
+            a.inBeats = beats;
             points.push_back (a);
         }
         const juce::String parameter = volume ? "volume" : "pan";
