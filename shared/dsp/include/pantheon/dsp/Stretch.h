@@ -23,7 +23,7 @@ struct WarpAnchor
 
 struct StretchSettings
 {
-    int fftSize = 2048; // "high"; the fast setting is 1024 with a hop of 256
+    int fftSize = 2048; // at 48 kHz; a window has to hold more than one period of the lowest note
     int hop = 512;      // clamped to fftSize / 2 so every output sample is covered by at least two frames
 };
 

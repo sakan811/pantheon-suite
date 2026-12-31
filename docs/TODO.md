@@ -34,7 +34,7 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 - [ ] **56e5** check: Whether import_session reads automation that stands in clips on a track's lane (Clips, Clip, Points): one program is seen to write it so in its exporter's source, and no test has such a file.
 - [ ] **b8bb** check: A .dawproject with a tempo change that another program exported itself: the ones tried hold none, and the tempo change listened to was written into the file by hand.
 - [ ] **c581** check: A real .dawproject whose only recording comes in far too short: its inner clip gives a duration of 0.435 beats beside a playStop of 260.7 s, inside a clip of 764 beats. Find whether the reader or the file is at fault, and what a user should get.
-- [ ] **4c53** fix: The fast stretch breaks up a 41 Hz tone where a stretched part ends: periods over 1000 cents off, before 7ace too (review of 7ace, 31 December 2026). Its 1024 window holds less than one period. Known done: a test at 41 Hz passes in the fast setting, or the README says how low that setting goes.
+- [x] **4c53** fix: The fast stretch breaks up a 41 Hz tone where a stretched part ends: periods over 1000 cents off, before 7ace too (review of 7ace, 31 December 2026). Its 1024 window holds less than one period. Known done: a test at 41 Hz passes in the fast setting, or the README says how low that setting goes. Proof: `olympus check` Done: `olympus check` passes at cca7b5a with uncommitted changes (linux): OlympusUiCheck PASSED (0 failures) (log: apps/olympus/build-fast/logs/OlympusUiCheck.log)
 
 ## orpheus
 

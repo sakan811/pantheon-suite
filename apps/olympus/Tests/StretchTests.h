@@ -407,7 +407,7 @@ inline void stretchChecks()
                 }
                 const auto alike = likeness (guitar, y, r);
                 const char* setting = fast ? "fast" : "high";
-                const double most = fast ? 3.5 : 1.0, least = fast ? 0.94 : 0.975;
+                const double most = 1.0, least = 0.975;
                 test::check (softest > -most && late <= 480.0, test::fmt ("a plucked guitar at %.2f, %s: the softest of %d attacks rises %.1f dB less than it did (limit %.1f), the furthest is %.0f samples off (limit 480)", r, setting, (int) at.size(), -softest, most, late));
                 test::check (alike > least, test::fmt ("and its wave is the guitar's own: likeness %.3f (at least %.3f)", alike, least));
             }
@@ -458,32 +458,64 @@ inline void stretchChecks()
         test::check (worst < -60.0, test::fmt ("two seconds after a stretched part, one at its own speed is the source again: %.0f dB apart at most (limit -60)", worst));
     }
 
-    // 14. Nor does a low note bend on the way back to the source: every period after the join against 55 Hz. The fast
-    // setting's shorter window bends it more at the join itself.
-    for (const bool fast : { false, true })
-    {
-        pdsp::StretchSettings chosen = settings;
-        if (fast)
-            chosen = pdsp::StretchSettings { 1024, 256 };
-        double worst = 0.0;
-        for (const double r : { 0.8, 1.25 })
-            for (int k = 0; k < 40; ++k)
+    // 14. Nor does a low note break up in a stretched part, or bend on the way back to the source: every period of a bass' lowest string and of
+    //     55 Hz, in both settings, at 48 and 96 kHz. A window that holds less than one period loses it.
+    for (const double rate : { 48000.0, 96000.0 })
+        for (const bool fast : { false, true })
+            for (const double hz : { 41.2, 55.0 })
             {
-                const double turn = 48000.0 + 211.0 * k, end = 4.0 * 48000.0;
-                const auto low = sine ((int64_t) end, 55.0, 0.5);
-                const auto out = pdsp::timeStretch ({ low.data() }, (int64_t) end, { { 0.0, 0.0 }, { turn, turn * r }, { end, end + turn * r - turn } }, {}, chosen)[0];
-                double last = -1.0;
-                for (std::size_t i = (std::size_t) (turn * r); i + 4800 < out.size(); ++i)
-                    if (out[i - 1] < 0.0f && out[i] >= 0.0f)
+                double worst = 0.0;
+                for (const double r : { 0.8, 1.25 })
+                    for (int k = 0; k < 12; ++k)
                     {
-                        const double at = (double) i - out[i] / ((double) out[i] - out[i - 1]);
-                        if (last > 0.0)
-                            worst = std::max (worst, std::abs (1200.0 * std::log2 (48000.0 / (at - last) / 55.0)));
-                        last = at;
+                        const double turn = rate + 703.0 * k, end = 3.0 * rate;
+                        const auto low = sine ((int64_t) end, hz * 48000.0 / rate, 0.5);
+                        const auto out = pdsp::timeStretch ({ low.data() }, (int64_t) end, { { 0.0, 0.0 }, { turn, turn * r }, { end, end + turn * r - turn } }, {}, olympus::stretchSettings (fast, rate))[0];
+                        double last = -1.0;
+                        for (std::size_t i = (std::size_t) (rate * 0.2); i + (std::size_t) (rate * 0.1) < out.size(); ++i)
+                            if (out[i - 1] < 0.0f && out[i] >= 0.0f)
+                            {
+                                const double at = (double) i - out[i] / ((double) out[i] - out[i - 1]);
+                                if (last > 0.0)
+                                    worst = std::max (worst, std::abs (1200.0 * std::log2 (rate / (at - last) / hz)));
+                                last = at;
+                            }
                     }
+                const double limit = fast ? 40.0 : 25.0;
+                test::check (worst < limit, test::fmt ("a %.0f Hz note, stretched and then at its own speed, %s at %.0f kHz: no period is more than %.1f cents off (limit %.0f)", hz, fast ? "fast" : "high", rate / 1000.0, worst, limit));
             }
-        const double limit = fast ? 60.0 : 25.0;
-        test::check (worst < limit, test::fmt ("a 55 Hz note at its own speed after a stretched part, %s: no period is more than %.1f cents off (limit %.0f)", fast ? "fast" : "high", worst, limit));
+
+    // 15. The windows hold that period at every rate, and what the fast setting's fewer frames cost: noise, whose frames do not continue each
+    //     other, pulses in level with them.
+    {
+        double shortest = 1.0;
+        for (const double rate : { 44100.0, 48000.0, 72000.0, 88200.0, 96000.0, 144000.0, 176400.0, 192000.0, 384000.0 })
+            for (const bool fast : { false, true })
+                shortest = std::min (shortest, olympus::stretchSettings (fast, rate).fftSize / rate);
+        test::check (shortest >= 0.03, test::fmt ("the shortest window of either setting at nine sample rates is %.1f ms (at least 30)", shortest * 1000.0));
+
+        std::vector<float> noise ((std::size_t) (10 * 48000));
+        unsigned state = 7;
+        for (auto& v : noise)
+        {
+            state = state * 1664525u + 1013904223u;
+            v = (float) ((double) state / 4294967296.0 - 0.5);
+        }
+        for (const bool fast : { false, true })
+        {
+            const auto chosen = olympus::stretchSettings (fast, kRate);
+            double deepest = 0.0;
+            for (const double r : { 0.8, 1.25 })
+            {
+                const auto y = pdsp::timeStretch ({ noise.data() }, (int64_t) noise.size(), pdsp::uniformMap ((int64_t) noise.size(), (int64_t) std::llround ((double) noise.size() * r)), {}, chosen)[0];
+                double power[8] {};
+                for (std::size_t i = 4800; i + 4800 < y.size(); ++i)
+                    power[(i % (std::size_t) chosen.hop) * 8 / (std::size_t) chosen.hop] += (double) y[i] * y[i];
+                deepest = std::max (deepest, 10.0 * std::log10 (*std::max_element (power, power + 8) / *std::min_element (power, power + 8)));
+            }
+            const double limit = fast ? 1.5 : 0.5;
+            test::check (deepest < limit, test::fmt ("noise at 0.80 and 1.25, %s: its level pulses by %.2f dB with the frames (limit %.1f)", fast ? "fast" : "high", deepest, limit));
+        }
     }
 
     std::printf ("[92] Offline stretch: ratios 0.5 to 2.0 keep 1 kHz within 5 cents and 1 dB; clicks stay within 1 ms; ratio 1.0 and 0 semitones are byte-identical; +12 and -7 semitones within 5 cents at unchanged length; stereo channels stay identical or inverted; NaN and Inf give finite output; a plucked guitar keeps its attacks and its wave; a held chord has few attacks; an unstretched part keeps its place; transients find the 8 clicks, also over a tone, and none in steady sound; a wide stereo pair keeps pitch and level; sounding regions with pads and minimum silence\n");
