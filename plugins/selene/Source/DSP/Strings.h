@@ -123,6 +123,7 @@ public:
             line->data.assign ((size_t) (fs / kLowestHz) + 16, 0.0f);
             line->write = 0;
         }
+        hiss = std::sqrt (fs / 48000.0);
         air.assign ((size_t) (0.09 * fs) + 16, 0.0f);
         airWrite = 0;
         box.type = StringType::off; // its resonances are for the old rate
@@ -169,6 +170,7 @@ public:
     // `newPlay` holds until the next note. `late`: seconds a player of a section of violins to basses comes in after the first.
     void trigger (double velocity, bool legato, StringPlay newPlay = StringPlay::longNote, double late = 0.0) noexcept
     {
+        straight = false;
         play = newPlay == StringPlay::keys ? StringPlay::longNote : newPlay;
         if (everyNoteIsAStroke())
             legato = false;
@@ -180,6 +182,13 @@ public:
         vibratoAge = legato ? std::min (vibratoAge, 0.12) : 0.0;
         if (legato)
             givesWay = 0.0;
+    }
+
+    // The upper finger leaves the string and the lower one holds the note; nobody bends into that.
+    void pullOff (double velocity) noexcept
+    {
+        trigger (velocity, true, play);
+        straight = true;
     }
 
     // A player's vibrato, -1 to 1, one step a sample: it starts once the note stands and grows, and no two swings are alike. A slur goes on with it.
@@ -195,7 +204,7 @@ public:
     // Semitones under the note: a bend strikes a whole tone low and the finger pulls the string up to it; a bow slides there sooner.
     double bend() const noexcept
     {
-        if (play != StringPlay::bend)
+        if (play != StringPlay::bend || straight)
             return 0.0;
         const bool slides = specOf (type).bowed;
         const double t = std::clamp ((age - (slides ? 0.02 : 0.07)) / (slides ? 0.10 : 0.17), 0.0, 1.0);
@@ -260,7 +269,7 @@ public:
         if (spec.bowed)
         {
             const double tone = leaned (out, spec, std::min (1.0, 1.5 * amount));
-            rub1 += tapCoeff * (kRub * bowSpeed * (1.0 + 4.0 * bite) * noise() - rub1); // the hair on the string, heard through the wood
+            rub1 += tapCoeff * (kRub * bowSpeed * (1.0 + 4.0 * bite) * hiss * noise() - rub1); // the hair on the string, heard through the wood
             rub2 += tapCoeff * (rub1 - rub2);
             wet = (1.0 - amount) * tone + amount * inRoom (box.next (tone + rub2));
             // A note that falls into a hole of the body is played louder: most of the difference between notes goes, slower than any vibrato.
@@ -501,7 +510,7 @@ private:
         }
         if (tap > 1.0e-6) // and the hand itself, a dull tap that wakes the middle of the wood
         {
-            tapLow += tapCoeff * (tap * noise() - tapLow);
+            tapLow += tapCoeff * (tap * hiss * noise() - tapLow);
             push += tapLow;
             tap *= tapFade;
         }
@@ -525,12 +534,12 @@ private:
         if (play == StringPlay::picked)
         {
             p.touch = std::max (p.touch, 0.9f);
-            p.position = std::max (0.06f, 0.65f * p.position);
+            p.position = std::min (p.position, std::max (0.06f, 0.65f * p.position));
         }
         else if (play == StringPlay::fingered)
         {
             p.touch = std::min (p.touch, 0.12f);
-            p.position = std::min (0.45f, 1.35f * p.position);
+            p.position = std::max (p.position, std::min (0.45f, 1.35f * p.position));
         }
         return p;
     }
@@ -831,7 +840,7 @@ private:
         return 1.1 * std::sqrt (position / 0.14) * fromBridge; // louder nearer the bridge, but by half of what the string does
     }
 
-    double fs = 48000.0;
+    double fs = 48000.0, hiss = 1.0; // hiss: noise spread over a wider band is weaker in each part of it
     Line loop, bridge; // plucked: `loop` is the whole string, and `bridge` a guitar's other way of swinging; bowed: from the bow to the nut and back, and to the bridge and back
     StringType type = StringType::off;
     bool used = false, pending = false, slurred = false;
@@ -851,7 +860,7 @@ private:
     int airWrite = 0;
     double size = 1.0, slow = 0.0, fast = 0.0, vibratoPhase = 0.0, vibratoAge = 0.0, bareLevel = 0.0, wetLevel = 0.0, evened = 1.0, evenedTo = 1.0, evenedStep = 0.0;
     StringPlay play = StringPlay::longNote;
-    bool wooden = false;
+    bool wooden = false, straight = false;
     double age = 0.0, strokeAt = 0.0, strokeLength = 1.0, again = 0.0, veil = 0.0, veilGain = 1.0, veil1 = 0.0, veil2 = 0.0;
     double wait = 0.0, weight = 0.0, luck = 0.0, loud = 0.0, far = 0.0, smallCoeff = 0.0, miss = 0.0, spot = 0.0, bite = 0.0, biteFade = 0.0, lean = 0.0, shade = 0.0, rub1 = 0.0, rub2 = 0.0, givesWay = 1.0; // givesWay: 0 to 1 over a slur
     double dcIn = 0.0, dcOut = 0.0, dcCoeff = 0.998;

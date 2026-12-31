@@ -699,16 +699,16 @@ inline void stringChecks()
     {
         constexpr double fs = 48000.0;
         // Half way between the partials from `low` to `high` Hz, against the strongest partial.
-        const auto between = [&] (const std::vector<double>& x, double f, double low, double high, double at, double seconds)
+        const auto between = [] (const std::vector<double>& x, double rate, double f, double low, double high, double at, double seconds)
         {
             double strongest = -200.0, power = 0.0;
             int count = 0;
             for (int h = 1; h <= 8; ++h)
-                strongest = std::max (strongest, partialDb (x, fs, h * f, at, seconds));
+                strongest = std::max (strongest, partialDb (x, rate, h * f, at, seconds));
             for (int h = 0; (h + 0.5) * f < high; ++h)
                 if (const double hz = (h + 0.5) * f; hz > low)
                 {
-                    power += std::pow (10.0, partialDb (x, fs, hz, at, seconds) / 10.0);
+                    power += std::pow (10.0, partialDb (x, rate, hz, at, seconds) / 10.0);
                     ++count;
                 }
             return 10.0 * std::log10 (power / count) - strongest;
@@ -723,7 +723,7 @@ inline void stringChecks()
             p.body = 0.65f;
             double knock = 0.0, bottom = 0.0;
             for (const int note : { 59, 64, 69, 74 })
-                knock += between (play (fs, p, note, 0.3), hzOf (note), 250.0, 2000.0, 0.0, 0.1) / 4.0;
+                knock += between (play (fs, p, note, 0.3), fs, hzOf (note), 250.0, 2000.0, 0.0, 0.1) / 4.0;
             for (const int note : { 40, 42, 44 })
             {
                 const auto x = play (fs, p, note, 0.8);
@@ -732,6 +732,18 @@ inline void stringChecks()
             check (knock > -44.0 && knock < -28.0, fmt ("%s: the first tenth of a second has the wood %.0f dB under the string (-44 to -28)", name, knock));
             check (bottom < -3.0, fmt ("%s: on the lowest notes the first partial is %.0f dB against the next two (under -3)", name, bottom));
         }
+        {
+            StringParams q;
+            q.type = StringType::nylon;
+            q.position = 0.22f;
+            q.touch = 0.35f;
+            q.body = 0.65f;
+            std::array<double, 2> knock {};
+            for (const int note : { 59, 64, 69, 74 })
+                for (size_t i = 0; i < 2; ++i)
+                    knock[i] += between (play (i == 0 ? 48000.0 : 192000.0, q, note, 0.3), i == 0 ? 48000.0 : 192000.0, hzOf (note), 250.0, 2000.0, 0.0, 0.1) / 4.0;
+            check (near (knock[0], knock[1], 3.0), fmt ("nylon: the wood is as loud at 192 kHz as at 48 kHz (%.1f and %.1f dB)", knock[1], knock[0]));
+        }
         StringParams p;
         p.type = StringType::violin;
         p.position = 0.14f;
@@ -739,7 +751,7 @@ inline void stringChecks()
         p.body = 0.7f;
         double rub = 0.0;
         for (const int note : { 57, 62, 67, 72, 77 })
-            rub += between (play (fs, p, note, 0.9), hzOf (note), 500.0, 2000.0, 0.4, 0.4) / 5.0;
+            rub += between (play (fs, p, note, 0.9), fs, hzOf (note), 500.0, 2000.0, 0.4, 0.4) / 5.0;
         check (rub > -52.5 && rub < -40.0, fmt ("violin: the bow's rub through the wood is %.1f dB against the tone (-52.5 to -40)", rub));
     }
 
@@ -878,6 +890,14 @@ inline void stringChecks()
             };
             const double late = width (swung, 0.6, 1.2), early = width (swung, 0.02, 0.1), plain = width (still, 0.6, 1.2);
             check (late > 20.0 && late < 100.0 && early < 0.6 * late && plain < 0.5 * late, fmt ("%s, vibrato: it swings over %.0f cents, %.0f as it starts, and a long note over %.0f (20 to 100, growing)", name, late, early, plain));
+        }
+
+        {
+            // A pull-off between two bends: the bow or the string goes on, so the next key is a hammer-on that glides, not a new stroke.
+            auto p = stringOf (StringType::electric, StringPlay::bend);
+            p.glideMs = 500.0f;
+            const auto x = run (p, 80, { { 0, on (60) }, { 30, on (65) }, { 36, off (65) }, { 45, on (72) } });
+            check (partialDb (x, fs, hzOf (72), 0.47, 0.1) < partialDb (x, fs, hzOf (66), 0.47, 0.1) , "bend: after a pull-off the next key still glides from the note before");
         }
 
         const auto keyed = stringOf (StringType::cello, StringPlay::keys);

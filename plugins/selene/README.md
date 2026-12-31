@@ -119,7 +119,7 @@ MIDI (Note, Vel, PB, CC1/CC64, C3–B4 Audition)
 
 - **16 voices max:** Unison uses 4 voices per note, capping simultaneous unison notes at 4 before voice stealing engages. A stolen voice fades out in `5 ms`.
 - **Stereo synth only:** MIDI in, stereo out (`0 in / 2 out`); no external audio sidechain or audio-in filtering.
-- **A model, not a recording:** the bodies are resonances of the right size (forty for a guitar or a bowed string, which also has a few early reflections; six for the others), not measured instruments; no fret noise, no strum, no bow changes, and one bow stroke lasts as long as the key. The bow's place is held to where it speaks, so there is no *ponticello* scrape.
+- **A model, not a recording:** the bodies are resonances of the right size (forty for an acoustic guitar or a bowed string, both with a few early reflections; six for the others), not measured instruments; no fret noise, no strum, no bow changes, and one bow stroke lasts as long as the key. The bow's place is held to where it speaks, so there is no *ponticello* scrape.
 - **Heard by one person:** the bowed strings, the nylon, steel and electric guitars and the keyswitches pass; the acoustic ones are still to sound more of wood.
 - **No oversampling on filter/FM drive:** High FM depths and resonance near `98%` at very high pitches can exhibit mild aliasing.
 

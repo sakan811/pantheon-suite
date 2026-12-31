@@ -592,7 +592,7 @@ public:
                     const auto& prev = monoHeldNotes[(size_t) (monoHeldCount - 1)];
                     const bool ringsOn = stringOn && v.string.everyNoteIsAStroke(); // a short or plucked note is over: letting a key go strikes nothing
                     if (prev.note != v.note && ! ringsOn)
-                        v.string.trigger (prev.velocity, true, v.string.playing() == StringPlay::bend ? StringPlay::longNote : v.string.playing()); // a pull-off, and nobody bends into one; none when a key under the sounding one is let go
+                        v.string.pullOff (prev.velocity); // but not when a key under the sounding one is let go
                     v.channel = prev.channel;
                     v.note = prev.note;
                     if (! ringsOn)
