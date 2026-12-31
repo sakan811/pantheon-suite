@@ -668,7 +668,7 @@ inline void stringChecks()
             for (const double y : v) sum += (y - mean) * (y - mean) / (double) v.size();
             return std::sqrt (sum);
         };
-        check (spread (level) > 1.2 && spread (level) < 3.5, fmt ("the same note bowed 24 times: its level spreads by %.1f dB (1.2 to 3.5)", spread (level)));
+        check (spread (level) > 1.2 && spread (level) < 2.2, fmt ("the same note bowed 24 times: its level spreads by %.1f dB (1.2 to 2.2: more would drown what the player asks for)", spread (level)));
         // In a slur the next note's loudness comes without a step: the jump from sample to sample is no larger than while a note is held.
         double step = 0.0;
         for (uint32_t i = 0; i < 24; ++i)
@@ -891,7 +891,7 @@ inline void stringChecks()
                 if (! in.bowed && note >= 60)
                     away = std::max (away, levelDb (x[4], fs, 0.0, 0.03) - levelDb (x[4], fs, 0.03, 0.06));
             }
-        check (loud < 7.0 && weak > -14.0, fmt ("every instrument, every way: %.1f to %+.1f dB against a long note (-14 to 7: strokes differ by themselves)", weak, loud));
+        check (loud < 6.0 && weak > -14.0, fmt ("every instrument, every way: %.1f to %+.1f dB against a long note (-14 to 7: strokes differ by themselves)", weak, loud));
         check (click < 1.5, fmt ("short on a plucked string stops without a click: %.2f times as sharp as the note before (limit 1.5)", click));
         check (away < 24.0, fmt ("muted on a high note still has a pitch: 30 ms on it has lost at most %.0f dB (limit 24)", away));
 
