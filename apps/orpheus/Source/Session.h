@@ -361,7 +361,7 @@ public:
         if (! isAnalysed())
             return;
         plan = Plan::build (contour, notes, glideMs);
-        const int margin = (int) std::lround (glideMs * 0.001 * sampleRate / contour.hop / 2.0) + 3;
+        const int margin = (int) std::lround (std::max (glideMs / 2.0, Plan::transitionMs) * 0.001 * sampleRate / contour.hop) + 3; // TRANSITION reaches back into the note before
         const double hop = contour.hop;
         const int a = (int) std::max (0.0, (firstFrame - margin) * hop - hop), b = (int) std::min ((double) numSamples(), (lastFrame + margin) * hop + hop);
         renderRange (a, b);
