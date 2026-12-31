@@ -71,7 +71,8 @@ inline bool usableMap (const std::vector<WarpAnchor>& map)
 
 struct TransientIsland
 {
-    double centre = 0.0;    // output position of the transient
+    double in = 0.0;        // input position of the transient
+    double centre = 0.0;    // its output position
     double halfWidth = 0.0; // frames within this distance of the centre do not rotate their phase
 };
 
@@ -107,7 +108,7 @@ inline std::vector<WarpAnchor> withTransientIslands (const std::vector<WarpAncho
             continue;
         result = std::move (without);
         result.insert (result.begin() + index, { WarpAnchor { T - h, M - h }, WarpAnchor { T, M }, WarpAnchor { T + h, M + h } });
-        islands.push_back ({ M, h });
+        islands.push_back ({ T, M, h });
     }
     return result;
 }
@@ -128,8 +129,10 @@ inline double unmapPosition (const std::vector<WarpAnchor>& map, double out)
     return detail::mapAcross<false> (map, out);
 }
 
-// Phase vocoder with rotation phase locking and transient reset. Offline: it allocates the output and the
-// work buffers once per call, never per frame.
+// Phase vocoder with rotation phase locking and transient reset, whose frames are read up to a quarter of a frame from
+// their place in the map, where the input continues the output best: the phases then need little turning, and the sound
+// keeps its own wave. The frames at a transient are read exactly at their place. Offline: it allocates the output and
+// the work buffers once per call, never per frame.
 inline std::vector<std::vector<float>> timeStretch (const std::vector<const float*>& channels, int64_t inLength,
     const std::vector<WarpAnchor>& inputMap, const std::vector<int64_t>& transients, const StretchSettings& settings)
 {
@@ -196,14 +199,79 @@ inline std::vector<std::vector<float>> timeStretch (const std::vector<const floa
         fft.transform (dest.data(), false);
     };
 
+    const Fft<double> wide (2 * N);
+    const int reach = N / 4, written = N - hop; // `written`: how much of a frame the frames before it have added to
+    std::vector<std::complex<double>> before ((std::size_t) (2 * N)), read ((std::size_t) (2 * N)), match ((std::size_t) (2 * N));
+    std::vector<double> energy ((std::size_t) (2 * reach + 1));
+
+    // The input position at most `furthest` (up to `reach`) from `ta`, and from `from` to `to`, whose frame is most like what the output already holds around `ts` (their
+    // normalised correlation, summed over the channels). Of equals, and over silence, the nearest to `ta`.
+    const auto aligned = [&] (int64_t ts, int64_t ta, int64_t furthest, double from, double to) -> int64_t
+    {
+        std::fill (match.begin(), match.end(), std::complex<double>());
+        std::fill (energy.begin(), energy.end(), 0.0);
+        for (std::size_t c = 0; c < numChannels; ++c)
+        {
+            for (int i = 0; i < 2 * N; ++i)
+            {
+                const int64_t n = ts - half + i;
+                before[(std::size_t) i] = i < written && n >= 0 && n < outLength ? (double) out[c][(std::size_t) n] : 0.0;
+                read[(std::size_t) i] = i < written + 2 * reach ? sample (c, ta - half - reach + i) : 0.0;
+            }
+            double sum = 0.0;
+            for (int i = 0; i < written; ++i)
+                sum += std::norm (read[(std::size_t) i]);
+            for (int d = 0; d <= 2 * reach; ++d)
+            {
+                energy[(std::size_t) d] += sum;
+                sum += std::norm (read[(std::size_t) (d + written)]) - std::norm (read[(std::size_t) d]);
+            }
+            wide.transform (before.data(), false);
+            wide.transform (read.data(), false);
+            for (std::size_t i = 0; i < match.size(); ++i)
+                match[i] += read[i] * std::conj (before[i]);
+        }
+        wide.transform (match.data(), true);
+
+        const auto likeness = [&] (int d)
+        {
+            const double e = energy[(std::size_t) d];
+            // a little less for a place further off, so that a steady sound does not wander
+            return e > 1e-9 ? match[(std::size_t) d].real() / std::sqrt (e) * (1.0 - 0.05 * std::abs (d - reach) / reach) : 0.0;
+        };
+        int best = reach;
+        for (int d = reach - (int) furthest; d <= reach + (int) furthest; ++d)
+            if (const auto at = (double) (ta + d - reach); at >= from && at <= to && likeness (d) > likeness (best))
+                best = d;
+        return ta + best - reach;
+    };
+
     // Frames whose window reaches the output, with one spare frame at each end.
     const int64_t kLo = -(int64_t) half / hop - 2;
     const int64_t kHi = (outLength + half) / hop + 2;
     bool first = true;
+    int64_t offset = 0;         // how far from its place the last frame was read
+    std::size_t nextIsland = 0; // the first island that does not end before this frame
     for (int64_t k = kLo; k <= kHi; ++k)
     {
         const int64_t ts = k * hop;
-        const int64_t ta = (int64_t) std::llround (unmapPosition (map, (double) ts));
+        // A frame near a transient takes its analysis phase unchanged, so the attack is not smeared by the phase
+        // of the frames before it. The first frame has no earlier phase to continue.
+        while (nextIsland < islands.size() && islands[nextIsland].centre + islands[nextIsland].halfWidth <= (double) ts)
+            ++nextIsland; // the islands are in order
+        const bool reset = first || (nextIsland < islands.size() && (double) ts > islands[nextIsland].centre - islands[nextIsland].halfWidth);
+        first = false;
+
+        const int64_t place = (int64_t) std::llround (unmapPosition (map, (double) ts));
+        // A frame between two transients is not read across either, or an attack would be heard early or twice.
+        const double from = nextIsland > 0 ? islands[nextIsland - 1].in + islands[nextIsland - 1].halfWidth : -1.0e18;
+        const double to = nextIsland < islands.size() ? islands[nextIsland].in - islands[nextIsland].halfWidth : 1.0e18;
+        // Where the map runs at the input's own speed the frames go back to their exact place, a quarter of a hop at a time.
+        const double speed = (unmapPosition (map, (double) (ts + hop)) - unmapPosition (map, (double) (ts - hop))) / (2.0 * hop);
+        const auto useful = (int64_t) std::min ((double) reach, 50.0 * hop * std::abs (speed - 1.0));
+        const int64_t ta = reset ? place : aligned (ts, place, std::min<int64_t> (reach, std::max (useful, std::abs (offset) - std::max (1, hop / 4))), from, to);
+        offset = ta - place;
+        const bool settling = useful == 0 && offset == 0; // and there each phase turns back to the input's own, so that it ends as a copy
         for (std::size_t c = 0; c < numChannels; ++c)
         {
             analyse (c, ta, spec[c]);
@@ -256,14 +324,6 @@ inline std::vector<std::vector<float>> timeStretch (const std::vector<const floa
             peakOf[(std::size_t) b] = peaks[owner];
         }
 
-        // A frame near a transient takes its analysis phase unchanged, so the attack is not smeared by the phase
-        // of the frames before it. The first frame has no earlier phase to continue.
-        bool reset = first;
-        for (const auto& isl : islands)
-            if (std::abs ((double) ts - isl.centre) < isl.halfWidth)
-                reset = true;
-        first = false;
-
         // A peak's rotation is the phase its leading channel had in the last synthesis frame, less the analysis phase
         // one hop before this frame: the output then advances by exactly what the input advances over one hop.
         for (const int p : peaks)
@@ -277,6 +337,14 @@ inline std::vector<std::vector<float>> timeStretch (const std::vector<const floa
                 const double size = std::abs (z);
                 if (size > 0.0)
                     turn = z / size;
+                if (settling)
+                {
+                    // A tone bends by 10 cents meanwhile, whatever its pitch: a low one takes a second or two.
+                    constexpr double kBend = 0.0058;
+                    const double step = std::min (detail::kPi / 8.0, kBend * 2.0 * detail::kPi * std::max (1, p) * hop / N);
+                    const double angle = std::arg (turn);
+                    turn = std::polar (1.0, angle - std::clamp (angle, -step, step));
+                }
             }
             rotation[bin] = turn;
         }

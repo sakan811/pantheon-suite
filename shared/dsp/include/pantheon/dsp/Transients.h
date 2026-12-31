@@ -150,6 +150,45 @@ inline std::vector<int64_t> detectTransients (const std::vector<const float*>& c
     return found;
 }
 
+// The attacks a stretch protects: those of the default sensitivity, and the softer ones with which a tenth of the
+// spectrum rises by 6 dB. An attack missed is smeared, and one found in a held chord, whose partials only beat, dips it.
+inline std::vector<int64_t> attacksToProtect (const std::vector<const float*>& channels, int64_t length, double sampleRate)
+{
+    constexpr int kSize = 1024;
+    constexpr double kRise = 2.0, kShare = 0.1, kFloor = 1e-6;
+    const auto sure = detectTransients (channels, length, sampleRate);
+    auto found = detectTransients (channels, length, sampleRate, 0.8);
+    if (found.empty())
+        return found;
+
+    const auto mono = detail::monoAverage (channels, length);
+    const auto window = hannWindow<double> (kSize);
+    const Fft<double> fft (kSize);
+    std::vector<std::complex<double>> before ((std::size_t) kSize), after ((std::size_t) kSize);
+    const auto fill = [&] (std::vector<std::complex<double>>& dest, int64_t from)
+    {
+        for (int i = 0; i < kSize; ++i)
+        {
+            const int64_t n = from + i;
+            dest[(std::size_t) i] = n >= 0 && n < length ? mono[(std::size_t) n] * window[(std::size_t) i] : 0.0;
+        }
+        fft.transform (dest.data(), false);
+    };
+    const auto beating = [&] (int64_t t)
+    {
+        if (std::binary_search (sure.begin(), sure.end(), t))
+            return false;
+        fill (before, t - kSize);
+        fill (after, t);
+        int rising = 0;
+        for (std::size_t b = 1; b < (std::size_t) kSize / 2; ++b)
+            rising += std::abs (after[b]) > kRise * std::abs (before[b]) + kFloor ? 1 : 0;
+        return rising < kShare * kSize / 2;
+    };
+    found.erase (std::remove_if (found.begin(), found.end(), beating), found.end());
+    return found;
+}
+
 // Sounding regions: a 10 ms window sounds when its peak over all channels reaches thresholdDb. Silent gaps shorter
 // than minSilenceMs are not cut; each region is padded and clamped to the input, and overlaps are merged.
 inline std::vector<Region> soundingRegions (const std::vector<const float*>& channels, int64_t length, double sampleRate,

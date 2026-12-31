@@ -307,7 +307,7 @@ inline std::shared_ptr<const juce::AudioBuffer<float>> renderStretched (const ju
         settings.fftSize = 1024;
         settings.hop = 256;
     }
-    const auto transients = pdsp::detectTransients (channels, length, rate);
+    const auto transients = pdsp::attacksToProtect (channels, length, rate);
     const auto out = pdsp::stretchAndShift (channels, length, map, transients, pitch, settings);
     const int outLength = out.empty() ? 0 : (int) out[0].size();
     auto buffer = std::make_shared<juce::AudioBuffer<float>> ((int) out.size(), outLength);
