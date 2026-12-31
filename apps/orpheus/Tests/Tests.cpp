@@ -321,6 +321,68 @@ int main()
         test::check (notes.size() == many.size() && rendered == (int) notes.size(), test::fmt ("%zu notes after gaps, at 14 different onset phases: %d of them rendered at the planned pitch", notes.size(), rendered));
     }
 
+    {
+        // Down by whole semitones to two octaves. At exactly one and two octaves the grains lie a whole number of sung periods apart, and an average of
+        // them is the recording again: the new fundamental has to be in the sound, not only in the plan.
+        const Setup s = analyse (test::sing ({ { 0.1, 1.0, 72.0 } }, 1.2));
+        const int from = (int) (0.4 * kRate), count = (int) (0.4 * kRate);
+        double worst = 0.0, weakest = 0.0;
+        int worstAt = 0, weakestAt = 0;
+        for (int down = 1; down <= 24; ++down)
+        {
+            auto notes = s.notes;
+            for (auto& n : notes)
+                n.target -= (float) down;
+            const auto out = renderAll (s, notes);
+            const double off = std::fabs (medianPitch (measure (out), notes[0].start + 40, notes[0].end - 40) - (72.0 - down)) * 100.0;
+            const auto partial = [&] (int h)
+            {
+                const double w = 2.0 * M_PI * h * 440.0 * std::exp2 ((72.0 - down - 69.0) / 12.0) / kRate;
+                double re = 0.0, im = 0.0;
+                for (int i = 0; i < count; ++i)
+                {
+                    const double x = out[(size_t) (from + i)] * (0.5 - 0.5 * std::cos (2.0 * M_PI * i / count));
+                    re += x * std::cos (w * i);
+                    im += x * std::sin (w * i);
+                }
+                return std::hypot (re, im);
+            };
+            double most = 1.0e-12;
+            for (int h = 1; h <= 8; ++h)
+                most = std::max (most, partial (h));
+            const double level = 20.0 * std::log10 (partial (1) / most + 1.0e-12);
+            if (off > worst) { worst = off; worstAt = down; }
+            if (level < weakest) { weakest = level; weakestAt = down; }
+        }
+        test::check (s.notes.size() == 1 && worst < 10.0, test::fmt ("1 to 24 semitones down: within %.1f ct of the plan (< 10), the furthest %d down", worst, worstAt));
+        test::check (weakest > -20.0, test::fmt ("and the lowest partial is there: at least %.1f dB beside the strongest (> -20), the weakest %d down", weakest, weakestAt));
+    }
+
+    {
+        // Two octaves down, up to a cut inside a held low note: the sound just before the cut goes on as it was one period earlier. With gaps as long as
+        // these, a recording left standing in the last one would be heard at its own pitch.
+        const Setup s = analyse (test::sing ({ { 0.1, 1.0, 50.0 } }, 1.2));
+        const int period = (int) std::lround (4.0 * kRate / (440.0 * std::exp2 ((50.0 - 69.0) / 12.0)));
+        double alike = 1.0;
+        for (int cut = 60; cut < 70 && s.notes.size() == 1; ++cut)
+        {
+            std::vector<Note> notes { makeNote (s.contour, s.notes[0].start, s.notes[0].start + cut), makeNote (s.contour, s.notes[0].start + cut, s.notes[0].end) };
+            notes[0].target -= 24.0f;
+            const auto out = renderAll (s, notes, 0.0);
+            const int end = notes[0].end * s.contour.hop - s.contour.hop / 2 - (int) (0.004 * kRate) - 1;
+            double ab = 0.0, aa = 1.0e-12, bb = 1.0e-12;
+            for (int i = end - period; i < end; ++i)
+            {
+                const double a = out[(size_t) i], b = out[(size_t) (i - period)];
+                ab += a * b;
+                aa += a * a;
+                bb += b * b;
+            }
+            alike = std::min (alike, ab / std::sqrt (aa * bb));
+        }
+        test::check (s.notes.size() == 1 && alike > 0.95, test::fmt ("a note two octaves down keeps its shape to its very end: %.3f alike at least (> 0.95)", alike));
+    }
+
     // ---- [5] what the other controls do ---------------------------------------------------------------------------------
     std::printf ("\n[5] vibrato, drift, formant, gain\n");
     {

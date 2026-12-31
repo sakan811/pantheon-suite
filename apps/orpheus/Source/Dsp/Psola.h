@@ -204,6 +204,9 @@ private:
             return (double) v[(size_t) i] + (u - i) * (double) (v[(size_t) j] - v[(size_t) i]);
         };
 
+        // both from the frames of this stretch: past its end the contour may hold any pitch
+        const auto down = [&] (double pos) { return planAt (plan.outMidi, pos) < planAt (c.midi, pos); };
+
         // Start on the last mark before the stretch if it belongs to the same voiced run (it is within a period and a half), else on the
         // first mark inside it. The previous mark of another run, across a gap, would carry the synthesis away from the stretch.
         const auto first = (size_t) (std::lower_bound (marks.begin(), marks.end(), (double) sa) - marks.begin());
@@ -215,6 +218,8 @@ private:
         double ts = marks[j];
         if (ts > sb)
             return;
+        const double firstMark = ts;
+        double lastMark = ts;
         int guard = 0;
         while (guard++ < 10000000)
         {
@@ -247,7 +252,8 @@ private:
             if (std::fabs (marks[j] - ts) > 2.0 * Tin)
                 break; // no input marks here (the voiced stretch ended): nothing to take a grain from
             const double alpha = std::exp2 (planAt (plan.formantSt, ts) / 12.0);
-            const double H = std::max (Tin, 0.6 * Ts);
+            // Two sung periods wide. Moved up, a period measured too short may not leave a hole; moved down, a wider grain would carry the old pitch along.
+            const double H = down (ts) ? Tin : std::max (Tin, 0.6 * Ts);
             const int n0 = std::max (bufStart, (int) std::ceil (ts - H)), n1 = std::min (bufStart + bufLen - 1, (int) std::floor (ts + H));
             for (int s = n0; s <= n1; ++s)
             {
@@ -258,15 +264,24 @@ private:
                 for (size_t ch = 0; ch < channels; ++ch)
                     y[ch][(size_t) (s - bufStart)] += w * cubic (src[ch], n, q);
             }
+            lastMark = ts;
             ts += Ts;
             if (ts - H > sb)
+            {
+                lastMark = ts; // this grain would begin after the end, so nothing is missing up to there: a gap in it is one that belongs
                 break;
+            }
         }
 
         const int ramp = std::max (1, std::min ((int) (0.004 * sr), (sb - sa) / 2));
         for (int s = sa; s < sb; ++s)
         {
-            const float w = weight[(size_t) (s - bufStart)];
+            // Moved down, the grains lie apart and their windows add up to less than 1 between the marks. That dip is the new, longer period: divided
+            // away, grains a whole number of periods apart would average to the recording again, at its old pitch. So the sum is taken as at least 1,
+            // except before the first mark and after the last, where a neighbour is missing (the voice stopped).
+            const float sum = weight[(size_t) (s - bufStart)];
+            const bool between = s >= firstMark && s <= lastMark;
+            const float w = between && down (s) ? std::max (sum, 1.0f) : sum;
             if (w < 1.0e-3f)
                 continue;
             const int edge = std::min (s - sa, sb - 1 - s);

@@ -40,6 +40,7 @@ Tests/               TestSignals.h (the synthetic singer), UiCheck.cpp (main and
 - A missed note is a span, not a pitch
 - Untouched is bit-exact
 - The pitch out is the pitch planned, by construction
+- Moved down, the gap between the grains stays a gap
 - A stretch is rebuilt whole
 - Loudness is matched, then Gain is applied
 - Marks need room
