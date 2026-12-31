@@ -22,7 +22,9 @@
 //
 //     w * detected + (1 - w) * glided,   w = transition * (1 - s),   s = smoothstep from 0 at the note's start to 1 at the window's end
 //
-// and it is the glided line again from there on, so the centre of a note is untouched.
+// and it is the glided line again from there on. Where the voice does not stop before the note, a window lies before the boundary too, inside the
+// note that ends there: without it the correction let go in one frame, and that jump was heard. It is as long, but a third of what a short note has
+// to spare, so that note still reaches its target. The centre of a note of 80 ms or more is untouched.
 namespace orpheus
 {
 struct Plan
@@ -36,7 +38,7 @@ struct Plan
     std::vector<uint8_t> active;     // the frame has to be resynthesised (pitch or formant moved)
 
     static constexpr double activeCents = 0.02; // below this the shift is inaudible and the original is kept untouched
-    static constexpr double transitionMs = 40.0; // the window of Note::transition, from the note's start
+    static constexpr double transitionMs = 40.0; // the window of Note::transition, on each side of the note's start
 
     int numFrames() const noexcept { return (int) outMidi.size(); }
 
@@ -107,31 +109,28 @@ struct Plan
             const float amount = std::clamp (note.transition, 0.0f, 1.0f);
             if (amount <= 0.0f)
                 continue;
-            const int first = std::max (0, note.start), last = std::min (nf, std::min (note.end, note.start + window));
-            for (int f = first; f < last; ++f)
+            const auto blend = [&] (int f, double t) // t: 0 at the note's first frame, 1 at the window's end on either side
             {
-                if (! c.voiced[(size_t) f])
-                    continue;
-                const double t = (double) (f - note.start) / (window - 1); // 0 at the boundary, 1 at the window's last frame
-                const double s = t * t * (3.0 - 2.0 * t);
-                const double w = amount * (1.0 - s);
+                const double w = amount * (1.0 - t * t * (3.0 - 2.0 * t));
                 p.outMidi[(size_t) f] = (float) (w * c.midi[(size_t) f] + (1.0 - w) * p.outMidi[(size_t) f]);
                 p.shiftCents[(size_t) f] = (float) ((p.outMidi[(size_t) f] - c.midi[(size_t) f]) * 100.0);
-            }
+            };
+            for (int f = std::max (0, note.start); f < std::min (nf, std::min (note.end, note.start + window)); ++f)
+                if (c.voiced[(size_t) f])
+                    blend (f, (double) (f - note.start) / (window - 1));
+            int before = window;
+            for (const auto& other : notes)
+                if (other.start < note.start && other.end >= note.start) // the note that ends here: a short one keeps its middle, and so its centre
+                    before = std::clamp ((other.end - other.start - (other.transition > 0.0f ? window : 0)) / 3, 0, window);
+            if (note.start < nf && c.voiced[(size_t) std::max (0, note.start)])
+                for (int f = note.start - 1; f >= 0 && f > note.start - before && c.voiced[(size_t) f]; --f)
+                    blend (f, (double) (note.start - f) / before);
         }
 
         for (int f = 0; f < nf; ++f)
             if (c.voiced[(size_t) f])
                 p.active[(size_t) f] = std::fabs (p.shiftCents[(size_t) f]) > activeCents || std::fabs (p.formantSt[(size_t) f]) > 1.0e-3f;
         return p;
-    }
-
-    // The frame range a note's edit can touch: its own frames and the glide on both sides.
-    static void affectedFrames (const Note& n, double glideMs, const Contour& c, int& first, int& last)
-    {
-        const int radius = (int) std::lround (glideMs * 0.001 * c.sampleRate / c.hop / 2.0) + 2;
-        first = std::max (0, n.start - radius);
-        last = std::min (c.numFrames(), n.end + radius);
     }
 
 private:

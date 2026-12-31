@@ -257,7 +257,7 @@ MainComponent::MainComponent (bool withAudioDevice)
     setupKnob (formantKnob, "Formant", -12.0, 12.0, 0.1, 0.0, " st", 1, "Moves the character of the voice (the vowel colour) without moving the pitch.");
     setupKnob (gainKnob, "Gain", -12.0, 12.0, 0.1, 0.0, " dB", 1, "The level of the selected notes.");
     setupKnob (transitionKnob, "Transition", 0.0, 100.0, 1.0, 0.0, " %", 0,
-               "How much of the sung pitch comes back in over the first 40 ms of the selected notes, so a slide into the note is kept. 0 = the glide alone (as before); "
+               "How much of the sung pitch comes back in around the start of the selected notes, 40 ms each side (the end of the note before too, if the voice goes on), so a slide into the note is kept. 0 = the glide alone (as before); "
                "100 = the sung pitch at the start, the corrected pitch from 40 ms on. A design recipe: check it by ear.");
     shiftKnob.setup ("Shift", -1200.0, 1200.0, 1.0, 0.0, [] (double v) { return (v > 0.5 ? "+" : "") + numberText (v) + " ct"; },
                      [] (const juce::String& t) -> double

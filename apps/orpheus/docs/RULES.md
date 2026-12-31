@@ -6,7 +6,7 @@ Moved out of `CLAUDE.md`, which keeps one line per rule. Read the full rule befo
 directly and nothing upstream knows about the plan. A new control is a field on `Note`, a use of it in `Plan::build`, a knob in `MainComponent`, and a line in
 `toXml` / `applyXml` and `Note::identicalTo` (undo compares notes with it: a field missing there is an edit that undo cannot see).
 
-**The fields of Note, and where each one lives.** `target`, `drift`, `vibrato`, `formant`, `gainDb`, `transition` (the start-of-note window of Plan.h, 40 ms).
+**The fields of Note, and where each one lives.** `target`, `drift`, `vibrato`, `formant`, `gainDb`, `transition` (the window around a note's start in Plan.h, 40 ms each way; before the start only where the voice goes on, and less inside a short note).
 Each is read by `Plan::build` (the only use), set by a knob in `MainComponent`, written and read by `Session::toXml` / `applyXml` (an older project without
 the attribute opens at the default), compared by `Note::identicalTo` (undo and "unsaved"), reset by `Note::reset()` and carried by COPY / PASTE (`NoteSettings`).
 A field added later is in all of these, or undo, saved state or paste will miss it. The default of every field must plan exactly as before the field existed.
