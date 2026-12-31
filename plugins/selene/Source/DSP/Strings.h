@@ -109,8 +109,6 @@ inline const StringSpec& pluckedSpecOf (StringType type) noexcept
 
 // The two acoustic guitars: a wooden body one hears the hand on, and a string free to swing both ways.
 inline bool isGuitar (StringType type) noexcept { return type == StringType::nylon || type == StringType::steel; }
-// Steel strings under a plectrum: their top rings on.
-inline bool isSteel (StringType type) noexcept { return type == StringType::steel || type == StringType::electric; }
 
 class StringVoice
 {
@@ -292,27 +290,6 @@ private:
             const auto at = [&] (int back) { int i = write - back; if (i < 0) i += size; return (double) data[(size_t) i]; };
             const double a = at (whole - 1), b = at (whole), c = at (whole + 1), e = at (whole + 2);
             return a * (-f * (f - 1.0) * (f - 2.0) / 6.0) + b * ((f + 1.0) * (f - 1.0) * (f - 2.0) / 2.0) + c * (-(f + 1.0) * f * (f - 2.0) / 2.0) + e * ((f + 1.0) * f * (f - 1.0) / 6.0);
-        }
-        // The same with six points, for a string whose top must last: the cubic dulls 8 kHz a little, and a string passes it 200 times a second.
-        double readClear (double delay) const noexcept
-        {
-            const int size = (int) data.size();
-            const double d = std::clamp (delay, 3.0, (double) (size - 5));
-            const int whole = (int) d;
-            const double f = d - whole;
-            double sum = 0.0;
-            for (int i = -2; i <= 3; ++i)
-            {
-                double weight = 1.0;
-                for (int j = -2; j <= 3; ++j)
-                    if (j != i)
-                        weight *= (f - j) / (i - j);
-                int at = write - whole - i;
-                if (at < 0)
-                    at += size;
-                sum += weight * data[(size_t) at];
-            }
-            return sum;
         }
         void push (double v) noexcept
         {
@@ -669,8 +646,7 @@ private:
         pluck1 += (push - pluck1) * pluckCoeff;
         pluck2 += (pluck1 - pluck2) * pluckCoeff;
 
-        const double around = period - filterDelay - stiffDelay;
-        double x = isSteel (type) ? loop.readClear (around) : loop.read (around);
+        double x = loop.read (period - filterDelay - stiffDelay);
         if (ap < 0.0)
             for (auto& s : stiff)
             {
@@ -691,8 +667,7 @@ private:
     // hair flat: each partial beats with itself and dies in two stages. A string that swings one way only dies in a straight line, as a synth does.
     double across (double period) noexcept
     {
-        const double around = period * kAcrossFlat - acrossDelay - stiffDelay;
-        double x = isSteel (type) ? bridge.readClear (around) : bridge.read (around);
+        double x = bridge.read (period * kAcrossFlat - acrossDelay - stiffDelay);
         if (ap < 0.0)
             for (auto& s : acrossStiff)
             {
