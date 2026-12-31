@@ -447,11 +447,15 @@ themis::MasterInputs ThemisProcessor::masterInputs() const
     in.curveDb = measured;
     const double fs = getSampleRate();
     in.usableMaxHz = fs > 0.0 ? themis::BandGrid::usableMaxHz (fs) : themis::BandGrid::kMaxHz;
-    if (in.haveCurve && readMonoFold (fold)) // the plan only uses the mono fold: the device is judged against the reference, which is taste
-        themis::addMonoFold (in.translation, measured, fold);
-
     themis::PhaseBands phase {};
     in.havePhase = readPhase (phase);
+    if (readMonoFold (fold)) // the plan only uses the mono fold: the device is judged against the reference, which is taste
+    {
+        if (in.haveCurve)
+            themis::addMonoFold (in.translation, measured, fold);
+        else if (in.havePhase && hasNoMid())
+            themis::addMonoFoldWithoutMid (in.translation, phase.levelDb, fold);
+    }
     if (in.havePhase)
         in.phase = themis::analysePhase (phase);
     in.haveCrest = readLowCrest (in.lowCrestDb);

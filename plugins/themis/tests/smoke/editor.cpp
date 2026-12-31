@@ -401,6 +401,18 @@ void editorChecks (Smoke& smoke)
                     e->closest().onClick();
                     CHECK (e->statusText() == "No tonal curve: left and right are out of phase.", "out of phase: \"%s\"", e->statusText().toRawUTF8());
                 }
+                // What a mono sum loses is known all the same. The plan has the one thing to do, not the cuts to the side that would silence the sound.
+                const auto in = opposite.masterInputs();
+                CHECK (!in.haveCurve && in.translation.haveFold && in.translation.monoLossDb > 60.0f && in.translation.lowMonoLossDb > 60.0f && in.translation.worstBand >= 0,
+                       "a sound with no mid: %.1f dB lost in mono, %.1f dB in the low end", in.translation.monoLossDb, in.translation.lowMonoLossDb);
+                const auto plan = themis::advise (in);
+                int phaseItems = 0, sideItems = 0;
+                for (const auto& i : plan.items)
+                {
+                    phaseItems += i.topic == themis::Topic::phase ? 1 : 0;
+                    sideItems += i.topic == themis::Topic::monoFold || i.topic == themis::Topic::lowEndMono ? 1 : 0;
+                }
+                CHECK (phaseItems == 1 && sideItems == 0, "a sound with no mid: %d phase items, %d that cut the side", phaseItems, sideItems);
             }
             {
                 // Usage notes: what the status window says about how the plugin is being used.

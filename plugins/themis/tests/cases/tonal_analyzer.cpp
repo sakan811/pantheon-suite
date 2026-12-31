@@ -246,6 +246,34 @@ TEST (tonal_analyzer_takes_no_curve_from_the_rounding_of_an_out_of_phase_file)
     CHECK (a.hasData());
 }
 
+TEST (tonal_analyzer_says_no_mid_only_when_none_is_coming)
+{
+    // A song that opens out of phase for `seconds` and then has a mid: is it ever called one without a mid?
+    const double fs = 48000;
+    const auto everNoMid = [&] (double seconds) {
+        const auto pink = pinkNoise (static_cast<size_t> (fs * 4), 3);
+        std::vector<float> r (pink);
+        for (size_t i = 0; i < static_cast<size_t> (seconds * fs); ++i)
+            r[i] = -r[i];
+        TonalAnalyzer a;
+        a.prepare (fs);
+        a.setAveragingSeconds (0.0f);
+        bool said = false;
+        for (size_t pos = 0; pos + 2048 <= pink.size(); pos += 2048)
+        {
+            a.process (pink.data() + pos, r.data() + pos, 2048);
+            said = said || a.hasNoMid();
+        }
+        a.requestReset();
+        a.pump();
+        CHECK (!a.hasNoMid());
+        return said;
+    };
+    CHECK (!everNoMid (0.0));
+    CHECK (!everNoMid (0.5));
+    CHECK (everNoMid (4.0));
+}
+
 TEST (stereo_scope_correlation_and_samples)
 {
     const double fs = 48000;

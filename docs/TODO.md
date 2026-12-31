@@ -21,7 +21,7 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 ## themis
 
 - [ ] **287d** hand: Try it on real-world masters: its README says the verdicts are not verified on them.
-- [ ] **6f0a** check: What the plan and the readouts say of a sound whose mid is more than 35 dB down: it has no tonal curve, so the plan's stereo items, MONO FOLD, LOW-END MONO, WORST BAND and DEVICE LOSS go empty beside the phase warning. Find whether the fold should be weighed by the stereo level there.
+- [x] **6f0a** check: What the plan and the readouts say of a sound whose mid is more than 35 dB down: it has no tonal curve, so the plan's stereo items, MONO FOLD, LOW-END MONO, WORST BAND and DEVICE LOSS go empty beside the phase warning. Find whether the fold should be weighed by the stereo level there. Proof: `themis check` Done: `themis check` passes at 0068f75 with uncommitted changes (linux): 292 checks, 0 failures (log: plugins/themis/build-fast/logs/ThemisSmoke.log)
 - [ ] **850b** check: Two items of the MASTER PLAN come up on nearly every real recording: 'Even out the low end between sections' and 'Tame the low-end peaks' on 6 of 7 (country, jazz, ragtime, string orchestra, techno, chamber music, ambient), by as little as 0.1 dB over the 10 dB crest limit, and the 4 - 10 kHz jumps on 5 of 7. Measure on finished masters whether the limits (MasterAdvisor.h) tell a faulty one from a sound one; the new limits are the user's to agree.
 
 ## olympus
