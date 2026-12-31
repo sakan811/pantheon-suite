@@ -115,7 +115,9 @@ def main(folder):
     song(linked + "/loud.dawproject", SONG[:i] + '<Audio duration="2"><File path="audio/a.wav"/></Audio>' + SONG[j:], tone, folder)
     os.symlink(linked, bad + "/linked")
     os.symlink(bad, linked + "/round")
-    with open(bad + "/._quiet.dawproject", "w") as f: f.write("not a song")
+    os.makedirs(bad + "/.Trashes")
+    for hidden in ("/._quiet.dawproject", "/.Trashes/old.dawproject"):
+        with open(bad + hidden, "w") as f: f.write("not a song")
     song(bad + "/quiet.dawproject", SONG.replace(note, ""), [0.0] * (2 * RATE), folder)
     with open(bad + "/text.dawproject", "w") as f: f.write("not a zip")
     # songs that are silent because they say so: every track muted, and every fader or its curve down
@@ -135,6 +137,7 @@ def main(folder):
     code, said = proof(quiet)
     if code or said.count("LOOK: not rendered") != 2 or "0 of them gave a mix" not in said: wrong.append("songs that are muted or have their faders down are not said to be so: %d, %s" % (code, said[-700:]))
     if proof(good, good + "/mixes")[0] != 1: wrong.append("it takes a folder for the mixes inside the songs' folder")
+    if proof(bad, linked + "/mixes")[0] != 1 or os.path.exists(linked + "/mixes"): wrong.append("it takes a folder for the mixes inside a folder that the songs' folder links to")
     for f in ([empty], []):
         if proof(*f)[0] != 77: wrong.append("with nothing to look at it does not say so")
     for n, (lie, expected) in enumerate(LIES):
