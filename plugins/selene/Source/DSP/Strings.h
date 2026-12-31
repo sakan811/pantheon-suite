@@ -56,8 +56,8 @@ struct StringSpec
 inline const StringSpec& specOf (StringType type) noexcept
 {
     static constexpr StringSpec none { false, 1.0, 1.0, 220.0, 0.0, 0.0, 1000.0, 4000.0, 1.0, {} };
-    static constexpr StringSpec nylon { false, 3.2, 0.30, 196.0, 2.0e-5, 0.0, 900.0, 5500.0, 0.69, { { { 98.0, 10.0, 0.9 }, { 204.0, 14.0, 1.0 }, { 372.0, 16.0, 0.6 }, { 560.0, 18.0, 0.5 }, { 980.0, 9.0, 0.4 }, { 2300.0, 3.0, 0.35 } } } };
-    static constexpr StringSpec steel { false, 7.0, 2.2, 196.0, 9.0e-5, 0.0, 3000.0, 18000.0, 0.55, { { { 106.0, 11.0, 0.8 }, { 196.0, 14.0, 0.9 }, { 384.0, 16.0, 0.6 }, { 620.0, 16.0, 0.5 }, { 1150.0, 7.0, 0.4 }, { 3300.0, 2.5, 0.6 } } } };
+    static constexpr StringSpec nylon { false, 3.2, 0.65, 196.0, 2.0e-5, 0.0, 900.0, 5500.0, 0.69, { { { 98.0, 18.0, 1.1 }, { 204.0, 24.0, 1.3 }, { 372.0, 24.0, 0.8 }, { 560.0, 18.0, 0.5 }, { 980.0, 9.0, 0.4 }, { 2300.0, 3.0, 0.35 } } } };
+    static constexpr StringSpec steel { false, 7.0, 2.2, 196.0, 9.0e-5, 0.0, 3000.0, 18000.0, 0.55, { { { 106.0, 18.0, 1.1 }, { 196.0, 24.0, 1.2 }, { 384.0, 24.0, 0.8 }, { 620.0, 16.0, 0.5 }, { 1150.0, 7.0, 0.4 }, { 3300.0, 2.5, 0.6 } } } };
     static constexpr StringSpec electric { false, 9.0, 2.0, 196.0, 7.0e-5, 0.23, 2400.0, 15000.0, 0.67, { { { 110.0, 1.6, 0.5 }, { 380.0, 1.2, 0.2 }, { 2600.0, 1.4, 1.5 }, { 3900.0, 2.5, 0.9 }, {}, {} } } };
     static constexpr StringSpec electricBass { false, 8.0, 0.35, 73.4, 1.0e-4, 0.17, 700.0, 6000.0, 1.0, { { { 75.0, 1.4, 0.7 }, { 250.0, 1.2, 0.2 }, { 900.0, 1.4, 0.4 }, { 2400.0, 1.8, 0.4 }, {}, {} } } };
     static constexpr StringSpec uprightBass { false, 2.0, 0.09, 65.4, 4.0e-5, 0.0, 450.0, 3200.0, 1.0, { { { 62.0, 8.0, 0.9 }, { 101.0, 10.0, 0.9 }, { 172.0, 12.0, 0.6 }, { 270.0, 10.0, 0.5 }, { 520.0, 6.0, 0.4 }, { 1200.0, 3.0, 0.3 } } } };
@@ -145,7 +145,7 @@ public:
         type = StringType::off;
         lossState = 0.0;
         stiff = {};
-        acrossLoss = knock = nail = nailLow = 0.0;
+        acrossLoss = knock = nail = nailLow = tap = tapLow = 0.0;
         acrossStiff = {};
         small = {};
         knockAt = knockLength = 0.0;
@@ -158,7 +158,7 @@ public:
         bareLevel = wetLevel = 0.0;
         evened = 1.0;
         vibratoPhase = vibratoAge = 0.0;
-        bite = weight = lean = shade = luck = loud = miss = spot = 0.0;
+        bite = rub1 = rub2 = weight = lean = shade = luck = loud = miss = spot = 0.0;
         veil1 = veil2 = 0.0;
         givesWay = 1.0;
         untilUpdate = 0;
@@ -239,7 +239,9 @@ public:
         if (spec.bowed)
         {
             const double tone = leaned (out, spec, std::min (1.0, 1.5 * amount));
-            wet = (1.0 - amount) * tone + amount * inRoom (box.next (tone));
+            rub1 += tapCoeff * (kRub * bowSpeed * (1.0 + 4.0 * bite) * noise() - rub1); // the hair on the string, heard through the wood
+            rub2 += tapCoeff * (rub1 - rub2);
+            wet = (1.0 - amount) * tone + amount * inRoom (box.next (tone + rub2));
             // A note that falls into a hole of the body is played louder: most of the difference between notes goes, slower than any vibrato.
             const double ear = 1.0 / (0.25 * fs);
             bareLevel += (out * out - bareLevel) * ear;
@@ -249,7 +251,9 @@ public:
         }
         else if (wooden)
         {
-            wet = (1.0 - 0.5 * amount) * out + amount * box.next (out + thump());
+            const double tone = own.bowed ? out : lifted (out, amount);
+            const double wood = box.next (tone + thump());
+            wet = (1.0 - 0.5 * amount) * tone + amount * (isGuitar (type) ? inRoom (wood, kGuitarRoom) : wood);
             evened += (evenedTo - evened) * evenedStep;
             if (type == StringType::steel) // the bright top of a thin, stiff plate under a metal string
             {
@@ -400,7 +404,7 @@ private:
 
     // The first echoes of the floor and the walls, up to 80 ms, too close to be heard as echoes. A string is never heard without them, and the
     // pitch swinging against its own reflections is most of what moves the partials of a recorded one (4 dB; the body alone moves them 1).
-    double inRoom (double x) noexcept
+    double inRoom (double x, double share = 1.0) noexcept
     {
         static constexpr std::array<double, 9> kSeconds { 0.0071, 0.0113, 0.0178, 0.0241, 0.0334, 0.0427, 0.0539, 0.0671, 0.0797 };
         static constexpr std::array<double, 9> kGains { 0.42, -0.36, 0.38, 0.33, -0.32, 0.30, -0.28, 0.26, 0.24 };
@@ -411,11 +415,22 @@ private:
             int at = airWrite - (int) (kSeconds[i] * size * fs);
             if (at < 0)
                 at += (int) air.size();
-            sum += kGains[i] * air[(size_t) at];
+            sum += share * kGains[i] * air[(size_t) at];
         }
         if (++airWrite >= (int) air.size())
             airWrite = 0;
         return sum;
+    }
+
+    // A body gives next to nothing below its own lowest note, so the fundamentals down there are weak.
+    double lifted (double x, double boxed) noexcept
+    {
+        for (auto& low : small)
+        {
+            low += smallCoeff * (x - low);
+            x -= boxed * low;
+        }
+        return x;
     }
 
     // A bow that leans harder is brighter, not only louder: the upper half of the tone rises and falls with its weight and with the bite of a new
@@ -424,11 +439,7 @@ private:
     {
         const double wanted = kLean * std::clamp (weight, -2.0, 2.0) + kBright * bite;
         lean += (wanted - lean) / (0.01 * fs);
-        for (auto& low : small) // a body gives next to nothing below its own lowest note, so the fundamentals down there are weak
-        {
-            low += smallCoeff * (x - low);
-            x -= boxed * low;
-        }
+        x = lifted (x, boxed);
         shade += (1.0 - std::exp (-kPi2 * std::min (0.5 * spec.body[4].hz, 0.4 * fs) / fs)) * (x - shade);
         double y = shade + std::exp2 (lean - boxed * far) * (x - shade);
         if (givesWay < 1.0)
@@ -461,11 +472,19 @@ private:
     // notes, whatever the string plays. Without it a high note starts from nothing, as an oscillator does.
     double thump() noexcept
     {
-        if (knockAt >= knockLength)
-            return 0.0;
-        const double shape = 0.5 - 0.5 * std::cos (kPi2 * knockAt / knockLength);
-        knockAt += 1.0;
-        return knock * shape;
+        double push = 0.0;
+        if (knockAt < knockLength)
+        {
+            push = knock * (0.5 - 0.5 * std::cos (kPi2 * knockAt / knockLength));
+            knockAt += 1.0;
+        }
+        if (tap > 1.0e-6) // and the hand itself, a dull tap that wakes the middle of the wood
+        {
+            tapLow += tapCoeff * (tap * noise() - tapLow);
+            push += tapLow;
+            tap *= tapFade;
+        }
+        return push;
     }
 
     // The nail or the plectrum sliding off: a few milliseconds of hiss straight to the ear, with its lows taken out.
@@ -483,10 +502,10 @@ private:
     static constexpr double kBowedCentre = 4.0; // the partial whose time through the loss tunes a bowed note best, from the first to the highest: measured
     static constexpr double kPi2 = 6.28318530717958647692;
     static constexpr double kQuiet = 1.0e-3; // the mean square under which the player hears nothing to even out
-    static constexpr double kAcross = 0.27, kAcrossFlat = 1.0007, kAcrossLoss = 0.6, kKnock = 1.9, kNail = 0.7, kShine = 2.0;
+    static constexpr double kAcross = 0.27, kAcrossFlat = 1.0007, kAcrossLoss = 0.6, kKnock = 3.2, kNail = 0.7, kShine = 1.5, kTap = 6.0;
     static constexpr double kShortBow = 0.11, kShortPluck = 0.14, kMutedPeriods = 60.0; // seconds; swings of a muted string to -60 dB
     static constexpr double kTop = 0.8, kWeight = 0.35, kBite = 0.4, kRasp = 2.0, kLean = 0.36, kBright = 0.6;
-    static constexpr double kFar = 1.3, kSmall = 0.8, kSwell = 0.18, kGive = 0.6, kLuck = 0.28, kMiss = 0.018; // octaves of level: the highs lost on the way to a listener, a note's own swells; a slur's dip; the spread of the strokes and of where the finger lands
+    static constexpr double kFar = 1.3, kSmall = 0.8, kSmallGuitar = 1.9, kGuitarRoom = 0.5, kRub = 0.8, kSwell = 0.18, kGive = 0.6, kLuck = 0.28, kMiss = 0.018; // octaves of level: the highs lost on the way to a listener, a note's own swells; a slur's dip; the spread of the strokes and of where the finger lands
     static constexpr double kArm = 0.12, kFinger = 0.0007, kHair = 0.06; // how far the bow's speed and the pitch wander, and how rough the hair is
 
     double noise() noexcept
@@ -502,6 +521,8 @@ private:
         // Under the bow a string as short as RING can make it does not speak: there RING only lengthens, and it shortens once the bow is lifted.
         const double ring = std::clamp ((double) p.ring, spec.bowed && held ? 0.5 : 0.0, 1.0);
         untilUpdate = kUpdateEvery;
+        tapCoeff = 1.0 - std::exp (-kPi2 * (spec.bowed ? 1.8 * own.body[3].hz : 350.0) / fs);
+        smallCoeff = 1.0 - std::exp (-kPi2 * (own.bowed ? kSmall : kSmallGuitar) * own.body[0].hz / fs);
         if (! spec.bowed && play == StringPlay::shortNote && age > kShortPluck && age < kShortPluck + 0.05)
             untilUpdate = 4; // the string's length follows its loss in steps too small to hear
         const double f = std::clamp (freq, kLowestHz, 0.4 * fs), high = std::min (std::max (4000.0, 2.0 * f), 0.4 * fs);
@@ -577,7 +598,6 @@ private:
                 state += k1 * (noise() * std::sqrt (3.0 * (2.0 - k1) / k1) - state);
             };
             biteFade = std::exp (-1.0 / (0.09 * fs));
-            smallCoeff = 1.0 - std::exp (-kPi2 * kSmall * spec.body[0].hz / fs);
             far = kFar + 0.10 * std::log2 (440.0 / spec.centre); // the larger the instrument, the darker: measured on a violin and a cello
             wander (slow, 1.0);
             wander (fast, 7.0);
@@ -593,7 +613,10 @@ private:
                 const double share = std::clamp ((double) p.body, 0.0, 1.0), dry = 1.0 - 0.5 * share;
                 double power = 0.0;
                 for (int n = 1; n <= 3; ++n)
-                    power += std::pow (box.loudnessAt (n * f, dry, share, fs), 2.0) / (1.36 * n * n);
+                    {
+                    const double under = own.bowed ? 0.0 : kSmallGuitar * own.body[0].hz / (n * f); // what `lifted` takes
+                    power += std::pow (box.loudnessAt (n * f, dry, share, fs) / (1.0 + under * under), 2.0) / (1.36 * n * n);
+                }
                 evenedTo = std::clamp (std::pow (power, -0.4), 0.5, 2.5);
                 evenedStep = 1.0 - std::exp (-1.0 / (0.005 * fs));
                 if (! slurred)
@@ -637,6 +660,8 @@ private:
                 knockAt = 0.0;
                 knockLength = 0.004 * fs;
                 knock = kKnock * small * strength;
+                tap = isGuitar (type) ? kTap * small * strength : 0.0;
+                tapFade = std::exp (-1.0 / (0.014 * fs));
                 nail = kNail * small * (type == StringType::steel ? 2.0 : isGuitar (type) ? 1.0 : 0.15) * strength * (0.4 + 0.6 * std::clamp ((double) p.touch, 0.0, 1.0));
                 nailFade = std::exp (-1.0 / (0.004 * fs));
                 nailCoeff = 1.0 - std::exp (-kPi2 * std::min (3000.0, 0.4 * fs) / fs);
@@ -730,7 +755,7 @@ private:
             if (! slurred)
                 loud = luck;
             miss = kMiss * (noise() + noise());
-            spot = 0.11 * miss;
+            spot = 0.07 * miss;
             stroke = (0.10 + 0.10 * std::clamp (strength / (slurred ? 0.35 : 1.0), 0.0, 1.0)) * (play == StringPlay::shortNote ? 1.2 : 1.0);
             if (bowSpeed < 0.02)
             {
@@ -779,7 +804,7 @@ private:
     std::array<double, 4> stiff {}, acrossStiff {};
     std::array<double, 2> small {};
     double acrossPole = 0.0, acrossGain = 0.0, acrossDelay = 0.0, acrossLoss = 0.0;
-    double knock = 0.0, knockAt = 0.0, knockLength = 0.0, nail = 0.0, nailFade = 0.0, nailCoeff = 0.0, nailLow = 0.0;
+    double knock = 0.0, knockAt = 0.0, knockLength = 0.0, tap = 0.0, tapFade = 0.0, tapCoeff = 0.0, tapLow = 0.0, nail = 0.0, nailFade = 0.0, nailCoeff = 0.0, nailLow = 0.0;
     double position = 0.14, press = 0.5, stroke = 0.15, bowSpeed = 0.0;
     double pluckAt = 0.0, pluckLength = 0.0, pluckGain = 0.0, pluckCoeff = 0.5, pluck1 = 0.0, pluck2 = 0.0, scratch = 0.0;
     std::array<Resonator, 6> body {};
@@ -790,7 +815,7 @@ private:
     StringPlay play = StringPlay::longNote;
     bool wooden = false;
     double age = 0.0, strokeAt = 0.0, strokeLength = 1.0, again = 0.0, veil = 0.0, veilGain = 1.0, veil1 = 0.0, veil2 = 0.0;
-    double wait = 0.0, weight = 0.0, luck = 0.0, loud = 0.0, far = 0.0, smallCoeff = 0.0, miss = 0.0, spot = 0.0, bite = 0.0, biteFade = 0.0, lean = 0.0, shade = 0.0, givesWay = 1.0; // givesWay: 0 to 1 over a slur
+    double wait = 0.0, weight = 0.0, luck = 0.0, loud = 0.0, far = 0.0, smallCoeff = 0.0, miss = 0.0, spot = 0.0, bite = 0.0, biteFade = 0.0, lean = 0.0, shade = 0.0, rub1 = 0.0, rub2 = 0.0, givesWay = 1.0; // givesWay: 0 to 1 over a slur
     double dcIn = 0.0, dcOut = 0.0, dcCoeff = 0.998;
     uint32_t rng = 0x2545f491u;
 };

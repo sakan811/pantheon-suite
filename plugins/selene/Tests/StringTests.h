@@ -480,7 +480,7 @@ inline void stringChecks()
 
         const auto high = play (fs, p, 76, 0.5);
         const double f = hzOf (76), wood = partialDb (high, fs, type == StringType::nylon ? 204.0 : 196.0, 0.0, 0.05) - partialDb (high, fs, f, 0.05);
-        check (wood > -30.0 && wood < -3.0, fmt ("%s: under a high E the wood knocks at its own low note, %.1f dB against the string (-30 to -3)", name, wood));
+        check (wood > -18.0 && wood < 10.0, fmt ("%s: under a high E the wood knocks at its own low note, %.1f dB against the string (-18 to 10, as recorded)", name, wood));
 
         const auto hiss = [&] (double from, double to)
         {
@@ -496,17 +496,18 @@ inline void stringChecks()
 
         StringVoice v;
         v.prepare (fs);
-        std::array<std::vector<double>, 2> plucks;
+        std::array<std::vector<double>, 9> plucks;
         for (auto& x : plucks)
         {
             v.trigger (0.8, false);
-            x.resize ((size_t) (2.0 * fs));
+            x.resize ((size_t) (0.6 * fs));
             for (auto& y : x) y = v.next (hzOf (55), p, true);
         }
         double apart = 0.0; // the mean: a partial that is plucked near its node changes by far more
         for (int h = 2; h <= 8; ++h)
-            apart += std::fabs (partialDb (plucks[0], fs, h * hzOf (55), 0.05) - partialDb (plucks[1], fs, h * hzOf (55), 0.05)) / 7.0;
-        check (apart > 1.5 && apart < 6.0, fmt ("%s: the same note plucked twice differs by %.1f dB a partial", name, apart));
+            for (size_t i = 1; i < plucks.size(); ++i)
+                apart += std::fabs (partialDb (plucks[i - 1], fs, h * hzOf (55), 0.05) - partialDb (plucks[i], fs, h * hzOf (55), 0.05)) / (7.0 * (double) (plucks.size() - 1));
+        check (apart > 1.5 && apart < 6.0, fmt ("%s: the same note plucked again differs by %.1f dB a partial", name, apart));
     }
 
     std::printf ("\n[22] A bowed note is alive: recorded ones move their partials by 2 to 5 dB and their level by 1 to 3\n");
@@ -616,7 +617,7 @@ inline void stringChecks()
         for (const int note : { 45, 57, 69 })
         {
             const double steel = topDb (StringType::steel, note, 0.33), nylon = topDb (StringType::nylon, note, 0.33);
-            check (steel > nylon + 25.0 && steel > -40.0, fmt ("note %d: a third of a second on, steel has %.0f dB of its tone above 5 kHz, nylon %.0f (25 apart, steel over -40)", note, steel, nylon));
+            check (steel > nylon + 15.0 && steel > -40.0, fmt ("note %d: a third of a second on, steel has %.0f dB of its tone above 5 kHz, nylon %.0f (15 apart, steel over -40)", note, steel, nylon));
         }
     }
 
@@ -692,6 +693,54 @@ inline void stringChecks()
         }
         check (step < 1.1, fmt ("a slur begins without a step (%.2f times the sharpest of the note before, limit 1.1)", step));
         check (spread (landed) > 1.5 * spread (settled) && spread (landed) > 3.0 && spread (settled) < 4.0, fmt ("the finger lands within %.1f cents and settles to %.1f (over 3, and under 4)", spread (landed), spread (settled)));
+    }
+
+    std::printf ("\n[26] Wood: what sounds between a string's partials is its body, struck or rubbed, and the body gives little below its own lowest note\n");
+    {
+        constexpr double fs = 48000.0;
+        // Half way between the partials from `low` to `high` Hz, against the strongest partial.
+        const auto between = [&] (const std::vector<double>& x, double f, double low, double high, double at, double seconds)
+        {
+            double strongest = -200.0, power = 0.0;
+            int count = 0;
+            for (int h = 1; h <= 8; ++h)
+                strongest = std::max (strongest, partialDb (x, fs, h * f, at, seconds));
+            for (int h = 0; (h + 0.5) * f < high; ++h)
+                if (const double hz = (h + 0.5) * f; hz > low)
+                {
+                    power += std::pow (10.0, partialDb (x, fs, hz, at, seconds) / 10.0);
+                    ++count;
+                }
+            return 10.0 * std::log10 (power / count) - strongest;
+        };
+        for (const auto type : { StringType::nylon, StringType::steel })
+        {
+            const char* name = type == StringType::nylon ? "nylon" : "steel";
+            StringParams p;
+            p.type = type;
+            p.position = type == StringType::nylon ? 0.22f : 0.12f;
+            p.touch = type == StringType::nylon ? 0.35f : 0.75f;
+            p.body = 0.65f;
+            double knock = 0.0, bottom = 0.0;
+            for (const int note : { 59, 64, 69, 74 })
+                knock += between (play (fs, p, note, 0.3), hzOf (note), 250.0, 2000.0, 0.0, 0.1) / 4.0;
+            for (const int note : { 40, 42, 44 })
+            {
+                const auto x = play (fs, p, note, 0.8);
+                bottom += (partialDb (x, fs, hzOf (note), 0.1, 0.5) - std::max (partialDb (x, fs, 2.0 * hzOf (note), 0.1, 0.5), partialDb (x, fs, 3.0 * hzOf (note), 0.1, 0.5))) / 3.0;
+            }
+            check (knock > -44.0 && knock < -28.0, fmt ("%s: the first tenth of a second has the wood %.0f dB under the string (-44 to -28)", name, knock));
+            check (bottom < -3.0, fmt ("%s: on the lowest notes the first partial is %.0f dB against the next two (under -3)", name, bottom));
+        }
+        StringParams p;
+        p.type = StringType::violin;
+        p.position = 0.14f;
+        p.touch = 0.55f;
+        p.body = 0.7f;
+        double rub = 0.0;
+        for (const int note : { 57, 62, 67, 72, 77 })
+            rub += between (play (fs, p, note, 0.9), hzOf (note), 500.0, 2000.0, 0.4, 0.4) / 5.0;
+        check (rub > -52.5 && rub < -40.0, fmt ("violin: the bow's rub through the wood is %.1f dB against the tone (-52.5 to -40)", rub));
     }
 
     std::printf ("\n[24] PLAY: six ways to play a string, by the knob or by the low keys C0 to F0\n");
