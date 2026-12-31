@@ -38,6 +38,7 @@ Tests/                        `dsp_test`, `tune_wav`, `pitch_track`, `stress_cor
 - Undo and A/B
 - Presets leave the song alone
 - Key detection is a handshake
+- A fast Speed steps once
 - LEAP HOLD is opt-in and Off by default
 - Voice range follows the tuning
 - Real time

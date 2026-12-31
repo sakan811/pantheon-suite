@@ -709,6 +709,59 @@ int main()
         check (wobbleOn >= 0.0 && wobbleOn < 0.3 * 70.0, "LEAP on: a 2-semitone step under light vibrato is still adopted within 21 ms", wobbleOn, "ms");
     }
 
+    // ------------------------------------------------------------------ 7d4. Hard steps
+    std::printf ("7d4. SPEED 0, NATURAL 0: one step from note to note, and on a note in between, however the voice slides\n");
+    {
+        // The pitch that is heard (the sung one plus the correction) while the voice slides from C4 to another note in 40 ms.
+        auto slide = [&] (float speedMs, double toMidi, int& steps, double& offNote, double* offNoteTime = nullptr) {
+            harmonia::PitchCorrector pc;
+            pc.prepare (0.004);
+            harmonia::CorrectorParams cp;
+            cp.noteMask = chromatic;
+            cp.dwellMs = 70.0f;
+            cp.retuneMs = speedMs;
+            cp.natural = 0.0f;
+            steps = 0;
+            offNote = 0.0;
+            double last = 0.0;
+            for (int i = 0; i < 500; ++i)
+            {
+                const double t = i * 0.004, midi = 60.0 + (toMidi - 60.0) * std::clamp ((t - 1.0) / 0.04, 0.0, 1.0);
+                const double heard = midi + pc.process (true, (float) midiToHz (midi), cp).correctionCents / 100.0;
+                if (t > 0.5)
+                {
+                    steps += std::fabs (heard - last) > 0.3 ? 1 : 0;
+                    offNote = std::max (offNote, 100.0 * std::fabs (heard - std::round (heard)));
+                    if (offNoteTime != nullptr && std::fabs (heard - std::round (heard)) > 0.15)
+                        *offNoteTime += 4.0;
+                }
+                last = heard;
+            }
+        };
+        int steps = 0;
+        double off = 0.0;
+        for (const double to : { 61.0, 62.0, 63.0, 57.0 })
+        {
+            slide (0.0f, to, steps, off);
+            char label[120];
+            std::snprintf (label, sizeof label, "a slide of %+.0f semitones is one step", to - 60.0);
+            check (steps == 1, label, steps, "steps");
+            check (off < 2.0, "  and never between two notes", off, "cents");
+        }
+        slide (0.0f, 67.0, steps, off); // further than the correction reaches: over the notes on the way
+        check (off < 2.0, "a slide of +7 semitones is never between two notes either", off, "cents");
+        for (const float speed : { 3.0f, 9.0f }) // the slide itself, 40 ms, and what the glide needs
+        {
+            double ms = 0.0;
+            slide (speed, 62.0, steps, off, &ms);
+            char label[120];
+            std::snprintf (label, sizeof label, "SPEED %.0f: a slide of +2 semitones is off a note for less than 80 ms", speed);
+            check (ms < 80.0, label, ms, "ms");
+        }
+        slide (35.0f, 62.0, steps, off);
+        check (off > 40.0, "SPEED 35: the voice slides as sung while the new note waits", off, "cents");
+    }
+
     // ------------------------------------------------------------------ 7e. Auto key
     std::printf ("7e. Auto key: finds the key by itself, ignores passing notes, follows a modulation\n");
     {
