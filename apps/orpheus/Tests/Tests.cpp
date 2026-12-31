@@ -172,6 +172,56 @@ int main()
             }
         test::check (voiced > n * 95 / 100 && worst < 15.0, test::fmt ("with breath noise at -12 dB: %d%% voiced, worst error %.1f cents", voiced * 100 / n, worst));
     }
+    {
+        // Slides of up to 100 semitones a second, as an ornamented voice makes them: longer than the tracker's window can follow.
+        int missed = 0, total = 0;
+        double worst = 0.0, leftBehind = 0.0;
+        for (const double centre : { 50.0, 55.0, 62.0, 70.0 })
+        {
+            const auto v = test::sing ({ { 0.2, 1.6, centre, 4.0, 400.0 } }, 2.0);
+            const auto c = measure (v.audio);
+            std::vector<Note> notes;
+            for (const auto& span : Segmenter::segment (c))
+            {
+                Note note = makeNote (c, span.start, span.end);
+                note.target = note.centre + 5.0;
+                notes.push_back (note);
+            }
+            const auto plan = Plan::build (c, notes);
+            for (int i = 50; i < 350; ++i) // 0.25 to 1.75 s
+            {
+                ++total;
+                leftBehind = std::max (leftBehind, std::fabs (plan.shiftCents[(size_t) i] - 500.0)); // 500 where there is no pitch to move
+                if (! c.voiced[(size_t) i])
+                {
+                    ++missed;
+                    continue;
+                }
+                worst = std::max (worst, 100.0 * std::fabs (c.midi[(size_t) i] - v.midi[(size_t) (i * c.hop)]));
+            }
+        }
+        test::check (missed == 0 && worst < 60.0, test::fmt ("slides of 100 semitones a second have a pitch in every frame (%d of %d missed), at most %.0f cents off (limit 60)", missed, total, worst));
+        test::check (leftBehind < 1.0, test::fmt ("so moved 5 semitones, they move with their notes (at most %.2f cents behind)", leftBehind));
+
+        // Hiss is no slide, as loud as the notes around it or quiet on top of a constant offset (as an interface adds).
+        int hissed = 0;
+        for (unsigned seed = 1; seed <= 20; ++seed)
+        {
+            auto v = test::sing ({ { 0.2, 0.4, 55.0 }, { 0.7, 0.4, 57.0 } }, 1.3);
+            std::mt19937 random (seed);
+            const bool offset = seed % 2 == 0;
+            std::normal_distribution<float> gauss (0.0f, offset ? 0.002f : (float) test::rms (v.audio, 14400, 19200));
+            for (int i = 28800; i < 33600; ++i)
+                v.audio[(size_t) i] += gauss (random);
+            if (offset)
+                for (auto& x : v.audio)
+                    x += 0.0035f;
+            const auto c = measure (v.audio);
+            for (int i = 124; i < 136; ++i)
+                hissed += c.voiced[(size_t) i];
+        }
+        test::check (hissed == 0, test::fmt ("a hiss of 100 ms between two notes, 20 times, half of them over a constant offset, stays without a pitch (%d frames have one)", hissed));
+    }
 
     // ---- [2] notes ------------------------------------------------------------------------------------------------------
     std::printf ("\n[2] segmentation into notes\n");

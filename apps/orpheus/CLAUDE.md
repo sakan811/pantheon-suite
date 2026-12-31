@@ -38,6 +38,7 @@ Tests/               TestSignals.h (the synthetic singer), UiCheck.cpp (main and
 - One direction of data
 - The fields of Note, and where each one lives
 - A missed note is a span, not a pitch
+- A slide has a pitch
 - Untouched is bit-exact
 - The pitch out is the pitch planned, by construction
 - Moved down, the gap between the grains stays a gap
