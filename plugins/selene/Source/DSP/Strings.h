@@ -506,7 +506,7 @@ private:
         {
             const double hz = 0.6 * spec.body[4].hz;
             veil = 1.0 - std::exp (-kPi2 * std::min (hz, 0.4 * fs) / fs);
-            veilGain = 1.4 * std::pow (1.0 + (f / hz) * (f / hz), 0.8); // a high note keeps its first partial
+            veilGain = 1.4 * std::min (2.5, std::pow (1.0 + (f / hz) * (f / hz), 0.8)); // a high note keeps its first partial, up to the top of the range
         }
         else if (play == StringPlay::harmonic)
         {

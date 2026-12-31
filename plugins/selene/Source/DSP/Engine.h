@@ -590,7 +590,7 @@ public:
                 {
                     // Legato return to previous held note
                     const auto& prev = monoHeldNotes[(size_t) (monoHeldCount - 1)];
-                    const bool ringsOn = v.string.everyNoteIsAStroke(); // a short or plucked note is over: letting a key go strikes nothing
+                    const bool ringsOn = stringOn && v.string.everyNoteIsAStroke(); // a short or plucked note is over: letting a key go strikes nothing
                     if (prev.note != v.note && ! ringsOn)
                         v.string.trigger (prev.velocity, true, v.string.playing()); // a pull-off; none when a key under the sounding one is let go
                     v.channel = prev.channel;
@@ -1148,7 +1148,8 @@ private:
             taken = (playKeyDown[(size_t) key] & channelBit) != 0;
             playKeyDown[(size_t) key] &= ~channelBit;
         }
-        nextPlay = params.string.type == StringType::off ? StringPlay::longNote : byKey ? keyPlay : params.string.play;
+        stringOn = params.string.type != StringType::off;
+        nextPlay = ! stringOn ? StringPlay::longNote : byKey ? keyPlay : params.string.play;
         if (nextPlay == StringPlay::plucked && ! specOf (params.string.type).bowed)
             nextPlay = StringPlay::longNote; // it is plucked already
         shownPlay.store ((int) keyPlay, std::memory_order_relaxed);
@@ -1326,6 +1327,7 @@ private:
     std::array<Voice, 2 * kMaxVoices> fading {}; // twice as many, for a chord played by hand that steals from itself: stolen voices on their way out; not counted, and no key reaches them
     std::array<HeldMonoNote, 128> monoHeldNotes {};
     StringPlay nextPlay = StringPlay::longNote, keyPlay = StringPlay::longNote;
+    bool stringOn = false; // at the last note event
     std::array<uint32_t, (size_t) kNumPlays> playKeyDown {}; // one bit a channel
     int monoHeldCount = 0;
     bool sustainPedal = false;

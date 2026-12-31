@@ -768,6 +768,34 @@ inline void stringChecks()
         check (click < 1.5, fmt ("short on a plucked string stops without a click: %.2f times as sharp as the note before (limit 1.5)", click));
         check (away < 24.0, fmt ("muted on a high note still has a pitch: 30 ms on it has lost at most %.0f dB (limit 24)", away));
 
+        // far above its range a muted bow must not blow up
+        double over = -100.0;
+        for (const auto type : { StringType::violin, StringType::viola, StringType::cello, StringType::doubleBass })
+            for (int note = 60; note <= 127; note += 7)
+            {
+                const auto y = run (stringOf (type, StringPlay::muted), 40, { { 0, on (note) } }), z = run (stringOf (type, StringPlay::longNote), 40, { { 0, on (note) } });
+                over = std::max (over, levelDb (y, fs, 0.1, 0.4) - levelDb (z, fs, 0.1, 0.4));
+            }
+        check (over < 6.0, fmt ("muted up to note 127: at most %+.1f dB against a long note (limit 6)", over));
+
+        // TYPE switched Off under two held keys in MONO: the synth goes back to the lower one, whatever PLAY is
+        {
+            Engine e;
+            e.prepare (fs);
+            std::array<float, (size_t) kBlock> l {}, r {};
+            std::vector<double> x;
+            const auto step = [&] (const EngineParams& p, std::vector<MidiEvent> events) { e.process (l.data(), r.data(), kBlock, events.data(), (int) events.size(), p); x.insert (x.end(), l.begin(), l.end()); };
+            const auto played = stringOf (StringType::violin, StringPlay::shortNote);
+            auto bare = played;
+            bare.string.type = StringType::off;
+            step (played, { on (60) });
+            step (played, { on (72) });
+            step (bare, { off (72) });
+            for (int b = 0; b < 40; ++b)
+                step (bare, {});
+            check (partialDb (x, fs, hzOf (60), 0.1) > partialDb (x, fs, hzOf (72), 0.1), "TYPE switched Off under held keys: MONO still returns to the lower key");
+        }
+
         // changing the way of playing under a slur does not click
         double worst = 0.0;
         for (int k = 1; k < kNumPlays; ++k)
