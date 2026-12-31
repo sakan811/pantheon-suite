@@ -271,7 +271,24 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
             std::vector<float> fftBufL (static_cast<size_t> (2 * fftSize), 0.0f);
             std::vector<float> fftBufR (static_cast<size_t> (2 * fftSize), 0.0f);
 
-            std::array<double, kNumSpectrumBands> bandPwr {};
+            // The curve is averaged as Themis averages it, so that both judge alike against the shared targets: of the mid signal, and of every
+            // frame's shape, not its power, or a loud chorus would outweigh a quiet verse. Only a file without any mid is read by its channels' power.
+            // The gate stays the whole file's: Themis' runs with the song, so it counts a very quiet intro, which this leaves out.
+            struct ShapeAverage
+            {
+                std::array<double, kNumSpectrumBands> sum {};
+                int frames = 0;
+
+                void add (const std::array<double, kNumSpectrumBands>& bands, double total)
+                {
+                    if (total <= 0.0)
+                        return;
+                    for (size_t b = 0; b < sum.size(); ++b)
+                        sum[b] += bands[b] / total;
+                    ++frames;
+                }
+            };
+            ShapeAverage midShape, channelShape;
             std::array<double, pdsp::bands::kCount> corrCross {}, corrL {}, corrR {};
             int usedFrames = 0;
 
@@ -280,7 +297,7 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
 
             pdsp::BandPower bandPower;
             bandPower.prepare (sampleRate, fftSize);
-            std::vector<float> binPwr (static_cast<size_t> (maxBin + 1), 0.0f);
+            std::vector<float> binPwr (static_cast<size_t> (maxBin + 1), 0.0f), midBinPwr (isStereo ? binPwr.size() : 0, 0.0f);
             std::array<double, kNumSpectrumBands> frameBandPwr {};
 
             // Precompute bin ranges for the 6 MusicBands
@@ -312,20 +329,28 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
 
                 const int start = f * hopSize;
                 const int len = std::min (fftSize, numSamples - start);
+                double midPwr = 0.0;
                 for (int n = 0; n < len; ++n)
                 {
                     const float w = (len == fftSize)
                         ? hann[static_cast<size_t> (n)]
                         : (len == 1 ? 1.0f : 0.5f * (1.0f - std::cos (2.0f * juce::MathConstants<float>::pi * static_cast<float> (n) / static_cast<float> (len - 1))));
-                    fftBufL[static_cast<size_t> (n)] = static_cast<float> (detail::sanitize (ptrL[start + n])) * w;
+                    const double l = detail::sanitize (ptrL[start + n]), r = isStereo ? detail::sanitize (ptrR[start + n]) : l, mid = 0.5 * (l + r);
+                    midPwr += mid * mid;
+                    fftBufL[static_cast<size_t> (n)] = static_cast<float> (l) * w;
                     if (isStereo)
-                        fftBufR[static_cast<size_t> (n)] = static_cast<float> (detail::sanitize (ptrR[start + n])) * w;
+                        fftBufR[static_cast<size_t> (n)] = static_cast<float> (r) * w;
                 }
+                midPwr /= static_cast<double> (len);
+                // A mid as far below its frame as the gate cuts (what the rounding of a 16-bit file leaves between two opposite channels, say) is not the sound.
+                // Relative only: with a level in it, a gain could change what the file is read by.
+                const bool hasMid = midPwr >= pwr * std::pow (10.0, -35.0 / 10.0);
 
                 fft.performRealOnlyForwardTransform (fftBufL.data());
                 if (isStereo)
                     fft.performRealOnlyForwardTransform (fftBufR.data());
 
+                const auto bounded = [] (double p) { return static_cast<float> (p < 1.0e30 ? p : 1.0e30); }; // a corrupt float file must not turn the curve into infinity
                 for (int k = 0; k <= maxBin; ++k)
                 {
                     const double lRe = fftBufL[static_cast<size_t> (2 * k)];
@@ -336,12 +361,14 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
                         const double rRe = fftBufR[static_cast<size_t> (2 * k)];
                         const double rIm = fftBufR[static_cast<size_t> (2 * k + 1)];
                         pw = 0.5 * (pw + rRe * rRe + rIm * rIm);
+                        const double mRe = 0.5 * (lRe + rRe), mIm = 0.5 * (lIm + rIm);
+                        midBinPwr[static_cast<size_t> (k)] = bounded (mRe * mRe + mIm * mIm);
                     }
-                    binPwr[static_cast<size_t> (k)] = static_cast<float> (std::min (pw, 1.0e30)); // a corrupt float file must not turn the curve into infinity
+                    binPwr[static_cast<size_t> (k)] = bounded (pw);
                 }
-                bandPower.measure (binPwr, frameBandPwr);
-                for (int b = 0; b < kNumSpectrumBands; ++b)
-                    bandPwr[static_cast<size_t> (b)] += frameBandPwr[static_cast<size_t> (b)];
+                channelShape.add (frameBandPwr, bandPower.measure (binPwr, frameBandPwr));
+                if (isStereo && hasMid)
+                    midShape.add (frameBandPwr, bandPower.measure (midBinPwr, frameBandPwr));
 
                 if (isStereo)
                 {
@@ -367,12 +394,13 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
                 ++usedFrames;
             }
 
+            const ShapeAverage& shape = midShape.frames > 0 ? midShape : channelShape; // a mono file is its own mid
             if (usedFrames > 0)
             {
                 hasSpectrum = true;
                 for (int b = 0; b < kNumSpectrumBands; ++b)
                 {
-                    const double avgPwr = bandPwr[static_cast<size_t> (b)] / static_cast<double> (usedFrames);
+                    const double avgPwr = shape.sum[static_cast<size_t> (b)] / static_cast<double> (std::max (1, shape.frames));
                     res.measuredDb[static_cast<size_t> (b)] = 10.0 * std::log10 (avgPwr + 1e-20);
                     // The 0 dB range reaches 5 kHz, above what an 8 kHz file carries: a band without a level repeats the one below it, or it would move the whole curve
                     if (b > 0 && ! bandPower.carries (static_cast<size_t> (b)))
@@ -666,7 +694,7 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
                 continue;
             const double moveDb = -b.deltaDb * 0.65;
             const double centerHz = std::sqrt (b.loHz * std::min (b.hiHz, 0.45 * sampleRate)); // of the part that was measured
-            // Past a few dB an equaliser is the wrong tool: the band is empty because no part plays there, or full because a part is too loud.
+            // Past a few dB an equaliser is the wrong tool: the band is empty because no part plays there (or only in the side, which the curve leaves out), or full because a part is too loud.
             constexpr double kMostEqDb = 4.0;
             const juce::String found = b.name + " (" + juce::String (static_cast<int> (b.loHz)) + "-" + juce::String (static_cast<int> (b.hiHz))
                                        + " Hz) is " + detail::formatDb (b.deltaDb) + " dB vs " + res.targetName + ". ";
@@ -676,7 +704,7 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
                 "Iris Prism",
                 std::abs (moveDb) <= kMostEqDb
                     ? found + "Apply " + detail::formatDb (moveDb) + " dB bell around " + juce::String (std::llround (centerHz)) + " Hz (Q 1.0)."
-                    : found + "That is more than EQ should mend: " + (moveDb > 0.0 ? "check first that a part or a sound fills this range, and its level"
+                    : found + "That is more than EQ should mend: " + (moveDb > 0.0 ? "check first that a part or a sound fills this range in the middle of the stereo image, and its level"
                                                                                   : "check first which track is too loud here, and turn it down")
                           + "; then at most " + detail::formatDb (std::copysign (kMostEqDb, moveDb)) + " dB around " + juce::String (std::llround (centerHz)) + " Hz (Q 1.0)."
             });

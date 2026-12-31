@@ -512,6 +512,34 @@ void mcpIndexValidationChecks()
     tempFolder().getChildFile ("mcp-idx").deleteRecursively();
 }
 
+// Pink noise that repeats after `period` samples (every line of its spectrum 1 / f in power, random phase). The file is one period and three quarters
+// of an analysis frame, so the frames cover each part of the period equally often and no error of a short random sample is left: what is off is the method.
+// It was at most 0.22 dB off with bands of their true width and 1.4 to 7.6 dB with whole bins summed, so 0.5 dB tells the two apart at every rate.
+// `shapeDb`, if given, is a filter: how many dB a line of the spectrum gets, by its frequency at `rate`. Another `seed` is another noise.
+static juce::AudioBuffer<float> pinkFile (int order, const std::function<double (double)>& shapeDb = {}, double rate = 48000.0, int seed = 1)
+{
+    const int period = 1 << order;
+    juce::Random random (seed);
+    std::vector<float> data (static_cast<size_t> (2 * period), 0.0f);
+    for (int k = 1; k < period / 2; ++k)
+    {
+        const double phase = juce::MathConstants<double>::twoPi * random.nextDouble(), shape = shapeDb ? shapeDb (rate * k / period) : 0.0,
+                     amp = std::pow (10.0, shape / 20.0) / std::sqrt (static_cast<double> (k));
+        data[static_cast<size_t> (2 * k)] = data[static_cast<size_t> (2 * (period - k))] = static_cast<float> (amp * std::cos (phase));
+        data[static_cast<size_t> (2 * k + 1)] = static_cast<float> (amp * std::sin (phase));
+        data[static_cast<size_t> (2 * (period - k) + 1)] = -data[static_cast<size_t> (2 * k + 1)];
+    }
+    juce::dsp::FFT (order).performRealOnlyInverseTransform (data.data());
+    float peak = 0.0f;
+    for (int i = 0; i < period; ++i)
+        peak = std::max (peak, std::abs (data[static_cast<size_t> (i)]));
+    juce::AudioBuffer<float> buf (2, period + period * 3 / 16);
+    for (int i = 0; i < buf.getNumSamples(); ++i)
+        for (int ch = 0; ch < 2; ++ch)
+            buf.setSample (ch, i, 0.5f * data[static_cast<size_t> (i % period)] / peak);
+    return buf;
+}
+
 void analyzeChecks()
 {
     std::printf ("[51] DSP analysis (Analyze.h)\n");
@@ -574,33 +602,6 @@ void analyzeChecks()
 
     // 1c. The bands are measured right at every sample rate, the low ones included, where a band is a few FFT bins wide or less
     {
-        // Pink noise that repeats after `period` samples (every line of its spectrum 1 / f in power, random phase). The file is one period and three quarters
-        // of an analysis frame, so the frames cover each part of the period equally often and no error of a short random sample is left: what is off is the method.
-        // It was at most 0.22 dB off with bands of their true width and 1.4 to 7.6 dB with whole bins summed, so 0.5 dB tells the two apart at every rate.
-        // `shapeDb`, if given, is a filter: how many dB a line of the spectrum gets, by its frequency at `rate`.
-        const auto pinkFile = [] (int order, const std::function<double (double)>& shapeDb = {}, double rate = 48000.0)
-        {
-            const int period = 1 << order;
-            juce::Random random (1);
-            std::vector<float> data (static_cast<size_t> (2 * period), 0.0f);
-            for (int k = 1; k < period / 2; ++k)
-            {
-                const double phase = juce::MathConstants<double>::twoPi * random.nextDouble(), shape = shapeDb ? shapeDb (rate * k / period) : 0.0,
-                             amp = std::pow (10.0, shape / 20.0) / std::sqrt (static_cast<double> (k));
-                data[static_cast<size_t> (2 * k)] = data[static_cast<size_t> (2 * (period - k))] = static_cast<float> (amp * std::cos (phase));
-                data[static_cast<size_t> (2 * k + 1)] = static_cast<float> (amp * std::sin (phase));
-                data[static_cast<size_t> (2 * (period - k) + 1)] = -data[static_cast<size_t> (2 * k + 1)];
-            }
-            juce::dsp::FFT (order).performRealOnlyInverseTransform (data.data());
-            float peak = 0.0f;
-            for (int i = 0; i < period; ++i)
-                peak = std::max (peak, std::abs (data[static_cast<size_t> (i)]));
-            juce::AudioBuffer<float> buf (2, period + period * 3 / 16);
-            for (int i = 0; i < buf.getNumSamples(); ++i)
-                for (int ch = 0; ch < 2; ++ch)
-                    buf.setSample (ch, i, 0.5f * data[static_cast<size_t> (i % period)] / peak);
-            return buf;
-        };
         const auto worstOff = [] (const analyze::AnalysisResult& r, double toHz)
         {
             std::pair<double, double> worst { 0.0, 0.0 }; // dB off flat, and where
@@ -885,6 +886,94 @@ void mcpAnalyzeAudioChecks()
 
         const auto rBlankTrack = call ("analyze_audio", "{\"track\":\"\"}");
         test::check (failed (rBlankTrack), "analyze_audio with empty track string returns isError");
+    }
+
+    // 5. The tonal curve is averaged as Themis averages it: the mid signal, each frame by its shape and not by its level
+    {
+        using Curve = decltype (analyze::AnalysisResult::measuredDb);
+        constexpr double sr = 48000.0;
+        const auto curveOf = [] (const juce::AudioBuffer<float>& b) { return analyze::analyzeBuffer (b, sr, "flat").measuredDb; };
+        const auto apart = [] (const Curve& x, const Curve& y)
+        {
+            double worst = 0.0;
+            for (size_t b = 0; b < x.size(); ++b)
+                worst = std::max (worst, std::isfinite (x[b]) && std::isfinite (y[b]) ? std::abs (x[b] - y[b]) : 1.0e9);
+            return worst;
+        };
+        // `first` and then `second`, each repeated to some 5.5 s, so that the frames that hold both are few
+        const auto joined = [] (const juce::AudioBuffer<float>& first, const juce::AudioBuffer<float>& second)
+        {
+            constexpr int period = 1 << 16, half = 4 * period;
+            juce::AudioBuffer<float> both (2, 2 * half);
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 2 * half; ++i)
+                    both.setSample (ch, i, (i < half ? first : second).getSample (ch, i % period));
+            return both;
+        };
+        const auto scaled = [] (juce::AudioBuffer<float> b, float gain) { b.applyGain (gain); return b; };
+        const auto outOfPhase = [] (juce::AudioBuffer<float> b) { b.applyGain (1, 0, b.getNumSamples(), -1.0f); return b; };
+
+        const auto pink = pinkFile (16);
+        const auto dull = pinkFile (16, [] (double hz) { return hz > 500.0 ? -4.0 * std::log2 (hz / 500.0) : 0.0; }, sr, 2);
+
+        auto wide = pink;
+        const auto highs = pinkFile (16, [] (double hz) { return -10.0 * std::log10 (1.0 + std::pow (5000.0 / hz, 8.0)); }, sr, 3);
+        wide.addFrom (0, 0, highs, 0, 0, highs.getNumSamples());
+        wide.addFrom (1, 0, highs, 1, 0, highs.getNumSamples(), -1.0f);
+        const double widened = apart (curveOf (wide), curveOf (pink));
+        test::check (widened <= 0.1, test::fmt ("highs that are only in the side do not change the tonal curve (%.3f dB)", widened));
+
+        // What a curve says of a file's shape: the share of the whole each band has
+        const auto sharesOf = [] (const Curve& db)
+        {
+            Curve shares {};
+            for (size_t b = 0; b < db.size(); ++b)
+                shares[b] = std::pow (10.0, db[b] / 10.0);
+            const double sum = std::accumulate (shares.begin(), shares.end(), 0.0);
+            for (double& v : shares)
+                v /= sum;
+            return shares;
+        };
+        const auto loudShares = sharesOf (curveOf (joined (pink, pink))), dullShares = sharesOf (curveOf (joined (dull, dull)));
+        Curve expected {};
+        for (size_t b = 0; b < expected.size(); ++b)
+            expected[b] = 10.0 * std::log10 (0.5 * (loudShares[b] + dullShares[b]));
+        analyze::detail::normalizeMidBand (expected);
+        const auto song = joined (pink, scaled (dull, 0.1f));
+        const double off = apart (curveOf (song), expected), fromLoud = apart (curveOf (song), curveOf (pink));
+        test::check (off <= 0.3 && fromLoud > 1.0, test::fmt ("a half that is 20 dB quieter counts as much as the loud one (%.2f dB off the mean of the two shapes, %.2f dB from the loud half)", off, fromLoud));
+
+        for (const float gain : { 0.05f, 2.0f })
+        {
+            const double moved = apart (curveOf (scaled (song, gain)), curveOf (song));
+            test::check (moved <= 0.01, test::fmt ("a gain of %.2f on the whole file does not move the curve (%.4f dB)", gain, moved));
+        }
+
+        // ... nor does it change which signal a file with next to no mid is read by
+        auto nearlySide = outOfPhase (pink);
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < nearlySide.getNumSamples(); ++i)
+                nearlySide.addSample (ch, i, 0.003f * dull.getSample (0, i));
+        const double switched = apart (curveOf (scaled (nearlySide, 0.05f)), curveOf (nearlySide));
+        test::check (switched <= 0.01, test::fmt ("... nor the curve of a file with a mid some 50 dB down (%.4f dB)", switched));
+
+        const double noMid = apart (curveOf (outOfPhase (song)), curveOf (song));
+        test::check (noMid <= 0.01, test::fmt ("a file without a mid is read by its channels, each frame as much as another (%.4f dB)", noMid));
+        // A 16-bit file rounds both channels down, which leaves half a step of noise in the middle: that is not its sound
+        auto rounded = outOfPhase (song);
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < rounded.getNumSamples(); ++i)
+                rounded.setSample (ch, i, std::floor (rounded.getSample (ch, i) * 32768.0f) / 32768.0f);
+        const double sixteen = apart (curveOf (rounded), curveOf (song));
+        test::check (sixteen <= 0.3, test::fmt ("... nor is the rounding of a 16-bit file taken for its mid (%.2f dB)", sixteen));
+        // Its mid is that of the same file with silence there, the frames over the join included
+        const double partly = apart (curveOf (joined (pink, outOfPhase (dull))), curveOf (joined (pink, scaled (dull, 0.0f))));
+        test::check (partly <= 0.01, test::fmt ("a part without a mid adds nothing to a file that has one elsewhere (%.4f dB)", partly));
+
+        juce::AudioBuffer<float> mono (1, song.getNumSamples());
+        mono.copyFrom (0, 0, song, 0, 0, song.getNumSamples());
+        const double asMono = apart (curveOf (mono), curveOf (song));
+        test::check (asMono <= 0.01, test::fmt ("a mono file reads as the same sound in two channels (%.4f dB)", asMono));
     }
 
     tempFolder().getChildFile ("mcp-analyze").deleteRecursively();
