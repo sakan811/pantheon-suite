@@ -891,7 +891,7 @@ inline void stringChecks()
                 if (! in.bowed && note >= 60)
                     away = std::max (away, levelDb (x[4], fs, 0.0, 0.03) - levelDb (x[4], fs, 0.03, 0.06));
             }
-        check (loud < 6.0 && weak > -14.0, fmt ("every instrument, every way: %.1f to %+.1f dB against a long note (-14 to 7: strokes differ by themselves)", weak, loud));
+        check (loud < 6.0 && weak > -14.0, fmt ("every instrument, every way: %.1f to %+.1f dB against a long note (-14 to 6: no two strokes are as loud)", weak, loud));
         check (click < 1.5, fmt ("short on a plucked string stops without a click: %.2f times as sharp as the note before (limit 1.5)", click));
         check (away < 24.0, fmt ("muted on a high note still has a pitch: 30 ms on it has lost at most %.0f dB (limit 24)", away));
 
