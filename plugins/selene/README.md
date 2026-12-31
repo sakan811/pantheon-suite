@@ -16,7 +16,7 @@ A 16-voice polyphonic analog-style synthesizer voiced for 80s City Pop: BBD chor
 
 - **Voiced for 80s City Pop, real-time safe.** Subtractive + 2-operator linear FM engine with string models (`Engine.h`, `Strings.h`, plain C++20, zero JUCE, zero audio-thread allocations or locks).
 - **Classic dual-oscillator warmth.** PolyBLEP/PolyBLAMP oscillators, `-1 oct` sub, ZDF resonant filter, dual ADSRs, global LFO, BBD stereo chorus, and stereo tape echo.
-- **Strings that are strings.** In place of Osc 1 a model of a plucked or bowed string and its body (`Strings.h`): where it is touched decides which partials sound, the highs die first, a bow holds the note as long as the key.
+- **Strings that are strings.** In place of Osc 1 a model of a plucked or bowed string and its body (`Strings.h`): where it is touched decides which partials sound, the highs die first, a bow holds the note as long as the key, and under a bow the sine `LFO`'s pitch is a player's vibrato, each voice its own.
 - **Built-in instrument only, never an audio effect.** Stereo synth (`0 in / 2 out`) with no external audio input or sidechain; not wavetable, granular, or sample-based, and the strings do not replace a recorded player.
 - **Honest about digital headroom and limits.** Unoversampled FM/filter drive can mildly alias near `98%` resonance, and stacked chords need `Master Gain` headroom.
 
@@ -106,6 +106,7 @@ MIDI (Note, Vel, PB, CC1/CC64, C3–B4 Audition)
   - `[17]` Plucked: the 12th partial dies more than `6 dB` faster than the first; `Ring` at 0, 50 and 100% differ more than threefold; plucked at `50%` the 2nd partial is over `25 dB` weaker than at `14%`; steel's 14th partial is sharp, nylon's hardly; a plectrum and a hard note are brighter.
   - `[18]` Bowed: violin, viola, cello and double bass speak at all `144` settings of note, `Place`, `Touch` and `Ring` tried each, hold their level within `1 dB`, and die away when the bow is lifted.
   - `[19–20]` `Type Off` leaves the other string knobs without effect bit for bit; hammer-on, pull-off, slur, release, change of instrument under a held note; notes 0 to 127 at `8` and `192 kHz` finite.
+  - `[22]` A bowed note is alive: with vibrato its first six partials move by `1.8 – 3.9 dB`, its level wanders by `0.9 – 1 dB`, notes across the range stay within `6 dB` (measured: `3.1 dB`), vibrato grows in, and two players do not swing together.
   - `[21]` No click where a voice is stolen: chord changes past the last voice, in `Unison` and `Poly`, and a change to `Mono` under a held chord are at most `2.5` times as sharp as the first chord's own start and the sound between.
 - **`SeleneUiCheck`:** Verifies `"Selene Poly"`, `43` parameters, `1280×800` (16:10) non-overlapping layout, `38` presets & `<`/`>` wrap, every string preset alone and at a playable level, A/B compare, Undo/Redo, audition keyboard trigger, advice notes (`≤ 108` chars), and state round-trip.
 
@@ -113,8 +114,8 @@ MIDI (Note, Vel, PB, CC1/CC64, C3–B4 Audition)
 
 - **16 voices max:** Unison uses 4 voices per note, capping simultaneous unison notes at 4 before voice stealing engages. A stolen voice fades out in `5 ms`.
 - **Stereo synth only:** MIDI in, stereo out (`0 in / 2 out`); no external audio sidechain or audio-in filtering.
-- **A model, not a recording:** the bodies are six resonances of the right size, not measured instruments; no fret noise, no strum, no bow changes, and one bow stroke lasts as long as the key. The bow's place is held to where it speaks, so there is no *ponticello* scrape.
-- **The strings sound like a synth:** heard by one person, the cello, the violin and the string section clearly do; the nylon and steel guitar have some of that edge.
+- **A model, not a recording:** the bodies are resonances of the right size (six for a plucked string, forty and a few early reflections for a bowed one), not measured instruments; no fret noise, no strum, no bow changes, and one bow stroke lasts as long as the key. The bow's place is held to where it speaks, so there is no *ponticello* scrape.
+- **The strings sound like a synth:** heard by one person, the cello, the violin and the string section clearly did (the bowed model has changed since and waits to be heard again); the nylon and steel guitar have some of that edge.
 - **No oversampling on filter/FM drive:** High FM depths and resonance near `98%` at very high pitches can exhibit mild aliasing.
 
 ## Build & develop

@@ -91,6 +91,9 @@ public:
             line->data.assign ((size_t) (fs / kLowestHz) + 16, 0.0f);
             line->write = 0;
         }
+        air.assign ((size_t) (0.09 * fs) + 16, 0.0f);
+        airWrite = 0;
+        box.type = StringType::off; // its resonances are for the old rate
         clear();
     }
 
@@ -103,6 +106,8 @@ public:
         if (used)
             for (auto* line : { &loop, &bridge })
                 std::fill (line->data.begin(), line->data.end(), 0.0f);
+        if (used)
+            std::fill (air.begin(), air.end(), 0.0f);
         used = false;
         pending = false;
         type = StringType::off;
@@ -112,6 +117,11 @@ public:
         pluckAt = pluckLength = 0.0;
         bowSpeed = 0.0;
         body = {};
+        box.clear();
+        fast = slow = 0.0;
+        bareLevel = wetLevel = 0.0;
+        evened = 1.0;
+        vibratoPhase = vibratoAge = 0.0;
         untilUpdate = 0;
         dcIn = dcOut = 0.0;
     }
@@ -122,7 +132,22 @@ public:
         pending = true;
         strength = velocity * (legato ? 0.35 : 1.0);
         slurred = legato;
+        if (! legato)
+            vibratoAge = 0.0;
     }
+
+    // A player's vibrato, -1 to 1, one step a sample: it starts once the note stands and grows, and no two swings are alike. A slur goes on with it.
+    double vibrato (double rateHz) noexcept
+    {
+        vibratoAge += 1.0 / fs;
+        vibratoPhase += rateHz * (1.0 + 0.10 * std::clamp (slow, -2.0, 2.0)) / fs;
+        vibratoPhase -= std::floor (vibratoPhase);
+        const double grown = std::clamp ((vibratoAge - 0.10) / 0.45, 0.0, 1.0);
+        return grown * grown * (3.0 - 2.0 * grown) * (1.0 + 0.18 * std::clamp (fast, -2.0, 2.0)) * std::sin (kPi2 * vibratoPhase);
+    }
+
+    // The size of the body against the instrument's own: players side by side do not hold the same violin.
+    void setSize (double newSize) noexcept { size = newSize; }
 
     // One sample at `freq` Hz. `held`: the key or the pedal is down (the bow is on the string).
     double next (double freq, const StringParams& p, bool held) noexcept
@@ -148,10 +173,24 @@ public:
         const double out = spec.bowed ? bowed (period, p, held) : plucked (period, spec, p);
         pending = false;
 
-        double sum = 0.0;
-        for (auto& r : body)
-            sum += r.next (out);
-        const double amount = std::clamp ((double) p.body, 0.0, 1.0), wet = (1.0 - 0.5 * amount) * out + amount * sum;
+        const double amount = std::clamp ((double) p.body, 0.0, 1.0);
+        double wet = 0.0;
+        if (spec.bowed)
+        {
+            wet = (1.0 - amount) * out + amount * inRoom (box.next (out));
+            // A note that falls into a hole of the body is played louder: most of the difference between notes goes, slower than any vibrato.
+            const double ear = 1.0 / (0.25 * fs);
+            bareLevel += (out * out - bareLevel) * ear;
+            wetLevel += (wet * wet - wetLevel) * ear;
+            wet *= evened;
+        }
+        else
+        {
+            double sum = 0.0;
+            for (auto& r : body)
+                sum += r.next (out);
+            wet = (1.0 - 0.5 * amount) * out + amount * sum;
+        }
         dcOut = wet - dcIn + dcCoeff * dcOut; // a rectangle and a bow both leave an offset
         dcIn = wet;
         return dcOut * spec.level;
@@ -204,9 +243,91 @@ private:
         }
     };
 
+    // The body of a bowed instrument: the strongest resonances, then a crowd of small ones above them, as a thin plate has. Between two that
+    // push against each other lies a hole, so vibrato drives every partial up and down its own slope: with six smooth resonances the partials
+    // stood still, and a tone whose partials stand still is a synthesizer's.
+    struct Box
+    {
+        static constexpr size_t kModes = 40;
+        std::array<double, kModes> a1 {}, a2 {}, a3 {}, gain {}, s1 {}, s2 {};
+        StringType type = StringType::off;
+        double size = 0.0;
+
+        void clear() noexcept { s1 = {}; s2 = {}; }
+        void set (StringType newType, double newSize, const StringSpec& spec, double fs) noexcept
+        {
+            if (newType == type && std::fabs (newSize - size) < 1.0e-9)
+                return;
+            type = newType;
+            size = newSize;
+            uint32_t dice = 0x9e3779b9u; // the same body every time: scattered, not random from note to note
+            const auto roll = [&] { dice = dice * 1664525u + 1013904223u; return (double) (dice >> 8) / 16777216.0; };
+            const double from = 1.35 * spec.body[2].hz, octaves = std::log2 (3.6 * spec.body[4].hz / from);
+            for (size_t i = 0; i < kModes; ++i)
+            {
+                BodyMode m {};
+                if (i < spec.body.size())
+                    m = spec.body[i];
+                else
+                {
+                    m.hz = from * std::exp2 (octaves * ((double) (i - spec.body.size()) + 0.7 * roll()) / (double) (kModes - spec.body.size()));
+                    m.q = 22.0 + 22.0 * roll();
+                    const double hill = std::log2 (m.hz / spec.body[4].hz) / 0.9;
+                    m.gain = (0.45 + 0.25 * std::max (0.0, hill) + 0.9 * spec.body[4].gain * std::exp (-hill * hill)) * (0.6 + 0.8 * roll()) * (roll() < 0.5 ? -1.0 : 1.0);
+                }
+                m.hz /= size;
+                const double g = std::tan (0.5 * kPi2 * std::min (m.hz, 0.42 * fs) / fs), k = 1.0 / m.q;
+                a1[i] = 1.0 / (1.0 + g * (g + k));
+                a2[i] = g * a1[i];
+                a3[i] = g * a2[i];
+                gain[i] = m.hz < 0.42 * fs ? m.gain * k : 0.0;
+            }
+        }
+        double next (double x) noexcept
+        {
+            std::array<double, kModes> v1; // two plain loops: the compiler takes several resonances at a time
+            for (size_t i = 0; i < kModes; ++i)
+            {
+                const double v3 = x - s2[i], band = a1[i] * s1[i] + a2[i] * v3, low = s2[i] + a2[i] * s1[i] + a3[i] * v3;
+                s1[i] = 2.0 * band - s1[i];
+                s2[i] = 2.0 * low - s2[i];
+                v1[i] = gain[i] * band;
+            }
+            double even = 0.0, odd = 0.0;
+            for (size_t i = 0; i < kModes; i += 2)
+            {
+                even += v1[i];
+                odd += v1[i + 1];
+            }
+            return even + odd;
+        }
+    };
+
+    // The first echoes of the floor and the walls, up to 80 ms, too close to be heard as echoes. A string is never heard without them, and the
+    // pitch swinging against its own reflections is most of what moves the partials of a recorded one (4 dB; the body alone moves them 1).
+    double inRoom (double x) noexcept
+    {
+        static constexpr std::array<double, 9> kSeconds { 0.0071, 0.0113, 0.0178, 0.0241, 0.0334, 0.0427, 0.0539, 0.0671, 0.0797 };
+        static constexpr std::array<double, 9> kGains { 0.42, -0.36, 0.38, 0.33, -0.32, 0.30, -0.28, 0.26, 0.24 };
+        air[(size_t) airWrite] = std::fabs (x) < 1.0e-15 ? 0.0f : (float) x;
+        double sum = x;
+        for (size_t i = 0; i < kSeconds.size(); ++i)
+        {
+            int at = airWrite - (int) (kSeconds[i] * size * fs);
+            if (at < 0)
+                at += (int) air.size();
+            sum += kGains[i] * air[(size_t) at];
+        }
+        if (++airWrite >= (int) air.size())
+            airWrite = 0;
+        return sum;
+    }
+
     static constexpr int kUpdateEvery = 32;
     static constexpr double kBowedCentre = 4.0; // the partial whose time through the loss tunes a bowed note best, from the first to the highest: measured
     static constexpr double kPi2 = 6.28318530717958647692;
+    static constexpr double kQuiet = 1.0e-3; // the mean square under which the player hears nothing to even out
+    static constexpr double kArm = 0.12, kFinger = 0.0007, kHair = 0.10; // how far the bow's speed and the pitch wander, and how rough the hair is
 
     double noise() noexcept
     {
@@ -254,8 +375,22 @@ private:
                 stiffDelay = 4.0 * (w + 2.0 * std::atan2 (g * std::sin (w), 1.0 - g * std::cos (w))) / w;
             }
         }
-        for (size_t i = 0; i < body.size(); ++i)
-            body[i].set (spec.body[i], fs);
+        if (spec.bowed)
+        {
+            box.set (type, size, spec, fs);
+            evened = std::clamp (std::pow ((bareLevel + kQuiet) / (wetLevel + kQuiet), 0.4), 0.4, 2.5);
+            // The arm is never even: two wanders of about 1 and 7 Hz with a spread of 1, for the speed, the weight and the finger.
+            const auto wander = [&] (double& state, double hz)
+            {
+                const double k1 = 1.0 - std::exp (-kPi2 * hz * kUpdateEvery / fs);
+                state += k1 * (noise() * std::sqrt (3.0 * (2.0 - k1) / k1) - state);
+            };
+            wander (slow, 1.0);
+            wander (fast, 7.0);
+        }
+        else
+            for (size_t i = 0; i < body.size(); ++i)
+                body[i].set (spec.body[i], fs);
         dcCoeff = std::exp (-kPi2 * 12.0 / fs);
         if (pending)
         {
@@ -332,7 +467,7 @@ private:
     {
         const double smooth = 1.0 - std::exp (-1.0 / (0.02 * fs));
         // The knob runs over the part of the string where a stroke speaks on every note.
-        const double wantedPlace = 0.12 + 0.13 * (std::clamp ((double) p.position, 0.02, 0.5) - 0.02) / 0.48, wantedPress = std::clamp ((double) p.touch, 0.0, 1.0), total = period - filterDelay;
+        const double wantedPlace = 0.12 + 0.13 * (std::clamp ((double) p.position, 0.02, 0.5) - 0.02) / 0.48, wantedPress = std::clamp ((double) p.touch, 0.0, 1.0), total = period * (1.0 + kFinger * fast) - filterDelay;
         const auto place = [&] (double at) { return std::min (0.25, std::max (at, 4.0 / total)); }; // the shortest string needs a few samples on each side
         if (pending)
         {
@@ -348,14 +483,15 @@ private:
         position += (place (wantedPlace) - position) * smooth;
         press += (wantedPress - press) * smooth;
         // a stroke gathers speed over 30 to 90 ms, sooner under a firm hand; lifted, the bow is gone at once
-        bowSpeed += ((held ? stroke : 0.0) - bowSpeed) * (1.0 - std::exp (-1.0 / ((held ? 0.030 - 0.020 * press : 0.004) * fs)));
+        const double arm = 1.0 + kArm * std::clamp (0.8 * slow + 0.6 * fast, -2.5, 2.5);
+        bowSpeed += ((held ? stroke * arm : 0.0) - bowSpeed) * (1.0 - std::exp (-1.0 / ((held ? 0.030 - 0.020 * press : 0.004) * fs)));
 
         const double near = std::max (2.0, position * total);
         const double fromBridge = -lose (bridge.read (near)), fromNut = -loop.read (std::max (2.0, total - near));
         double drag = 0.0;
         if (held)
         {
-            const double slip = bowSpeed * (1.0 + 0.04 * noise()) - (fromBridge + fromNut); // the hair is not even
+            const double slip = bowSpeed * (1.0 + kHair * noise()) - (fromBridge + fromNut); // the hair is not even
             // How soon the hair lets go. The nearer to the bridge, the more force a string needs, so the range moves with the place: every setting of
             // the two knobs is one a player would use, and none is the squeal of too little or the crack of too much.
             const double grip = std::fabs (slip) / bowSpeed * position * (1.6 - 0.7 * press) + 0.75, g2 = grip * grip;
@@ -378,6 +514,10 @@ private:
     double position = 0.14, press = 0.5, stroke = 0.15, bowSpeed = 0.0;
     double pluckAt = 0.0, pluckLength = 0.0, pluckGain = 0.0, pluckCoeff = 0.5, pluck1 = 0.0, pluck2 = 0.0, scratch = 0.0;
     std::array<Resonator, 6> body {};
+    Box box;
+    std::vector<float> air;
+    int airWrite = 0;
+    double size = 1.0, slow = 0.0, fast = 0.0, vibratoPhase = 0.0, vibratoAge = 0.0, bareLevel = 0.0, wetLevel = 0.0, evened = 1.0;
     double dcIn = 0.0, dcOut = 0.0, dcCoeff = 0.998;
     uint32_t rng = 0x2545f491u;
 };
