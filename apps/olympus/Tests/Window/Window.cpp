@@ -516,6 +516,22 @@ void section11()
         test::check (! noteMentions (*w, "round trip", ui::Severity::warning) && ! noteMentions (*w, "no audio input", ui::Severity::warning),
                      "with a device and the same rate, neither note fires");
 
+        // only a MIDI track armed: no audio input is asked for and no take is resampled, but with no device it is still said
+        w->session.setTrackArm (0, false, error);
+        const int keys = w->session.addMidiTrack ("Keys");
+        w->session.setTrackArm (keys, true, error);
+        auto noInputs = fakeDevice (44100.0, 0, 0);
+        noInputs.inputs = 0;
+        noInputs.activeInputs.clear();
+        w->setDeviceForTest (noInputs);
+        w->refreshNow();
+        test::check (! noteMentions (*w, "no audio input", ui::Severity::warning) && ! noteMentions (*w, "Takes are recorded", ui::Severity::info),
+                     "a MIDI track armed on a device with no inputs: no note about audio takes");
+        w->setDeviceForTest (MainComponent::DeviceState {});
+        w->refreshNow();
+        test::check (noteMentions (*w, "no audio device is running", ui::Severity::warning) && ! noteMentions (*w, "no audio input", ui::Severity::warning),
+                     "a MIDI track armed with no device is said, without asking for an input");
+
         // the device's settings come back from the settings file as they were saved
         const juce::String state = "<DEVICESETUP deviceType=\"Test\" audioInputDeviceName=\"Interface\" audioOutputDeviceName=\"Headphones\" audioDeviceRate=\"48000\" audioDeviceBufferSize=\"256\"/>";
         olympus::Settings saved;

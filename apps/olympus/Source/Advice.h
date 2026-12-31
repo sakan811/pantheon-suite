@@ -59,14 +59,15 @@ inline std::vector<ui::Note> adviceFor (const Session& s, const AdviceDevice& de
     const juce::ScopedTryLock sl (s.lock);
     const bool locked = sl.isLocked() && ! s.renderRunning();
 
-    int missingPlugins = 0, anyAudible = 0, clips = 0, armed = 0;
+    int missingPlugins = 0, anyAudible = 0, clips = 0, armedAudio = 0, armedMidi = 0;
     if (locked)
     {
         for (auto& t : s.tracks)
         {
             bool missingAudio = false;
             clips += (int) t->clips.size();
-            armed += t->armed ? 1 : 0;
+            armedAudio += t->armed && ! t->isMidi && ! t->isBus() ? 1 : 0;
+            armedMidi += t->armed && t->isMidi && ! t->isBus() ? 1 : 0;
             for (auto& clip : t->clips)
                 missingAudio = missingAudio || clip.audio == nullptr;
             if (missingAudio)
@@ -94,9 +95,11 @@ inline std::vector<ui::Note> adviceFor (const Session& s, const AdviceDevice& de
         add (ui::Severity::warning, "The audio device runs at " + juce::String (juce::roundToInt (device.rate)) + " Hz, the session at "
                                         + juce::String (juce::roundToInt (s.sampleRate)) + " Hz: playback is at the wrong pitch. Stems are not affected.");
     // recording: a take is kept at the device's rate, and resampled to the session's when it is placed (Session::loadPooled)
-    if (armed > 0 && (! device.running || device.inputs == 0))
+    if (armedAudio > 0 && (! device.running || device.inputs == 0))
         add (ui::Severity::warning, "A track is armed, but no audio input is running: choose the input device in AUDIO.");
-    if (armed > 0 && device.rate > 0.0 && s.sampleRate > 0.0 && std::abs (device.rate - s.sampleRate) > 1.0)
+    else if (armedMidi > 0 && ! device.running)
+        add (ui::Severity::warning, "A track is armed, but no audio device is running: choose one in AUDIO.");
+    if (armedAudio > 0 && device.rate > 0.0 && s.sampleRate > 0.0 && std::abs (device.rate - s.sampleRate) > 1.0)
         add (ui::Severity::info, "Takes are recorded at " + kiloHertz (device.rate) + " and resampled to the session's " + kiloHertz (s.sampleRate) + " when placed.");
     if (device.running && device.roundTripMs > 30.0)
         add (ui::Severity::warning, "The audio round trip is " + juce::String (juce::roundToInt (device.roundTripMs)) + " ms: lower the buffer size in AUDIO.");

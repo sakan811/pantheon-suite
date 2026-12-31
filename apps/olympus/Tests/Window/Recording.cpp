@@ -29,6 +29,55 @@ void section12()
         press (*w->arrange.armButton (0));
         gErrors.clear();
         test::check (! w->startRecording() && gErrors.size() == 1 && gErrors.back().contains ("no input channels"), "REC with a device that has no inputs is refused");
+        {
+            // no inputs: only an armed audio track needs one, a MIDI keyboard alone records
+            auto m = makeCleanWindow();
+            m->setDeviceForTest (noInputs);
+            const int keys = m->session.addMidiTrack ("Keys");
+            m->addEmptyTrack();
+            const int voice = (int) m->session.tracks.size() - 1;
+            m->seek (4800);
+            gErrors.clear();
+            test::check (! m->startRecording() && gErrors.size() == 1 && gErrors.back().contains ("No track is armed") && m->position() == 4800,
+                         "with no inputs and nothing armed, REC says no track is armed, and the playhead stays");
+            m->session.setTrackArm (keys, true, error);
+            m->session.setTrackArm (voice, true, error);
+            gErrors.clear();
+            test::check (! m->startRecording() && ! m->isRecording() && gErrors.size() == 1 && gErrors.back().contains ("no input channels"),
+                         "with audio and MIDI armed and no inputs, REC is refused");
+            m->session.setTrackArm (voice, false, error);
+            gErrors.clear();
+            test::check (m->startRecording() && m->isRecording() && gErrors.empty(), "with only a MIDI track armed and no inputs, REC starts");
+            // the blocks of a device with no input channels
+            const auto run = [&m] (int blocks)
+            {
+                std::vector<float> outL (64, 0.0f), outR (64, 0.0f);
+                float* out[2] = { outL.data(), outR.data() };
+                for (int i = 0; i < blocks; ++i)
+                    m->io.deviceBlock (nullptr, 0, out, 2, 64);
+            };
+            m->handleIncomingMidiMessage (nullptr, juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100));
+            run (160);
+            m->handleIncomingMidiMessage (nullptr, juce::MidiMessage::noteOff (1, 60));
+            run (160);
+            // a block while the start is under way: it is counted, but a take without audio lost no samples by it
+            m->setFilesOpeningForChecks (true);
+            std::vector<float> outL (64, 0.0f), outR (64, 0.0f);
+            const float* none[1] = { nullptr };
+            float* out[2] = { outL.data(), outR.data() };
+            m->io.deviceBlock (none, 0, out, 2, 64);
+            m->setFilesOpeningForChecks (false);
+            test::check (m->recorderForChecks().samplesSkippedWhileOpening() == 64, "a block during the start is counted");
+            if (m->isRecording())
+                m->toggleRecord();
+            const auto& clips = m->session.tracks[(size_t) keys]->midiClips;
+            test::check (gErrors.empty() && clips.size() == 1 && clips[0].notes.size() == 1 && clips[0].notes[0].pitch == 60,
+                         test::fmt ("and the stop places the note played as a MIDI clip (%zu clips)", clips.size()));
+            // somewhere in the first block after the playhead's 4800, and earlier by the output's latency of 50: the input's 100 is no part of it
+            const double at = clips.empty() || clips[0].notes.empty() ? -1.0
+                            : m->session.tempo.beatsToSamples (m->session.tempo.samplesToBeats ((double) clips[0].start) + clips[0].notes[0].startBeat);
+            test::check (at >= 4749.0 && at <= 4750.0 + 64.0, test::fmt ("where it was heard: in the 64 samples from 4750 (%.1f)", at));
+        }
         w->setDeviceForTest (fakeDevice());
 
         // ARM: the header's R button on track 0, the session on track 1; each track its own input, shown on its header
