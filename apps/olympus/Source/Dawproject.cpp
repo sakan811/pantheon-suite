@@ -97,7 +97,7 @@ public:
         for (const auto* l : arrangement->getChildWithTagNameIterator ("Lanes")) readLanes (*l, beats, {});
         for (auto& t : out.tracks)
             for (auto& a : t.automation)
-                std::stable_sort (a.points.begin(), a.points.end(), [] (const AutoPoint& x, const AutoPoint& y) { return x.beat < y.beat; });
+                std::stable_sort (a.points.begin(), a.points.end(), [] (const AutoPoint& x, const AutoPoint& y) { return x.beat < y.beat || (juce::exactlyEqual (x.beat, y.beat) && x.closes && ! y.closes); });
         if (const auto* markers = child (*arrangement, "Markers"))
         {
             const bool markerBeats = inBeats (*markers, "timeUnit", beats);
@@ -225,6 +225,7 @@ private:
         for (const auto* clips : l.getChildWithTagNameIterator ("Clips"))
             for (const auto* c : clips->getChildWithTagNameIterator ("Clip"))
             {
+                if (readPointsClip (*c, inBeats (*clips, "timeUnit", beats), owner)) continue;
                 if (owner.track < 0)
                 {
                     out.skipped.add ("clips on " + (owner.name.isNotEmpty() ? "'" + owner.name + "'" : juce::String ("a lane")) + " (no track of the import)");
@@ -358,8 +359,64 @@ private:
 
     // ---- automation ------------------------------------------------------------------------------------------------------------
 
+    // Where a clip of automation lies, in beats, and how its content's times become beats of the arrangement.
+    struct PointsWindow { double from = 0.0, to = 0.0, zero = 0.0; };   // zero: where the content's own time begins
+
+    double beatIn (const PointsWindow& w, double time, bool beats) const
+    {
+        return juce::jlimit (-TempoMap::kMaxBeat, TempoMap::kMaxBeat, w.zero + beatsOf (w.zero, time, beats));
+    }
+
+    // A clip that holds automation, not sound or notes. False when it is another kind of clip.
+    bool readPointsClip (const juce::XmlElement& c, bool beats, const Owner& owner)
+    {
+        if (child (c, "Points") == nullptr || child (c, "Notes") != nullptr || child (c, "Audio") != nullptr || child (c, "Warps") != nullptr || child (c, "Clips") != nullptr) return false;
+        const auto label = "the automation clip '" + nameAttr (c, owner.name) + "' on " + (owner.name.isNotEmpty() ? "'" + owner.name + "'" : juce::String ("a lane"));
+        if (! c.getBoolAttribute ("enable", true)) { out.skipped.add (label + " (switched off in the file, left out)"); return true; }
+        // to a millionth of a beat, so that a clip begins exactly where the one before it ends
+        const auto placed = [] (double beat) { return std::round (juce::jlimit (-TempoMap::kMaxBeat, TempoMap::kMaxBeat, beat) * 1.0e6) / 1.0e6; };
+        const bool contentBeats = inBeats (c, "contentTimeUnit", beats);
+        const double playStart = numberAttr (c, "playStart", 0.0);
+        PointsWindow w;
+        w.from = beatsOf (0.0, numberAttr (c, "time", 0.0), beats);
+        if (const auto duration = optionalAttr (c, "duration")) w.to = w.from + beatsOf (w.from, *duration, beats);
+        else w.to = w.from + beatsOf (w.from, stopOf (c).value_or (playStart) - playStart, contentBeats);
+        w.from = placed (w.from);
+        w.to = placed (w.to);
+        w.zero = juce::jlimit (-TempoMap::kMaxBeat, TempoMap::kMaxBeat, w.from + beatsOf (w.from, -playStart, contentBeats));
+        if (! (w.to > w.from)) { out.skipped.add (label + " (it has no length, left out)"); return true; }
+        const double loop = beatsOf (w.from, numberAttr (c, "loopEnd", 0.0) - numberAttr (c, "loopStart", 0.0), contentBeats);
+        if (loop > 0.0 && loop < w.to - w.from - 1.0e-3) out.skipped.add ("the loop of " + label + " (its points come in once)");
+        for (const auto* pts : c.getChildWithTagNameIterator ("Points")) readPoints (*pts, inBeats (*pts, "timeUnit", contentBeats), owner, &w);
+        return true;
+    }
+
+    // What is heard of the points of a clip: from its start, where its first value or its line already stands, to its end, where its last value stays.
+    std::vector<AutoPoint> within (std::vector<AutoPoint> all, const PointsWindow& w) const
+    {
+        std::stable_sort (all.begin(), all.end(), [] (const AutoPoint& x, const AutoPoint& y) { return x.beat < y.beat; });
+        const auto on = [this, &all] (size_t next, double beat)   // the line from the point before `next` to it, at `beat`: even in the unit of its lane
+        {
+            auto p = all[next - 1];
+            const auto time = [this, &p] (double b) { return p.inBeats ? b : tempo.beatsToSamples (b); };
+            if (! p.hold && next < all.size())
+                if (const double from = time (p.beat), whole = time (all[next].beat) - from; whole > 0.0) p.value += (all[next].value - p.value) * (time (beat) - from) / whole;
+            p.beat = beat;
+            return p;
+        };
+        std::vector<AutoPoint> heard;
+        size_t i = 0;
+        while (i < all.size() && all[i].beat <= w.from) ++i;
+        if (i > 0) heard.push_back (on (i, w.from));
+        else if (! all.empty()) { heard.push_back (all.front()); heard.back().beat = w.from; heard.back().hold = true; }
+        for (; i < all.size() && all[i].beat < w.to; ++i) heard.push_back (all[i]);
+        if (i > 0 && i < all.size() && ! heard.back().hold) { heard.push_back (on (i, w.to)); heard.back().closes = true; }
+        if (! heard.empty()) heard.back().hold = true;
+        return heard;
+    }
+
     // A curve goes to the track whose fader or pan its id names, wherever the lane stands; one that says "volume" or "pan" to its lane's track.
-    void readPoints (const juce::XmlElement& pts, bool beats, const Owner& owner)
+    void readPoints (const juce::XmlElement& pts, bool beats, const Owner& owner, const PointsWindow* clip = nullptr)
     {
         const auto* target = child (pts, "Target");
         const auto id = target != nullptr ? target->getStringAttribute ("parameter", pts.getStringAttribute ("target")) : pts.getStringAttribute ("target");
@@ -405,7 +462,7 @@ private:
             if (! e->hasTagName ("Point") && ! e->hasTagName ("RealPoint")) continue;
             const double value = e->getDoubleAttribute ("value", 0.0);
             AutoPoint a;
-            a.beat = beatsOf (0.0, numberAttr (*e, "time", 0.0), beats);
+            a.beat = clip != nullptr ? beatIn (*clip, numberAttr (*e, "time", 0.0), beats) : beatsOf (0.0, numberAttr (*e, "time", 0.0), beats);
             if (volume) a.value = volumeDb (value, decibel);
             else if (! byId) a.value = unit == "normalized" ? juce::jlimit (0.0, 1.0, value) : (juce::jlimit (-1.0, 1.0, value) + 1.0) * 0.5;
             else if (unit == "normalized" && p.unit != "normalized") a.value = juce::jlimit (0.0, 1.0, value);
@@ -416,6 +473,7 @@ private:
             a.inBeats = beats;
             points.push_back (a);
         }
+        if (clip != nullptr) points = within (std::move (points), *clip);
         const juce::String parameter = volume ? "volume" : "pan";
         if (points.empty()) { out.skipped.add ("automation of " + parameter + " on '" + tr.name + "' with no points"); return; }
         for (auto& a : tr.automation)
