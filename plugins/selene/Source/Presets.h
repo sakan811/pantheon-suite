@@ -227,20 +227,20 @@ inline const std::vector<ui::Preset>& presets()
 
         // ---- Strings (the physical model in place of oscillator 1; MIX at 0 leaves the string alone) ----
         { "Nylon Guitar",
-          { { id::stringType, 1.0f }, { id::stringPos, 0.22f }, { id::stringTouch, 0.35f }, { id::stringRing, 0.5f },
-            { id::stringPlay, 3.0f }, { id::stringBody, 0.65f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 14000.0f },
+          { { id::stringType, 1.0f }, { id::stringPos, 0.05f }, { id::stringTouch, 0.61f }, { id::stringRing, 0.5f },
+            { id::stringPlay, 3.0f }, { id::stringBody, 0.2f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 14000.0f },
             { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.05f },
-            { id::ampAttack, 1.0f }, { id::ampSustain, 1.0f }, { id::ampRelease, 120.0f }, { id::velAmp, 0.5f }, { id::chorusMode, 0.0f },
+            { id::ampAttack, 1.0f }, { id::ampSustain, 1.0f }, { id::ampRelease, 40.0f }, { id::velAmp, 0.5f }, { id::chorusMode, 0.0f },
             { id::echoMix, 0.0f } },
-          "Classical guitar plucked with the finger over the sound hole: round, warm and dry." },
+          "Classical guitar plucked with the finger: round, warm and dry, set to match recorded notes." },
 
         { "Steel Guitar",
-          { { id::stringType, 2.0f }, { id::stringPos, 0.12f }, { id::stringTouch, 0.75f }, { id::stringRing, 0.5f },
-            { id::stringBody, 0.6f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 18000.0f },
+          { { id::stringType, 2.0f }, { id::stringPos, 0.38f }, { id::stringTouch, 0.87f }, { id::stringRing, 0.5f },
+            { id::stringBody, 0.33f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 18000.0f },
             { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.05f },
-            { id::ampAttack, 1.0f }, { id::ampSustain, 1.0f }, { id::ampRelease, 140.0f }, { id::velAmp, 0.5f }, { id::chorusMode, 0.0f },
+            { id::ampAttack, 1.0f }, { id::ampSustain, 1.0f }, { id::ampRelease, 40.0f }, { id::velAmp, 0.5f }, { id::chorusMode, 0.0f },
             { id::echoMix, 0.0f } },
-          "Acoustic steel-string guitar with a plectrum: bright, long and full, for strummed and picked chords." },
+          "Acoustic steel-string guitar with a plectrum, set to match recorded phrases, for strummed and picked chords and for lines." },
 
         { "Clean Electric",
           { { id::stringType, 3.0f }, { id::stringPos, 0.16f }, { id::stringTouch, 0.65f }, { id::stringRing, 0.5f },

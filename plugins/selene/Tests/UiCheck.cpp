@@ -209,6 +209,49 @@ int main()
             std::printf ("    %-20s peak %.3f\n", q.getProgramName (i).toRawUTF8(), peak);
             silent += peak < 0.08f || peak > 0.7f || s.oscMix > 0.0f || s.subLevel > 0.0f ? 1 : 0;
         }
+        // The two acoustic guitars' presets, fingered or picked, are told apart by the top that rings on after the pluck.
+        for (const int play : { -1, 0 })
+        {
+            double top[2] = {};
+            for (int g = 0; g < 2; ++g)
+                for (int i = 0; i < q.getNumPrograms(); ++i)
+                    if (q.getProgramName (i) == (g == 0 ? "Nylon Guitar" : "Steel Guitar"))
+                        for (const int note : { 45, 57, 69 })
+                        {
+                            SeleneProcessor one;
+                            one.setPlayConfigDetails (0, 2, 48000.0, 512);
+                            one.prepareToPlay (48000.0, 512);
+                            one.setCurrentProgram (i);
+                            if (play >= 0)
+                                one.apvts.getParameter (id::stringPlay)->setValueNotifyingHost (0.0f);
+                            juce::AudioBuffer<float> buf (2, 512);
+                            juce::MidiBuffer midi;
+                            midi.addEvent (juce::MidiMessage::noteOn (1, note, 0.8f), 0);
+                            juce::IIRFilter high[5]; // steep, or the partials under 5 kHz count too
+                            for (auto& f : high)
+                                f.setCoefficients (juce::IIRCoefficients::makeHighPass (48000.0, 5000.0));
+                            double all = 1.0e-20, above = 1.0e-20;
+                            for (int b = 0; b < 48; ++b)
+                            {
+                                one.processBlock (buf, midi);
+                                midi.clear();
+                                for (int n = 0; n < 512; ++n)
+                                {
+                                    const float x = buf.getSample (0, n);
+                                    float y = x;
+                                    for (auto& f : high)
+                                        y = f.processSingleSampleRaw (y);
+                                    if (b >= 30)
+                                    {
+                                        all += x * x;
+                                        above += y * y;
+                                    }
+                                }
+                            }
+                            top[g] += 10.0 * std::log10 (above / all) / 3.0;
+                        }
+            check (top[1] > top[0] + 12.0, fmt ("presets, %s: a third of a second on, steel has %.0f dB of its tone above 5 kHz, nylon %.0f (12 apart)", play < 0 ? "as loaded" : "picked", top[1], top[0]));
+        }
         check (strings == 14 && silent == 0, fmt ("%d string presets: the string alone, each at a playable level", strings));
 
         // Preset step buttons (< / >) advance and wrap cleanly
