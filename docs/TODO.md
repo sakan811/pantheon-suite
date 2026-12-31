@@ -6,21 +6,24 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 
 ## aether
 
-- [ ] **bd92** hand: Listen to it on real music: no listening test has been done.
+- [x] **bd92** hand: Listen to it on real music: no listening test has been done. Done: the user, 31 December 2026, by ear on the listening page: fine, on a voice (Vocal Plate), a guitar (String Hall) and drums with bass (Drum Room)
 
 ## echo
 
-- [ ] **f0b5** hand: Listen to it on real music: no listening test has been done.
+- [x] **f0b5** hand: Listen to it on real music: no listening test has been done. Done: the user, 31 December 2026, by ear on the listening page: fine, on a voice (Vocal Slap), a guitar (Dotted Lead) and a saxophone (Worn Tape)
 
 ## harmonia
 
-- [ ] **4cc1** hand: Listen to it on a real voice: the tests use a synthetic one (`tune_wav` and `pitch_track` are the tools for it).
+- [x] **4cc1** hand: Listen to it on a real voice: the tests use a synthetic one (`tune_wav` and `pitch_track` are the tools for it). Done: the user, 31 December 2026, by ear on the listening page: women fine; a man good at the default settings, not at the hardest: an item of its own
+- [ ] **aa5e** fix: A man's fast ornaments at speed 0 and natural 0 do not sound right, while the default settings do (the user, 31 December 2026, by ear). Hard steps are what these settings ask for: find what is a fault beside them (warble at note changes, clicks). Known done: that is measured on this voice and gone, and the user finds the rest what the settings promise.
 
 ## selene
 
-- [ ] **1ef6** hand: Listen to the strings: they are checked by measurement only.
+- [x] **1ef6** hand: Listen to the strings: they are checked by measurement only. Done: the user, 31 December 2026, by ear on the listening page: cello, violin and string section sound clearly like a synth, nylon and steel guitar fine with a synth edge, bass fine: two items of their own
 - [x] **7684** fix: A stolen voice stops in one sample: every UNISON preset clicks at each chord change played legato (jumps to 0.22 of full scale, its steady sound has 0.02), as does POLY past 16 voices. Found while rendering for 1ef6. Known done: a stolen voice fades out, and no chord change is sharper than the sound around it. Proof: `selene check` Done: `selene check` passes at 0ea9c30 with uncommitted changes (linux): SeleneUiCheck PASSED (0 failures) (log: plugins/selene/build-fast/logs/SeleneUiCheck.log)
 - [x] **515a** check: The first MONO note after POLY, while a chord still sounds: Engine::noteOn sets the phases and filters of voice 0 to zero under it (lastMonoNote < 0), which may click. Find out with a test like SeleneTests [21]. Proof: `selene check` Done: `selene check` passes at f457c4c with uncommitted changes (linux): SeleneUiCheck PASSED (0 failures) (log: plugins/selene/build-fast/logs/SeleneUiCheck.log)
+- [ ] **d5f0** work: Solo Cello, Solo Violin and String Section sound clearly like a synth (the user, 31 December 2026, by ear). Known done: what a bowed string has and they lack is named by measurement against recordings (the body's resonances, the bow's noise, vibrato and level that move together, the attack), the presets have it, and the user hears a string.
+- [ ] **41d1** work: The nylon and steel guitar presets sound fine but with a synth's edge (the user, 31 December 2026, by ear). Known done: the edge is found by measurement against a recorded guitar and gone, and the user no longer hears it.
 
 ## themis
 
@@ -50,7 +53,9 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 
 ## orpheus
 
-- [ ] **a40c** hand: Listen to TRANSITION and to large shifts on a real singer: both are checked by measurement only.
+- [x] **a40c** hand: Listen to TRANSITION and to large shifts on a real singer: both are checked by measurement only. Done: the user, 31 December 2026, by ear on the listening page: only TRANSITION 0 sounds ok; women moved in pitch sound fine, a man does not: two items of their own
+- [ ] **6a58** fix: TRANSITION 1 sounds worse than TRANSITION 0 on two real women's voices with every note corrected (the user, 31 December 2026, by ear). Find what it does to the start of a note. Known done: the user finds it as good as 0, or its range ends where it still sounds right.
+- [ ] **d309** fix: A man's voice moved in pitch does not sound right, 7 semitones up or 5 down, where women moved 5 up, 7 and 12 down sound fine (the user, 31 December 2026, by ear, on a singer of South Indian ornaments). Known done: the cause is measured on that voice against the women's, a test has it, and the user finds it right.
 
 ## suite
 

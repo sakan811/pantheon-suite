@@ -105,7 +105,8 @@ in ──┬──────────────────────�
 - **Low end:** without **LOW CUT** the bass piles up in the repeats.
 - **Tempo:** a synced note longer than `4 s` is halved until it fits; a host that says no tempo gives `120 BPM`.
 - **Ping-pong is mono in:** left and right are summed before they take turns.
-- **Platform verification:** no listening test has been done. It builds on Linux and macOS, and its VST3 passes the host check on macOS, where its AU passes `auval`. See [CI & platform status](../../docs/conventions.md#licence-and-ci-in-detail).
+- **Listening:** one person found it fine by ear on a voice, a guitar and a saxophone, with one preset each.
+- **Platform verification:** it builds on Linux and macOS, and its VST3 passes the host check on macOS, where its AU passes `auval`. See [CI & platform status](../../docs/conventions.md#licence-and-ci-in-detail).
 
 ## Build & develop
 
