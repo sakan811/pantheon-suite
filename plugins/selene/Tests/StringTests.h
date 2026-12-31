@@ -743,7 +743,7 @@ inline void stringChecks()
         check (rub > -52.5 && rub < -40.0, fmt ("violin: the bow's rub through the wood is %.1f dB against the tone (-52.5 to -40)", rub));
     }
 
-    std::printf ("\n[24] PLAY: six ways to play a string, by the knob or by the low keys C0 to F0\n");
+    std::printf ("\n[24] PLAY: ten ways to play a string, by the knob or by the low keys C0 to A0\n");
     {
         constexpr double fs = 48000.0;
         constexpr int kBlock = 480;
@@ -809,7 +809,7 @@ inline void stringChecks()
                 const double byKey = levelDb (y, fs, 0.4, 1.0), byKnob = levelDb (x[(size_t) k], fs, 0.3, 0.9);
                 wrong += std::fabs (byKey - byKnob) < 1.5 && std::fabs (partialDb (y, fs, hzOf (57), 0.4) - partialDb (x[(size_t) k], fs, hzOf (57), 0.3)) < 3.0 ? 0 : 1;
             }
-            check (silent && wrong == 0, fmt ("%s: keys C0 to F0 make no sound and choose what the knob does (%d of 6 differ)", name, wrong));
+            check (silent && wrong == 0, fmt ("%s: keys C0 to A0 make no sound and choose what the knob does (%d of 10 differ)", name, wrong));
 
             check (levelDb (x[1], fs, 0.5, 0.7) < levelDb (normal, fs, 0.5, 0.7) - 12.0, fmt ("%s, short: half a second in, under a held key, it is %.0f dB weaker than a long note", name, levelDb (normal, fs, 0.5, 0.7) - levelDb (x[1], fs, 0.5, 0.7)));
 
@@ -844,10 +844,42 @@ inline void stringChecks()
                 low = std::min (low, levelDb (y, fs, 0.02, 0.12));
                 high = std::max (high, levelDb (y, fs, 0.02, 0.12));
             }
-            check (high - low < 12.0, fmt ("%s: the first tenth of a second of all six lies within %.1f dB (limit 12)", name, high - low));
+            check (high - low < 12.0, fmt ("%s: the first tenth of a second of them all lies within %.1f dB (limit 12)", name, high - low));
         }
 
         // a held note goes on as it began; only the next one is played the new way
+        // Picked and fingered, bend and vibrato: what a guitarist's hands do
+        for (const auto type : { StringType::nylon, StringType::steel, StringType::electric, StringType::violin })
+        {
+            const char* name = type == StringType::nylon ? "nylon" : type == StringType::steel ? "steel" : type == StringType::electric ? "electric" : "violin";
+            const bool bow = type == StringType::violin;
+            const auto way = [&] (StringPlay play) { return run (stringOf (type, play), 150, { { 0, on (69) } }); };
+            const auto top = [&] (const std::vector<double>& x) { return aboveDb (std::vector<double> (x.begin(), x.begin() + (long) (0.3 * fs)), fs, 2500.0, 0.0); };
+            const auto finger = way (StringPlay::fingered), pick = way (StringPlay::picked);
+            if (bow)
+                check (finger == way (StringPlay::plucked) && pick == finger, "violin: picked and fingered are plucked");
+            else
+                check (top (pick) > top (finger) + 6.0, fmt ("%s: picked has %.0f dB more above 2.5 kHz than fingered (6 at least)", name, top (pick) - top (finger)));
+
+            const auto bent = way (StringPlay::bend), swung = way (StringPlay::vibrato), still = way (StringPlay::longNote);
+            if (! bow)
+                check (std::fabs (centsOff (bent, fs, hzOf (67), 0.01)) < 25.0, fmt ("%s, bend: it is struck a whole tone low (%.0f cents off that)", name, centsOff (bent, fs, hzOf (67), 0.01)));
+            check (std::fabs (firstPartialCentsOff (bent, fs, hzOf (69), 0.35)) < 8.0, fmt ("%s, bend: a third of a second on it is at the note (%.1f cents off)", name, firstPartialCentsOff (bent, fs, hzOf (69), 0.35)));
+            const auto width = [&] (const std::vector<double>& x, double from, double to)
+            {
+                double low = 1000.0, high = -1000.0;
+                for (double t = from; t < to; t += 0.012)
+                {
+                    const double c = centsOff (x, fs, hzOf (69), t);
+                    low = std::min (low, c);
+                    high = std::max (high, c);
+                }
+                return high - low;
+            };
+            const double late = width (swung, 0.6, 1.2), early = width (swung, 0.02, 0.1), plain = width (still, 0.6, 1.2);
+            check (late > 20.0 && late < 100.0 && early < 0.6 * late && plain < 0.5 * late, fmt ("%s, vibrato: it swings over %.0f cents, %.0f as it starts, and a long note over %.0f (20 to 100, growing)", name, late, early, plain));
+        }
+
         const auto keyed = stringOf (StringType::cello, StringPlay::keys);
         const auto plain = run (keyed, 100, { { 0, on (57) } }), pressed = run (keyed, 100, { { 0, on (57) }, { 40, on (kFirstPlayKey + 1) }, { 45, off (kFirstPlayKey + 1) } });
         check (plain == pressed, "a key pressed under a held note leaves that note alone, bit for bit");

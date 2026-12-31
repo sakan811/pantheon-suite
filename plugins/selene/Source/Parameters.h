@@ -37,7 +37,7 @@ inline const juce::StringArray lfoWaveNames { "Sine", "Triangle", "Square", "S&H
 inline const juce::StringArray chorusModeNames { "Off", "Mode I", "Mode II", "I + II" };
 
 inline const juce::StringArray stringTypeNames { "Off", "Nylon Gtr", "Steel Gtr", "Elec Gtr", "Elec Bass", "Upright", "Violin", "Viola", "Cello", "Dbl Bass", "Pizzicato" };
-inline const juce::StringArray stringPlayNames { "Long", "Short", "Tremolo", "Plucked", "Muted", "Harmonic", "Keys C0-F0" };
+inline const juce::StringArray stringPlayNames { "Long", "Short", "Tremolo", "Plucked", "Muted", "Harmonic", "Picked", "Fingered", "Bend", "Vibrato", "Keys C0-A0" };
 
 inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 {

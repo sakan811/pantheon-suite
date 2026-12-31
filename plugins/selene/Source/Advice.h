@@ -48,7 +48,7 @@ inline std::vector<ui::Note> adviceFor (const AdviceInput& in)
         if (specOf (p.string.type).bowed && p.voiceMode == VoiceMode::poly)
             info ("One bow plays one line: MONO slurs from note to note, UNISON is a section.");
         if (p.string.play == StringPlay::keys)
-            info ("PLAY is on Keys: C0 to F0 (MIDI 12 to 17) choose how the next notes are played.");
+            info ("PLAY is on Keys: C0 to A0 (MIDI 12 to 21) choose how the next notes are played.");
     }
 
     return ui::ordered (std::move (notes));
@@ -68,7 +68,7 @@ inline const char* guideText()
            "STRING\n"
            "TYPE puts a physical string in place of OSC 1: plucked guitars and basses, or bowed violin to double bass. "
            "PLACE is where it is touched, TOUCH the finger, plectrum or bow pressure, RING how long it lasts, BODY the wood or the cabinet. "
-           "PLAY is how: long, short, tremolo, plucked, muted or harmonic; on Keys the low keys C0 to F0 choose (MIDI notes 12 to 17). "
+           "PLAY is how: long, short, tremolo, plucked, muted, harmonic, picked, fingered, with a bend or with vibrato; on Keys the low keys C0 to A0 choose (MIDI notes 12 to 21). "
            "OSC 2 MIX and SUB at 0% leave the string alone; keep AMP ATTACK short so a pluck is not cut off.\n\n"
            "NOT FOR\n"
            "Replacing a recorded orchestra, or wavetable and granular resynthesis: the strings are a model of a string and a body, not samples.";

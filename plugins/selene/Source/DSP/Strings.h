@@ -26,8 +26,8 @@ enum class StringType { off = 0, nylon, steel, electric, electricBass, uprightBa
 inline constexpr int kNumStringTypes = 11;
 
 // How the string is played. `keys`: the low keys choose among the others (kFirstPlayKey and up, one each).
-enum class StringPlay { longNote = 0, shortNote, tremolo, plucked, muted, harmonic, keys };
-inline constexpr int kNumPlays = 6, kFirstPlayKey = 12; // C0 to F0, below the lowest string of any instrument here
+enum class StringPlay { longNote = 0, shortNote, tremolo, plucked, muted, harmonic, picked, fingered, bend, vibrato, keys };
+inline constexpr int kNumPlays = 10, kFirstPlayKey = 12; // C0 to A0, below the lowest string of any instrument here
 
 struct StringParams
 {
@@ -192,6 +192,26 @@ public:
         return grown * grown * (3.0 - 2.0 * grown) * (1.0 + 0.18 * std::clamp (fast, -2.0, 2.0)) * std::sin (kPi2 * vibratoPhase);
     }
 
+    // Semitones under the note: a bend strikes a whole tone low and the finger pulls the string up to it; a bow slides there sooner.
+    double bend() const noexcept
+    {
+        if (play != StringPlay::bend)
+            return 0.0;
+        const bool slides = specOf (type).bowed;
+        const double t = std::clamp ((age - (slides ? 0.02 : 0.07)) / (slides ? 0.10 : 0.17), 0.0, 1.0);
+        return 2.0 * (t * t * (3.0 - 2.0 * t) - 1.0);
+    }
+
+    // Cents of the vibrato a guitarist's or a violinist's hand makes when it is asked for, against `cents` of the LFO.
+    double swing (double cents) const noexcept
+    {
+        if (play != StringPlay::vibrato)
+            return cents;
+        if (specOf (type).bowed)
+            return std::max (2.0 * cents, 28.0);
+        return cents + (type == StringType::nylon ? 22.0 : isGuitar (type) || type == StringType::electric ? 32.0 : 18.0);
+    }
+
     StringPlay playing() const noexcept { return play; }
     bool everyNoteIsAStroke() const noexcept { return play == StringPlay::shortNote || play == StringPlay::plucked; }
 
@@ -199,8 +219,9 @@ public:
     void setSize (double newSize) noexcept { size = newSize; }
 
     // One sample at `freq` Hz. `held`: the key or the pedal is down (the bow is on the string).
-    double next (double freq, const StringParams& p, bool held) noexcept
+    double next (double freq, const StringParams& knobs, bool held) noexcept
     {
+        const StringParams p = byHand (knobs);
         const auto& own = specOf (p.type);
         const auto& spec = own.bowed && play == StringPlay::plucked ? pluckedSpecOf (p.type) : own;
         if (p.type != type)
@@ -498,6 +519,22 @@ private:
         return n - nailLow;
     }
 
+    // A plectrum near the bridge or the soft of a finger near the middle, whatever the knobs say.
+    StringParams byHand (StringParams p) const noexcept
+    {
+        if (play == StringPlay::picked)
+        {
+            p.touch = std::max (p.touch, 0.9f);
+            p.position = std::max (0.06f, 0.65f * p.position);
+        }
+        else if (play == StringPlay::fingered)
+        {
+            p.touch = std::min (p.touch, 0.12f);
+            p.position = std::min (0.45f, 1.35f * p.position);
+        }
+        return p;
+    }
+
     static constexpr int kUpdateEvery = 32;
     static constexpr double kBowedCentre = 4.0; // the partial whose time through the loss tunes a bowed note best, from the first to the highest: measured
     static constexpr double kPi2 = 6.28318530717958647692;
@@ -630,7 +667,7 @@ private:
         if (pending)
         {
             const double touch = std::clamp ((double) p.touch, 0.0, 1.0), hz = spec.soft * std::pow (std::max (1.0, spec.hard) / std::max (1.0, spec.soft), 0.65 * touch + 0.35 * strength);
-            pluckCoeff = 1.0 - std::exp (-kPi2 * std::min (hz, 0.45 * fs) / fs);
+            pluckCoeff = 1.0 - std::exp (-kPi2 * std::min (play == StringPlay::fingered ? 0.55 * hz : hz, 0.45 * fs) / fs);
         }
     }
 
@@ -660,9 +697,10 @@ private:
                 knockAt = 0.0;
                 knockLength = 0.004 * fs;
                 knock = kKnock * small * strength;
-                tap = isGuitar (type) ? kTap * small * strength : 0.0;
+                const double pick = play == StringPlay::picked ? 1.6 : play == StringPlay::fingered ? 0.25 : 1.0;
+                tap = isGuitar (type) ? kTap * small * strength * (play == StringPlay::picked ? 0.6 : play == StringPlay::fingered ? 1.3 : 1.0) : 0.0;
                 tapFade = std::exp (-1.0 / (0.014 * fs));
-                nail = kNail * small * (type == StringType::steel ? 2.0 : isGuitar (type) ? 1.0 : 0.15) * strength * (0.4 + 0.6 * std::clamp ((double) p.touch, 0.0, 1.0));
+                nail = pick * kNail * small * (type == StringType::steel ? 2.0 : isGuitar (type) ? 1.0 : 0.15) * strength * (0.4 + 0.6 * std::clamp ((double) p.touch, 0.0, 1.0));
                 nailFade = std::exp (-1.0 / (0.004 * fs));
                 nailCoeff = 1.0 - std::exp (-kPi2 * std::min (3000.0, 0.4 * fs) / fs);
             }

@@ -228,8 +228,8 @@ SeleneEditor::SeleneEditor (SeleneProcessor& p)
       masterGain (p.apvts, id::masterGain, "MASTER", "Master output gain (-24 dB to +12 dB).", ui::Knob::Layout::below),
 
       stringType (p.apvts, id::stringType, "A string in place of Oscillator 1: plucked (guitars, basses, pizzicato) or bowed (violin to double bass).\nMIX at 0% is the string alone."),
-      stringPlay (p.apvts, id::stringPlay, "How the string is played, from the next note on. Keys: the low keys C0 to F0 (MIDI notes 12 to 17) choose, and make no sound:\n"
-                                           "C0 long, C#0 short, D0 tremolo, D#0 plucked, E0 muted, F0 harmonic."),
+      stringPlay (p.apvts, id::stringPlay, "How the string is played, from the next note on. Keys: the low keys C0 to A0 (MIDI notes 12 to 21) choose, and make no sound:\n"
+                                           "C0 long, C#0 short, D0 tremolo, D#0 plucked, E0 muted, F0 harmonic, F#0 picked, G0 fingered, G#0 bend, A0 vibrato."),
       stringPos (p.apvts, id::stringPos, "PLACE", "Where the string is plucked or bowed, from the bridge (thin, nasal) to its middle (round, hollow).", ui::Knob::Layout::below),
       stringTouch (p.apvts, id::stringTouch, "TOUCH", "Plucked: from the soft of a finger to a hard plectrum.\nBowed: how firmly the bow presses.", ui::Knob::Layout::below),
       stringRing (p.apvts, id::stringRing, "RING", "How long the string rings, from muted (a quarter of its own time) to four times as long. Bowed, the short half counts once the bow is lifted.", ui::Knob::Layout::below),

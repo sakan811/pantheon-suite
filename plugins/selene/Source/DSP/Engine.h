@@ -592,7 +592,7 @@ public:
                     const auto& prev = monoHeldNotes[(size_t) (monoHeldCount - 1)];
                     const bool ringsOn = stringOn && v.string.everyNoteIsAStroke(); // a short or plucked note is over: letting a key go strikes nothing
                     if (prev.note != v.note && ! ringsOn)
-                        v.string.trigger (prev.velocity, true, v.string.playing()); // a pull-off; none when a key under the sounding one is let go
+                        v.string.trigger (prev.velocity, true, v.string.playing() == StringPlay::bend ? StringPlay::longNote : v.string.playing()); // a pull-off, and nobody bends into one; none when a key under the sounding one is let go
                     v.channel = prev.channel;
                     v.note = prev.note;
                     if (! ringsOn)
@@ -756,10 +756,11 @@ public:
                 const double driftCutoffOct = driftSig * 0.10 * (double) params.drift;
 
                 // Under a bow the sine is a player's vibrato, each voice its own
-                const bool played = specOf (params.string.type).bowed && params.lfoWave == LfoWave::sine;
-                const double swingSemis = played ? v.string.vibrato (std::clamp ((double) params.lfoRateHz, 0.05, 20.0)) * effectivePitchLfoCents / 100.0 : lfoPitchSemis;
+                const bool asked = stringOn && v.string.playing() == StringPlay::vibrato, played = asked || (specOf (params.string.type).bowed && params.lfoWave == LfoWave::sine);
+                const double rate = asked ? std::clamp ((double) params.lfoRateHz, 4.5, 6.5) : std::clamp ((double) params.lfoRateHz, 0.05, 20.0);
+                const double swingSemis = played ? v.string.vibrato (rate) * v.string.swing (effectivePitchLfoCents) / 100.0 : lfoPitchSemis;
                 v.string.setSize (1.0 + 0.002 * v.unisonDetuneCents);
-                const double baseNote = v.currentMidiNote + (double) pitchBendSemis + swingSemis + (v.unisonDetuneCents + driftCents) / 100.0;
+                const double baseNote = v.currentMidiNote + (double) pitchBendSemis + (stringOn ? v.string.bend() : 0.0) + swingSemis + (v.unisonDetuneCents + driftCents) / 100.0;
                 const double freq1 = std::clamp (440.0 * std::pow (2.0, (baseNote - 69.0) / 12.0), 8.0, nyq);
                 const double freq2 = std::clamp (440.0 * std::pow (2.0, (baseNote + osc2OffsetSemis - 69.0) / 12.0), 8.0, nyq);
                 const double subFreq = freq1 * 0.5;
@@ -1152,6 +1153,8 @@ private:
         nextPlay = ! stringOn ? StringPlay::longNote : byKey ? keyPlay : params.string.play;
         if (nextPlay == StringPlay::plucked && ! specOf (params.string.type).bowed)
             nextPlay = StringPlay::longNote; // it is plucked already
+        if ((nextPlay == StringPlay::picked || nextPlay == StringPlay::fingered) && specOf (params.string.type).bowed)
+            nextPlay = StringPlay::plucked;
         shownPlay.store ((int) keyPlay, std::memory_order_relaxed);
         return taken;
     }
