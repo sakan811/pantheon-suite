@@ -109,15 +109,17 @@ def one(olympus, song, folder, mixes, name):
 
 
 def songs_in(folder):
-    """The .dawproject files, linked folders too, each folder once. A name with a dot first is hidden: a Mac leaves "._Song.dawproject" beside a song."""
+    """The .dawproject files, linked folders too, and the real path of each folder looked into (once each). A name with a dot first is hidden, a
+    folder's too: a Mac leaves "._Song.dawproject" beside a song."""
     found, met = [], set()
     for at, below, files in os.walk(folder, followlinks=True):
         if (real := os.path.realpath(at)) in met:
             below.clear()
             continue
         met.add(real)
+        below[:] = [b for b in below if not b.startswith(".")]
         found += [os.path.join(at, f) for f in files if f.lower().endswith(".dawproject") and not f.startswith(".")]
-    return sorted(found)
+    return sorted(found), met
 
 
 def main(songs_folder, mixes, folder):
@@ -125,13 +127,12 @@ def main(songs_folder, mixes, folder):
         print("no folder of songs: name it in OLYMPUS_DAWPROJECTS")
         return NOT_HERE
     songs_folder = os.path.abspath(songs_folder)
-    songs = songs_in(songs_folder)
+    songs, looked_into = songs_in(songs_folder)
     if not songs:
         print("no .dawproject in the folder")
         return NOT_HERE
     if mixes:
-        inside = os.path.realpath(songs_folder)
-        if os.path.commonpath([inside, os.path.realpath(mixes)]) == inside:
+        if any(os.path.commonpath([f, os.path.realpath(mixes)]) == f for f in looked_into):
             print("the folder for the mixes is inside the songs' folder, which is only read: name another")
             return 1
         os.makedirs(mixes, exist_ok=True)
