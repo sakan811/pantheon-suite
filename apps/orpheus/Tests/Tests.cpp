@@ -221,6 +221,22 @@ int main()
                 hissed += c.voiced[(size_t) i];
         }
         test::check (hissed == 0, test::fmt ("a hiss of 100 ms between two notes, 20 times, half of them over a constant offset, stays without a pitch (%d frames have one)", hissed));
+
+        // Mains hum is no slide either: in a window of one period of the voice it is like itself, but far quieter than the voice was.
+        int hummed = 0;
+        for (const double note : { 40.0, 45.0, 55.0, 69.0 })
+            for (const double hertz : { 50.0, 60.0 })
+                for (int k = 0; k < 6; ++k)
+                {
+                    auto v = test::sing ({ { 0.2, 0.4, note }, { 0.7, 0.4, note } }, 1.3);
+                    const double loud = test::rms (v.audio, 14400, 19200) * (k < 3 ? 0.251 : 0.126); // 15 and 21 dB under the voice; from 12 dB on the notes themselves are misread
+                    for (size_t i = 0; i < v.audio.size(); ++i)
+                        v.audio[i] += (float) (loud * std::sin (2.0 * M_PI * (hertz * (double) i / kRate + k / 6.0)));
+                    const auto c = measure (v.audio);
+                    for (int i = 124; i < 136; ++i)
+                        hummed += c.voiced[(size_t) i];
+                }
+        test::check (hummed == 0, test::fmt ("hum of 50 or 60 Hz under the whole recording has no pitch in a gap of 100 ms, 48 times (%d frames have one)", hummed));
     }
 
     // ---- [2] notes ------------------------------------------------------------------------------------------------------

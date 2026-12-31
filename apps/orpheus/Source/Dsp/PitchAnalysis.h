@@ -283,12 +283,25 @@ private:
     {
         constexpr double kStep = 1.0, kStepCost = 0.05, kBeyond = 3.0; // semitones a frame, its cost each, how far past both ends it may swing
         constexpr double kMeanLikeness = 0.6, kLeastLikeness = 0.25;   // hiss reaches 0.4 in a frame by chance, never on average
+        constexpr double kDeepest = 13.0; // dB under the notes around it: 154 of 155 slides in five recordings stay within 12; what is left in a gap (hum) is further down
         const double sr = c.sampleRate, dsr = sr / D;
         const double before = c.midi[(size_t) from - 1], after = c.midi[(size_t) to];
         const int shortest = std::max (2, (int) std::floor (dsr / std::min (settings.maxHz, midiToHz (std::max (before, after) + kBeyond))));
         const int longest = (int) std::ceil (dsr / std::max (settings.minHz, midiToHz (std::min (before, after) - kBeyond)));
         const int lags = longest - shortest + 1, frames = to - from;
         if (lags < 1)
+            return;
+        double left = -200.0, right = -200.0, level = 0.0; // the voice goes on through a slide; hum of a low pitch looks like one, but is all there is
+        for (int i = 0; i < 6; ++i)
+        {
+            if (from - 1 - i >= 0)
+                left = std::max (left, (double) c.levelDb[(size_t) (from - 1 - i)]);
+            if (to + i < c.numFrames())
+                right = std::max (right, (double) c.levelDb[(size_t) (to + i)]);
+        }
+        for (int f = from; f < to; ++f)
+            level += (double) c.levelDb[(size_t) f] / frames;
+        if (level < std::min (left, right) - kDeepest)
             return;
         std::vector<double> pitch ((size_t) lags), like ((size_t) (frames * lags)), total ((size_t) (frames * lags), -1.0e9);
         std::vector<int> back ((size_t) (frames * lags), -1);
