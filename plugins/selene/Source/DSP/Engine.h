@@ -9,7 +9,6 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
-#include <utility>
 #include <vector>
 
 // Plain C++20 polyphonic synthesizer engine: no JUCE headers, no heap allocations in process().
@@ -591,11 +590,13 @@ public:
                 {
                     // Legato return to previous held note
                     const auto& prev = monoHeldNotes[(size_t) (monoHeldCount - 1)];
-                    if (prev.note != v.note)
+                    const bool ringsOn = v.string.everyNoteIsAStroke(); // a short or plucked note is over: letting a key go strikes nothing
+                    if (prev.note != v.note && ! ringsOn)
                         v.string.trigger (prev.velocity, true, v.string.playing()); // a pull-off; none when a key under the sounding one is let go
                     v.channel = prev.channel;
                     v.note = prev.note;
-                    v.targetMidiNote = (double) prev.note;
+                    if (! ringsOn)
+                        v.targetMidiNote = (double) prev.note;
                     v.velocity = prev.velocity;
                     v.keyHeld = true;
                     v.sustained = false;
@@ -1134,15 +1135,22 @@ private:
         const int key = ev.data1 - kFirstPlayKey;
         const bool inRange = key >= 0 && key < kNumPlays, down = ev.type == MidiEvent::Type::noteOn && ev.value > 0.0f;
         const bool byKey = params.string.type != StringType::off && params.string.play == StringPlay::keys;
+        const uint32_t channelBit = 1u << (ev.channel & 15);
         bool taken = false;
         if (inRange && down && byKey)
         {
             keyPlay = (StringPlay) key;
-            playKeyDown[(size_t) key] = taken = true;
+            playKeyDown[(size_t) key] |= channelBit;
+            taken = true;
         }
         else if (inRange && ! down)
-            taken = std::exchange (playKeyDown[(size_t) key], false);
+        {
+            taken = (playKeyDown[(size_t) key] & channelBit) != 0;
+            playKeyDown[(size_t) key] &= ~channelBit;
+        }
         nextPlay = params.string.type == StringType::off ? StringPlay::longNote : byKey ? keyPlay : params.string.play;
+        if (nextPlay == StringPlay::plucked && ! specOf (params.string.type).bowed)
+            nextPlay = StringPlay::longNote; // it is plucked already
         shownPlay.store ((int) keyPlay, std::memory_order_relaxed);
         return taken;
     }
@@ -1318,7 +1326,7 @@ private:
     std::array<Voice, 2 * kMaxVoices> fading {}; // twice as many, for a chord played by hand that steals from itself: stolen voices on their way out; not counted, and no key reaches them
     std::array<HeldMonoNote, 128> monoHeldNotes {};
     StringPlay nextPlay = StringPlay::longNote, keyPlay = StringPlay::longNote;
-    std::array<bool, (size_t) kNumPlays> playKeyDown {};
+    std::array<uint32_t, (size_t) kNumPlays> playKeyDown {}; // one bit a channel
     int monoHeldCount = 0;
     bool sustainPedal = false;
     float modWheel = 0.0f;

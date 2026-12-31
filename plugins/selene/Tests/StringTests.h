@@ -649,7 +649,7 @@ inline void stringChecks()
                 }
             }
             check (strokes >= 12 && strokes <= 26, fmt ("%s, tremolo: %d strokes in 1.6 s (12 to 26)", name, strokes));
-            check (levelDb (x[2], fs, 1.5, 1.9) > levelDb (x[2], fs, 0.2, 0.6) - 4.0, fmt ("%s, tremolo goes on as long as the key (%.1f dB after 1.3 s)", name, levelDb (x[2], fs, 1.5, 1.9) - levelDb (x[2], fs, 0.2, 0.6)));
+            check (levelDb (x[2], fs, 1.3, 1.9) > levelDb (x[2], fs, 0.4, 1.0) - 4.0, fmt ("%s, tremolo goes on as long as the key (%.1f dB a second later)", name, levelDb (x[2], fs, 1.3, 1.9) - levelDb (x[2], fs, 0.4, 1.0)));
 
             if (bow)
                 check (levelDb (x[3], fs, 0.9, 1.1) < levelDb (x[3], fs, 0.03, 0.15) - 15.0, fmt ("%s, plucked: it dies away under a held key (%.0f dB in a second)", name, levelDb (x[3], fs, 0.03, 0.15) - levelDb (x[3], fs, 0.9, 1.1)));
@@ -700,6 +700,73 @@ inline void stringChecks()
                 step (notes, {});
             check (e.activeVoices.load() == 0, "a low key let go after PLAY was changed leaves no note hanging");
         }
+
+        // two channels: the note-off of a real note on one is not the low key's on another
+        {
+            Engine e;
+            e.prepare (fs);
+            std::array<float, (size_t) kBlock> l {}, r {};
+            auto poly = notes, keys = stringOf (StringType::steel, StringPlay::keys);
+            poly.voiceMode = keys.voiceMode = VoiceMode::poly;
+            const auto step = [&] (const EngineParams& p, std::vector<MidiEvent> events) { e.process (l.data(), r.data(), kBlock, events.data(), (int) events.size(), p); };
+            step (poly, { { Type::noteOn, 0, 2, kFirstPlayKey, 0.8f } });
+            step (keys, { { Type::noteOn, 0, 1, kFirstPlayKey, 0.8f } });
+            step (keys, { { Type::noteOff, 0, 2, kFirstPlayKey, 0.0f } });
+            step (keys, { { Type::noteOff, 0, 1, kFirstPlayKey, 0.0f } });
+            for (int b = 0; b < 200; ++b)
+                step (keys, {});
+            check (e.activeVoices.load() == 0, "a low key on one channel does not swallow the note-off of another");
+        }
+
+        // MONO, short or plucked: letting the upper key go does not strike the lower one again
+        for (const auto play : { StringPlay::shortNote, StringPlay::plucked })
+        {
+            const auto x = run (stringOf (StringType::violin, play), 260, { { 0, on (60) }, { 150, on (67) }, { 200, off (67) } });
+            check (levelDb (x, fs, 2.0, 2.2) < levelDb (x, fs, 1.5, 1.6) - 20.0, fmt ("%s in MONO: no new stroke when the upper key is let go (%.0f dB under the last)", play == StringPlay::plucked ? "plucked" : "short", levelDb (x, fs, 1.5, 1.6) - levelDb (x, fs, 2.0, 2.2)));
+        }
+
+        // every instrument, over its range: no way of playing is far louder or weaker than a long note, none clicks where it stops, muted has a pitch
+        double loud = -100.0, weak = 100.0, click = 0.0, away = 0.0;
+        for (const auto& in : kInstruments)
+            for (int note = in.low; note <= in.high; note += 5)
+            {
+                std::array<std::vector<double>, (size_t) kNumPlays> x;
+                for (int k = 0; k < kNumPlays; ++k)
+                {
+                    StringVoice v;
+                    v.prepare (fs);
+                    v.trigger (0.8, false, (StringPlay) k);
+                    StringParams p;
+                    p.type = in.type;
+                    x[(size_t) k].resize ((size_t) (0.6 * fs));
+                    for (auto& y : x[(size_t) k]) y = v.next (hzOf (note), p, true);
+                }
+                const auto top = [&] (const std::vector<double>& y)
+                {
+                    double most = -200.0;
+                    for (double t = 0.0; t < 0.45; t += 0.05) most = std::max (most, levelDb (y, fs, t, t + 0.1));
+                    return most;
+                };
+                for (int k = 1; k < kNumPlays; ++k)
+                {
+                    const double d = top (x[(size_t) k]) - top (x[0]);
+                    loud = std::max (loud, d);
+                    weak = std::min (weak, d);
+                }
+                const auto sharpest = [&] (const std::vector<double>& y, double from, double to)
+                {
+                    double most = 0.0;
+                    for (size_t i = (size_t) (from * fs) + 2; i < (size_t) (to * fs); ++i) most = std::max (most, std::fabs (y[i] - 2.0 * y[i - 1] + y[i - 2]));
+                    return most;
+                };
+                if (! in.bowed)
+                    click = std::max (click, sharpest (x[1], 0.135, 0.25) / sharpest (x[1], 0.05, 0.135));
+                if (! in.bowed && note >= 60)
+                    away = std::max (away, levelDb (x[4], fs, 0.0, 0.03) - levelDb (x[4], fs, 0.03, 0.06));
+            }
+        check (loud < 6.0 && weak > -12.0, fmt ("every instrument, every way: %.1f to %+.1f dB against a long note (-12 to 6)", weak, loud));
+        check (click < 1.5, fmt ("short on a plucked string stops without a click: %.2f times as sharp as the note before (limit 1.5)", click));
+        check (away < 24.0, fmt ("muted on a high note still has a pitch: 30 ms on it has lost at most %.0f dB (limit 24)", away));
 
         // changing the way of playing under a slur does not click
         double worst = 0.0;

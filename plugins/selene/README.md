@@ -98,7 +98,7 @@ MIDI (Note, Vel, PB, CC1/CC64, C3–B4 Audition)
 
 ### Measured
 
-- **`SeleneTests` (`21` groups at `48 kHz` + `44.1 / 96 kHz`):**
+- **`SeleneTests` (`24` groups at `48 kHz` + `44.1 / 96 kHz`):**
   - `[1–3]` NoteOn/Off decays to `< 1e-6` with `0` active voices; `16`-voice polyphony & stealing; Mono glide (`523.25 Hz` within `3 Hz`); `4`-voice stereo Unison spread.
   - `[4–6]` LP24 rolls off `> 12 dB` steeper than LP12; HP12 vs LP12 separation; bipolar filter env (`±`); Osc 2 linear FM (`> 30 dB` 3rd harmonic lift), `-1 oct` Sub (`> 30 dB` lift), white Noise (`> 25 dB` floor).
   - `[7–10]` Chorus `Off` transparent (`< 1e-6` stereo diff) vs `Mode I` / `I+II` stereo motion (`diff > 20`); Stereo Tape Echo taps; `CC64` Sustain hold/release; Pitch Bend (`440 → 493.88 Hz` within `2.5 Hz`).
@@ -123,7 +123,7 @@ MIDI (Note, Vel, PB, CC1/CC64, C3–B4 Audition)
 
 #### Keyswitches
 
-With `Play` on `Keys C0-F0`, six keys below every instrument's range choose how the next notes are played. They make no sound, the choice stays until another key is pressed, and a note that is held goes on as it began. Some programs name the octaves differently, so go by the MIDI number.
+With `Play` on `Keys C0-F0`, six keys below every instrument's range choose how the next notes are played. They make no sound, the choice stays until another key is pressed (loading a project, bypass and a new sample rate go back to Long, so put a key at the start of the part), and a note that is held goes on as it began. Some programs name the octaves differently, so go by the MIDI number.
 
 | Key | MIDI note | Way | Bowed | Plucked |
 |---|---|---|---|---|
