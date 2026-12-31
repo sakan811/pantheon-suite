@@ -363,6 +363,20 @@ inline void stringChecks()
         }
         check (beats > 0.6 && beats < 4.0, fmt ("%s: the partials of the lower strings stray %.1f dB from a straight fall (0.6 to 4)", name, beats));
 
+        // note by note: a partial in a hole of the body must not swallow the note
+        double drop = 0.0;
+        int where = 0;
+        std::vector<double> levels;
+        for (int note = 45; note <= 83; ++note)
+            levels.push_back (levelDb (play (fs, p, note, 0.45), fs, 0.05, 0.4));
+        for (size_t i = 1; i + 1 < levels.size(); ++i)
+            if (const double d = 0.5 * (levels[i - 1] + levels[i + 1]) - levels[i]; d > drop)
+            {
+                drop = d;
+                where = 45 + (int) i;
+            }
+        check (drop < 3.0, fmt ("%s: no note drops out between its neighbours (at most %.1f dB, note %d; limit 3)", name, drop, where));
+
         const auto high = play (fs, p, 76, 0.5);
         const double f = hzOf (76), wood = partialDb (high, fs, type == StringType::nylon ? 204.0 : 196.0, 0.0, 0.05) - partialDb (high, fs, f, 0.05);
         check (wood > -30.0 && wood < -3.0, fmt ("%s: under a high E the wood knocks at its own low note, %.1f dB against the string (-30 to -3)", name, wood));

@@ -51,8 +51,8 @@ struct StringSpec
 inline const StringSpec& specOf (StringType type) noexcept
 {
     static constexpr StringSpec none { false, 1.0, 1.0, 220.0, 0.0, 0.0, 1000.0, 4000.0, 1.0, {} };
-    static constexpr StringSpec nylon { false, 3.2, 0.30, 196.0, 2.0e-5, 0.0, 900.0, 5500.0, 0.83, { { { 98.0, 10.0, 0.9 }, { 204.0, 14.0, 1.0 }, { 372.0, 16.0, 0.6 }, { 560.0, 18.0, 0.5 }, { 980.0, 9.0, 0.4 }, { 2300.0, 3.0, 0.35 } } } };
-    static constexpr StringSpec steel { false, 6.5, 0.90, 196.0, 9.0e-5, 0.0, 1800.0, 12000.0, 0.76, { { { 106.0, 11.0, 0.8 }, { 196.0, 14.0, 0.9 }, { 384.0, 16.0, 0.6 }, { 620.0, 16.0, 0.5 }, { 1150.0, 7.0, 0.4 }, { 3300.0, 2.5, 0.6 } } } };
+    static constexpr StringSpec nylon { false, 3.2, 0.30, 196.0, 2.0e-5, 0.0, 900.0, 5500.0, 0.69, { { { 98.0, 10.0, 0.9 }, { 204.0, 14.0, 1.0 }, { 372.0, 16.0, 0.6 }, { 560.0, 18.0, 0.5 }, { 980.0, 9.0, 0.4 }, { 2300.0, 3.0, 0.35 } } } };
+    static constexpr StringSpec steel { false, 6.5, 0.90, 196.0, 9.0e-5, 0.0, 1800.0, 12000.0, 0.64, { { { 106.0, 11.0, 0.8 }, { 196.0, 14.0, 0.9 }, { 384.0, 16.0, 0.6 }, { 620.0, 16.0, 0.5 }, { 1150.0, 7.0, 0.4 }, { 3300.0, 2.5, 0.6 } } } };
     static constexpr StringSpec electric { false, 9.0, 1.10, 196.0, 7.0e-5, 0.23, 1800.0, 11000.0, 1.0, { { { 110.0, 1.6, 0.5 }, { 380.0, 1.2, 0.2 }, { 2600.0, 1.4, 0.9 }, { 3900.0, 2.5, 0.5 }, {}, {} } } };
     static constexpr StringSpec electricBass { false, 8.0, 0.35, 73.4, 1.0e-4, 0.17, 700.0, 6000.0, 1.0, { { { 75.0, 1.4, 0.7 }, { 250.0, 1.2, 0.2 }, { 900.0, 1.4, 0.4 }, { 2400.0, 1.8, 0.4 }, {}, {} } } };
     static constexpr StringSpec uprightBass { false, 2.0, 0.09, 65.4, 4.0e-5, 0.0, 450.0, 3200.0, 1.0, { { { 62.0, 8.0, 0.9 }, { 101.0, 10.0, 0.9 }, { 172.0, 12.0, 0.6 }, { 270.0, 10.0, 0.5 }, { 520.0, 6.0, 0.4 }, { 1200.0, 3.0, 0.3 } } } };
@@ -191,7 +191,11 @@ public:
             wet *= evened;
         }
         else if (isGuitar (type))
-            wet = (1.0 - 0.5 * amount) * out + amount * box.next (out + thump()) + scrape();
+        {
+            wet = (1.0 - 0.5 * amount) * out + amount * box.next (out + thump());
+            evened += (evenedTo - evened) * evenedStep;
+            wet = evened * wet + scrape();
+        }
         else
         {
             double sum = 0.0;
@@ -257,7 +261,7 @@ private:
     struct Box
     {
         static constexpr size_t kModes = 40;
-        std::array<double, kModes> a1 {}, a2 {}, a3 {}, gain {}, s1 {}, s2 {};
+        std::array<double, kModes> a1 {}, a2 {}, a3 {}, gain {}, s1 {}, s2 {}, tuned {}, damp {}; // tuned: tan (pi hz / fs)
         StringType type = StringType::off;
         double size = 0.0;
 
@@ -285,11 +289,26 @@ private:
                 }
                 m.hz /= size;
                 const double g = std::tan (0.5 * kPi2 * std::min (m.hz, 0.42 * fs) / fs), k = 1.0 / m.q;
+                tuned[i] = g;
+                damp[i] = k;
                 a1[i] = 1.0 / (1.0 + g * (g + k));
                 a2[i] = g * a1[i];
                 a3[i] = g * a2[i];
                 gain[i] = m.hz < 0.42 * fs ? m.gain * k : 0.0;
             }
+        }
+        // How much louder or softer the body makes a tone of `hz`, with `dry` of the bare string beside `share` of the body.
+        double loudnessAt (double hz, double dry, double share, double fs) const noexcept
+        {
+            const double w = std::tan (0.5 * kPi2 * std::min (hz, 0.42 * fs) / fs);
+            double re = dry, im = 0.0;
+            for (size_t i = 0; i < kModes; ++i)
+            {
+                const double x = w / tuned[i], a = 1.0 - x * x, b = damp[i] * x, scale = share * gain[i] * x / (a * a + b * b);
+                re += scale * b;
+                im += scale * a;
+            }
+            return std::hypot (re, im);
         }
         double next (double x) noexcept
         {
@@ -429,7 +448,22 @@ private:
             wander (fast, 7.0);
         }
         else if (isGuitar (type))
+        {
             box.set (type, 1.0, spec, fs);
+            if (pending)
+            {
+                // A note whose first partial falls into a hole of the body is played as loud as its neighbours: from what the body does to its first
+                // three partials, once, when it starts, so that the string still beats and dies as it likes.
+                const double share = std::clamp ((double) p.body, 0.0, 1.0), dry = 1.0 - 0.5 * share;
+                double power = 0.0;
+                for (int n = 1; n <= 3; ++n)
+                    power += std::pow (box.loudnessAt (n * f, dry, share, fs), 2.0) / (1.36 * n * n);
+                evenedTo = std::clamp (std::pow (power, -0.4), 0.5, 2.5);
+                evenedStep = 1.0 - std::exp (-1.0 / (0.005 * fs));
+                if (! slurred)
+                    evened = evenedTo;
+            }
+        }
         else
             for (size_t i = 0; i < body.size(); ++i)
                 body[i].set (spec.body[i], fs);
@@ -591,7 +625,7 @@ private:
     Box box;
     std::vector<float> air;
     int airWrite = 0;
-    double size = 1.0, slow = 0.0, fast = 0.0, vibratoPhase = 0.0, vibratoAge = 0.0, bareLevel = 0.0, wetLevel = 0.0, evened = 1.0;
+    double size = 1.0, slow = 0.0, fast = 0.0, vibratoPhase = 0.0, vibratoAge = 0.0, bareLevel = 0.0, wetLevel = 0.0, evened = 1.0, evenedTo = 1.0, evenedStep = 0.0;
     double dcIn = 0.0, dcOut = 0.0, dcCoeff = 0.998;
     uint32_t rng = 0x2545f491u;
 };
