@@ -450,8 +450,12 @@ public:
             //Silence any other voices if switched from poly/unison
             for (size_t i = 1; i < voices.size(); ++i)
                 cut (i);
+            // So does one of poly or unison in the first place: carried on, its phase, its place and its level would jump.
+            if (! voices[0].mono)
+                cut (0);
 
             Voice& v = voices[0];
+            v.mono = true;
             const bool retrigger = ! v.active || v.ampEnv.stage == detail::Adsr::Stage::idle || (! wasHeld);
             if (! v.active || lastMonoNote < 0)
             {
@@ -514,6 +518,7 @@ public:
                 v.panL = (float) std::cos (panAngle);
                 v.panR = (float) std::sin (panAngle);
                 v.unisonDetuneCents = kDetuneOffsets[(size_t) u] * 14.0;
+                v.gain = 0.22;
                 v.triggerOrder = nextTriggerOrder++;
                 v.noteGroup = group;
                 v.ampEnv.gateOn (true);
@@ -701,7 +706,6 @@ public:
             const double driveAmt = std::clamp ((double) params.drive, 0.0, 1.0);
             const double preGain = 1.0 + driveAmt * 2.5;
             const double k = detail::svfDamping (params.filterMode, (double) params.resonance);
-            const double voiceGainScale = (params.voiceMode == VoiceMode::unison) ? 0.22 : 0.32;
 
             double sumL = 0.0;
             double sumR = 0.0;
@@ -804,7 +808,7 @@ public:
                 }
 
                 const double velAmpScale = (1.0 - (double) params.velAmp) + (double) params.velAmp * (double) v.velocity;
-                const double vOut = filtered * ampEnv * velAmpScale * voiceGainScale * stealGain;
+                const double vOut = filtered * ampEnv * velAmpScale * v.gain * stealGain;
                 sumL += vOut * (double) v.panL;
                 sumR += vOut * (double) v.panR;
             }
@@ -867,6 +871,8 @@ private:
         bool active = false;
         bool keyHeld = false;
         bool sustained = false;
+        bool mono = false;  // started by a mono note
+        double gain = 0.32; // of the mode it started in; a change of mode is not to jump under it
         int channel = 0;
         int note = 60;
         float velocity = 0.0f;
@@ -895,6 +901,8 @@ private:
             active = false;
             keyHeld = false;
             sustained = false;
+            mono = false;
+            gain = 0.32;
             channel = 0;
             note = 60;
             velocity = 0.0f;

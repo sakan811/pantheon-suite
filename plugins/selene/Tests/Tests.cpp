@@ -611,6 +611,33 @@ int main()
         smooth ("Unison of bowed strings", VoiceMode::unison, 4, true, 0, true, 2.5);
         smooth ("Poly, 12 notes over 12 that ring", VoiceMode::poly, 12, true, 0, false, 2.5);
 
+        // Changed to mono while a chord of poly or unison sounds: its first note may take the voices, not cut them.
+        for (const VoiceMode before : { VoiceMode::poly, VoiceMode::unison })
+        {
+            Engine e;
+            e.prepare (kFs);
+            auto p = cleanSynthParams();
+            p.osc1Wave = OscWave::sine;
+            p.ampAttackMs = 60.0f;
+            p.ampReleaseMs = 900.0f;
+            p.voiceMode = before;
+            const auto first = render (e, 14400, { { MidiEvent::Type::noteOn, 0, 0, 40, 0.8f }, { MidiEvent::Type::noteOn, 0, 0, 47, 0.8f } }, p);
+            const auto held = render (e, 14400, {}, p);
+            p.voiceMode = VoiceMode::mono;
+            const auto mono = render (e, 4800, { { MidiEvent::Type::noteOn, 100, 0, 45, 0.8f } }, p);
+            std::vector<float> change (held.l.end() - 2, held.l.end()); // with the join: the mode changes before the note comes
+            change.insert (change.end(), mono.l.begin(), mono.l.end());
+            const auto corner = [] (const std::vector<float>& x, size_t from, size_t to)
+            {
+                double most = 1e-9;
+                for (size_t i = from; i < to; ++i)
+                    most = std::max (most, std::fabs ((double) x[i + 1] - 2.0 * x[i] + x[i - 1]));
+                return most;
+            };
+            const double sound = std::max (corner (first.l, 1, 14399), corner (held.l, 1, 14399)), ratio = corner (change, 1, change.size() - 1) / sound;
+            check (ratio < 2.5, fmt ("%s to mono: the change is %.1f times as sharp as the sound before (under 2.5)", before == VoiceMode::poly ? "Poly" : "Unison", ratio));
+        }
+
         // A voice on its way out is one more that All Sound Off has to stop.
         Engine e;
         e.prepare (kFs);
