@@ -970,6 +970,12 @@ void mcpAnalyzeAudioChecks()
         const double partly = apart (curveOf (joined (pink, outOfPhase (dull))), curveOf (joined (pink, scaled (dull, 0.0f))));
         test::check (partly <= 0.01, test::fmt ("a part without a mid adds nothing to a file that has one elsewhere (%.4f dB)", partly));
 
+        // The gate runs with the song: before the loud part a passage 50 dB down is the sound, after it the tail of a fade
+        const auto far = scaled (dull, 0.00316f);
+        const double intro = apart (curveOf (joined (far, pink)), curveOf (joined (dull, pink))), outro = apart (curveOf (joined (pink, far)), curveOf (joined (pink, scaled (dull, 0.0f))));
+        test::check (intro <= 0.3, test::fmt ("an intro 50 dB below the song counts as much as one at its level (%.2f dB)", intro));
+        test::check (outro <= 0.3, test::fmt ("... and the same passage at the end does not count (%.2f dB)", outro));
+
         juce::AudioBuffer<float> mono (1, song.getNumSamples());
         mono.copyFrom (0, 0, song, 0, 0, song.getNumSamples());
         const double asMono = apart (curveOf (mono), curveOf (song));

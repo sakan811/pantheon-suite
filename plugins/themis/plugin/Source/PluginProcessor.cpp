@@ -631,7 +631,7 @@ void ThemisProcessor::learnFromFiles (const juce::Array<juce::File>& files, std:
                 tracks.push_back (arr);
             }
             else
-                failed.add (file.getFileName() + " (too short or silent)");
+                failed.add (file.getFileName() + (trackAnalyzer.hasMonoFoldData() ? " (left and right are out of phase)" : " (too short or silent)"));
         }
 
         juce::String error;

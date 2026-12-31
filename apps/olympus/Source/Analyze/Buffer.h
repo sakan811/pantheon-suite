@@ -9,6 +9,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include <pantheon/dsp/BandPower.h>
 #include <pantheon/dsp/Biquad.h>
+#include <pantheon/dsp/TonalAverage.h>
 
 #include <algorithm>
 #include <array>
@@ -227,7 +228,7 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
             }
             pwr /= static_cast<double> (std::max (1, numSamples));
             framePowers[0] = pwr;
-            if (pwr >= 1e-9) // >= -90 dBFS
+            if (! pdsp::TonalGate::isSilent (pwr))
             {
                 activeFrameSum += pwr;
                 ++activeFrameCount;
@@ -255,7 +256,7 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
                 const size_t fi = static_cast<size_t> (f);
                 const double pwr = (chunkSums[fi] + chunkSums[fi + 1] + chunkSums[fi + 2] + chunkSums[fi + 3]) / static_cast<double> (fftSize);
                 framePowers[fi] = pwr;
-                if (pwr >= 1e-9) // >= -90 dBFS
+                if (! pdsp::TonalGate::isSilent (pwr))
                 {
                     activeFrameSum += pwr;
                     ++activeFrameCount;
@@ -266,31 +267,17 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
         if (activeFrameCount > 0)
         {
             const double meanFramePwr = activeFrameSum / static_cast<double> (activeFrameCount);
-            const double relThresh = meanFramePwr * std::pow (10.0, -35.0 / 10.0);
 
             std::vector<float> fftBufL (static_cast<size_t> (2 * fftSize), 0.0f);
             std::vector<float> fftBufR (static_cast<size_t> (2 * fftSize), 0.0f);
 
-            // The curve is averaged as Themis averages it, so that both judge alike against the shared targets: of the mid signal, and of every
-            // frame's shape, not its power, or a loud chorus would outweigh a quiet verse. Only a file without any mid is read by its channels' power.
-            // The gate stays the whole file's: Themis' runs with the song, so it counts a very quiet intro, which this leaves out.
-            struct ShapeAverage
-            {
-                std::array<double, kNumSpectrumBands> sum {};
-                int frames = 0;
-
-                void add (const std::array<double, kNumSpectrumBands>& bands, double total)
-                {
-                    if (total <= 0.0)
-                        return;
-                    for (size_t b = 0; b < sum.size(); ++b)
-                        sum[b] += bands[b] / total;
-                    ++frames;
-                }
-            };
-            ShapeAverage midShape, channelShape;
+            // The curve is averaged by the code Themis averages it by, so that both judge alike against the shared targets: of the mid signal, over
+            // the whole file. Only a file without any mid is read by its channels' power. The gate of the curve runs with the song, so it counts a
+            // very quiet intro; the bands' correlation is gated by the mean of the whole file.
+            constexpr double kWholeFile = 0.0; // the smoothing weight: none
+            pdsp::TonalGate gate;
+            pdsp::TonalAverage midCurve, channelCurve;
             std::array<double, pdsp::bands::kCount> corrCross {}, corrL {}, corrR {};
-            int usedFrames = 0;
 
             const double binHz = sampleRate / static_cast<double> (fftSize);
             const int maxBin = fftSize / 2;
@@ -320,7 +307,10 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
             for (int f = 0; f < numFrames; ++f)
             {
                 const double pwr = framePowers[static_cast<size_t> (f)];
-                if (pwr < 1e-9 || pwr < relThresh)
+                if (pdsp::TonalGate::isSilent (pwr))
+                    continue;
+                const bool inCurve = gate.accepts (pwr, kWholeFile), inCorrelation = ! pdsp::TonalGate::isFarBelow (pwr, meanFramePwr);
+                if (! inCurve && ! inCorrelation)
                     continue;
 
                 std::fill (fftBufL.begin(), fftBufL.end(), 0.0f);
@@ -342,9 +332,6 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
                         fftBufR[static_cast<size_t> (n)] = static_cast<float> (r) * w;
                 }
                 midPwr /= static_cast<double> (len);
-                // A mid as far below its frame as the gate cuts (what the rounding of a 16-bit file leaves between two opposite channels, say) is not the sound.
-                // Relative only: with a level in it, a gain could change what the file is read by.
-                const bool hasMid = midPwr >= pwr * std::pow (10.0, -35.0 / 10.0);
 
                 fft.performRealOnlyForwardTransform (fftBufL.data());
                 if (isStereo)
@@ -366,11 +353,18 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
                     }
                     binPwr[static_cast<size_t> (k)] = bounded (pw);
                 }
-                channelShape.add (frameBandPwr, bandPower.measure (binPwr, frameBandPwr));
-                if (isStereo && hasMid)
-                    midShape.add (frameBandPwr, bandPower.measure (midBinPwr, frameBandPwr));
+                if (inCurve)
+                {
+                    const double total = bandPower.measure (binPwr, frameBandPwr);
+                    channelCurve.add (bandPower, frameBandPwr, total, kWholeFile);
+                    if (isStereo && pdsp::TonalGate::hasMid (midPwr, pwr))
+                    {
+                        const double midTotal = bandPower.measure (midBinPwr, frameBandPwr);
+                        midCurve.add (bandPower, frameBandPwr, midTotal, kWholeFile);
+                    }
+                }
 
-                if (isStereo)
+                if (isStereo && inCorrelation)
                 {
                     for (int mb = 0; mb < pdsp::bands::kCount; ++mb)
                     {
@@ -390,36 +384,30 @@ inline AnalysisResult analyzeBuffer (const juce::AudioBuffer<float>& audio,
                         corrR[static_cast<size_t> (mb)] += rSum;
                     }
                 }
-
-                ++usedFrames;
             }
 
-            const ShapeAverage& shape = midShape.frames > 0 ? midShape : channelShape; // a mono file is its own mid
-            if (usedFrames > 0)
+            const auto& curve = midCurve.frames() > 0 ? midCurve : channelCurve; // a mono file is its own mid
+            hasSpectrum = true;
+            for (int b = 0; b < kNumSpectrumBands; ++b)
             {
-                hasSpectrum = true;
-                for (int b = 0; b < kNumSpectrumBands; ++b)
-                {
-                    const double avgPwr = shape.sum[static_cast<size_t> (b)] / static_cast<double> (std::max (1, shape.frames));
-                    res.measuredDb[static_cast<size_t> (b)] = 10.0 * std::log10 (avgPwr + 1e-20);
-                    // The 0 dB range reaches 5 kHz, above what an 8 kHz file carries: a band without a level repeats the one below it, or it would move the whole curve
-                    if (b > 0 && ! bandPower.carries (static_cast<size_t> (b)))
-                        res.measuredDb[static_cast<size_t> (b)] = res.measuredDb[static_cast<size_t> (b - 1)];
-                }
-                detail::normalizeMidBand (res.measuredDb);
+                res.measuredDb[static_cast<size_t> (b)] = 10.0 * std::log10 (curve.shares()[static_cast<size_t> (b)] + 1e-20);
+                // The 0 dB range reaches 5 kHz, above what an 8 kHz file carries: a band without a level repeats the one below it, or it would move the whole curve
+                if (b > 0 && ! bandPower.carries (static_cast<size_t> (b)))
+                    res.measuredDb[static_cast<size_t> (b)] = res.measuredDb[static_cast<size_t> (b - 1)];
+            }
+            detail::normalizeMidBand (res.measuredDb);
 
-                if (isStereo)
+            if (isStereo)
+            {
+                for (int mb = 0; mb < pdsp::bands::kCount; ++mb)
                 {
-                    for (int mb = 0; mb < pdsp::bands::kCount; ++mb)
-                    {
-                        const double lE = corrL[static_cast<size_t> (mb)];
-                        const double rE = corrR[static_cast<size_t> (mb)];
-                        const double denom = std::sqrt (lE * rE);
-                        if (denom > 1e-24)
-                            res.bandCorrelation[static_cast<size_t> (mb)] = std::clamp (corrCross[static_cast<size_t> (mb)] / denom, -1.0, 1.0);
-                        else
-                            res.bandCorrelation[static_cast<size_t> (mb)] = (lE > 1e-24 || rE > 1e-24) ? 0.0 : 1.0;
-                    }
+                    const double lE = corrL[static_cast<size_t> (mb)];
+                    const double rE = corrR[static_cast<size_t> (mb)];
+                    const double denom = std::sqrt (lE * rE);
+                    if (denom > 1e-24)
+                        res.bandCorrelation[static_cast<size_t> (mb)] = std::clamp (corrCross[static_cast<size_t> (mb)] / denom, -1.0, 1.0);
+                    else
+                        res.bandCorrelation[static_cast<size_t> (mb)] = (lE > 1e-24 || rE > 1e-24) ? 0.0 : 1.0;
                 }
             }
         }

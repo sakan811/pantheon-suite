@@ -5,6 +5,8 @@
 
 // Small helpers and constants the whole core uses.
 
+#include <pantheon/dsp/TonalAverage.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
@@ -38,9 +40,7 @@ inline double emaWeight (double stepSeconds, double tauSeconds)
     return tauSeconds <= 0.0 ? 0.0 : 1.0 - std::exp (-stepSeconds / tauSeconds);
 }
 
-// Weight for the `count`-th value (1-based) of a running average: a plain cumulative mean until the exponential
-// average's weight `emaW` is larger, so a fresh average is not dominated by its zero start value.
-inline double runningMeanWeight (double emaW, int count) { return std::max (emaW, 1.0 / static_cast<double> (count)); }
+using pdsp::runningMeanWeight;
 
 // printf into a std::string (the readout and advice texts are built with it).
 inline std::string format (const char* fmt, ...)

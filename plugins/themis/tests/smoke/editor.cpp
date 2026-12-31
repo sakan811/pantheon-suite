@@ -386,6 +386,23 @@ void editorChecks (Smoke& smoke)
                 }
             }
             {
+                // A sound without a mid has no tonal curve however long it plays: the reason is said, not "play first".
+                ThemisProcessor opposite;
+                opposite.setRateAndBufferSizeDetails (fs, 512);
+                opposite.prepareToPlay (fs, 512);
+                const auto l = pinkNoise (static_cast<size_t> (21.0 * fs), 5, 0.3f);
+                auto r = l;
+                for (auto& v : r) v = -v;
+                runBlocks (opposite, l.data(), r.data(), l.size(), 512);
+                settle();
+                std::unique_ptr<juce::AudioProcessorEditor> oppositeEditor (opposite.createEditor());
+                if (auto* e = dynamic_cast<ThemisEditor*> (oppositeEditor.get()))
+                {
+                    e->closest().onClick();
+                    CHECK (e->statusText() == "No tonal curve: left and right are out of phase.", "out of phase: \"%s\"", e->statusText().toRawUTF8());
+                }
+            }
+            {
                 // Usage notes: what the status window says about how the plugin is being used.
                 const auto has = [] (const std::vector<ui::Note>& n, const char* word, ui::Severity sev) { return ui::hasNote (n, word, sev); };
                 usage::Input fine;

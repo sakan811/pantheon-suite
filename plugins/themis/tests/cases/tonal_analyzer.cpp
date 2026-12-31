@@ -173,6 +173,79 @@ TEST (band_power_is_the_suites_measure)
     CHECK_NEAR (total * 16000.0 / 16384.0, BandGrid::highEdgeHz (52) - BandGrid::lowEdgeHz (0), 0.01);
 }
 
+TEST (tonal_average_is_the_suites)
+{
+    // pdsp::TonalGate and pdsp::TonalAverage are also how Olympus' analyze_audio averages a song.
+    using Gate = pdsp::TonalGate;
+    CHECK (Gate::isSilent (dbToPower (-90.1)) && !Gate::isSilent (dbToPower (-89.9)) && Gate::isSilent (0.0));
+    CHECK (Gate::hasMid (dbToPower (-54.9), dbToPower (-20.0)) && !Gate::hasMid (dbToPower (-55.1), dbToPower (-20.0)) && !Gate::hasMid (0.0, dbToPower (-20.0)));
+
+    // A quiet intro counts: nothing louder came before it. The same level after the loud part does not.
+    Gate gate;
+    for (double db : { -60.0, -60.0, -60.0, -10.0, -10.0 })
+        CHECK (gate.accepts (dbToPower (db), 0.0));
+    CHECK (!gate.accepts (dbToPower (-60.0), 0.0));
+
+    // A frame is judged by the mean from before it (its own weight would halve the mean and let the first of these in), and a
+    // frame that does not count still feeds the mean: 36 dB down is under the gate once, and 33 dB below the mean of the two.
+    gate.reset();
+    CHECK (gate.accepts (1.0, 0.0));
+    CHECK (!gate.accepts (dbToPower (-36.0), 0.0));
+    CHECK (gate.accepts (dbToPower (-36.0), 0.0));
+
+    // Each frame has the same weight whatever its power, until the smoothing weight is the larger one.
+    pdsp::BandPower bands;
+    bands.prepare (16000.0, 16384); // carries the bands 0 to 52
+    std::array<double, BandGrid::kNum> low {}, high {};
+    low[10] = 3.0;
+    low[20] = 1.0;
+    high[20] = 0.001;
+    pdsp::TonalAverage all, recent;
+    for (auto* a : { &all, &recent })
+    {
+        const double smoothing = a == &all ? 0.0 : 0.5;
+        a->add (bands, low, 4.0, smoothing);
+        a->add (bands, high, 0.001, smoothing);
+        a->add (bands, high, 0.0, smoothing); // no power, no shape
+        a->add (bands, high, 0.001, smoothing);
+        CHECK (a->frames() == 3);
+        CHECK (a->shares()[60] == pdsp::BandPower::kNotCarried);
+    }
+    CHECK_NEAR (all.shares()[10], 0.25, 1e-12); // (0.75 + 0 + 0) / 3
+    CHECK_NEAR (all.shares()[20], 0.75, 1e-12); // (0.25 + 1 + 1) / 3
+    CHECK_NEAR (recent.shares()[10], 0.1875, 1e-12); // halved twice
+    all.reset();
+    CHECK (all.frames() == 0 && all.shares()[10] == 0.0);
+}
+
+TEST (tonal_analyzer_takes_no_curve_from_the_rounding_of_an_out_of_phase_file)
+{
+    const double fs = 48000;
+    const auto pink = pinkNoise (static_cast<size_t> (fs * 6), 3);
+    std::vector<float> l (pink.size()), r (pink.size());
+    for (size_t i = 0; i < pink.size(); ++i) // both channels rounded down to 16 bits: half a step is left in the middle
+    {
+        l[i] = std::floor (pink[i] * 32768.0f) / 32768.0f;
+        r[i] = std::floor (-pink[i] * 32768.0f) / 32768.0f;
+    }
+    TonalAnalyzer a;
+    analyseWhole (a, l, r, fs);
+    CHECK (!a.hasData());
+    CHECK (a.hasMonoFoldData()); // what the mono sum loses is still measured
+    BandArray fold {};
+    a.readMonoFoldDb (fold);
+    CHECK (fold[static_cast<size_t> (std::lround (BandGrid::indexForHz (1000.0)))] < -35.0f);
+
+    // a mid 30 dB below the frame is one: 20 log10 (0.0316)
+    for (size_t i = 0; i < pink.size(); ++i)
+    {
+        l[i] = pink[i] * 1.0316f;
+        r[i] = -pink[i] * 0.9684f;
+    }
+    analyseWhole (a, l, r, fs);
+    CHECK (a.hasData());
+}
+
 TEST (stereo_scope_correlation_and_samples)
 {
     const double fs = 48000;

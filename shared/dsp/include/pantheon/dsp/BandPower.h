@@ -14,7 +14,7 @@
 namespace pdsp
 {
 // Turns the power spectrum of an FFT into the energy of each band of BandGrid, so that Themis and Olympus read the bands of one spectrum alike.
-// Plain C++. The window, the averaging and the judgement are each module's.
+// Plain C++. How the frames are averaged is TonalAverage.h; the window and the judgement are each module's.
 //
 // The lowest bands are narrower than a bin or span two or three: the whole bins that happen to fall inside one say more about where the bins lie
 // than about the sound. A band is therefore the mean power of its bins times its true width, and one that holds no bin is read between two.
