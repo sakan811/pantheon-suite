@@ -183,6 +183,13 @@ void MainComponent::refreshMonitorStrip()
     if (monitorBypassButton.getButtonText() != correction) { monitorBypassButton.setButtonText (correction); changed = true; }
     if (monitorBypassButton.getToggleState() != ! session.monitorBypass) { monitorBypassButton.setToggleState (! session.monitorBypass, juce::dontSendNotification); changed = true; }
     const double latMs = monitorLatencyMs();
+    // the end of play waits for the chain, so a new latency moves it, also while it plays. Only then: the timer comes here 30 times a second, and
+    // syncTransport takes the session's lock, which a render holds for its whole run
+    if (monitorLatencyCacheSamples != syncedMonitorLatency && ! session.renderRunning())
+    {
+        syncedMonitorLatency = monitorLatencyCacheSamples;
+        syncTransport();
+    }
     if (std::abs (latMs - lastMonitorLatencyMs) > 1e-6)
     {
         lastMonitorLatencyMs = latMs;

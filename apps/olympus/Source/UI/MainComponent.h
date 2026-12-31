@@ -742,6 +742,7 @@ private:
     juce::String lastPositionText;
     bool lastRecordingState = false;
     double lastMonitorLatencyMs = -1.0;
+    int syncedMonitorLatency = 0;                       // samples: the monitor latency that the end of play was last set for
     juce::int64 lastEditorHash = 0;
     int tick = 0;
     double lastAutosaveMs = 0.0;                    // juce::Time::getMillisecondCounterHiRes at the last autosave (or at start)
