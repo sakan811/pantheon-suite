@@ -669,6 +669,28 @@ inline void stringChecks()
             return std::sqrt (sum);
         };
         check (spread (level) > 1.2 && spread (level) < 3.5, fmt ("the same note bowed 24 times: its level spreads by %.1f dB (1.2 to 3.5)", spread (level)));
+        // In a slur the next note's loudness comes without a step: the jump from sample to sample is no larger than while a note is held.
+        double step = 0.0;
+        for (uint32_t i = 0; i < 24; ++i)
+        {
+            StringVoice v;
+            v.prepare (fs);
+            v.seed (i * 2654435u + 1u);
+            v.trigger (0.8, false);
+            StringParams p;
+            p.type = StringType::cello;
+            p.body = 0.72f;
+            std::vector<double> x ((size_t) fs);
+            for (size_t n = 0; n < x.size(); ++n)
+            {
+                if (n == x.size() / 2)
+                    v.trigger (0.8, true);
+                x[n] = v.next (hzOf (48), p, true);
+            }
+            const auto edge = [&] (size_t a, size_t b) { double most = 0.0; for (size_t n = a; n < b; ++n) most = std::max (most, std::fabs (x[n] - 2.0 * x[n - 1] + x[n - 2])); return most; };
+            step = std::max (step, edge (x.size() / 2 - 2, x.size() / 2 + 4) / edge (x.size() / 4, x.size() / 2 - 4));
+        }
+        check (step < 1.1, fmt ("a slur begins without a step (%.2f times the sharpest of the note before, limit 1.1)", step));
         check (spread (landed) > 1.5 * spread (settled) && spread (landed) > 3.0 && spread (settled) < 4.0, fmt ("the finger lands within %.1f cents and settles to %.1f (over 3, and under 4)", spread (landed), spread (settled)));
     }
 

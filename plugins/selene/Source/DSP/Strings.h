@@ -158,7 +158,7 @@ public:
         bareLevel = wetLevel = 0.0;
         evened = 1.0;
         vibratoPhase = vibratoAge = 0.0;
-        bite = weight = lean = shade = luck = miss = spot = 0.0;
+        bite = weight = lean = shade = luck = loud = miss = spot = 0.0;
         veil1 = veil2 = 0.0;
         givesWay = 1.0;
         untilUpdate = 0;
@@ -244,7 +244,8 @@ public:
             const double ear = 1.0 / (0.25 * fs);
             bareLevel += (out * out - bareLevel) * ear;
             wetLevel += (wet * wet - wetLevel) * ear;
-            wet *= evened * std::exp2 (luck + kSwell * std::clamp (0.7 * slow + 0.7 * fast, -2.5, 2.5)); // the hand's own, so not evened out
+            loud += (luck - loud) / (0.03 * fs);
+            wet *= evened * std::exp2 (loud + kSwell * std::clamp (0.7 * slow + 0.7 * fast, -2.5, 2.5)); // the hand's own, so not evened out
         }
         else if (wooden)
         {
@@ -726,6 +727,8 @@ private:
         if (pending)
         {
             luck = kLuck * (noise() + noise()); // no two strokes are as loud, and no finger lands on the spot: it hears that, and rolls there
+            if (! slurred)
+                loud = luck;
             miss = kMiss * (noise() + noise());
             spot = 0.11 * miss;
             stroke = (0.10 + 0.10 * std::clamp (strength / (slurred ? 0.35 : 1.0), 0.0, 1.0)) * (play == StringPlay::shortNote ? 1.2 : 1.0);
@@ -787,7 +790,7 @@ private:
     StringPlay play = StringPlay::longNote;
     bool wooden = false;
     double age = 0.0, strokeAt = 0.0, strokeLength = 1.0, again = 0.0, veil = 0.0, veilGain = 1.0, veil1 = 0.0, veil2 = 0.0;
-    double wait = 0.0, weight = 0.0, luck = 0.0, far = 0.0, smallCoeff = 0.0, miss = 0.0, spot = 0.0, bite = 0.0, biteFade = 0.0, lean = 0.0, shade = 0.0, givesWay = 1.0; // givesWay: 0 to 1 over a slur
+    double wait = 0.0, weight = 0.0, luck = 0.0, loud = 0.0, far = 0.0, smallCoeff = 0.0, miss = 0.0, spot = 0.0, bite = 0.0, biteFade = 0.0, lean = 0.0, shade = 0.0, givesWay = 1.0; // givesWay: 0 to 1 over a slur
     double dcIn = 0.0, dcOut = 0.0, dcCoeff = 0.998;
     uint32_t rng = 0x2545f491u;
 };
