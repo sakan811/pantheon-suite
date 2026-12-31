@@ -209,6 +209,34 @@ int main()
             std::printf ("    %-20s peak %.3f\n", q.getProgramName (i).toRawUTF8(), peak);
             silent += peak < 0.08f || peak > 0.7f || s.oscMix > 0.0f || s.subLevel > 0.0f ? 1 : 0;
         }
+        // The clean electric is dry: heard with chorus and echo on, it sounded as if it stood in a room all the time.
+        for (int i = 0; i < q.getNumPrograms(); ++i)
+            if (q.getProgramName (i) == "Clean Electric")
+            {
+                SeleneProcessor one;
+                one.setPlayConfigDetails (0, 2, 48000.0, 512);
+                one.prepareToPlay (48000.0, 512);
+                one.setCurrentProgram (i);
+                juce::AudioBuffer<float> buf (2, 512);
+                float note = 1.0e-9f, after = 1.0e-9f, wide = 0.0f;
+                for (int b = 0; b < 100; ++b) // the key is up after 0.2 s; the string is damped by 0.4 s
+                {
+                    juce::MidiBuffer midi;
+                    if (b == 0)
+                        midi.addEvent (juce::MidiMessage::noteOn (1, 57, 0.8f), 0);
+                    if (b == 19)
+                        midi.addEvent (juce::MidiMessage::noteOff (1, 57), 0);
+                    one.processBlock (buf, midi);
+                    float& loudest = b < 19 ? note : after;
+                    if (b < 19 || b >= 38)
+                        loudest = std::max (loudest, buf.getMagnitude (0, 512));
+                    for (int n = 0; n < 512; ++n)
+                        wide = std::max (wide, std::abs (buf.getSample (0, n) - buf.getSample (1, n)));
+                }
+                const float tail = 20.0f * std::log10 (after / note), sides = 20.0f * std::log10 (std::max (1.0e-9f, wide) / note);
+                check (tail < -50.0f && sides < -50.0f, fmt ("Clean Electric is dry: %.0f dB left 0.2 s after the key, %.0f dB between the sides (under -50)", tail, sides));
+            }
+
         // The two acoustic guitars' presets, fingered or picked, are told apart by the top that rings on after the pluck.
         for (const int play : { -1, 0 })
         {

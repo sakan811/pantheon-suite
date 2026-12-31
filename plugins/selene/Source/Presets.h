@@ -246,9 +246,9 @@ inline const std::vector<ui::Preset>& presets()
           { { id::stringType, 3.0f }, { id::stringPos, 0.16f }, { id::stringTouch, 0.65f }, { id::stringRing, 0.5f },
             { id::stringBody, 0.7f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 9000.0f },
             { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.2f }, { id::drift, 0.05f },
-            { id::ampAttack, 1.0f }, { id::ampSustain, 1.0f }, { id::ampRelease, 110.0f }, { id::velAmp, 0.5f }, { id::chorusMode, 1.0f },
-            { id::echoTime, 330.0f }, { id::echoFeedback, 0.25f }, { id::echoMix, 0.12f } },
-          "Electric guitar on the neck pickup into a clean amplifier, Mode I chorus and a little tape echo." },
+            { id::ampAttack, 1.0f }, { id::ampSustain, 1.0f }, { id::ampRelease, 110.0f }, { id::velAmp, 0.5f }, { id::chorusMode, 0.0f },
+            { id::echoMix, 0.0f } },
+          "Electric guitar on the neck pickup into a clean amplifier, dry: add CHORUS or ECHO to taste." },
 
         { "Muted Electric",
           { { id::stringType, 3.0f }, { id::stringPos, 0.08f }, { id::stringTouch, 0.6f }, { id::stringRing, 0.0f },

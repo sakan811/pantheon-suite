@@ -255,6 +255,7 @@ public:
         bite = rub1 = rub2 = weight = lean = shade = luck = loud = miss = spot = 0.0;
         veil1 = veil2 = tilt = tilted = under = 0.0;
         sharp = offFret = sway = swayAge = swayPhase = 0.0;
+        placed = false;
         givesWay = 1.0;
         untilUpdate = 0;
         dcIn = dcOut = 0.0;

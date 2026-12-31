@@ -858,6 +858,22 @@ inline void stringChecks()
                 }
                 check (jump < 0.1, fmt ("steel: through a tremolo the pitch never jumps by more than %.2f cents (0.1)", jump));
             }
+            {
+                StringVoice one;
+                one.prepare (fs);
+                one.trigger (0.8, false);
+                double furthest = 0.0;
+                for (int i = 0; i < (int) (2.0 * fs); ++i)
+                {
+                    auto now = p.string;
+                    now.type = i < (int) (0.5 * fs) ? StringType::nylon : StringType::steel;
+                    one.next (hzOf (69), now, true);
+                    const double cents = one.astray();
+                    if (i > (int) (0.6 * fs))
+                        furthest = std::max (furthest, std::fabs (cents));
+                }
+                check (furthest > 0.1, fmt ("another guitar chosen under a held note has a living pitch too (%.2f cents)", furthest));
+            }
             check (most - least > 3.0 && most - least < 30.0, fmt ("steel: twenty plucks of one key land within %.0f cents of each other (3 to 30)", most - least));
         }
 
