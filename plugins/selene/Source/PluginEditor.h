@@ -94,6 +94,8 @@ public:
 
 private:
     void timerCallback() override;
+    juce::String playName (int play) const;
+    void namePlays();
     selene::AdviceInput adviceInput() const;
 
     SeleneProcessor& proc;

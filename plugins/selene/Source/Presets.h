@@ -228,7 +228,7 @@ inline const std::vector<ui::Preset>& presets()
         // ---- Strings (the physical model in place of oscillator 1; MIX at 0 leaves the string alone) ----
         { "Nylon Guitar",
           { { id::stringType, 1.0f }, { id::stringPos, 0.22f }, { id::stringTouch, 0.35f }, { id::stringRing, 0.5f },
-            { id::stringBody, 0.65f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 14000.0f },
+            { id::stringPlay, 3.0f }, { id::stringBody, 0.65f }, { id::subLevel, 0.0f }, { id::oscMix, 0.0f }, { id::filterMode, 1.0f }, { id::cutoff, 14000.0f },
             { id::resonance, 0.0f }, { id::filterEnvAmt, 0.0f }, { id::keytrack, 0.0f }, { id::drive, 0.0f }, { id::drift, 0.05f },
             { id::ampAttack, 1.0f }, { id::ampSustain, 1.0f }, { id::ampRelease, 120.0f }, { id::velAmp, 0.5f }, { id::chorusMode, 0.0f },
             { id::echoMix, 0.0f } },

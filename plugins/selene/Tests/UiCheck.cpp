@@ -128,6 +128,16 @@ int main()
         midi.addEvent (juce::MidiMessage::noteOn (1, kFirstPlayKey + 2, 0.8f), 0);
         q.processBlock (buffer, midi);
         check (q.engine.shownPlay.load() == (int) StringPlay::tremolo && buffer.getMagnitude (0, 512) < 1.0e-5f, "D0 chooses tremolo, silently, and the editor can show it");
+
+        // a guitar's list has its two hands, a cello's a long and a plucked note
+        SeleneEditor editor (q);
+        editor.tickDisplay();
+        check (editor.stringPlay.getItemText (0) == "Long" && editor.stringPlay.getItemText (3) == "Plucked", "PLAY of a cello: Long and Plucked");
+        set (id::stringType, (float) StringType::steel);
+        set (id::stringPlay, 0.0f);
+        editor.tickDisplay();
+        check (editor.stringPlay.getItemText (0) == "Picked" && editor.stringPlay.getItemText (3) == "Fingered" && editor.stringPlay.getText() == "Picked",
+               "PLAY of a guitar: Picked and Fingered, and no Long");
     }
 
     // Presets: City Pop presets load and reset unspecified parameters

@@ -338,6 +338,7 @@ public:
         echoBufR.assign ((size_t) echoSamples, 0.0f);
         for (size_t i = 0; i < voices.size() + fading.size(); ++i)
             voiceAt (i).string.prepare (sampleRate);
+        openStrings.prepare (sampleRate);
         reset();
     }
 
@@ -356,6 +357,10 @@ public:
             fading[i].reset();
             fading[i].string.seed (0x2545f491u + 0x9e3779b9u * (uint32_t) (i + voices.size()));
         }
+        openStrings.clear();
+        clock = 0;
+        lastChord = -1;
+        strokeUp = false;
         monoHeldCount = 0;
         sustainPedal = false;
         modWheel = 0.0f;
@@ -424,6 +429,7 @@ public:
         monoHeldCount = 0;
         for (size_t i = 0; i < voices.size() + fading.size(); ++i)
             voiceAt (i).reset();
+        openStrings.clear();
         activeVoices.store (0, std::memory_order_relaxed);
     }
 
@@ -558,6 +564,8 @@ public:
         v.noteGroup = nextGroupId++;
         v.ampEnv.gateOn (true);
         v.string.trigger (vel, false, nextPlay);
+        if (fretted)
+            strum (v);
         v.fltEnv.gateOn (true);
         lastPolyNote = (double) clampedNote;
         hasPlayedPoly = true;
@@ -827,6 +835,11 @@ public:
                 sumR += vOut * (double) v.panR;
             }
 
+            const double ringing = openStrings.next (0.70710678 * (sumL + sumR), isGuitar (params.string.type) ? (double) params.string.body : 0.0);
+            sumL += 0.70710678 * ringing;
+            sumR += 0.70710678 * ringing;
+            ++clock;
+
             // Drain any remaining MIDI events at sample >= numSamples? Handled below after loop.
 
             // BBD Stereo Chorus
@@ -893,6 +906,7 @@ private:
         double fadeLeft = 1.0; // 1..0 of the fade, for a stolen voice
         uint64_t triggerOrder = 0;
         uint64_t noteGroup = 0;
+        int64_t struckAt = -1; // the engine's clock when a guitar's string was struck
         double currentMidiNote = 60.0;
         double targetMidiNote = 60.0;
         double glideCoeff = 1.0;
@@ -923,6 +937,7 @@ private:
             fadeLeft = 1.0;
             triggerOrder = 0;
             noteGroup = 0;
+            struckAt = -1;
             currentMidiNote = 60.0;
             targetMidiNote = 60.0;
             glideCoeff = 1.0;
@@ -971,6 +986,29 @@ private:
             }
         }
         v.reset();
+    }
+
+    // Notes that arrive together are one chord, and a hand never strikes six strings at once: a plectrum runs over them, down and then back up when
+    // the next chord comes soon, 6 ms a string (3 to 9 between recorded players); the fingers close almost together.
+    void strum (Voice& v) noexcept
+    {
+        if (clock != lastChord)
+        {
+            strokeUp = nextPlay != StringPlay::plucked && ! strokeUp && lastChord >= 0 && (double) (clock - lastChord) < 0.3 * sampleRate;
+            strokeStep = (nextPlay == StringPlay::plucked ? 0.0025 : 0.006) * (1.0 + 0.3 * nextRandomBipolar());
+            strokeFrom = 0.003 * (1.0 + nextRandomBipolar());
+            lastChord = clock;
+        }
+        v.struckAt = clock;
+        for (auto& a : voices)
+        {
+            if (! a.active || a.struckAt != clock)
+                continue;
+            int before = 0;
+            for (const auto& b : voices)
+                before += b.active && b.struckAt == clock && (strokeUp ? b.note > a.note : b.note < a.note) ? 1 : 0;
+            a.string.strum (strokeFrom + strokeStep * before, strokeUp);
+        }
     }
 
     void eraseMonoHeldNote (int channel, int note) noexcept
@@ -1151,10 +1189,9 @@ private:
         }
         stringOn = params.string.type != StringType::off;
         nextPlay = ! stringOn ? StringPlay::longNote : byKey ? keyPlay : params.string.play;
-        if (nextPlay == StringPlay::plucked && ! specOf (params.string.type).bowed)
+        if (nextPlay == StringPlay::plucked && ! specOf (params.string.type).bowed && ! isFretted (params.string.type))
             nextPlay = StringPlay::longNote; // it is plucked already
-        if ((nextPlay == StringPlay::picked || nextPlay == StringPlay::fingered) && specOf (params.string.type).bowed)
-            nextPlay = StringPlay::plucked;
+        fretted = isFretted (params.string.type);
         shownPlay.store ((int) keyPlay, std::memory_order_relaxed);
         return taken;
     }
@@ -1330,7 +1367,11 @@ private:
     std::array<Voice, 2 * kMaxVoices> fading {}; // twice as many, for a chord played by hand that steals from itself: stolen voices on their way out; not counted, and no key reaches them
     std::array<HeldMonoNote, 128> monoHeldNotes {};
     StringPlay nextPlay = StringPlay::longNote, keyPlay = StringPlay::longNote;
-    bool stringOn = false; // at the last note event
+    bool stringOn = false, fretted = false; // at the last note event
+    OpenStrings openStrings;
+    int64_t clock = 0, lastChord = -1;
+    bool strokeUp = false;
+    double strokeStep = 0.0, strokeFrom = 0.0;
     std::array<uint32_t, (size_t) kNumPlays> playKeyDown {}; // one bit a channel
     int monoHeldCount = 0;
     bool sustainPedal = false;

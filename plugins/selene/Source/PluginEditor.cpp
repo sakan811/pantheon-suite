@@ -228,8 +228,8 @@ SeleneEditor::SeleneEditor (SeleneProcessor& p)
       masterGain (p.apvts, id::masterGain, "MASTER", "Master output gain (-24 dB to +12 dB).", ui::Knob::Layout::below),
 
       stringType (p.apvts, id::stringType, "A string in place of Oscillator 1: plucked (guitars, basses, pizzicato) or bowed (violin to double bass).\nMIX at 0% is the string alone."),
-      stringPlay (p.apvts, id::stringPlay, "How the string is played, from the next note on. Keys: the low keys C0 to A0 (MIDI notes 12 to 21) choose, and make no sound:\n"
-                                           "C0 long, C#0 short, D0 tremolo, D#0 plucked, E0 muted, F0 harmonic, F#0 picked, G0 fingered, G#0 bend, A0 vibrato."),
+      stringPlay (p.apvts, id::stringPlay, "How the string is played, from the next note on. Keys: the low keys C0 to G0 (MIDI notes 12 to 19) choose, and make no sound:\n"
+                                           "C0 long (a guitar: picked), C#0 short, D0 tremolo, D#0 plucked (a guitar: fingered), E0 muted, F0 harmonic, F#0 bend, G0 vibrato."),
       stringPos (p.apvts, id::stringPos, "PLACE", "Where the string is plucked or bowed, from the bridge (thin, nasal) to its middle (round, hollow).", ui::Knob::Layout::below),
       stringTouch (p.apvts, id::stringTouch, "TOUCH", "Plucked: from the soft of a finger to a hard plectrum.\nBowed: how firmly the bow presses.", ui::Knob::Layout::below),
       stringRing (p.apvts, id::stringRing, "RING", "How long the string rings, from muted (a quarter of its own time) to four times as long. Bowed, the short half counts once the bow is lifted.", ui::Knob::Layout::below),
@@ -563,15 +563,38 @@ void SeleneEditor::paint (juce::Graphics& g)
     hw::drawLabel (g, "TYPE", stringTypeLabel, juce::Justification::centred, colours::dim, 9.0f);
     // with the keys in charge the label says what they chose last
     const bool byKeys = readParams (proc.apvts).string.play == StringPlay::keys;
-    hw::drawLabel (g, byKeys ? "PLAY: " + stringPlayNames[shownPlay].toUpperCase() : juce::String ("PLAY"), stringPlayLabel, juce::Justification::centred, colours::dim, 9.0f);
+    hw::drawLabel (g, byKeys ? "PLAY: " + playName (shownPlay).toUpperCase() : juce::String ("PLAY"), stringPlayLabel, juce::Justification::centred, colours::dim, 9.0f);
     hw::drawLabel (g, "CHORUS", chorusModeLabel, juce::Justification::centred, colours::dim, 9.0f);
 
     // Bottom Note Strip
     ui::drawNoteStrip (g, noteStrip, selene::adviceFor (adviceInput()));
 }
 
+// A guitar has no long notes, only the two hands, so the list says which it is; the host sees both names.
+juce::String SeleneEditor::playName (int play) const
+{
+    const auto type = readParams (proc.apvts).string.type;
+    const auto& both = stringPlayNames[play];
+    return ! both.contains (" / ") ? both : isFretted (type) ? both.fromFirstOccurrenceOf (" / ", false, false) : both.upToFirstOccurrenceOf (" / ", false, false);
+}
+
+void SeleneEditor::namePlays()
+{
+    const int chosen = stringPlay.getSelectedId(); // read first: once its item has another name the box takes it for nothing chosen
+    bool changed = false;
+    for (int i = 0; i < stringPlayNames.size(); ++i)
+        if (stringPlay.getItemText (i) != playName (i))
+        {
+            stringPlay.changeItemText (i + 1, playName (i));
+            changed = true;
+        }
+    if (changed)
+        stringPlay.setSelectedId (chosen, juce::dontSendNotification);
+}
+
 void SeleneEditor::timerCallback()
 {
+    namePlays();
     proc.engine.copyScope (scopeData.data(), kScopeSamples);
     shownVoices = proc.engine.activeVoices.load (std::memory_order_relaxed);
     shownPlay = std::clamp (proc.engine.shownPlay.load (std::memory_order_relaxed), 0, kNumPlays - 1);

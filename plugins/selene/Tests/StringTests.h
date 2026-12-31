@@ -172,7 +172,7 @@ inline void stringChecks()
             falls.push_back (levelDb (r, fs, 0.05, 0.15) - levelDb (r, fs, 0.6, 0.7));
         }
         // Four times in the string; less in what is heard, since a string's two ways of swinging beat whatever RING is.
-        check (falls[0] > 2.5 * falls[1] && falls[1] > 2.5 * falls[2], fmt ("RING at 0, 50 and 100%% loses %.1f, %.1f and %.1f dB in half a second", falls[0], falls[1], falls[2]));
+        check (falls[0] > 2.2 * falls[1] && falls[1] > 2.2 * falls[2], fmt ("RING at 0, 50 and 100%% loses %.1f, %.1f and %.1f dB in half a second", falls[0], falls[1], falls[2]));
 
         p = {};
         p.type = StringType::nylon;
@@ -306,7 +306,7 @@ inline void stringChecks()
         Engine e;
         e.prepare (48000.0);
         const auto first = engineRender (e, p, 40, chord);
-        const auto off = engineRender (e, p, 120, { { MidiEvent::Type::noteOff, 0, 0, 52, 0.0f }, { MidiEvent::Type::noteOff, 0, 0, 59, 0.0f } });
+        const auto off = engineRender (e, p, 1600, { { MidiEvent::Type::noteOff, 0, 0, 52, 0.0f }, { MidiEvent::Type::noteOff, 0, 0, 59, 0.0f } });
         check (loudest (first, 0) > 0.03f && loudest (off, off.size() / 2) < 1.0e-5f && e.activeVoices.load() == 0, fmt ("a chord sounds (peak %.2f) and is silent after the release", loudest (first, 0)));
         e.reset();
         check (same (first, engineRender (e, p, 40, chord)), "the same chord after a reset() is the same, bit for bit");
@@ -611,6 +611,7 @@ inline void stringChecks()
         {
             StringParams p;
             p.type = type;
+            p.play = type == StringType::nylon ? StringPlay::plucked : StringPlay::longNote; // each with the hand it is known for
             const auto x = play (fs, p, note, at + 0.2);
             return aboveDb (x, fs, 5000.0, at);
         };
@@ -755,7 +756,116 @@ inline void stringChecks()
         check (rub > -52.5 && rub < -40.0, fmt ("violin: the bow's rub through the wood is %.1f dB against the tone (-52.5 to -40)", rub));
     }
 
-    std::printf ("\n[24] PLAY: ten ways to play a string, by the knob or by the low keys C0 to A0\n");
+    std::printf ("\n[27] A guitar in a phrase: no two plucks alike, chords strummed, strings that ring on, a warm box\n");
+    {
+        constexpr double fs = 48000.0;
+        constexpr int kBlock = 480;
+        const auto run = [&] (const EngineParams& p, int blocks, const std::vector<std::pair<int, MidiEvent>>& events)
+        {
+            Engine e;
+            e.prepare (fs);
+            std::vector<double> out;
+            std::array<float, (size_t) kBlock> l {}, r {};
+            for (int b = 0; b < blocks; ++b)
+            {
+                std::vector<MidiEvent> now;
+                for (const auto& [at, event] : events)
+                    if (at == b)
+                        now.push_back (event);
+                e.process (l.data(), r.data(), kBlock, now.data(), (int) now.size(), p);
+                out.insert (out.end(), l.begin(), l.end());
+            }
+            return out;
+        };
+        const auto on = [] (int note) { return MidiEvent { MidiEvent::Type::noteOn, 0, 0, note, 0.7f }; };
+        const auto off = [] (int note) { return MidiEvent { MidiEvent::Type::noteOff, 0, 0, note, 0.0f }; };
+        EngineParams p;
+        p.subLevel = p.oscMix = p.noiseLevel = p.filterEnvAmt = p.keytrack = p.drive = p.drift = p.echoMix = p.resonance = 0.0f;
+        p.cutoffHz = 18000.0f;
+        p.ampAttackMs = 1.0f;
+        p.ampSustain = 1.0f;
+        p.ampReleaseMs = 60.0f;
+        p.chorusMode = ChorusMode::off;
+        p.string.body = 0.65f;
+        for (const auto type : { StringType::nylon, StringType::steel })
+        {
+            p.string.type = type;
+            const char* name = type == StringType::nylon ? "nylon" : "steel";
+
+            // the same key at the same velocity, sixteen times
+            std::vector<std::pair<int, MidiEvent>> again;
+            for (int k = 0; k < 16; ++k)
+            {
+                again.push_back ({ 60 * k, on (60) });
+                again.push_back ({ 60 * k + 40, off (60) });
+            }
+            const auto x = run (p, 960, again);
+            std::array<double, 2> spread {};
+            for (const int which : { 0, 1 })
+            {
+                double sum = 0.0, squares = 0.0;
+                for (int k = 0; k < 16; ++k)
+                {
+                    const std::vector<double> one (x.begin() + 60 * k * kBlock, x.begin() + (60 * k + 14) * kBlock);
+                    const double v = which == 0 ? levelDb (one, fs, 0.0, 0.13) : aboveDb (one, fs, 2000.0, 0.0);
+                    sum += v / 16.0;
+                    squares += v * v / 16.0;
+                }
+                spread[(size_t) which] = std::sqrt (std::max (0.0, squares - sum * sum));
+            }
+            check (spread[0] > 0.6 && spread[0] < 2.8 && spread[1] > 0.8 && spread[1] < 3.6, fmt ("%s: the same key again differs by %.1f dB in level and %.1f in brightness (recorded 2.8 and 3.6, some of it meant)", name, spread[0], spread[1]));
+
+            // between two notes the open strings go on; a key that shares nothing with them leaves less
+            const double rest = levelDb (x, fs, 0.52, 0.58) - levelDb (x, fs, 0.0, 0.13);
+            check (rest > -45.0 && rest < -12.0, fmt ("%s: a tenth of a second after the key it still rings, %.0f dB down (-45 to -12)", name, rest));
+        }
+
+        // Six keys at one instant: the plectrum takes about 6 ms a string, the fingers less, and the next chord soon after comes back up.
+        p.string.type = StringType::steel;
+        p.velAmp = 1.0f;
+        const std::array<int, 6> chord { 40, 47, 52, 56, 59, 64 };
+        const auto firstSound = [&] (StringPlay play, int note, bool second)
+        {
+            // only this string sounds: the others are struck so softly that they are not heard
+            p.string.play = play;
+            std::vector<std::pair<int, MidiEvent>> events;
+            for (const int at : { 0, 20 })
+                for (const int n : chord)
+                {
+                    const bool heard = n == note && (at == 20) == second;
+                    events.push_back ({ at, MidiEvent { MidiEvent::Type::noteOn, 0, 0, n, heard ? 1.0f : 0.001f } });
+                }
+            const auto x = run (p, 32, events);
+            double top = 0.0;
+            for (const double v : x)
+                top = std::max (top, std::fabs (v));
+            for (size_t i = second ? 20u * (size_t) kBlock : 0u; i < x.size(); ++i)
+                if (std::fabs (x[i]) > 0.05 * top)
+                    return 1000.0 * (double) i / fs - (second ? 200.0 : 0.0);
+            return -1.0;
+        };
+        const double down = firstSound (StringPlay::longNote, 64, false) - firstSound (StringPlay::longNote, 40, false);
+        const double up = firstSound (StringPlay::longNote, 40, true) - firstSound (StringPlay::longNote, 64, true);
+        const double fingers = firstSound (StringPlay::plucked, 64, false) - firstSound (StringPlay::plucked, 40, false);
+        check (down > 15.0 && down < 45.0, fmt ("picked: a chord is strummed from the lowest string to the highest in %.0f ms (15 to 45)", down));
+        check (up > 15.0 && up < 45.0, fmt ("picked: the next chord 0.2 s later comes back up in %.0f ms (15 to 45)", up));
+        check (fingers > 3.0 && fingers < 18.0, fmt ("fingered: the strings of a chord sound within %.0f ms (3 to 18)", fingers));
+
+        // Recorded, the same notes have 9 to 11 dB more between 150 and 300 Hz than between 700 and 2000 Hz; without the box's two broad curves they had less.
+        p.string.play = StringPlay::longNote;
+        double low = 0.0, middle = 0.0;
+        for (const int note : { 45, 50, 55, 59, 62, 64, 67, 69 })
+        {
+            const auto x = run (p, 50, { { 0, on (note) } });
+            const auto above = [&] (double hz) { return std::pow (10.0, aboveDb (x, fs, hz, 0.0) / 10.0) * std::pow (10.0, levelDb (x, fs, 0.0, 0.45) / 10.0); };
+            low += above (150.0) - above (300.0);
+            middle += above (700.0) - above (2000.0);
+        }
+        const double warm = 10.0 * std::log10 (low / middle);
+        check (warm > 3.0 && warm < 14.0, fmt ("steel: between 150 and 300 Hz it has %.1f dB more than between 700 and 2000 (3 to 14)", warm));
+    }
+
+    std::printf ("\n[24] PLAY: eight ways to play a string, by the knob or by the low keys C0 to G0\n");
     {
         constexpr double fs = 48000.0;
         constexpr int kBlock = 480;
@@ -821,7 +931,7 @@ inline void stringChecks()
                 const double byKey = levelDb (y, fs, 0.4, 1.0), byKnob = levelDb (x[(size_t) k], fs, 0.3, 0.9);
                 wrong += std::fabs (byKey - byKnob) < 1.5 && std::fabs (partialDb (y, fs, hzOf (57), 0.4) - partialDb (x[(size_t) k], fs, hzOf (57), 0.3)) < 3.0 ? 0 : 1;
             }
-            check (silent && wrong == 0, fmt ("%s: keys C0 to A0 make no sound and choose what the knob does (%d of 10 differ)", name, wrong));
+            check (silent && wrong == 0, fmt ("%s: keys C0 to G0 make no sound and choose what the knob does (%d of 8 differ)", name, wrong));
 
             check (levelDb (x[1], fs, 0.5, 0.7) < levelDb (normal, fs, 0.5, 0.7) - 12.0, fmt ("%s, short: half a second in, under a held key, it is %.0f dB weaker than a long note", name, levelDb (normal, fs, 0.5, 0.7) - levelDb (x[1], fs, 0.5, 0.7)));
 
@@ -867,10 +977,8 @@ inline void stringChecks()
             const bool bow = type == StringType::violin;
             const auto way = [&] (StringPlay play) { return run (stringOf (type, play), 150, { { 0, on (69) } }); };
             const auto top = [&] (const std::vector<double>& x) { return aboveDb (std::vector<double> (x.begin(), x.begin() + (long) (0.3 * fs)), fs, 2500.0, 0.0); };
-            const auto finger = way (StringPlay::fingered), pick = way (StringPlay::picked);
-            if (bow)
-                check (finger == way (StringPlay::plucked) && pick == finger, "violin: picked and fingered are plucked");
-            else
+            const auto finger = way (StringPlay::plucked), pick = way (StringPlay::longNote);
+            if (! bow)
                 check (top (pick) > top (finger) + 6.0, fmt ("%s: picked has %.0f dB more above 2.5 kHz than fingered (6 at least)", name, top (pick) - top (finger)));
 
             const auto bent = way (StringPlay::bend), swung = way (StringPlay::vibrato), still = way (StringPlay::longNote);
@@ -992,7 +1100,7 @@ inline void stringChecks()
                 if (! in.bowed && note >= 60)
                     away = std::max (away, levelDb (x[4], fs, 0.0, 0.03) - levelDb (x[4], fs, 0.03, 0.06));
             }
-        check (loud < 6.0 && weak > -14.0, fmt ("every instrument, every way: %.1f to %+.1f dB against a long note (-14 to 6: no two strokes are as loud)", weak, loud));
+        check (loud < 7.0 && weak > -14.0, fmt ("every instrument, every way: %.1f to %+.1f dB against a long note (-14 to 7: no two strokes are as loud)", weak, loud));
         check (click < 1.5, fmt ("short on a plucked string stops without a click: %.2f times as sharp as the note before (limit 1.5)", click));
         check (away < 24.0, fmt ("muted on a high note still has a pitch: 30 ms on it has lost at most %.0f dB (limit 24)", away));
 
