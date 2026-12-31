@@ -33,7 +33,7 @@ struct ClipLevel
     double time = 0.0;                                    // where it starts in the timeline around it
     std::optional<double> duration;                       // in the unit of `time`; none: it ends at `playStop`, or where its content does
     double playStart = 0.0;                               // the place in its own content it starts at
-    std::optional<double> playStop, loopStart, loopEnd;   // in the content's unit, as playStart
+    std::optional<double> playStop, loopStart, loopEnd;   // in the content's unit, as playStart; without a duration the reader makes playStop an end where the file gave a length
     bool timeInBeats = true, contentInBeats = true;
 };
 

@@ -269,6 +269,13 @@ inline void importSessionClipChecks()
         }
     }
 
+    const auto warped = [] (const juce::String& attributes, const juce::String& warpText) { return "<Clip contentTimeUnit=\"beats\" " + attributes + ">" + warpText + "</Clip>"; };
+    const auto both = [&] (Session& s, const juce::File& file, juce::var& dry)
+    {
+        olympus::McpServer server (s);
+        dry = toolJson (toolCall (server, "import_session", importArgs (file, true)));
+        return toolCall (server, "import_session", importArgs (file));
+    };
     // 6. a loop that is not reached is no loss; a clip with no duration ends where its playStop says
     {
         const auto file = makeFile (root, "ends", tempo (120), audioTrack ("t1", "A"),
@@ -281,6 +288,46 @@ inline void importSessionClipChecks()
         test::check (in && near2 (s.tracks[0]->clips[0].length, 72000.0) && ! skippedText (r).contains ("loop"), "a loop the clip ends with is not named: " + skippedText (r));
         test::check (in && near2 (s.tracks[0]->clips[1].start, 192000.0) && near2 (s.tracks[0]->clips[1].length, 36000.0) && near2 (s.tracks[0]->clips[1].offset, 24000.0),
                      "a clip with no duration, in beats, plays from its playStart to its playStop, in seconds: 0.75 s");
+    }
+
+    // 6b. where one clip of the file has a playStop that is not after its playStart, no playStop in it can be an end: each is the clip's length
+    {
+        const auto at = [&plainClip] (const juce::String& time, const juce::String& start, const juce::String& stop, const juce::String& more = {})
+        { return plainClip ("audio/four.wav", "time=\"" + time + "\" contentTimeUnit=\"seconds\" playStart=\"" + start + "\" playStop=\"" + stop + "\" " + more); };
+        const auto file = makeFile (root, "lengths", tempo (120), audioTrack ("t1", "A") + audioTrack ("t2", "Held") + "<Track contentType=\"notes\" id=\"t3\" name=\"Keys\"><Channel role=\"regular\"/></Track>",
+            "<Lanes timeUnit=\"beats\">"
+                + lane ("t1", "<Clips>" + at ("3.75", "1.875", "0.5") + at ("4.75", "1.0", "0.75") + at ("6.25", "0.25", "1.0") + "</Clips>")
+                + lane ("t2", "<Clips><Clip time=\"0\" duration=\"16\"><Clips>" + at ("2", "1.5", "0.5") + "</Clips></Clip>" + at ("20", "1.5", "0.5", "duration=\"3\"") + "</Clips>")
+                + lane ("t3", "<Clips><Clip time=\"8\" contentTimeUnit=\"beats\" playStart=\"4\" playStop=\"2\"><Notes><Note time=\"0\" duration=\"1\" key=\"60\"/></Notes></Clip></Clips>") + "</Lanes>",
+            { { "audio/four.wav", four } });
+        Session s;
+        juce::var dry;
+        const auto r = both (s, file, dry);
+        const auto is = [&near2] (const auto& c, double start, double offset, double length) { return near2 (c.start, start) && near2 (c.offset, offset) && near2 (c.length, length); };
+        const bool in = s.tracks.size() == 3 && s.tracks[0]->clips.size() == 3;
+        test::check (in && is (s.tracks[0]->clips[0], 90000.0, 90000.0, 24000.0) && is (s.tracks[0]->clips[1], 114000.0, 48000.0, 36000.0) && is (s.tracks[0]->clips[2], 150000.0, 12000.0, 48000.0),
+                     "three clips whose playStop is their length come in at their places, from their playStart, that long: " + toolText (r).substring (0, 300));
+        const bool held = s.tracks.size() == 3 && s.tracks[1]->clips.size() == 2;
+        test::check (held && is (s.tracks[1]->clips[0], 48000.0, 72000.0, 24000.0), "so does one inside a clip");
+        test::check (held && is (s.tracks[1]->clips[1], 480000.0, 72000.0, 72000.0), "a clip with a duration keeps it");
+        test::check (s.tracks.size() == 3 && s.tracks[2]->midiClips.size() == 1 && near2 (s.tracks[2]->midiClips[0].length, 48000.0), "and a note clip is its playStop long: 2 beats");
+        test::check (sameAnswer (dry, toolJson (r)), "and the dry run said the same: " + skippedText (dry));
+    }
+
+    // 6c. a clip with no length is named; its playStop of 0, and one of a clip that has a duration, are no sign of lengths: the others are read as ends
+    {
+        const auto file = makeFile (root, "empty", tempo (120), audioTrack ("t1", "A"),
+            "<Lanes timeUnit=\"beats\">" + lane ("t1", "<Clips>" + plainClip ("audio/fast.wav", "time=\"0\" contentTimeUnit=\"seconds\" playStart=\"0.5\" playStop=\"0\" name=\"Gone\"")
+                + "<Clip time=\"4\" duration=\"4\"><Clips>" + plainClip ("audio/fast.wav", "time=\"0\" playStart=\"0\" playStop=\"0\" name=\"Inner\"") + plainClip ("audio/fast.wav", "time=\"9\" duration=\"1\" name=\"Outside\"") + "</Clips></Clip>"
+                + plainClip ("audio/fast.wav", "time=\"8\" contentTimeUnit=\"seconds\" playStart=\"0.5\" playStop=\"1.25\"")
+                + plainClip ("audio/fast.wav", "time=\"12\" duration=\"1\" contentTimeUnit=\"seconds\" playStart=\"0.5\" playStop=\"0.25\"") + "</Clips>") + "</Lanes>", { { "audio/fast.wav", fast } });
+        Session s;
+        juce::var dry;
+        const auto r = both (s, file, dry);
+        const auto named = skippedText (toolJson (r));
+        test::check (s.tracks.size() == 1 && s.tracks[0]->clips.size() == 2 && near2 (s.tracks[0]->clips[0].length, 36000.0) && near2 (s.tracks[0]->clips[1].length, 24000.0), "the clip whose playStop is after its playStart still ends there: " + toolText (r).substring (0, 200));
+        test::check (named.contains ("clip 'Gone' on 'A' (it has no length, left out)") && named.contains ("clip 'Inner' on 'A' (it has no length, left out)") && ! named.contains ("'Outside'") && sameAnswer (dry, toolJson (r)),
+                     "a clip with no length is named, one outside the clip that holds it is not: " + named);
     }
 
     // 7. a stretch that cannot be made is left out and named; a dry run says the same as the import
@@ -317,13 +364,6 @@ inline void importSessionClipChecks()
     }
 
     // 9. an audio clip on a note track: a MIDI track cannot hold it, so it is left out and named, warped or not, and the rest comes in
-    const auto warped = [] (const juce::String& attributes, const juce::String& warpText) { return "<Clip contentTimeUnit=\"beats\" " + attributes + ">" + warpText + "</Clip>"; };
-    const auto both = [&] (Session& s, const juce::File& file, juce::var& dry)
-    {
-        olympus::McpServer server (s);
-        dry = toolJson (toolCall (server, "import_session", importArgs (file, true)));
-        return toolCall (server, "import_session", importArgs (file));
-    };
     {
         const auto notesTrack = [] (const juce::String& id, const juce::String& name) { return "<Track contentType=\"notes\" id=\"" + id + "\" name=\"" + name + "\"><Channel role=\"regular\"/></Track>"; };
         const auto file = makeFile (root, "onnotes", tempo (120), notesTrack ("t1", "Keys") + notesTrack ("t2", "Pads") + audioTrack ("t3", "A"),

@@ -55,6 +55,26 @@ struct Parameter
     double min = 0.0, max = 1.0;
 };
 
+// Some programs write a clip without a duration and put its length, not its end, in playStop. Such a file shows itself by a clip whose playStop is
+// not after its playStart: before it no end can be, and at it the clip would be empty, which is hardly ever written (one split in the middle is).
+// Then none of its playStops without a duration is read as an end.
+bool playStopsAreLengths (const juce::XmlElement& arrangement)
+{
+    std::vector<const juce::XmlElement*> open { &arrangement };
+    while (! open.empty())
+    {
+        const auto* e = open.back();
+        open.pop_back();
+        for (const auto* c : e->getChildIterator())
+        {
+            if (c->hasTagName ("Clip") && ! c->hasAttribute ("duration"))
+                if (const auto stop = optionalAttr (*c, "playStop"); stop && *stop > 0.0 && *stop <= numberAttr (*c, "playStart", 0.0)) return true;
+            if (c->hasTagName ("Lanes") || c->hasTagName ("Clips") || c->hasTagName ("Clip")) open.push_back (c);
+        }
+    }
+    return false;
+}
+
 class Reader
 {
 public:
@@ -71,6 +91,7 @@ public:
         tempo = TempoLookup (own);
         if (const auto* st = child (project, "Structure")) readTracks (*st);
         if (arrangement == nullptr) return;
+        lengthStops = playStopsAreLengths (*arrangement);
 
         const bool beats = inBeats (*arrangement, "timeUnit", true);
         for (const auto* l : arrangement->getChildWithTagNameIterator ("Lanes")) readLanes (*l, beats, {});
@@ -94,6 +115,14 @@ private:
     struct Owner { int track = -1; juce::String name; };
 
     // ---- tracks ----------------------------------------------------------------------------------------------------------------
+
+    // Where a clip without a duration ends, in its content's unit; none when the file says nothing.
+    std::optional<double> stopOf (const juce::XmlElement& c) const
+    {
+        const auto stop = optionalAttr (c, "playStop");
+        if (stop && lengthStops) return numberAttr (c, "playStart", 0.0) + *stop;
+        return stop;
+    }
 
     // Depth first; a track group (a track holding tracks) and the master are not themselves tracks of the import.
     void readTracks (const juce::XmlElement& parent)
@@ -223,7 +252,7 @@ private:
         level.time = numberAttr (c, "time", 0.0);
         level.duration = optionalAttr (c, "duration");
         level.playStart = numberAttr (c, "playStart", 0.0);
-        level.playStop = optionalAttr (c, "playStop");
+        level.playStop = level.duration ? optionalAttr (c, "playStop") : stopOf (c);
         level.loopStart = optionalAttr (c, "loopStart");
         level.loopEnd = optionalAttr (c, "loopEnd");
 
@@ -242,6 +271,7 @@ private:
             out.skipped.add ("a clip on '" + tr.name + "' with no length or file");
             return;
         }
+        if (! level.duration && level.playStop && *level.playStop <= level.playStart) { out.skipped.add ("clip " + label + " (it has no length, left out)"); return; }
         if (around.size() >= 16) { out.skipped.add ("clip " + label + " (too many clips inside each other)"); return; }
         // a crossfade is a fade of a negative time
         if (numberAttr (c, "fadeInTime", 0.0) != 0.0 || numberAttr (c, "fadeOutTime", 0.0) != 0.0) out.skipped.add ("the fades of the clip " + label);
@@ -306,7 +336,7 @@ private:
         nc.beat = beatsOf (0.0, numberAttr (c, "time", 0.0), beats);
         const double playStart = numberAttr (c, "playStart", 0.0);
         if (c.hasAttribute ("duration")) nc.durationBeats = beatsOf (nc.beat, numberAttr (c, "duration", 0.0), beats);
-        else nc.durationBeats = beatsOf (nc.beat, numberAttr (c, "playStop", playStart) - playStart, contentBeats);
+        else nc.durationBeats = beatsOf (nc.beat, stopOf (c).value_or (playStart) - playStart, contentBeats);
         for (const auto* n : notes.getChildWithTagNameIterator ("Note"))
         {
             const int key = n->getIntAttribute ("key", -1);
@@ -398,6 +428,7 @@ private:
 
     Parsed& out;
     TempoLookup tempo { TempoMap {} };           // the file's own, 120 bpm when it gives none
+    bool lengthStops = false;                    // playStopsAreLengths
     std::map<juce::String, Owner> owners;        // by the track's id
     std::map<juce::String, Parameter> parameters;
 };
