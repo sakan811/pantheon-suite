@@ -98,7 +98,7 @@ MIDI (Note, Vel, PB, CC1/CC64, C3–B4 Audition)
 
 ### Measured
 
-- **`SeleneTests` (`24` groups at `48 kHz` + `44.1 / 96 kHz`):**
+- **`SeleneTests` (`25` groups at `48 kHz` + `44.1 / 96 kHz`):**
   - `[1–3]` NoteOn/Off decays to `< 1e-6` with `0` active voices; `16`-voice polyphony & stealing; Mono glide (`523.25 Hz` within `3 Hz`); `4`-voice stereo Unison spread.
   - `[4–6]` LP24 rolls off `> 12 dB` steeper than LP12; HP12 vs LP12 separation; bipolar filter env (`±`); Osc 2 linear FM (`> 30 dB` 3rd harmonic lift), `-1 oct` Sub (`> 30 dB` lift), white Noise (`> 25 dB` floor).
   - `[7–10]` Chorus `Off` transparent (`< 1e-6` stereo diff) vs `Mode I` / `I+II` stereo motion (`diff > 20`); Stereo Tape Echo taps; `CC64` Sustain hold/release; Pitch Bend (`440 → 493.88 Hz` within `2.5 Hz`).
@@ -110,6 +110,7 @@ MIDI (Note, Vel, PB, CC1/CC64, C3–B4 Audition)
   - `[22]` A bowed note is alive: with vibrato its first six partials move by `2.2 – 4.2 dB`, its level wanders by `1 – 1.4 dB`, notes across the range stay within `6 dB`, vibrato grows in, two players do not swing together; held without vibrato, the brightness moves by itself (over `0.9 dB`), in a slur the bow gives way by over `3 dB`, and a section's players come in one after the other.
   - `[23]` Nylon and steel guitar: the partials beat (`0.6 – 4 dB` from a straight fall), the wood knocks under a high note, the nail scrapes, the same note plucked twice differs by `1.5 – 6 dB` a partial, and no note is more than `3 dB` weaker than its neighbours. The electric guitar's partials beat too. A third of a second after the pluck, steel has at least `25 dB` more of its tone above `5 kHz` than nylon on `A2`, `A3` and `A4`.
   - `[24]` `Play`: each of the six ways measured on a cello and a steel guitar, by the knob and by the keys; the keys are silent, leave a held note alone bit for bit, leave none hanging, and are notes when `Play` is not on `Keys` or `Type` is `Off`.
+  - `[25]` Bowed strings against recordings: the violin has `-9` to `-4 dB` of its tone above `1.4 kHz` and the cello `-12` to `-6.5 dB` above `700 Hz`; the same note bowed `24` times differs by `1.2 – 3.5 dB`, and the finger lands a few cents off and settles.
   - `[21]` No click where a voice is stolen: chord changes past the last voice, in `Unison` and `Poly`, and a change to `Mono` under a held chord are at most `2.5` times as sharp as the first chord's own start and the sound between.
 - **`SeleneUiCheck`:** Verifies `"Selene Poly"`, `44` parameters, `1280×800` (16:10) non-overlapping layout, `38` presets & `<`/`>` wrap, every string preset alone and at a playable level, A/B compare, Undo/Redo, audition keyboard trigger, advice notes (`≤ 108` chars), and state round-trip.
 
@@ -118,7 +119,7 @@ MIDI (Note, Vel, PB, CC1/CC64, C3–B4 Audition)
 - **16 voices max:** Unison uses 4 voices per note, capping simultaneous unison notes at 4 before voice stealing engages. A stolen voice fades out in `5 ms`.
 - **Stereo synth only:** MIDI in, stereo out (`0 in / 2 out`); no external audio sidechain or audio-in filtering.
 - **A model, not a recording:** the bodies are resonances of the right size (forty for a guitar or a bowed string, which also has a few early reflections; six for the others), not measured instruments; no fret noise, no strum, no bow changes, and one bow stroke lasts as long as the key. The bow's place is held to where it speaks, so there is no *ponticello* scrape.
-- **Heard by one person:** the bowed strings pass, if still a little synthetic; the nylon guitar and the keyswitches pass; the steel guitar was heard as a nylon one, and it and the electric guitar have changed since.
+- **Heard by one person:** the bowed strings passed, still a little synthetic, and have changed since; the nylon guitar and the keyswitches pass; the steel guitar was heard as a nylon one, and it and the electric guitar have changed since.
 - **No oversampling on filter/FM drive:** High FM depths and resonance near `98%` at very high pitches can exhibit mild aliasing.
 
 #### Keyswitches

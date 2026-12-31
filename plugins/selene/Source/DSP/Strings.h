@@ -61,10 +61,10 @@ inline const StringSpec& specOf (StringType type) noexcept
     static constexpr StringSpec electric { false, 9.0, 2.0, 196.0, 7.0e-5, 0.23, 2400.0, 15000.0, 0.67, { { { 110.0, 1.6, 0.5 }, { 380.0, 1.2, 0.2 }, { 2600.0, 1.4, 1.5 }, { 3900.0, 2.5, 0.9 }, {}, {} } } };
     static constexpr StringSpec electricBass { false, 8.0, 0.35, 73.4, 1.0e-4, 0.17, 700.0, 6000.0, 1.0, { { { 75.0, 1.4, 0.7 }, { 250.0, 1.2, 0.2 }, { 900.0, 1.4, 0.4 }, { 2400.0, 1.8, 0.4 }, {}, {} } } };
     static constexpr StringSpec uprightBass { false, 2.0, 0.09, 65.4, 4.0e-5, 0.0, 450.0, 3200.0, 1.0, { { { 62.0, 8.0, 0.9 }, { 101.0, 10.0, 0.9 }, { 172.0, 12.0, 0.6 }, { 270.0, 10.0, 0.5 }, { 520.0, 6.0, 0.4 }, { 1200.0, 3.0, 0.3 } } } };
-    static constexpr StringSpec violin { true, 0.55, 0.12, 440.0, 0.0, 0.0, 0.0, 0.0, 1.0, { { { 275.0, 12.0, 0.9 }, { 462.0, 16.0, 1.0 }, { 548.0, 18.0, 1.0 }, { 1050.0, 7.0, 0.7 }, { 2500.0, 2.2, 1.3 }, { 4000.0, 3.0, 0.7 } } } };
-    static constexpr StringSpec viola { true, 0.65, 0.11, 294.0, 0.0, 0.0, 0.0, 0.0, 1.0, { { { 222.0, 12.0, 0.9 }, { 368.0, 15.0, 1.0 }, { 440.0, 16.0, 0.9 }, { 830.0, 7.0, 0.7 }, { 2000.0, 2.2, 1.1 }, { 3200.0, 3.0, 0.5 } } } };
-    static constexpr StringSpec cello { true, 0.9, 0.10, 131.0, 0.0, 0.0, 0.0, 0.0, 1.0, { { { 98.0, 11.0, 0.9 }, { 176.0, 14.0, 1.0 }, { 203.0, 15.0, 0.9 }, { 395.0, 8.0, 0.7 }, { 1150.0, 2.5, 0.9 }, { 2200.0, 3.0, 0.6 } } } };
-    static constexpr StringSpec doubleBass { true, 1.3, 0.08, 65.4, 0.0, 0.0, 0.0, 0.0, 1.0, { { { 62.0, 9.0, 0.9 }, { 99.0, 12.0, 1.0 }, { 128.0, 13.0, 0.8 }, { 245.0, 8.0, 0.7 }, { 720.0, 2.5, 0.8 }, { 1500.0, 3.0, 0.5 } } } };
+    static constexpr StringSpec violin { true, 0.55, 0.12, 440.0, 0.0, 0.0, 0.0, 0.0, 1.09, { { { 275.0, 12.0, 0.9 }, { 462.0, 16.0, 1.0 }, { 548.0, 18.0, 1.0 }, { 900.0, 3.0, 1.1 }, { 2500.0, 2.2, 0.6 }, { 4000.0, 3.0, 0.7 } } } };
+    static constexpr StringSpec viola { true, 0.65, 0.11, 294.0, 0.0, 0.0, 0.0, 0.0, 1.08, { { { 222.0, 12.0, 0.9 }, { 368.0, 15.0, 1.0 }, { 440.0, 16.0, 0.9 }, { 690.0, 3.0, 1.1 }, { 2000.0, 2.2, 0.8 }, { 3200.0, 3.0, 0.5 } } } };
+    static constexpr StringSpec cello { true, 0.9, 0.10, 131.0, 0.0, 0.0, 0.0, 0.0, 1.04, { { { 98.0, 11.0, 0.9 }, { 176.0, 14.0, 1.0 }, { 203.0, 15.0, 0.9 }, { 300.0, 3.0, 1.3 }, { 800.0, 2.5, 0.9 }, { 2200.0, 3.0, 0.6 } } } };
+    static constexpr StringSpec doubleBass { true, 1.3, 0.08, 65.4, 0.0, 0.0, 0.0, 0.0, 1.0, { { { 62.0, 9.0, 0.9 }, { 99.0, 12.0, 1.0 }, { 128.0, 13.0, 0.8 }, { 190.0, 3.0, 1.2 }, { 720.0, 2.5, 0.8 }, { 1500.0, 3.0, 0.5 } } } };
     static constexpr StringSpec pizzicato { false, 0.55, 0.05, 330.0, 2.0e-5, 0.0, 700.0, 4500.0, 1.0, { { { 275.0, 10.0, 0.9 }, { 462.0, 13.0, 0.9 }, { 548.0, 14.0, 0.8 }, { 1050.0, 7.0, 0.5 }, { 2500.0, 2.5, 0.5 }, {} } } };
     switch (type)
     {
@@ -147,6 +147,7 @@ public:
         stiff = {};
         acrossLoss = knock = nail = nailLow = 0.0;
         acrossStiff = {};
+        small = {};
         knockAt = knockLength = 0.0;
         pluck1 = pluck2 = 0.0;
         pluckAt = pluckLength = 0.0;
@@ -157,7 +158,7 @@ public:
         bareLevel = wetLevel = 0.0;
         evened = 1.0;
         vibratoPhase = vibratoAge = 0.0;
-        bite = weight = lean = shade = 0.0;
+        bite = weight = lean = shade = luck = miss = spot = 0.0;
         veil1 = veil2 = 0.0;
         givesWay = 1.0;
         untilUpdate = 0;
@@ -237,13 +238,13 @@ public:
         double wet = 0.0;
         if (spec.bowed)
         {
-            const double tone = leaned (out, spec);
+            const double tone = leaned (out, spec, std::min (1.0, 1.5 * amount));
             wet = (1.0 - amount) * tone + amount * inRoom (box.next (tone));
             // A note that falls into a hole of the body is played louder: most of the difference between notes goes, slower than any vibrato.
             const double ear = 1.0 / (0.25 * fs);
             bareLevel += (out * out - bareLevel) * ear;
             wetLevel += (wet * wet - wetLevel) * ear;
-            wet *= evened;
+            wet *= evened * std::exp2 (luck + kSwell * std::clamp (0.7 * slow + 0.7 * fast, -2.5, 2.5)); // the hand's own, so not evened out
         }
         else if (wooden)
         {
@@ -418,17 +419,22 @@ private:
 
     // A bow that leans harder is brighter, not only louder: the upper half of the tone rises and falls with its weight and with the bite of a new
     // stroke. The friction alone moved it by less than a decibel. And in a slur the bow gives way while the finger comes down.
-    double leaned (double x, const StringSpec& spec) noexcept
+    double leaned (double x, const StringSpec& spec, double boxed) noexcept
     {
         const double wanted = kLean * std::clamp (weight, -2.0, 2.0) + kBright * bite;
         lean += (wanted - lean) / (0.01 * fs);
+        for (auto& low : small) // a body gives next to nothing below its own lowest note, so the fundamentals down there are weak
+        {
+            low += smallCoeff * (x - low);
+            x -= boxed * low;
+        }
         shade += (1.0 - std::exp (-kPi2 * std::min (0.5 * spec.body[4].hz, 0.4 * fs) / fs)) * (x - shade);
-        double y = shade + std::exp2 (lean) * (x - shade);
+        double y = shade + std::exp2 (lean - boxed * far) * (x - shade);
         if (givesWay < 1.0)
         {
-            const double dip = std::sin (0.5 * kPi2 * givesWay);
-            y *= 1.0 - 0.5 * dip * dip;
-            givesWay += 1.0 / (0.10 * fs);
+            const double dip = std::sin (0.5 * kPi2 * std::sqrt (givesWay)); // soon gone, slowly back
+            y *= 1.0 - kGive * dip * dip;
+            givesWay += 1.0 / (0.16 * fs);
         }
         return y;
     }
@@ -478,7 +484,8 @@ private:
     static constexpr double kQuiet = 1.0e-3; // the mean square under which the player hears nothing to even out
     static constexpr double kAcross = 0.27, kAcrossFlat = 1.0007, kAcrossLoss = 0.6, kKnock = 1.9, kNail = 0.7, kShine = 2.0;
     static constexpr double kShortBow = 0.11, kShortPluck = 0.14, kMutedPeriods = 60.0; // seconds; swings of a muted string to -60 dB
-    static constexpr double kTop = 0.8, kWeight = 0.35, kBite = 0.4, kRasp = 2.0, kLean = 0.30, kBright = 0.6;
+    static constexpr double kTop = 0.8, kWeight = 0.35, kBite = 0.4, kRasp = 2.0, kLean = 0.36, kBright = 0.6;
+    static constexpr double kFar = 1.3, kSmall = 0.8, kSwell = 0.18, kGive = 0.6, kLuck = 0.45, kMiss = 0.018; // octaves of level: the highs lost on the way to a listener, a note's own swells; a slur's dip; the spread of the strokes and of where the finger lands
     static constexpr double kArm = 0.12, kFinger = 0.0007, kHair = 0.06; // how far the bow's speed and the pitch wander, and how rough the hair is
 
     double noise() noexcept
@@ -569,6 +576,8 @@ private:
                 state += k1 * (noise() * std::sqrt (3.0 * (2.0 - k1) / k1) - state);
             };
             biteFade = std::exp (-1.0 / (0.09 * fs));
+            smallCoeff = 1.0 - std::exp (-kPi2 * kSmall * spec.body[0].hz / fs);
+            far = kFar + 0.10 * std::log2 (440.0 / spec.centre); // the larger the instrument, the darker: measured on a violin and a cello
             wander (slow, 1.0);
             wander (fast, 7.0);
             wander (weight, 3.0);
@@ -712,10 +721,13 @@ private:
     {
         const double smooth = 1.0 - std::exp (-1.0 / (0.02 * fs));
         // The knob runs over the part of the string where a stroke speaks on every note.
-        const double wantedPlace = 0.12 + 0.13 * (std::clamp ((double) p.position, 0.02, 0.5) - 0.02) / 0.48, wantedPress = std::clamp ((double) p.touch, 0.0, 1.0), total = period * (1.0 + kFinger * fast) - filterDelay;
+        const double wantedPlace = 0.12 + 0.13 * (std::clamp ((double) p.position, 0.02, 0.5) - 0.02) / 0.48, wantedPress = std::clamp ((double) p.touch, 0.0, 1.0), total = period * (1.0 + kFinger * fast + miss) - filterDelay;
         const auto place = [&] (double at) { return std::min (0.25, std::max (at, 4.0 / total)); }; // the shortest string needs a few samples on each side
         if (pending)
         {
+            luck = kLuck * (noise() + noise()); // no two strokes are as loud, and no finger lands on the spot: it hears that, and rolls there
+            miss = kMiss * (noise() + noise());
+            spot = 0.11 * miss;
             stroke = (0.10 + 0.10 * std::clamp (strength / (slurred ? 0.35 : 1.0), 0.0, 1.0)) * (play == StringPlay::shortNote ? 1.2 : 1.0);
             if (bowSpeed < 0.02)
             {
@@ -730,6 +742,7 @@ private:
         // under a sounding string, one setting in thirty squealed.
         const double heavy = std::clamp (weight, -2.0, 2.0);
         bite *= biteFade;
+        miss += (spot - miss) / (0.06 * fs);
         position += (place (wantedPlace) - position) * smooth;
         press += (std::clamp (wantedPress + kWeight * heavy + kBite * bite, 0.0, 1.0) - press) * smooth;
         // a stroke gathers speed over 30 to 90 ms, sooner under a firm hand; lifted, the bow is gone at once
@@ -761,6 +774,7 @@ private:
     double pole = 0.0, lossGain = 0.99, lossState = 0.0, filterDelay = 0.0;
     double ap = 0.0, stiffDelay = 0.0;
     std::array<double, 4> stiff {}, acrossStiff {};
+    std::array<double, 2> small {};
     double acrossPole = 0.0, acrossGain = 0.0, acrossDelay = 0.0, acrossLoss = 0.0;
     double knock = 0.0, knockAt = 0.0, knockLength = 0.0, nail = 0.0, nailFade = 0.0, nailCoeff = 0.0, nailLow = 0.0;
     double position = 0.14, press = 0.5, stroke = 0.15, bowSpeed = 0.0;
@@ -773,7 +787,7 @@ private:
     StringPlay play = StringPlay::longNote;
     bool wooden = false;
     double age = 0.0, strokeAt = 0.0, strokeLength = 1.0, again = 0.0, veil = 0.0, veilGain = 1.0, veil1 = 0.0, veil2 = 0.0;
-    double wait = 0.0, weight = 0.0, bite = 0.0, biteFade = 0.0, lean = 0.0, shade = 0.0, givesWay = 1.0; // givesWay: 0 to 1 over a slur
+    double wait = 0.0, weight = 0.0, luck = 0.0, far = 0.0, smallCoeff = 0.0, miss = 0.0, spot = 0.0, bite = 0.0, biteFade = 0.0, lean = 0.0, shade = 0.0, givesWay = 1.0; // givesWay: 0 to 1 over a slur
     double dcIn = 0.0, dcOut = 0.0, dcCoeff = 0.998;
     uint32_t rng = 0x2545f491u;
 };

@@ -110,6 +110,32 @@ inline double firstPartialCentsOff (const std::vector<double>& x, double fs, dou
     return 1200.0 * std::log2 (1.0 + off / hz);
 }
 
+// What of a tone lies above `hz`, in dB of the whole, from `from` seconds on: two second-order high-passes, so it does not matter where the partials are.
+inline double aboveDb (const std::vector<double>& x, double fs, double hz, double from)
+{
+    const double w = 2.0 * 3.14159265358979 * hz / fs, alpha = std::sin (w) / 1.4142, c = std::cos (w), a0 = 1.0 + alpha;
+    double top = 0.0, all = 0.0, in[2][2] {}, out[2][2] {};
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        double v = x[i];
+        for (int k = 0; k < 2; ++k)
+        {
+            const double y = ((1.0 + c) * 0.5 * (v - 2.0 * in[k][0] + in[k][1]) + 2.0 * c * out[k][0] - (1.0 - alpha) * out[k][1]) / a0;
+            in[k][1] = in[k][0];
+            in[k][0] = v;
+            out[k][1] = out[k][0];
+            out[k][0] = y;
+            v = y;
+        }
+        if ((double) i > from * fs)
+        {
+            top += v * v;
+            all += x[i] * x[i];
+        }
+    }
+    return 10.0 * std::log10 (top / all + 1.0e-20);
+}
+
 inline void stringChecks()
 {
     std::printf ("\n[16] Strings: in tune over each instrument's range, at any sample rate\n");
@@ -197,7 +223,14 @@ inline void stringChecks()
                     p.body = 0.0f; // the bare string: a body would weigh the partials
                     const int note = in.low + (in.high - in.low) * k / 3;
                     const auto x = play (fs, p, note, 0.75);
-                    const double f = hzOf (note), first = partialDb (x, fs, f, 0.5);
+                    // Heard at the pitch the finger landed on: a few cents off, an upper partial falls beside the window and seems missing.
+                    double f = hzOf (note), first = -1000.0;
+                    for (double cents = -12.0; cents <= 12.0; cents += 1.0)
+                        if (const double at = hzOf (note) * std::exp2 (cents / 1200.0), here = partialDb (x, fs, at, 0.5); here > first)
+                        {
+                            first = here;
+                            f = at;
+                        }
                     // The motion of a good stroke is one jump a period, a sawtooth: every partial is weaker than the first. A squeal is an octave up, a
                     // crack or a scrape has no fundamental to speak of.
                     bool good = first > -30.0;
@@ -578,34 +611,65 @@ inline void stringChecks()
             StringParams p;
             p.type = type;
             const auto x = play (fs, p, note, at + 0.2);
-            // everything above 5 kHz (two second-order high-passes), wherever the string's stiffness puts its partials
-            const double w = 2.0 * 3.14159265358979 * 5000.0 / fs, alpha = std::sin (w) / 1.4142, c = std::cos (w), a0 = 1.0 + alpha;
-            double top = 0.0, all = 0.0, in[2][2] {}, out[2][2] {};
-            for (size_t i = 0; i < x.size(); ++i)
-            {
-                double v = x[i];
-                for (int k = 0; k < 2; ++k)
-                {
-                    const double y = ((1.0 + c) * 0.5 * (v - 2.0 * in[k][0] + in[k][1]) + 2.0 * c * out[k][0] - (1.0 - alpha) * out[k][1]) / a0;
-                    in[k][1] = in[k][0];
-                    in[k][0] = v;
-                    out[k][1] = out[k][0];
-                    out[k][0] = y;
-                    v = y;
-                }
-                if ((double) i > at * fs)
-                {
-                    top += v * v;
-                    all += x[i] * x[i];
-                }
-            }
-            return 10.0 * std::log10 (top / all + 1.0e-20);
+            return aboveDb (x, fs, 5000.0, at);
         };
         for (const int note : { 45, 57, 69 })
         {
             const double steel = topDb (StringType::steel, note, 0.33), nylon = topDb (StringType::nylon, note, 0.33);
             check (steel > nylon + 25.0 && steel > -40.0, fmt ("note %d: a third of a second on, steel has %.0f dB of its tone above 5 kHz, nylon %.0f (25 apart, steel over -40)", note, steel, nylon));
         }
+    }
+
+    std::printf ("\n[25] Bowed, against recordings: the tone's balance, and no two strokes alike\n");
+    {
+        constexpr double fs = 48000.0;
+        // A stroke of a voice's own, as a phrase has them: `which` picks the voice.
+        const auto stroke = [&] (StringType type, int note, uint32_t which)
+        {
+            StringVoice v;
+            v.prepare (fs);
+            v.seed (which * 2654435u + 1u);
+            v.trigger (0.8, false);
+            StringParams p;
+            p.type = type;
+            p.position = 0.14f;
+            p.touch = 0.55f;
+            p.body = 0.72f;
+            std::vector<double> x ((size_t) (0.9 * fs));
+            for (auto& y : x)
+                y = v.next (hzOf (note), p, true);
+            return x;
+        };
+        // Over notes a fourth apart, as a phrase uses them. Ten recordings by eight violinists have -9.7 to -1.5 dB there, half of them under -5; five recorded cello notes have -8.
+        const auto above = [&] (StringType type, int low, int high, double hz)
+        {
+            double sum = 0.0;
+            int notes = 0;
+            for (int note = low; note <= high; note += 5, ++notes)
+                sum += std::pow (10.0, aboveDb (stroke (type, note, (uint32_t) note), fs, hz, 0.4) / 10.0);
+            return 10.0 * std::log10 (sum / notes);
+        };
+        const double violin = above (StringType::violin, 55, 80, 1400.0), cello = above (StringType::cello, 36, 61, 700.0);
+        check (violin < -4.0 && violin > -9.0, fmt ("violin: %.1f dB of the tone is above 1.4 kHz (-9 to -4)", violin));
+        check (cello < -6.5 && cello > -12.0, fmt ("cello: %.1f dB of the tone is above 700 Hz (-12 to -6.5)", cello));
+
+        std::vector<double> level, landed, settled;
+        for (uint32_t i = 0; i < 24; ++i)
+        {
+            const auto x = stroke (StringType::violin, 69, i);
+            level.push_back (levelDb (x, fs, 0.2, 0.6));
+            landed.push_back (firstPartialCentsOff (x, fs, hzOf (69), 0.0));
+            settled.push_back (firstPartialCentsOff (x, fs, hzOf (69), 0.4));
+        }
+        const auto spread = [] (const std::vector<double>& v)
+        {
+            double mean = 0.0, sum = 0.0;
+            for (const double y : v) mean += y / (double) v.size();
+            for (const double y : v) sum += (y - mean) * (y - mean) / (double) v.size();
+            return std::sqrt (sum);
+        };
+        check (spread (level) > 1.2 && spread (level) < 3.5, fmt ("the same note bowed 24 times: its level spreads by %.1f dB (1.2 to 3.5)", spread (level)));
+        check (spread (landed) > 1.5 * spread (settled) && spread (landed) > 3.0 && spread (settled) < 4.0, fmt ("the finger lands within %.1f cents and settles to %.1f (over 3, and under 4)", spread (landed), spread (settled)));
     }
 
     std::printf ("\n[24] PLAY: six ways to play a string, by the knob or by the low keys C0 to F0\n");
@@ -805,7 +869,7 @@ inline void stringChecks()
                 if (! in.bowed && note >= 60)
                     away = std::max (away, levelDb (x[4], fs, 0.0, 0.03) - levelDb (x[4], fs, 0.03, 0.06));
             }
-        check (loud < 6.0 && weak > -12.0, fmt ("every instrument, every way: %.1f to %+.1f dB against a long note (-12 to 6)", weak, loud));
+        check (loud < 7.0 && weak > -14.0, fmt ("every instrument, every way: %.1f to %+.1f dB against a long note (-14 to 7: strokes differ by themselves)", weak, loud));
         check (click < 1.5, fmt ("short on a plucked string stops without a click: %.2f times as sharp as the note before (limit 1.5)", click));
         check (away < 24.0, fmt ("muted on a high note still has a pitch: 30 ms on it has lost at most %.0f dB (limit 24)", away));
 
