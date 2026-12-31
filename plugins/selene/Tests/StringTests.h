@@ -145,7 +145,8 @@ inline void stringChecks()
             const auto r = play (fs, p, 52, 1.0);
             falls.push_back (levelDb (r, fs, 0.05, 0.15) - levelDb (r, fs, 0.6, 0.7));
         }
-        check (falls[0] > 3.0 * falls[1] && falls[1] > 3.0 * falls[2], fmt ("RING at 0, 50 and 100%% loses %.1f, %.1f and %.1f dB in half a second", falls[0], falls[1], falls[2]));
+        // Four times in the string; less in what is heard, since a string's two ways of swinging beat whatever RING is.
+        check (falls[0] > 2.5 * falls[1] && falls[1] > 2.5 * falls[2], fmt ("RING at 0, 50 and 100%% loses %.1f, %.1f and %.1f dB in half a second", falls[0], falls[1], falls[2]));
 
         p = {};
         p.type = StringType::nylon;
@@ -330,6 +331,67 @@ inline void stringChecks()
                     most = std::max (most, loudest (engineRender (y, x, fs < 10000.0 ? 80 : 160, { { MidiEvent::Type::noteOn, 0, 0, 0, 1.0f }, { MidiEvent::Type::noteOn, 0, 0, 64, 1.0f }, { MidiEvent::Type::noteOn, 0, 0, 127, 1.0f } }), 0));
                 }
         check (most < 8.0f, fmt ("notes 0 to 127 at 8 and 192 kHz, every knob at both ends: finite, peak %.2f", most));
+    }
+
+    std::printf ("\n[23] A guitar is plucked, not switched on: its partials beat, the wood knocks, the nail scrapes, and no two plucks are alike\n");
+    for (const auto type : { StringType::nylon, StringType::steel })
+    {
+        constexpr double fs = 48000.0;
+        const char* name = type == StringType::nylon ? "nylon" : "steel";
+        StringParams p;
+        p.type = type;
+        p.position = 0.17f;
+        double beats = 0.0;
+        for (const int note : { 45, 50, 55 })
+        {
+            const auto x = play (fs, p, note, 1.6);
+            for (int h = 1; h <= 8; ++h)
+            {
+                // how far the partial's level strays from the straight line of a string that swings one way only
+                std::vector<double> t, l;
+                for (double at = 0.1; at < 1.3; at += 0.02)
+                {
+                    t.push_back (at);
+                    l.push_back (partialDb (x, fs, h * hzOf (note), at, 0.1));
+                }
+                double mt = 0.0, ml = 0.0, tt = 0.0, tl = 0.0, sum = 0.0;
+                for (size_t i = 0; i < t.size(); ++i) { mt += t[i] / (double) t.size(); ml += l[i] / (double) t.size(); }
+                for (size_t i = 0; i < t.size(); ++i) { tt += (t[i] - mt) * (t[i] - mt); tl += (t[i] - mt) * (l[i] - ml); }
+                for (size_t i = 0; i < t.size(); ++i) sum += std::pow (l[i] - ml - tl / tt * (t[i] - mt), 2.0) / (double) t.size();
+                beats += std::sqrt (sum) / 24.0;
+            }
+        }
+        check (beats > 0.6 && beats < 4.0, fmt ("%s: the partials of the lower strings stray %.1f dB from a straight fall (0.6 to 4)", name, beats));
+
+        const auto high = play (fs, p, 76, 0.5);
+        const double f = hzOf (76), wood = partialDb (high, fs, type == StringType::nylon ? 204.0 : 196.0, 0.0, 0.05) - partialDb (high, fs, f, 0.05);
+        check (wood > -30.0 && wood < -3.0, fmt ("%s: under a high E the wood knocks at its own low note, %.1f dB against the string (-30 to -3)", name, wood));
+
+        const auto hiss = [&] (double from, double to)
+        {
+            double sum = 0.0;
+            for (size_t i = (size_t) (from * fs) + 1; i < (size_t) (to * fs); ++i)
+            {
+                const double d = high[i] - 2.0 * high[i - 1] + (i > 1 ? high[i - 2] : 0.0); // twice differenced: the top of the range
+                sum += d * d;
+            }
+            return 10.0 * std::log10 (sum / ((to - from) * fs) + 1.0e-20);
+        };
+        check (hiss (0.0, 0.006) > hiss (0.1, 0.2) + 12.0, fmt ("%s: the start has %.0f dB more hiss than the note that follows", name, hiss (0.0, 0.006) - hiss (0.1, 0.2)));
+
+        StringVoice v;
+        v.prepare (fs);
+        std::array<std::vector<double>, 2> plucks;
+        for (auto& x : plucks)
+        {
+            v.trigger (0.8, false);
+            x.resize ((size_t) (2.0 * fs));
+            for (auto& y : x) y = v.next (hzOf (55), p, true);
+        }
+        double apart = 0.0; // the mean: a partial that is plucked near its node changes by far more
+        for (int h = 2; h <= 8; ++h)
+            apart += std::fabs (partialDb (plucks[0], fs, h * hzOf (55), 0.05) - partialDb (plucks[1], fs, h * hzOf (55), 0.05)) / 7.0;
+        check (apart > 1.5 && apart < 6.0, fmt ("%s: the same note plucked twice differs by %.1f dB a partial", name, apart));
     }
 
     std::printf ("\n[22] A bowed note is alive: recorded ones move their partials by 2 to 5 dB and their level by 1 to 3\n");

@@ -51,8 +51,8 @@ struct StringSpec
 inline const StringSpec& specOf (StringType type) noexcept
 {
     static constexpr StringSpec none { false, 1.0, 1.0, 220.0, 0.0, 0.0, 1000.0, 4000.0, 1.0, {} };
-    static constexpr StringSpec nylon { false, 3.2, 0.30, 196.0, 2.0e-5, 0.0, 900.0, 5500.0, 1.0, { { { 98.0, 10.0, 0.9 }, { 204.0, 14.0, 1.0 }, { 372.0, 16.0, 0.6 }, { 560.0, 18.0, 0.5 }, { 980.0, 9.0, 0.4 }, { 2300.0, 3.0, 0.35 } } } };
-    static constexpr StringSpec steel { false, 6.5, 0.90, 196.0, 9.0e-5, 0.0, 1800.0, 12000.0, 0.9, { { { 106.0, 11.0, 0.8 }, { 196.0, 14.0, 0.9 }, { 384.0, 16.0, 0.6 }, { 620.0, 16.0, 0.5 }, { 1150.0, 7.0, 0.4 }, { 3300.0, 2.5, 0.6 } } } };
+    static constexpr StringSpec nylon { false, 3.2, 0.30, 196.0, 2.0e-5, 0.0, 900.0, 5500.0, 0.83, { { { 98.0, 10.0, 0.9 }, { 204.0, 14.0, 1.0 }, { 372.0, 16.0, 0.6 }, { 560.0, 18.0, 0.5 }, { 980.0, 9.0, 0.4 }, { 2300.0, 3.0, 0.35 } } } };
+    static constexpr StringSpec steel { false, 6.5, 0.90, 196.0, 9.0e-5, 0.0, 1800.0, 12000.0, 0.76, { { { 106.0, 11.0, 0.8 }, { 196.0, 14.0, 0.9 }, { 384.0, 16.0, 0.6 }, { 620.0, 16.0, 0.5 }, { 1150.0, 7.0, 0.4 }, { 3300.0, 2.5, 0.6 } } } };
     static constexpr StringSpec electric { false, 9.0, 1.10, 196.0, 7.0e-5, 0.23, 1800.0, 11000.0, 1.0, { { { 110.0, 1.6, 0.5 }, { 380.0, 1.2, 0.2 }, { 2600.0, 1.4, 0.9 }, { 3900.0, 2.5, 0.5 }, {}, {} } } };
     static constexpr StringSpec electricBass { false, 8.0, 0.35, 73.4, 1.0e-4, 0.17, 700.0, 6000.0, 1.0, { { { 75.0, 1.4, 0.7 }, { 250.0, 1.2, 0.2 }, { 900.0, 1.4, 0.4 }, { 2400.0, 1.8, 0.4 }, {}, {} } } };
     static constexpr StringSpec uprightBass { false, 2.0, 0.09, 65.4, 4.0e-5, 0.0, 450.0, 3200.0, 1.0, { { { 62.0, 8.0, 0.9 }, { 101.0, 10.0, 0.9 }, { 172.0, 12.0, 0.6 }, { 270.0, 10.0, 0.5 }, { 520.0, 6.0, 0.4 }, { 1200.0, 3.0, 0.3 } } } };
@@ -77,6 +77,9 @@ inline const StringSpec& specOf (StringType type) noexcept
     }
     return none;
 }
+
+// The two acoustic guitars: a wooden body one hears the hand on, and a string free to swing both ways.
+inline bool isGuitar (StringType type) noexcept { return type == StringType::nylon || type == StringType::steel; }
 
 class StringVoice
 {
@@ -113,6 +116,9 @@ public:
         type = StringType::off;
         lossState = 0.0;
         stiff = {};
+        acrossLoss = knock = nail = nailLow = 0.0;
+        acrossStiff = {};
+        knockAt = knockLength = 0.0;
         pluck1 = pluck2 = 0.0;
         pluckAt = pluckLength = 0.0;
         bowSpeed = 0.0;
@@ -184,6 +190,8 @@ public:
             wetLevel += (wet * wet - wetLevel) * ear;
             wet *= evened;
         }
+        else if (isGuitar (type))
+            wet = (1.0 - 0.5 * amount) * out + amount * box.next (out + thump()) + scrape();
         else
         {
             double sum = 0.0;
@@ -323,10 +331,33 @@ private:
         return sum;
     }
 
+    // What the hand does to the wood when it plucks: the string's pull is let go within a few milliseconds and the top answers with its own low
+    // notes, whatever the string plays. Without it a high note starts from nothing, as an oscillator does.
+    double thump() noexcept
+    {
+        if (knockAt >= knockLength)
+            return 0.0;
+        const double shape = 0.5 - 0.5 * std::cos (kPi2 * knockAt / knockLength);
+        knockAt += 1.0;
+        return knock * shape;
+    }
+
+    // The nail or the plectrum sliding off: a few milliseconds of hiss straight to the ear, with its lows taken out.
+    double scrape() noexcept
+    {
+        if (nail < 1.0e-6)
+            return 0.0;
+        const double n = nail * noise();
+        nail *= nailFade;
+        nailLow += nailCoeff * (n - nailLow);
+        return n - nailLow;
+    }
+
     static constexpr int kUpdateEvery = 32;
     static constexpr double kBowedCentre = 4.0; // the partial whose time through the loss tunes a bowed note best, from the first to the highest: measured
     static constexpr double kPi2 = 6.28318530717958647692;
     static constexpr double kQuiet = 1.0e-3; // the mean square under which the player hears nothing to even out
+    static constexpr double kAcross = 0.27, kAcrossFlat = 1.0007, kAcrossLoss = 0.6, kKnock = 1.9, kNail = 0.7;
     static constexpr double kArm = 0.12, kFinger = 0.0007, kHair = 0.10; // how far the bow's speed and the pitch wander, and how rough the hair is
 
     double noise() noexcept
@@ -344,7 +375,9 @@ private:
         untilUpdate = kUpdateEvery;
         const double f = std::clamp (freq, kLowestHz, 0.4 * fs), high = std::min (std::max (4000.0, 2.0 * f), 0.4 * fs);
         const double times = std::exp2 (4.0 * (ring - 0.5)) * std::sqrt (spec.centre / f);
-        const double low = std::pow (10.0, -3.0 / (f * spec.ringLow * times)), top = std::pow (10.0, -3.0 / (f * std::min (spec.ringLow, spec.ringHigh) * times));
+        // On a guitar the highs of a high note live as long as those of a middle one: measured, 100 to 200 dB a second from E4 up, not 400.
+        const double highs = isGuitar (type) ? std::min (spec.ringLow, spec.ringHigh * std::sqrt (std::max (1.0, f / spec.centre))) : std::min (spec.ringLow, spec.ringHigh);
+        const double low = std::pow (10.0, -3.0 / (f * spec.ringLow * times)), top = std::pow (10.0, -3.0 / (f * highs * times));
         // the one-pole low-pass whose gain at `high` is top / low of what it is at 0
         const double r2 = std::clamp ((top / low) * (top / low), 1.0e-6, 0.999999), c = std::cos (kPi2 * high / fs), b = 1.0 - r2 * c, q = 1.0 - r2;
         pole = std::clamp ((b - std::sqrt (std::max (0.0, b * b - q * q))) / q, 0.0, 0.98);
@@ -352,6 +385,13 @@ private:
         lossGain = std::min (low * std::hypot (re, im) / (1.0 - pole), 0.99999);
         filterDelay = std::atan2 (im, re) / w;
         // The bow keeps all the partials in step, and the upper ones take less time through the loss: the note settles between them.
+        if (isGuitar (type))
+        {
+            acrossPole = 0.8 * pole;
+            const double re2 = 1.0 - acrossPole * std::cos (w), im2 = acrossPole * std::sin (w);
+            acrossGain = std::min (std::pow (low, kAcrossLoss) * std::hypot (re2, im2) / (1.0 - acrossPole), 0.99999);
+            acrossDelay = std::atan2 (im2, re2) / w;
+        }
         if (spec.bowed)
         {
             const double w2 = std::min (kBowedCentre * w, 2.0);
@@ -388,6 +428,8 @@ private:
             wander (slow, 1.0);
             wander (fast, 7.0);
         }
+        else if (isGuitar (type))
+            box.set (type, 1.0, spec, fs);
         else
             for (size_t i = 0; i < body.size(); ++i)
                 body[i].set (spec.body[i], fs);
@@ -415,6 +457,16 @@ private:
             // the nearer to the bridge the shorter the push: brought half way back to one loudness, as a player does
             pluckGain = (0.3 + 0.7 * strength) * 1.2 * std::pow (position * (1.0 - position) / 0.25, -0.25);
             scratch = slurred ? 0.0 : 0.10 * strength * std::clamp ((double) p.touch, 0.0, 1.0);
+            if (isGuitar (type) && ! slurred)
+            {
+                position += 0.08 * noise() * std::min (position - 0.02, 0.5 - position); // no hand finds the same spot twice
+                knockAt = 0.0;
+                knockLength = 0.004 * fs;
+                knock = kKnock * strength;
+                nail = kNail * strength * (0.4 + 0.6 * std::clamp ((double) p.touch, 0.0, 1.0));
+                nailFade = std::exp (-1.0 / (0.004 * fs));
+                nailCoeff = 1.0 - std::exp (-kPi2 * std::min (3000.0, 0.4 * fs) / fs);
+            }
         }
         double push = 0.0;
         if (pluckAt < pluckLength)
@@ -440,7 +492,27 @@ private:
             }
         const double y = lose (x) + pluck2;
         loop.push (y);
+        if (isGuitar (type))
+            return y + across (period);
         return spec.pickup > 0.0 ? 0.7 * (y - loop.read (spec.pickup * period + 1.0)) : y; // +1: y itself is already in the line
+    }
+
+    // The same string swinging along the top instead of against it. That way it gives the body less, so it is weaker and rings longer, and it is a
+    // hair flat: each partial beats with itself and dies in two stages. A string that swings one way only dies in a straight line, as a synth does.
+    double across (double period) noexcept
+    {
+        double x = bridge.read (period * kAcrossFlat - acrossDelay - stiffDelay);
+        if (ap < 0.0)
+            for (auto& s : acrossStiff)
+            {
+                const double y = ap * x + s;
+                s = x - ap * y;
+                x = y;
+            }
+        acrossLoss = x * (1.0 - acrossPole) + acrossPole * acrossLoss;
+        const double y = acrossGain * acrossLoss + pluck2;
+        bridge.push (y);
+        return kAcross * y;
     }
 
     // The motion a good stroke settles into has one corner running round the string: both waves are ramps as high as bow speed / position, with one
@@ -503,14 +575,16 @@ private:
     }
 
     double fs = 48000.0;
-    Line loop, bridge; // plucked: `loop` is the whole string; bowed: from the bow to the nut and back, and to the bridge and back
+    Line loop, bridge; // plucked: `loop` is the whole string, and `bridge` a guitar's other way of swinging; bowed: from the bow to the nut and back, and to the bridge and back
     StringType type = StringType::off;
     bool used = false, pending = false, slurred = false;
     double strength = 0.0;
     int untilUpdate = 0;
     double pole = 0.0, lossGain = 0.99, lossState = 0.0, filterDelay = 0.0;
     double ap = 0.0, stiffDelay = 0.0;
-    std::array<double, 4> stiff {};
+    std::array<double, 4> stiff {}, acrossStiff {};
+    double acrossPole = 0.0, acrossGain = 0.0, acrossDelay = 0.0, acrossLoss = 0.0;
+    double knock = 0.0, knockAt = 0.0, knockLength = 0.0, nail = 0.0, nailFade = 0.0, nailCoeff = 0.0, nailLow = 0.0;
     double position = 0.14, press = 0.5, stroke = 0.15, bowSpeed = 0.0;
     double pluckAt = 0.0, pluckLength = 0.0, pluckGain = 0.0, pluckCoeff = 0.5, pluck1 = 0.0, pluck2 = 0.0, scratch = 0.0;
     std::array<Resonator, 6> body {};

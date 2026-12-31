@@ -103,10 +103,11 @@ MIDI (Note, Vel, PB, CC1/CC64, C3–B4 Audition)
   - `[7–10]` Chorus `Off` transparent (`< 1e-6` stereo diff) vs `Mode I` / `I+II` stereo motion (`diff > 20`); Stereo Tape Echo taps; `CC64` Sustain hold/release; Pitch Bend (`440 → 493.88 Hz` within `2.5 Hz`).
   - `[11–15]` Sample-rate independence across `44.1 / 48 / 96 kHz` (`440 Hz` within `2 Hz`); extreme settings finite and `reset()` leaves `0.0` (`< 1e-7` over `20,000` echo samples); Mono→Poly leaves `0` phantom voices; Unison whole-group voice stealing.
   - `[16]` Strings in tune over each instrument's range at `44.1 / 48 / 96 kHz`: plucked within `1 ct` (first partial), bowed within `5 ct`.
-  - `[17]` Plucked: the 12th partial dies more than `6 dB` faster than the first; `Ring` at 0, 50 and 100% differ more than threefold; plucked at `50%` the 2nd partial is over `25 dB` weaker than at `14%`; steel's 14th partial is sharp, nylon's hardly; a plectrum and a hard note are brighter.
+  - `[17]` Plucked: the 12th partial dies more than `6 dB` faster than the first; `Ring` at 0, 50 and 100% differ more than `2.5` times; plucked at `50%` the 2nd partial is over `25 dB` weaker than at `14%`; steel's 14th partial is sharp, nylon's hardly; a plectrum and a hard note are brighter.
   - `[18]` Bowed: violin, viola, cello and double bass speak at all `144` settings of note, `Place`, `Touch` and `Ring` tried each, hold their level within `1 dB`, and die away when the bow is lifted.
   - `[19–20]` `Type Off` leaves the other string knobs without effect bit for bit; hammer-on, pull-off, slur, release, change of instrument under a held note; notes 0 to 127 at `8` and `192 kHz` finite.
   - `[22]` A bowed note is alive: with vibrato its first six partials move by `1.8 – 3.9 dB`, its level wanders by `0.9 – 1 dB`, notes across the range stay within `6 dB` (measured: `3.1 dB`), vibrato grows in, and two players do not swing together.
+  - `[23]` Nylon and steel guitar: the partials beat (`0.6 – 4 dB` from a straight fall), the wood knocks under a high note, the nail scrapes, and the same note plucked twice differs by `1.5 – 6 dB` a partial.
   - `[21]` No click where a voice is stolen: chord changes past the last voice, in `Unison` and `Poly`, and a change to `Mono` under a held chord are at most `2.5` times as sharp as the first chord's own start and the sound between.
 - **`SeleneUiCheck`:** Verifies `"Selene Poly"`, `43` parameters, `1280×800` (16:10) non-overlapping layout, `38` presets & `<`/`>` wrap, every string preset alone and at a playable level, A/B compare, Undo/Redo, audition keyboard trigger, advice notes (`≤ 108` chars), and state round-trip.
 
@@ -114,8 +115,8 @@ MIDI (Note, Vel, PB, CC1/CC64, C3–B4 Audition)
 
 - **16 voices max:** Unison uses 4 voices per note, capping simultaneous unison notes at 4 before voice stealing engages. A stolen voice fades out in `5 ms`.
 - **Stereo synth only:** MIDI in, stereo out (`0 in / 2 out`); no external audio sidechain or audio-in filtering.
-- **A model, not a recording:** the bodies are resonances of the right size (six for a plucked string, forty and a few early reflections for a bowed one), not measured instruments; no fret noise, no strum, no bow changes, and one bow stroke lasts as long as the key. The bow's place is held to where it speaks, so there is no *ponticello* scrape.
-- **Heard by one person:** the bowed strings pass since their body, bow and vibrato move; the nylon and steel guitar still have some of a synth's edge.
+- **A model, not a recording:** the bodies are resonances of the right size (forty for a guitar or a bowed string, which also has a few early reflections; six for the others), not measured instruments; no fret noise, no strum, no bow changes, and one bow stroke lasts as long as the key. The bow's place is held to where it speaks, so there is no *ponticello* scrape.
+- **Heard by one person:** the bowed strings pass since their body, bow and vibrato move, if still a little synthetic; the nylon and steel guitar have changed since they were heard with a synth's edge.
 - **No oversampling on filter/FM drive:** High FM depths and resonance near `98%` at very high pitches can exhibit mild aliasing.
 
 ## Build & develop
