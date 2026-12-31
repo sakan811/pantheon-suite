@@ -249,9 +249,16 @@ bool MainComponent::startRecording()
         return false;
     }
     juce::String error;
+    // only an armed audio track needs inputs: a MIDI track records a keyboard (beginRecording)
+    bool audioArmed = false;
+    {
+        const juce::ScopedLock sl (session.lock);
+        for (const auto& t : session.tracks)
+            audioArmed = audioArmed || (t->armed && ! t->isMidi && ! t->isBus());
+    }
     if (! device.running)
         error = "No audio device is running: choose the input and output device with Audio.";
-    else if (device.inputs == 0)
+    else if (device.inputs == 0 && audioArmed)
         error = "The audio device has no input channels: choose an input device with Audio.";
     if (error.isNotEmpty())
     {
@@ -438,7 +445,7 @@ void MainComponent::stopRecording (const juce::String& problem)
     session.midiRecorder.drainAll (midi);
     const juce::int64 midiLost = session.midiRecorder.lostEvents();
     // where the take really began (the playhead of its first block, which stop() waited for) and how much of its head never got written
-    // because the files were still opening. The first is -1 when no block ran, the second 0 when the window cost nothing.
+    // because the files were still opening. The first is -1 when no block with an input buffer ran, the second 0 when the window cost nothing.
     const juce::int64 heard = recorder.takeStartSample();
     const juce::int64 headSkipped = recorder.samplesSkippedWhileOpening();
     finishRecordingTakes (takes, heard, headSkipped, problem, midi, midiLost, stopAt);
@@ -539,8 +546,8 @@ void MainComponent::finishRecordingTakes (const std::vector<Recorder::Finished>&
         problems.add (amount + where + " were lost because the disk could not keep up: the take is shorter by that much and what follows the loss sits that much early.");
     }
     // the head the start cost (the files opening, or the device's start guard): those frames of input were never pushed to the takes, so
-    // the take begins where its first frame was written (named as a loss is, because it is one; nothing is padded in)
-    if (headSkipped > 0)
+    // the take begins where its first frame was written (named as a loss is, because it is one; nothing is padded in). A take of notes alone has no such frames: each note is placed by its own block.
+    if (headSkipped > 0 && ! takes.empty())
     {
         const double ms = device.rate > 0.0 ? 1000.0 * (double) headSkipped / device.rate : 0.0;
         problems.add (juce::String (headSkipped) + " samples (" + juce::String (ms, 0) + " ms) at the head of the take were not written before the take could run: the take begins where its first frame was written.");

@@ -383,7 +383,7 @@ public:
             return 0.0;
         return 100.0 * (double) juce::jmax ((juce::int64) 0, taken - written) / (double) capacity;
     }
-    // Where the take's first block began (the playhead the caller gave push()), -1 when no block ran; the first block latches it even if its
+    // Where the take's first block began (the playhead the caller gave push()), -1 when no block ran or none had an input buffer; the first block latches it even if its
     // frames were refused. Decided inside push(), under the busy flag stop() waits for, so a stop at the first block cannot consume it
     // before it lands. start() clears it.
     juce::int64 takeStartSample() const { return takeStart.load(); }
