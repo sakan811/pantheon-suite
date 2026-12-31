@@ -20,7 +20,8 @@ The limits of `missed::laxer` and `kMinConfidence` were set by measurement (test
 **A slide has a pitch.** The tracker's 32 ms window holds several pitches at once in a fast slide and finds none, and a frame without a pitch is never moved: the slide stayed where it
 was sung between two moved notes (a man's ornaments, 10 slides in 3 s). So `followSlide` looks at every gap of up to 150 ms between two voiced stretches again with a window of about one
 period. It fills the whole gap or none of it: the mean likeness from one period to the next (each window without its own mean, or a DC offset
-would be alike everywhere) has to be 0.6, which hiss does not reach (test [1]).
+would be alike everywhere) has to be 0.6, which hiss does not reach (test [1]). And the gap
+may not be more than 13 dB quieter than the notes around it: a voice goes on through a slide, mains hum is what is left without one.
 
 **Untouched is bit-exact.** A frame is `active` (resynthesised) only if its planned shift is above `Plan::activeCents` or its formant moved; everything else is copied
 from the source. Do not "simplify" this to running the PSOLA everywhere with a ratio of 1: it would change every sample of the take and the tests [3] and the UiCheck
