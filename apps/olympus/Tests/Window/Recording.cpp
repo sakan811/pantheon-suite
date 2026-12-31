@@ -374,6 +374,35 @@ void section18()
             test::check (built && ! w->isPlaying() && w->position() == 4864 && std::abs (heard[4800 + 32]) > 0.1f,
                          test::fmt ("the end of the audio waits for the %s chain: stopped at %d, and sample 4832 is %.2f", monitor ? "monitor" : "master", (int) w->position(), heard[4800 + 32]));
         }
+        {
+            settings18.deleteFile();
+            settings18.getSiblingFile ("monitor.xml").deleteFile();
+            auto w = makeWindow (true, settings18);
+            w->addTracks ({ makeDcWav ("end18.wav", 0.5f, 4800).getFullPathName() });
+            w->addMonitorPlugin ("test delay");
+            w->setMonitorBypassed (true);
+            w->setDeviceForTest (fakeDevice());
+            w->seek (0);
+            w->togglePlay();
+            closedLoop (*w, 8 * 128);
+            w->setMonitorBypassed (false);
+            closedLoop (*w, 64 * 128);
+            test::check (! w->isPlaying() && w->position() == 4864, test::fmt ("and for a monitor chain that is switched on while it plays: stopped at %d", (int) w->position()));
+            // the timer refreshes the strip 30 times a second: with nothing changed it must not take the lock, or the callback misses blocks
+            juce::WaitableEvent held, release;
+            bool waited = true;
+            std::thread holder ([&]
+            {
+                const juce::ScopedLock sl (w->session.lock);
+                held.signal();
+                waited = ! release.wait (2000);
+            });
+            held.wait();
+            w->refreshMonitorStrip();
+            release.signal();
+            holder.join();
+            test::check (! waited, "a refresh of an unchanged monitor strip does not wait for the session's lock");
+        }
     }
 }
 
