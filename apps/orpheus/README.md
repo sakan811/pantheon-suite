@@ -61,7 +61,7 @@ See [Quick launch](../../README.md#quick-launch) to build and run Orpheus (optio
 > **Solo monophonic sources only:** Built strictly for one voice (or monophonic bass/horn), never chords or backing stacks; `.orpheus` projects refuse audio with a mismatched fingerprint.
 
 > [!WARNING]
-> **Large shifts & unverified listening:** Shifts past `5–7` semitones colour timbre (clamped at `24 st`; resynthesis refuses `> 4` octaves); `TRANSITION` (`40 ms`) is a design recipe and no real singer blind test has run.
+> **Large shifts & unverified listening:** Shifts past `5–7` semitones colour timbre (clamped at `24 st`; resynthesis refuses `> 4` octaves); `TRANSITION` (`40 ms`) is a design recipe. Heard by one person on real voices: women moved `5` up, `7` and `12` down are fine, a man moved `7` up or `5` down is not.
 
 > [!CAUTION]
 > **Watch `OUT PEAK` before exporting:** Positive `Gain` (up to `+12 dB`) or re-spaced PSOLA grains can exceed `0 dB` (red `OUT PEAK` + foot strip warning), clipping a 24-bit WAV export.
