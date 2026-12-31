@@ -24,7 +24,7 @@
 //
 // and it is the glided line again from there on. Where the voice does not stop before the note, a window lies before the boundary too, inside the
 // note that ends there: without it the correction let go in one frame, and that jump was heard. It is as long, but a third of what a short note has
-// to spare, so that note still reaches its target. The centre of a note of 80 ms or more is untouched.
+// to spare (20 ms at least), so that note still reaches its target. The centre of a note of 80 ms or more is untouched.
 namespace orpheus
 {
 struct Plan
@@ -121,7 +121,7 @@ struct Plan
             int before = window;
             for (const auto& other : notes)
                 if (other.start < note.start && other.end >= note.start) // the note that ends here: a short one keeps its middle, and so its centre
-                    before = std::clamp ((other.end - other.start - (other.transition > 0.0f ? window : 0)) / 3, 0, window);
+                    before = std::clamp ((other.end - other.start - (other.transition > 0.0f ? window : 0)) / 3, std::min (4, window), window); // four frames at least, or the jump is back
             if (note.start < nf && c.voiced[(size_t) std::max (0, note.start)])
                 for (int f = note.start - 1; f >= 0 && f > note.start - before && c.voiced[(size_t) f]; --f)
                     blend (f, (double) (note.start - f) / before);

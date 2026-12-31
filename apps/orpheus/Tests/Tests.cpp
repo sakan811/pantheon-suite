@@ -777,7 +777,7 @@ int main()
                          test::fmt ("(b) it begins %d frames before the start of a joined note (%d), and %d where the voice stops (0)", beforeStart (slide), window - 1, beforeStart (stops)));
 
             // a short note between two others still reaches its target
-            double shortBy = 0.0;
+            double shortBy = 0.0, step = 0.0;
             for (const int length : { 16, 20, 24, 40 })
             {
                 Contour flat = slide;
@@ -788,9 +788,13 @@ int main()
                     n.target += 0.5f;
                     n.transition = 1.0f;
                 }
-                flat.midi = Plan::build (flat, three).outMidi;
+                const Plan p = Plan::build (flat, three);
+                for (int f = 60 + length - 8; f <= 60 + length; ++f)
+                    step = std::max (step, (double) std::fabs (p.shiftCents[(size_t) f] - p.shiftCents[(size_t) f - 1]));
+                flat.midi = p.outMidi;
                 shortBy = std::max (shortBy, std::fabs (steadyCentre (flat, 60, 60 + length) - 60.5) * 100.0);
             }
+            test::check (step < 21.0, test::fmt ("(b) and out of those notes the correction of 50 cents changes by at most %.1f cents in 5 ms (21)", step));
             test::check (shortBy < 1.0, test::fmt ("(b) notes of 80, 100, 120 and 200 ms between joined notes reach their target (%.2f cents short, < 1)", shortBy));
         }
 
