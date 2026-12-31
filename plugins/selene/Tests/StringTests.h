@@ -887,8 +887,24 @@ inline void stringChecks()
         p.velAmp = 0.5f;
         p.string.type = StringType::nylon;
         p.string.play = StringPlay::plucked;
-        const double middleNote = levelDb (run (p, 40, { { 0, on (57) } }), fs, 0.0, 0.3), highNote = levelDb (run (p, 40, { { 0, on (83) } }), fs, 0.0, 0.3);
-        check (highNote > middleNote - 11.0, fmt ("nylon, fingered: a high B is %.1f dB under an A in the middle (limit 11)", middleNote - highNote));
+        const auto loudAt = [&] (int note) // eight plucks, since no two are as loud
+        {
+            double sum = 0.0;
+            for (int k = 0; k < 8; ++k)
+            {
+                StringVoice v;
+                v.prepare (fs);
+                v.seed (77u + 991u * (uint32_t) k);
+                v.trigger (0.8, false, StringPlay::plucked);
+                std::vector<double> x;
+                for (int i = 0; i < 14400; ++i)
+                    x.push_back (v.next (hzOf (note), p.string, true));
+                sum += levelDb (x, fs, 0.0, 0.3) / 8.0;
+            }
+            return sum;
+        };
+        const double middleNote = loudAt (57), highE = middleNote - loudAt (76), highB = middleNote - loudAt (83);
+        check (highE < 9.0 && highB < 9.0, fmt ("nylon, fingered: a high E is %.1f dB and a high B %.1f dB under an A in the middle (limit 9)", highE, highB));
         p.string.type = StringType::steel;
 
         double flat = 0.0;

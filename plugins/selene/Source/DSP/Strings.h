@@ -764,7 +764,7 @@ private:
                         re += scale * b;
                         im += scale * a;
                     }
-                    evenedTo *= std::clamp (std::pow (std::hypot (re, im), -0.8), 1.0, 2.5);
+                    evenedTo *= std::clamp (std::pow (std::hypot (re, im) / 1.5, -0.8), 1.0, 2.8);
                 }
                 evenedStep = 1.0 - std::exp (-1.0 / (0.005 * fs));
                 if (! slurred)
