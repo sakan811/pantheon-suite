@@ -25,6 +25,10 @@ would (rightly) fail. Gain is a separate multiplication (`applyGain`), not a rea
 pitch, so an error in the detector cancels (the plan is `detected + shift`, and the shift was computed from the same detected value). Keep it that way: a ratio-based
 spacing would make every tracker error an error in the output. The input marks only choose which grain to take.
 
+**Moved down, the gap between the grains stays a gap.** The sum of the grains is divided by the sum of their windows, which is taken as at least 1 where the plan lies below
+the sung pitch, and a grain is two sung periods long there, never more. Moved up, both are as they were. Divided by the bare sum, or with longer grains, a note one or two octaves down is the average of grains
+that lie a whole number of periods apart: the recording again, at its old pitch. Tests [4] goes down by every semitone to 24.
+
 **A stretch is rebuilt whole.** `Psola::render` grows the dirty range to whole stretches of active frames and returns the range it actually rebuilt; the caller
 (`Session::renderRange`) copies exactly that range. A stretch that is rebuilt from different starting points gives different grains, so partial and full renders agree
 only because both start a stretch at the same mark (test [6], UiCheck [1]). The start mark must belong to the **same voiced run** as the stretch (within one and a half
