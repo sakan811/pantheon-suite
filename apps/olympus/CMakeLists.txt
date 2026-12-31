@@ -274,6 +274,22 @@ if(APPLE)
 endif()
 
 # ---------------------------------------------------------------------------------------
+# Window probe (macOS): the window with its own device manager and a MIDI keyboard connected after the start, and the real "Sounds I have"
+# dialog on the screen. scripts/proofs/olympus-window.py runs it.
+#   cmake --build build --target OlympusWindowProbe
+# ---------------------------------------------------------------------------------------
+if(APPLE)
+    juce_add_console_app(OlympusWindowProbe PRODUCT_NAME "OlympusWindowProbe")
+    target_sources(OlympusWindowProbe PRIVATE Tests/WindowProbe.mm)
+    target_include_directories(OlympusWindowProbe PRIVATE Tests)
+    target_link_libraries(OlympusWindowProbe
+        PRIVATE OlympusCore
+        PUBLIC
+            juce::juce_recommended_config_flags)
+    set_target_properties(OlympusWindowProbe PROPERTIES EXCLUDE_FROM_ALL TRUE OSX_ARCHITECTURES "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+endif()
+
+# ---------------------------------------------------------------------------------------
 # Snapshot: renders the real window to a PNG over four synthetic stems, for design review and the README.
 #   cmake --build build --target OlympusSnapshot
 # ---------------------------------------------------------------------------------------
