@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 // A string as a physical model: plucked (guitars, basses, pizzicato) or bowed (violin to double bass), with a pickup or a body. Plain C++20.
@@ -120,15 +121,17 @@ public:
     void prepare (double newSampleRate)
     {
         fs = newSampleRate;
+        dull = 1.0 - std::exp (-6.28318530717958647692 * std::min (5000.0, 0.4 * fs) / fs);
         for (size_t i = 0; i < lines.size(); ++i)
         {
             const double period = fs / kHz[i];
             lines[i].assign ((size_t) period + 3, 0.0f);
-            whole[i] = (int) period - 1; // the loss below takes about a sample
-            part[i] = period - 1.0 - whole[i];
+            const double w = 6.28318530717958647692 / period, pole = 1.0 - dull;
+            const double line = period - std::atan2 (pole * std::sin (w), 1.0 - pole * std::cos (w)) / w; // less the time the loss takes, to be in tune
+            whole[i] = (int) line;
+            part[i] = line - whole[i];
             keep[i] = std::pow (10.0, -3.0 / (kHz[i] * kRing));
         }
-        dull = 1.0 - std::exp (-6.28318530717958647692 * std::min (5000.0, 0.4 * fs) / fs);
         clear();
     }
 
@@ -239,7 +242,7 @@ public:
     // A plectrum's stroke: the wait before it reaches this string, and whether it comes back up, lighter and thinner. Before the string sounds.
     void strum (double late, bool up) noexcept
     {
-        wait = late;
+        reach = late;
         upStroke = up;
     }
 
@@ -252,6 +255,7 @@ public:
         if (everyNoteIsAStroke())
             legato = false;
         wait = late;
+        reach = 0.0;
         upStroke = false;
         age = strokeAt = 0.0;
         pending = true;
@@ -324,9 +328,9 @@ public:
         }
         if (type == StringType::off)
             return 0.0;
-        if ((own.bowed || ! used) && wait > 0.0) // the players of a section never start on one instant, nor do the strings of a chord
+        if (double& still = own.bowed ? wait : reach; still > 0.0 && (own.bowed || ! used)) // the players of a section never start on one instant, nor do the strings of a chord
         {
-            wait -= 1.0 / fs;
+            still -= 1.0 / fs;
             return 0.0;
         }
         used = true;
@@ -366,7 +370,7 @@ public:
             if (isGuitar (type)) // this pluck's own brightness
             {
                 tilted += (tilt - tilted) / (0.004 * fs);
-                under += (1.0 - std::exp (-kPi2 * 1800.0 / fs)) * (wet - under);
+                under += underCoeff * (wet - under);
                 wet = under + std::exp2 (tilted) * (wet - under);
             }
             if (type == StringType::steel) // the bright top of a thin, stiff plate under a metal string
@@ -628,10 +632,11 @@ private:
     static constexpr double kBowedCentre = 4.0; // the partial whose time through the loss tunes a bowed note best, from the first to the highest: measured
     static constexpr double kPi2 = 6.28318530717958647692;
     static constexpr double kQuiet = 1.0e-3; // the mean square under which the player hears nothing to even out
-    static constexpr double kAcross = 0.27, kAcrossFlat = 1.0007, kAcrossLoss = 0.6, kKnock = 1.7, kNail = 0.7, kShine = 1.3, kTap = 12.0;
+    static constexpr double kAcross = 0.27, kAcrossFlat = 1.0007, kAcrossLoss = 0.6, kKnock = 3.2, kKnockGuitar = 1.7, kNail = 0.7, kShine = 1.3, kTap = 12.0;
     static constexpr double kShortBow = 0.11, kShortPluck = 0.14, kMutedPeriods = 60.0; // seconds; swings of a muted string to -60 dB
     static constexpr double kTop = 0.8, kWeight = 0.35, kBite = 0.4, kRasp = 2.0, kLean = 0.36, kBright = 0.6;
     static constexpr double kFar = 1.3, kSmall = 0.8, kSmallGuitar = 1.9, kGuitarRoom = 0.5, kRub = 0.8, kSwell = 0.18, kGive = 0.6, kLuck = 0.28, kMiss = 0.018; // octaves of level: the highs lost on the way to a listener, a note's own swells; a slur's dip; the spread of the strokes and of where the finger lands
+    static constexpr BodyMode kHump { 190.0, 1.0, 1.0 }, kDip { 1050.0, 0.55, 1.0 };
     static constexpr double kChest = 3.2, kScoop = 0.92, kWarm = 0.75, kPluckLuck = 0.22, kPluckEdge = 0.4; // a guitar's body; octaves of level and of where the highs end
     static constexpr double kArm = 0.12, kFinger = 0.0007, kHair = 0.06; // how far the bow's speed and the pitch wander, and how rough the hair is
 
@@ -651,6 +656,7 @@ private:
         const double ring = std::clamp ((double) p.ring, spec.bowed && held ? 0.5 : 0.0, 1.0);
         untilUpdate = kUpdateEvery;
         tapCoeff = 1.0 - std::exp (-kPi2 * (spec.bowed ? 1.8 * own.body[3].hz : 350.0) / fs);
+        underCoeff = 1.0 - std::exp (-kPi2 * std::min (std::max (1800.0, 3.0 * freq), 0.4 * fs) / fs); // above the note itself
         smallCoeff = 1.0 - std::exp (-kPi2 * (own.bowed ? kSmall : kSmallGuitar) * own.body[0].hz / fs);
         if (! spec.bowed && play == StringPlay::shortNote && age > kShortPluck && age < kShortPluck + 0.05)
             untilUpdate = 4; // the string's length follows its loss in steps too small to hear
@@ -735,8 +741,8 @@ private:
         else if (wooden)
         {
             box.set (type, own.bowed ? size : 1.0, own, fs);
-            body[0].set ({ 190.0, 1.0, 1.0 }, fs);
-            body[1].set ({ 1050.0, 0.55, 1.0 }, fs);
+            body[0].set (kHump, fs);
+            body[1].set (kDip, fs);
             if (pending)
             {
                 // A note whose first partial falls into a hole of the body is played as loud as its neighbours: from what the body does to its first
@@ -749,6 +755,17 @@ private:
                     power += std::pow (box.loudnessAt (n * f, dry, share, fs) / (1.0 + under * under), 2.0) / (1.36 * n * n);
                 }
                 evenedTo = std::clamp (std::pow (power, -0.4), 0.5, 2.5);
+                if (isGuitar (type)) // a high note whose own pitch lies in the box's scoop is plucked harder
+                {
+                    double re = 1.0, im = 0.0;
+                    for (const auto& [mode, much] : { std::pair { kHump, kChest * share }, std::pair { kDip, -kScoop * share } })
+                    {
+                        const double x = f / mode.hz, a = 1.0 - x * x, b = x / mode.q, scale = much * b / (a * a + b * b);
+                        re += scale * b;
+                        im += scale * a;
+                    }
+                    evenedTo *= std::clamp (std::pow (std::hypot (re, im), -0.8), 1.0, 2.5);
+                }
                 evenedStep = 1.0 - std::exp (-1.0 / (0.005 * fs));
                 if (! slurred)
                     evened = evenedTo;
@@ -770,9 +787,10 @@ private:
                 sharper += kPluckEdge * normal();
                 tilt = 0.8 * sharper - (play == StringPlay::plucked ? 0.85 : 0.0); // flesh takes the edge off
             }
+            const bool fleshy = isFretted (type) && play == StringPlay::plucked; // soft, but never duller than the note itself
             const double edge = std::exp2 (sharper);
             const double touch = std::clamp ((double) p.touch, 0.0, 1.0), hz = spec.soft * std::pow (std::max (1.0, spec.hard) / std::max (1.0, spec.soft), 0.65 * touch + 0.35 * strength);
-            pluckCoeff = 1.0 - std::exp (-kPi2 * std::min (hz * edge * (isFretted (type) && play == StringPlay::plucked ? 0.27 : 1.0), 0.45 * fs) / fs);
+            pluckCoeff = 1.0 - std::exp (-kPi2 * std::min (fleshy ? std::max (0.27 * hz * edge, 3.0 * f) : hz * edge, 0.45 * fs) / fs);
         }
     }
 
@@ -801,7 +819,7 @@ private:
                 position += 0.08 * noise() * std::min (position - 0.02, 0.5 - position); // no hand finds the same spot twice
                 knockAt = 0.0;
                 knockLength = 0.004 * fs;
-                knock = kKnock * small * strength;
+                knock = (isGuitar (type) ? kKnockGuitar : kKnock) * small * strength;
                 const bool guitar = isGuitar (type);
                 const double pick = guitar && play == StringPlay::longNote ? 1.2 : guitar && play == StringPlay::plucked ? 0.25 : 1.0;
                 tap = isGuitar (type) ? kTap * small * strength * (play == StringPlay::longNote ? 0.9 : play == StringPlay::plucked ? 1.3 : 1.0) : 0.0;
@@ -959,7 +977,7 @@ private:
     StringPlay play = StringPlay::longNote;
     bool wooden = false, straight = false, upStroke = false;
     double age = 0.0, strokeAt = 0.0, strokeLength = 1.0, again = 0.0, veil = 0.0, veilGain = 1.0, veil1 = 0.0, veil2 = 0.0;
-    double strokeLuck = 0.0, tilt = 0.0, tilted = 0.0, under = 0.0;
+    double reach = 0.0, strokeLuck = 0.0, tilt = 0.0, tilted = 0.0, under = 0.0, underCoeff = 0.0;
     double wait = 0.0, weight = 0.0, luck = 0.0, loud = 0.0, far = 0.0, smallCoeff = 0.0, miss = 0.0, spot = 0.0, bite = 0.0, biteFade = 0.0, lean = 0.0, shade = 0.0, rub1 = 0.0, rub2 = 0.0, givesWay = 1.0; // givesWay: 0 to 1 over a slur
     double dcIn = 0.0, dcOut = 0.0, dcCoeff = 0.998;
     uint32_t rng = 0x2545f491u;

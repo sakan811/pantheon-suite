@@ -992,7 +992,8 @@ private:
     // the next chord comes soon, 6 ms a string (3 to 9 between recorded players); the fingers close almost together.
     void strum (Voice& v) noexcept
     {
-        if (clock != lastChord)
+        // Within 35 ms of its first key a chord is still the same stroke: hands and recorded parts spread it themselves.
+        if (lastChord < 0 || (double) (clock - lastChord) > 0.035 * sampleRate)
         {
             strokeUp = nextPlay != StringPlay::plucked && ! strokeUp && lastChord >= 0 && (double) (clock - lastChord) < 0.3 * sampleRate;
             strokeStep = (nextPlay == StringPlay::plucked ? 0.0025 : 0.006) * (1.0 + 0.3 * nextRandomBipolar());

@@ -172,7 +172,7 @@ inline void stringChecks()
             falls.push_back (levelDb (r, fs, 0.05, 0.15) - levelDb (r, fs, 0.6, 0.7));
         }
         // Four times in the string; less in what is heard, since a string's two ways of swinging beat whatever RING is.
-        check (falls[0] > 2.2 * falls[1] && falls[1] > 2.2 * falls[2], fmt ("RING at 0, 50 and 100%% loses %.1f, %.1f and %.1f dB in half a second", falls[0], falls[1], falls[2]));
+        check (falls[0] > 2.5 * falls[1] && falls[1] > 2.5 * falls[2], fmt ("RING at 0, 50 and 100%% loses %.1f, %.1f and %.1f dB in half a second", falls[0], falls[1], falls[2]));
 
         p = {};
         p.type = StringType::nylon;
@@ -851,6 +851,72 @@ inline void stringChecks()
         check (up > 15.0 && up < 45.0, fmt ("picked: the next chord 0.2 s later comes back up in %.0f ms (15 to 45)", up));
         check (fingers > 3.0 && fingers < 18.0, fmt ("fingered: the strings of a chord sound within %.0f ms (3 to 18)", fingers));
 
+        // A chord a hand has spread over a few milliseconds is one stroke: its strings are as bright and as loud as when they start together.
+        {
+            p.string.play = StringPlay::longNote;
+            const auto stringIn = [&] (size_t heard, int apart) // the others are struck too softly to be heard
+            {
+                Engine e;
+                e.prepare (fs);
+                std::vector<double> out;
+                std::array<float, (size_t) kBlock> l {}, r {};
+                std::vector<MidiEvent> events;
+                for (size_t i = 0; i < chord.size(); ++i)
+                    events.push_back ({ MidiEvent::Type::noteOn, (int) i * apart, 0, chord[i], i == heard ? 0.8f : 0.001f });
+                for (int b = 0; b < 40; ++b)
+                {
+                    e.process (l.data(), r.data(), kBlock, b == 0 ? events.data() : nullptr, b == 0 ? (int) events.size() : 0, p);
+                    out.insert (out.end(), l.begin(), l.end());
+                }
+                double top = 0.0;
+                for (const double v : out)
+                    top = std::max (top, std::fabs (v));
+                size_t at = 0; // from where this string begins, wherever that is
+                while (at + 1 < out.size() && std::fabs (out[at]) < 0.05 * top)
+                    ++at;
+                const std::vector<double> own (out.begin() + (long) at, out.begin() + (long) std::min (out.size(), at + (size_t) (0.3 * fs)));
+                return aboveDb (own, fs, 1500.0, 0.0) + levelDb (own, fs, 0.0, 0.3);
+            };
+            double worst = 0.0;
+            for (size_t i = 0; i < chord.size(); ++i)
+                worst = std::max (worst, std::fabs (stringIn (i, 0) - stringIn (i, 72)));
+            check (worst < 0.6, fmt ("a chord played over 7 ms is one stroke: each string's highs within %.2f dB of the chord struck together (limit 0.6)", worst));
+        }
+
+        // The fingers reach the high notes too
+        p.velAmp = 0.5f;
+        p.string.type = StringType::nylon;
+        p.string.play = StringPlay::plucked;
+        const double middleNote = levelDb (run (p, 40, { { 0, on (57) } }), fs, 0.0, 0.3), highNote = levelDb (run (p, 40, { { 0, on (83) } }), fs, 0.0, 0.3);
+        check (highNote > middleNote - 11.0, fmt ("nylon, fingered: a high B is %.1f dB under an A in the middle (limit 11)", middleNote - highNote));
+        p.string.type = StringType::steel;
+
+        double flat = 0.0;
+        for (const double rate : { 8000.0, 44100.0, 192000.0 })
+        {
+            OpenStrings open;
+            open.prepare (rate);
+            std::vector<double> x;
+            for (int i = 0; i < (int) (2.0 * rate); ++i)
+                x.push_back (open.next (i == 0 ? 1.0 : 0.0, 1.0));
+            flat = std::max (flat, std::fabs (centsOff (x, rate, 110.0, 0.5)));
+        }
+        check (flat < 3.0, fmt ("the open strings are in tune at 8, 44.1 and 192 kHz (at most %.1f cents off)", flat));
+
+        // Only the players of a bowed section come in one after the other
+        p.voiceMode = VoiceMode::unison;
+        double late = 0.0;
+        for (const auto type : { StringType::steel, StringType::electricBass, StringType::pizzicato })
+        {
+            p.string.type = type;
+            const auto x = run (p, 10, { { 0, on (57) } });
+            const double whole = levelDb (x, fs, 0.0, 0.006) - levelDb (x, fs, 0.03, 0.06);
+            late = std::min (late, whole);
+        }
+        check (late > -9.0, fmt ("Unison of plucked strings starts together (its first 6 ms at least %.1f dB; limit -9)", late));
+        p.voiceMode = VoiceMode::poly;
+        p.string.type = StringType::steel;
+
         // Recorded, the same notes have 9 to 11 dB more between 150 and 300 Hz than between 700 and 2000 Hz; without the box's two broad curves they had less.
         p.string.play = StringPlay::longNote;
         double low = 0.0, middle = 0.0;
@@ -1100,7 +1166,7 @@ inline void stringChecks()
                 if (! in.bowed && note >= 60)
                     away = std::max (away, levelDb (x[4], fs, 0.0, 0.03) - levelDb (x[4], fs, 0.03, 0.06));
             }
-        check (loud < 7.0 && weak > -14.0, fmt ("every instrument, every way: %.1f to %+.1f dB against a long note (-14 to 7: no two strokes are as loud)", weak, loud));
+        check (loud < 6.0 && weak > -14.0, fmt ("every instrument, every way: %.1f to %+.1f dB against a long note (-14 to 6: no two strokes are as loud)", weak, loud));
         check (click < 1.5, fmt ("short on a plucked string stops without a click: %.2f times as sharp as the note before (limit 1.5)", click));
         check (away < 24.0, fmt ("muted on a high note still has a pitch: 30 ms on it has lost at most %.0f dB (limit 24)", away));
 
