@@ -13,7 +13,7 @@ Build, test and snapshot commands live in [README.md](README.md) (`## Build & de
 ```
 Source/DSP/Engine.h     Plain C++20 16-voice poly/mono/unison synth engine, filterMagnitudeAt(), no JUCE, no allocations in process()
 Source/DSP/Strings.h    StringVoice: the plucked and bowed strings, one table row (StringSpec) per instrument; Tests/StringTests.h
-Source/Parameters.h     43 parameter IDs, readParams()
+Source/Parameters.h     44 parameter IDs, readParams()
 Source/Presets.h        38 presets: 24 City Pop synths, 14 strings
 Source/Plugin*.{h,cpp}  JUCE synth AudioProcessor wrapper (0 inputs, stereo output, MIDI in) and 1280x800 editor
 ```
@@ -22,11 +22,12 @@ Source/Plugin*.{h,cpp}  JUCE synth AudioProcessor wrapper (0 inputs, stereo outp
 
 - **MIDI handling.** `SeleneProcessor::processBlock` converts JUCE MIDI messages into a fixed stack array (`std::array<selene::MidiEvent, 512>`) without allocating, and passes `keyboardState.processNextMidiBuffer` first so the editor's audition keyboard plays alongside host MIDI.
 - **Synth buses.** No input bus, stereo output only (`isBusesLayoutSupported` rejects active input buses and non-stereo outputs). `processBlockBypassed` clears the output buffer.
-- **Parameters.** The order of `voiceModeNames`, `oscWaveNames`, `filterModeNames`, `lfoWaveNames`, `chorusModeNames`, and `stringTypeNames` must match the engine enums in `Engine.h` and `Strings.h`. Hint 2 (added after the first version): `stringType`, `stringPos`, `stringTouch`, `stringRing`, `stringBody`; the others are 1.
+- **Parameters.** The order of `voiceModeNames`, `oscWaveNames`, `filterModeNames`, `lfoWaveNames`, `chorusModeNames`, `stringTypeNames`, and `stringPlayNames` must match the engine enums in `Engine.h` and `Strings.h`. Hint 2 (added after the first version): `stringType`, `stringPos`, `stringTouch`, `stringRing`, `stringBody`, `stringPlay`; the others are 1.
 - **To reuse a voice, call `cut()`, not `reset()`** (which is for silence at once: All Sound Off). It fades out in the bank beside; a voice that stops in one sample is a click, and `Unison` steals at every chord change. Tests [21].
 - **Strings.** `stringType` off must stay bit for bit what the synth was: the string has its own noise generator and is not run (Tests [19]). Delay lines are allocated in `prepare()` only, for 8 Hz, the engine's lowest pitch.
 - **A string's delay is the period less the time its filters take** (`filterDelay`, `stiffDelay` in `update`). A filter added to a loop must be taken off there too, or every note goes flat; Tests [16].
 - **A bow starts in the motion it should settle into** (`startBow`), and its grip follows its place. From rest, or with a grip outside that range, many notes squeal an octave up or crack, as they do on a string damped short, so `RING` under 50% acts only once the bow is off; Tests [18] sweeps the knobs, so rerun it after any change to the friction.
 - **A bowed note must not stand still.** Against recordings the partials of the first model moved by 0.1 to 0.4 dB where a real string's move by 2 to 5, and it was heard as a synth. `Box` (forty resonances), `inRoom` (reflections under 80 ms), the wandering arm, `leaned` (the bow's weight tilts the tone) and `vibrato()` make that motion, and `evened` keeps a note from being lost in a hole of the body; Tests [22]. Of the plucked strings the two guitars use `Box`, none the rest.
 - **A guitar's partials must beat and its wood must knock** (`isGuitar`): the string swings two ways (`across`, weaker, a hair flat, longer), `thump` drives the body and `scrape` is the nail. Measured, one string alone died in a straight line and was heard as a synth; Tests [23]. The electric guitar, the basses and pizzicato stay as they were, bit for bit.
+- **Keyswitches** (`playKey` in `Engine.h`): a low key that was taken on its way down is taken on its way up, whatever was switched in between, else a note hangs. A note keeps the way it began (`StringVoice::play`, set by `trigger`); in `Mono` another way of playing is a new stroke beside the old one (`cut`), else it clicks. Tests [24].
 - **Editor size.** `SeleneEditor` has fixed design size `1280 x 800` (`ui::editorHeightFor(1280)`).

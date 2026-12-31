@@ -31,11 +31,11 @@ int main()
            "the reported name is Selene Poly");
     check (proc.acceptsMidi() && ! proc.producesMidi() && ! proc.isMidiEffect(),
            "processor accepts MIDI and is a stereo synth (not MIDI effect)");
-    check (proc.getParameters().size() == 43,
-           fmt ("%d parameters (expected 43)", proc.getParameters().size()));
+    check (proc.getParameters().size() == 44,
+           fmt ("%d parameters (expected 44)", proc.getParameters().size()));
     check (voiceModeNames.size() == kNumVoiceModes && oscWaveNames.size() == kNumOscWaves
                && filterModeNames.size() == kNumFilterModes && lfoWaveNames.size() == kNumLfoWaves
-               && chorusModeNames.size() == kNumChorusModes && stringTypeNames.size() == kNumStringTypes,
+               && chorusModeNames.size() == kNumChorusModes && stringTypeNames.size() == kNumStringTypes && stringPlayNames.size() == (int) StringPlay::keys + 1,
            "choice lists match engine enums");
 
     // Audio output on MIDI NoteOn and silence after NoteOff
@@ -108,9 +108,26 @@ int main()
                                &editor.lfoWave, &editor.lfoRate, &editor.lfoPitch, &editor.lfoFilter, &editor.lfoPwm });
         checkNonOverlapping ("Row 3 (ANALOG, STRING, CHORUS & ECHO, AUDITION)",
                              { &editor.glide, &editor.drift, &editor.masterGain,
-                               &editor.stringType, &editor.stringPos, &editor.stringTouch, &editor.stringRing, &editor.stringBody,
+                               &editor.stringType, &editor.stringPlay, &editor.stringPos, &editor.stringTouch, &editor.stringRing, &editor.stringBody,
                                &editor.chorusMode, &editor.echoTime, &editor.echoFeedback, &editor.echoMix,
                                &editor.auditionKeyboard });
+        check (editor.stringPlay.getBottom() <= editor.auditionKeyboard.getBottom(), "PLAY stays inside its panel");
+    }
+
+    // The low keys reach the engine through the processor, and an old session opens on Long
+    {
+        SeleneProcessor q;
+        q.setPlayConfigDetails (0, 2, 48000.0, 512);
+        q.prepareToPlay (48000.0, 512);
+        check (readParams (q.apvts).string.play == StringPlay::longNote, "PLAY is Long until it is changed");
+        const auto set = [&q] (const juce::String& pid, float index) { auto* c = q.apvts.getParameter (pid); c->setValueNotifyingHost (c->convertTo0to1 (index)); };
+        set (id::stringType, (float) StringType::cello);
+        set (id::stringPlay, (float) StringPlay::keys);
+        juce::AudioBuffer<float> buffer (2, 512);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, kFirstPlayKey + 2, 0.8f), 0);
+        q.processBlock (buffer, midi);
+        check (q.engine.shownPlay.load() == (int) StringPlay::tremolo && buffer.getMagnitude (0, 512) < 1.0e-5f, "D0 chooses tremolo, silently, and the editor can show it");
     }
 
     // Presets: City Pop presets load and reset unspecified parameters

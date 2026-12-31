@@ -321,6 +321,7 @@ inline double filterMagnitudeAt (const EngineParams& p, double freqHz, double sa
 class Engine
 {
 public:
+    std::atomic<int> shownPlay { 0 }; // the way of playing the low keys chose last, for the editor
     std::atomic<int> activeVoices { 0 };
     std::atomic<float> outputPeak { 0.0f };
 
@@ -367,6 +368,9 @@ public:
         nextGroupId = 1;
         lfoPhase = 0.0;
         lfoShValue = 0.0;
+        nextPlay = keyPlay = StringPlay::longNote;
+        playKeyDown = {};
+        shownPlay.store (0, std::memory_order_relaxed);
         lfoPrevPhase = 0.0;
         noiseRng = 0x9e3779b9u;
 
@@ -453,6 +457,9 @@ public:
             // So does one of poly or unison in the first place: carried on, its phase, its place and its level would jump.
             if (! voices[0].mono)
                 cut (0);
+            // Another way of playing is another stroke: the old one fades beside it.
+            if (voices[0].active && voices[0].string.playing() != nextPlay)
+                cut (0);
 
             Voice& v = voices[0];
             v.mono = true;
@@ -480,7 +487,7 @@ public:
             v.triggerOrder = nextTriggerOrder++;
             v.noteGroup = nextGroupId++;
             v.ampEnv.gateOn (retrigger);
-            v.string.trigger (vel, ! retrigger);
+            v.string.trigger (vel, ! retrigger, nextPlay);
             v.fltEnv.gateOn (retrigger);
             lastMonoNote = clampedNote;
             return;
@@ -523,7 +530,7 @@ public:
                 v.triggerOrder = nextTriggerOrder++;
                 v.noteGroup = group;
                 v.ampEnv.gateOn (true);
-                v.string.trigger (vel, false, kEntrySeconds[(size_t) u]);
+                v.string.trigger (vel, false, nextPlay, kEntrySeconds[(size_t) u]);
                 v.fltEnv.gateOn (true);
             }
             lastPolyNote = (double) clampedNote;
@@ -551,7 +558,7 @@ public:
         v.triggerOrder = nextTriggerOrder++;
         v.noteGroup = nextGroupId++;
         v.ampEnv.gateOn (true);
-        v.string.trigger (vel, false);
+        v.string.trigger (vel, false, nextPlay);
         v.fltEnv.gateOn (true);
         lastPolyNote = (double) clampedNote;
         hasPlayedPoly = true;
@@ -585,7 +592,7 @@ public:
                     // Legato return to previous held note
                     const auto& prev = monoHeldNotes[(size_t) (monoHeldCount - 1)];
                     if (prev.note != v.note)
-                        v.string.trigger (prev.velocity, true); // a pull-off; none when a key under the sounding one is let go
+                        v.string.trigger (prev.velocity, true, v.string.playing()); // a pull-off; none when a key under the sounding one is let go
                     v.channel = prev.channel;
                     v.note = prev.note;
                     v.targetMidiNote = (double) prev.note;
@@ -1120,14 +1127,38 @@ private:
         return 0;
     }
 
+    // The way the next string note is played, and whether `ev` was one of the low keys that choose it. A key taken on its way down is taken on its
+    // way up too, whatever was switched in between, so no note is left hanging.
+    bool playKey (const MidiEvent& ev, const EngineParams& params) noexcept
+    {
+        const int key = ev.data1 - kFirstPlayKey;
+        const bool inRange = key >= 0 && key < kNumPlays, down = ev.type == MidiEvent::Type::noteOn && ev.value > 0.0f;
+        const bool byKey = params.string.type != StringType::off && params.string.play == StringPlay::keys;
+        bool taken = false;
+        if (inRange && down && byKey)
+        {
+            keyPlay = (StringPlay) key;
+            playKeyDown[(size_t) key] = taken = true;
+        }
+        else if (inRange && ! down)
+            taken = std::exchange (playKeyDown[(size_t) key], false);
+        nextPlay = params.string.type == StringType::off ? StringPlay::longNote : byKey ? keyPlay : params.string.play;
+        shownPlay.store ((int) keyPlay, std::memory_order_relaxed);
+        return taken;
+    }
+
     void handleMidi (const MidiEvent& ev, const EngineParams& params) noexcept
     {
         switch (ev.type)
         {
             case MidiEvent::Type::noteOn:
+                if (playKey (ev, params))
+                    break;
                 noteOn (ev.channel, ev.data1, ev.value, params.voiceMode, params.glideMs);
                 break;
             case MidiEvent::Type::noteOff:
+                if (playKey (ev, params))
+                    break;
                 noteOff (ev.channel, ev.data1, params.voiceMode);
                 break;
             case MidiEvent::Type::pitchBend:
@@ -1286,6 +1317,8 @@ private:
     std::array<Voice, kMaxVoices> voices {};
     std::array<Voice, 2 * kMaxVoices> fading {}; // twice as many, for a chord played by hand that steals from itself: stolen voices on their way out; not counted, and no key reaches them
     std::array<HeldMonoNote, 128> monoHeldNotes {};
+    StringPlay nextPlay = StringPlay::longNote, keyPlay = StringPlay::longNote;
+    std::array<bool, (size_t) kNumPlays> playKeyDown {};
     int monoHeldCount = 0;
     bool sustainPedal = false;
     float modWheel = 0.0f;

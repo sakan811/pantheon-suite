@@ -228,6 +228,8 @@ SeleneEditor::SeleneEditor (SeleneProcessor& p)
       masterGain (p.apvts, id::masterGain, "MASTER", "Master output gain (-24 dB to +12 dB).", ui::Knob::Layout::below),
 
       stringType (p.apvts, id::stringType, "A string in place of Oscillator 1: plucked (guitars, basses, pizzicato) or bowed (violin to double bass).\nMIX at 0% is the string alone."),
+      stringPlay (p.apvts, id::stringPlay, "How the string is played, from the next note on. Keys: the low keys C0 to F0 (MIDI notes 12 to 17) choose, and make no sound:\n"
+                                           "C0 long, C#0 short, D0 tremolo, D#0 plucked, E0 muted, F0 harmonic."),
       stringPos (p.apvts, id::stringPos, "PLACE", "Where the string is plucked or bowed, from the bridge (thin, nasal) to its middle (round, hollow).", ui::Knob::Layout::below),
       stringTouch (p.apvts, id::stringTouch, "TOUCH", "Plucked: from the soft of a finger to a hard plectrum.\nBowed: how firmly the bow presses.", ui::Knob::Layout::below),
       stringRing (p.apvts, id::stringRing, "RING", "How long the string rings, from muted (a quarter of its own time) to four times as long. Bowed, the short half counts once the bow is lifted.", ui::Knob::Layout::below),
@@ -257,7 +259,7 @@ SeleneEditor::SeleneEditor (SeleneProcessor& p)
              &fltA, &fltD, &fltS, &fltR, &velFlt,
              &lfoWave, &lfoRate, &lfoPitch, &lfoFilter, &lfoPwm,
              &glide, &drift, &masterGain,
-             &stringType, &stringPos, &stringTouch, &stringRing, &stringBody,
+             &stringType, &stringPlay, &stringPos, &stringTouch, &stringRing, &stringBody,
              &chorusMode, &echoTime, &echoFeedback, &echoMix,
              &auditionKeyboard })
         addAndMakeVisible (*c);
@@ -357,6 +359,10 @@ void SeleneEditor::resized()
 
     layoutChoiceAndKnobs (analogMod, dummy, nullptr, 0, { &glide, &drift, &masterGain }, 66);
     layoutChoiceAndKnobs (stringMod, stringTypeLabel, &stringType, 96, { &stringPos, &stringTouch, &stringRing, &stringBody }, 66);
+    // two choices in the one column: close under their labels
+    stringType.setTopLeftPosition (stringType.getX(), stringTypeLabel.getBottom());
+    stringPlayLabel = stringTypeLabel.withY (stringType.getBottom() + 1).withHeight (14);
+    stringPlay.setBounds (stringType.getBounds().withY (stringPlayLabel.getBottom()));
     layoutChoiceAndKnobs (fxMod, chorusModeLabel, &chorusMode, 88, { &echoTime, &echoFeedback, &echoMix }, 66);
     auditionKeyboard.setBounds (auditionMod.withTrimmedTop (22).withTrimmedBottom (8).reduced (12, 0));
 
@@ -555,6 +561,9 @@ void SeleneEditor::paint (juce::Graphics& g)
     hw::drawLabel (g, "MODE", filterModeLabel, juce::Justification::centred, colours::dim, 9.0f);
     hw::drawLabel (g, "WAVE", lfoWaveLabel, juce::Justification::centred, colours::dim, 9.0f);
     hw::drawLabel (g, "TYPE", stringTypeLabel, juce::Justification::centred, colours::dim, 9.0f);
+    // with the keys in charge the label says what they chose last
+    const bool byKeys = readParams (proc.apvts).string.play == StringPlay::keys;
+    hw::drawLabel (g, byKeys ? "PLAY: " + stringPlayNames[shownPlay].toUpperCase() : juce::String ("PLAY"), stringPlayLabel, juce::Justification::centred, colours::dim, 9.0f);
     hw::drawLabel (g, "CHORUS", chorusModeLabel, juce::Justification::centred, colours::dim, 9.0f);
 
     // Bottom Note Strip
@@ -565,6 +574,7 @@ void SeleneEditor::timerCallback()
 {
     proc.engine.copyScope (scopeData.data(), kScopeSamples);
     shownVoices = proc.engine.activeVoices.load (std::memory_order_relaxed);
+    shownPlay = std::clamp (proc.engine.shownPlay.load (std::memory_order_relaxed), 0, kNumPlays - 1);
     shownPeak = proc.engine.outputPeak.load (std::memory_order_relaxed);
     presetBox.sync();
     auditionKeyboard.repaint();

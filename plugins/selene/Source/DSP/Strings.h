@@ -25,6 +25,10 @@ namespace selene
 enum class StringType { off = 0, nylon, steel, electric, electricBass, uprightBass, violin, viola, cello, doubleBass, pizzicato };
 inline constexpr int kNumStringTypes = 11;
 
+// How the string is played. `keys`: the low keys choose among the others (kFirstPlayKey and up, one each).
+enum class StringPlay { longNote = 0, shortNote, tremolo, plucked, muted, harmonic, keys };
+inline constexpr int kNumPlays = 6, kFirstPlayKey = 12; // C0 to F0, below the lowest string of any instrument here
+
 struct StringParams
 {
     StringType type = StringType::off;
@@ -32,6 +36,7 @@ struct StringParams
     float touch = 0.50f;    // 0..1: finger to plectrum; for a bow, how hard it presses
     float ring = 0.50f;     // 0..1: how long the string rings (a quarter to four times the instrument's own time)
     float body = 0.60f;     // 0..1: the body, or the cabinet of the electric ones
+    StringPlay play = StringPlay::longNote;
 };
 
 struct BodyMode { double hz, q, gain; };
@@ -76,6 +81,30 @@ inline const StringSpec& specOf (StringType type) noexcept
         case StringType::off: break;
     }
     return none;
+}
+
+// A bowed instrument whose string is plucked: its own size of body, and a gut-like string that stops soon.
+inline StringSpec plucksOf (StringType type, double low, double high, double soft, double hard) noexcept
+{
+    StringSpec p = specOf (type);
+    p.bowed = false;
+    p.ringLow = low;
+    p.ringHigh = high;
+    p.stiffness = 2.0e-5;
+    p.soft = soft;
+    p.hard = hard;
+    p.level = 2.0;
+    return p;
+}
+
+// Made when the plugin is loaded: made at the first note, they would take a lock on the audio thread.
+inline const std::array<StringSpec, 4> kPluckedSpecs { plucksOf (StringType::violin, 0.7, 0.07, 800.0, 5000.0), plucksOf (StringType::viola, 0.9, 0.08, 650.0, 4200.0),
+                                                       plucksOf (StringType::cello, 1.6, 0.10, 500.0, 3600.0), plucksOf (StringType::doubleBass, 2.4, 0.10, 400.0, 3000.0) };
+
+inline const StringSpec& pluckedSpecOf (StringType type) noexcept
+{
+    const int i = (int) type - (int) StringType::violin;
+    return i >= 0 && i < (int) kPluckedSpecs.size() ? kPluckedSpecs[(size_t) i] : specOf (type);
 }
 
 // The two acoustic guitars: a wooden body one hears the hand on, and a string free to swing both ways.
@@ -129,18 +158,23 @@ public:
         evened = 1.0;
         vibratoPhase = vibratoAge = 0.0;
         bite = weight = lean = shade = 0.0;
+        veil1 = veil2 = 0.0;
         givesWay = 1.0;
         untilUpdate = 0;
         dcIn = dcOut = 0.0;
     }
 
     // A new note. `legato`: the string goes on sounding and the finger comes down on it (a hammer-on), or the bow goes on.
-    // `late`: seconds a player of a bowed section comes in after the first.
-    void trigger (double velocity, bool legato, double late = 0.0) noexcept
+    // `newPlay` holds until the next note. `late`: seconds a player of a section of violins to basses comes in after the first.
+    void trigger (double velocity, bool legato, StringPlay newPlay = StringPlay::longNote, double late = 0.0) noexcept
     {
+        play = newPlay == StringPlay::keys ? StringPlay::longNote : newPlay;
+        if (play == StringPlay::shortNote || play == StringPlay::plucked)
+            legato = false; // every one of these is its own stroke
         wait = late;
+        age = strokeAt = 0.0;
         pending = true;
-        strength = velocity * (legato ? 0.35 : 1.0);
+        strength = again = velocity * (legato ? 0.35 : 1.0);
         slurred = legato;
         vibratoAge = legato ? std::min (vibratoAge, 0.12) : 0.0;
         if (legato)
@@ -157,13 +191,16 @@ public:
         return grown * grown * (3.0 - 2.0 * grown) * (1.0 + 0.18 * std::clamp (fast, -2.0, 2.0)) * std::sin (kPi2 * vibratoPhase);
     }
 
+    StringPlay playing() const noexcept { return play; }
+
     // The size of the body against the instrument's own: players side by side do not hold the same violin.
     void setSize (double newSize) noexcept { size = newSize; }
 
     // One sample at `freq` Hz. `held`: the key or the pedal is down (the bow is on the string).
     double next (double freq, const StringParams& p, bool held) noexcept
     {
-        const auto& spec = specOf (p.type);
+        const auto& own = specOf (p.type);
+        const auto& spec = own.bowed && play == StringPlay::plucked ? pluckedSpecOf (p.type) : own;
         if (p.type != type)
         {
             const bool wasPending = pending, wasSounding = type != StringType::off;
@@ -177,14 +214,20 @@ public:
         }
         if (type == StringType::off)
             return 0.0;
-        if (spec.bowed && wait > 0.0) // the players of a section never start on one instant
+        if (own.bowed && wait > 0.0) // the players of a section never start on one instant
         {
             wait -= 1.0 / fs;
             return 0.0;
         }
         used = true;
+        wooden = isGuitar (type) || (own.bowed && ! spec.bowed);
+        age += 1.0 / fs;
+        if (spec.bowed && play == StringPlay::shortNote && age > kShortBow)
+            held = false; // the bow leaves, the string rings on
+        if (play == StringPlay::tremolo)
+            nextStroke (spec.bowed, held);
         if (pending || --untilUpdate <= 0)
-            update (freq, spec, p, held);
+            update (freq, spec, own, p, held);
         const double period = fs / std::max (freq, kLowestHz);
         const double out = spec.bowed ? bowed (period, p, held) : plucked (period, spec, p);
         pending = false;
@@ -201,7 +244,7 @@ public:
             wetLevel += (wet * wet - wetLevel) * ear;
             wet *= evened;
         }
-        else if (isGuitar (type))
+        else if (wooden)
         {
             wet = (1.0 - 0.5 * amount) * out + amount * box.next (out + thump());
             evened += (evenedTo - evened) * evenedStep;
@@ -213,6 +256,12 @@ public:
             for (auto& r : body)
                 sum += r.next (out);
             wet = (1.0 - 0.5 * amount) * out + amount * sum;
+        }
+        if (veil > 0.0) // the rubber on the bridge, or a finger resting on the node: the upper partials are held back
+        {
+            veil1 += (wet - veil1) * veil;
+            veil2 += (veil1 - veil2) * veil;
+            wet = veilGain * veil2;
         }
         dcOut = wet - dcIn + dcCoeff * dcOut; // a rectangle and a bow both leave an offset
         dcIn = wet;
@@ -378,6 +427,23 @@ private:
         return y;
     }
 
+    // Tremolo: the bow turns round 11 times a second, or the plectrum goes back and forth. No two strokes are as long or as strong.
+    void nextStroke (bool bowedHere, bool held) noexcept
+    {
+        strokeAt += 11.0 * (1.0 + 0.10 * std::clamp (fast, -2.0, 2.0)) / fs;
+        if (strokeAt < strokeLength || ! held)
+            return;
+        strokeAt = 0.0;
+        strokeLength = 1.0 + 0.12 * noise();
+        if (bowedHere)
+            bite = 0.7;
+        else
+        {
+            pending = true;
+            strength = again * (0.75 + 0.2 * noise());
+        }
+    }
+
     // What the hand does to the wood when it plucks: the string's pull is let go within a few milliseconds and the top answers with its own low
     // notes, whatever the string plays. Without it a high note starts from nothing, as an oscillator does.
     double thump() noexcept
@@ -405,6 +471,7 @@ private:
     static constexpr double kPi2 = 6.28318530717958647692;
     static constexpr double kQuiet = 1.0e-3; // the mean square under which the player hears nothing to even out
     static constexpr double kAcross = 0.27, kAcrossFlat = 1.0007, kAcrossLoss = 0.6, kKnock = 1.9, kNail = 0.7;
+    static constexpr double kShortBow = 0.11, kShortPluck = 0.14; // seconds
     static constexpr double kTop = 0.8, kWeight = 0.35, kBite = 0.4, kRasp = 2.0, kLean = 0.30, kBright = 0.6;
     static constexpr double kArm = 0.12, kFinger = 0.0007, kHair = 0.06; // how far the bow's speed and the pitch wander, and how rough the hair is
 
@@ -416,15 +483,32 @@ private:
 
     // What depends on the pitch and the knobs but need not follow them every sample: the loss of one pass, and the time its filters take at the
     // fundamental, which the delay is shortened by so the string is in tune.
-    void update (double freq, const StringSpec& spec, const StringParams& p, bool held) noexcept
+    void update (double freq, const StringSpec& spec, const StringSpec& own, const StringParams& p, bool held) noexcept
     {
         // Under the bow a string as short as RING can make it does not speak: there RING only lengthens, and it shortens once the bow is lifted.
         const double ring = std::clamp ((double) p.ring, spec.bowed && held ? 0.5 : 0.0, 1.0);
         untilUpdate = kUpdateEvery;
         const double f = std::clamp (freq, kLowestHz, 0.4 * fs), high = std::min (std::max (4000.0, 2.0 * f), 0.4 * fs);
-        const double times = std::exp2 (4.0 * (ring - 0.5)) * std::sqrt (spec.centre / f);
+        double times = std::exp2 (4.0 * (ring - 0.5)) * std::sqrt (spec.centre / f);
+        if (! spec.bowed && play == StringPlay::muted)
+            times *= 0.10; // the side of the hand on the bridge
+        else if (! spec.bowed && play == StringPlay::shortNote && age > kShortPluck)
+            times *= 0.05; // the finger comes off
+        else if (! spec.bowed && play == StringPlay::harmonic)
+            times *= 1.6;
+        veil = 0.0;
+        if (play == StringPlay::muted && spec.bowed)
+        {
+            veil = 1.0 - std::exp (-kPi2 * std::min (0.6 * spec.body[4].hz, 0.4 * fs) / fs);
+            veilGain = 1.4;
+        }
+        else if (play == StringPlay::harmonic)
+        {
+            veil = 1.0 - std::exp (-kPi2 * std::min (2.5 * f, 0.4 * fs) / fs);
+            veilGain = 1.8;
+        }
         // On a guitar the highs of a high note live as long as those of a middle one: measured, 100 to 200 dB a second from E4 up, not 400.
-        const double highs = isGuitar (type) ? std::min (spec.ringLow, spec.ringHigh * std::sqrt (std::max (1.0, f / spec.centre))) : std::min (spec.ringLow, spec.ringHigh);
+        const double highs = wooden ? std::min (spec.ringLow, spec.ringHigh * std::sqrt (std::max (1.0, f / spec.centre))) : std::min (spec.ringLow, spec.ringHigh);
         const double low = std::pow (10.0, -3.0 / (f * spec.ringLow * times)), top = std::pow (10.0, -3.0 / (f * highs * times));
         // the one-pole low-pass whose gain at `high` is top / low of what it is at 0
         const double r2 = std::clamp ((top / low) * (top / low), 1.0e-6, 0.999999), c = std::cos (kPi2 * high / fs), b = 1.0 - r2 * c, q = 1.0 - r2;
@@ -433,7 +517,7 @@ private:
         lossGain = std::min (low * std::hypot (re, im) / (1.0 - pole), 0.99999);
         filterDelay = std::atan2 (im, re) / w;
         // The bow keeps all the partials in step, and the upper ones take less time through the loss: the note settles between them.
-        if (isGuitar (type))
+        if (wooden)
         {
             acrossPole = 0.8 * pole;
             const double re2 = 1.0 - acrossPole * std::cos (w), im2 = acrossPole * std::sin (w);
@@ -478,9 +562,9 @@ private:
             wander (fast, 7.0);
             wander (weight, 3.0);
         }
-        else if (isGuitar (type))
+        else if (wooden)
         {
-            box.set (type, 1.0, spec, fs);
+            box.set (type, own.bowed ? size : 1.0, own, fs);
             if (pending)
             {
                 // A note whose first partial falls into a hole of the body is played as loud as its neighbours: from what the body does to its first
@@ -522,13 +606,13 @@ private:
             // the nearer to the bridge the shorter the push: brought half way back to one loudness, as a player does
             pluckGain = (0.3 + 0.7 * strength) * 1.2 * std::pow (position * (1.0 - position) / 0.25, -0.25);
             scratch = slurred ? 0.0 : 0.10 * strength * std::clamp ((double) p.touch, 0.0, 1.0);
-            if (isGuitar (type) && ! slurred)
+            if (wooden && ! slurred)
             {
                 position += 0.08 * noise() * std::min (position - 0.02, 0.5 - position); // no hand finds the same spot twice
                 knockAt = 0.0;
                 knockLength = 0.004 * fs;
                 knock = kKnock * strength;
-                nail = kNail * strength * (0.4 + 0.6 * std::clamp ((double) p.touch, 0.0, 1.0));
+                nail = kNail * (isGuitar (type) ? 1.0 : 0.15) * strength * (0.4 + 0.6 * std::clamp ((double) p.touch, 0.0, 1.0));
                 nailFade = std::exp (-1.0 / (0.004 * fs));
                 nailCoeff = 1.0 - std::exp (-kPi2 * std::min (3000.0, 0.4 * fs) / fs);
             }
@@ -557,7 +641,7 @@ private:
             }
         const double y = lose (x) + pluck2;
         loop.push (y);
-        if (isGuitar (type))
+        if (wooden)
             return y + across (period);
         return spec.pickup > 0.0 ? 0.7 * (y - loop.read (spec.pickup * period + 1.0)) : y; // +1: y itself is already in the line
     }
@@ -578,6 +662,13 @@ private:
         const double y = acrossGain * acrossLoss + pluck2;
         bridge.push (y);
         return kAcross * y;
+    }
+
+    // The bow's speed around a turn: nearly still, then off again.
+    double turning() const noexcept
+    {
+        const double near = std::min (strokeAt, std::max (0.0, strokeLength - strokeAt)) / 0.16;
+        return 1.0 - 0.8 * std::exp (-near * near);
     }
 
     // The motion a good stroke settles into has one corner running round the string: both waves are ramps as high as bow speed / position, with one
@@ -608,7 +699,7 @@ private:
         const auto place = [&] (double at) { return std::min (0.25, std::max (at, 4.0 / total)); }; // the shortest string needs a few samples on each side
         if (pending)
         {
-            stroke = 0.10 + 0.10 * std::clamp (strength / (slurred ? 0.35 : 1.0), 0.0, 1.0);
+            stroke = (0.10 + 0.10 * std::clamp (strength / (slurred ? 0.35 : 1.0), 0.0, 1.0)) * (play == StringPlay::shortNote ? 1.2 : 1.0);
             if (bowSpeed < 0.02)
             {
                 position = place (wantedPlace);
@@ -625,8 +716,8 @@ private:
         position += (place (wantedPlace) - position) * smooth;
         press += (std::clamp (wantedPress + kWeight * heavy + kBite * bite, 0.0, 1.0) - press) * smooth;
         // a stroke gathers speed over 30 to 90 ms, sooner under a firm hand; lifted, the bow is gone at once
-        const double arm = (1.0 + kArm * std::clamp (0.8 * slow + 0.6 * fast, -2.5, 2.5));
-        bowSpeed += ((held ? stroke * arm : 0.0) - bowSpeed) * (1.0 - std::exp (-1.0 / ((held ? 0.030 - 0.020 * press : 0.004) * fs)));
+        const double arm = (1.0 + kArm * std::clamp (0.8 * slow + 0.6 * fast, -2.5, 2.5)) * (play == StringPlay::tremolo ? turning() : 1.0);
+        bowSpeed += ((held ? stroke * arm : 0.0) - bowSpeed) * (1.0 - std::exp (-1.0 / ((held ? (play == StringPlay::shortNote || play == StringPlay::tremolo ? 0.008 : 0.030 - 0.020 * press) : 0.004) * fs)));
 
         const double near = std::max (2.0, position * total);
         const double fromBridge = -lose (bridge.read (near)), fromNut = -loop.read (std::max (2.0, total - near));
@@ -662,6 +753,9 @@ private:
     std::vector<float> air;
     int airWrite = 0;
     double size = 1.0, slow = 0.0, fast = 0.0, vibratoPhase = 0.0, vibratoAge = 0.0, bareLevel = 0.0, wetLevel = 0.0, evened = 1.0, evenedTo = 1.0, evenedStep = 0.0;
+    StringPlay play = StringPlay::longNote;
+    bool wooden = false;
+    double age = 0.0, strokeAt = 0.0, strokeLength = 1.0, again = 0.0, veil = 0.0, veilGain = 1.0, veil1 = 0.0, veil2 = 0.0;
     double wait = 0.0, weight = 0.0, bite = 0.0, biteFade = 0.0, lean = 0.0, shade = 0.0, givesWay = 1.0; // givesWay: 0 to 1 over a slur
     double dcIn = 0.0, dcOut = 0.0, dcCoeff = 0.998;
     uint32_t rng = 0x2545f491u;

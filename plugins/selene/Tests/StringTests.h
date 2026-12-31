@@ -566,5 +566,152 @@ inline void stringChecks()
         check (early < 0.1 && late > 0.8, fmt ("vibrato grows in: %.2f of its depth in the first 0.15 s, %.2f later", early, late));
         check (apart > 0.5, fmt ("two players do not swing together (%.1f apart after 3 s)", apart));
     }
+
+    std::printf ("\n[24] PLAY: six ways to play a string, by the knob or by the low keys C0 to F0\n");
+    {
+        constexpr double fs = 48000.0;
+        constexpr int kBlock = 480;
+        using Type = MidiEvent::Type;
+        // `events` by block; the left channel
+        const auto run = [&] (const EngineParams& p, int blocks, const std::vector<std::pair<int, MidiEvent>>& events)
+        {
+            Engine e;
+            e.prepare (fs);
+            std::vector<double> out;
+            std::array<float, (size_t) kBlock> l {}, r {};
+            for (int b = 0; b < blocks; ++b)
+            {
+                std::vector<MidiEvent> now;
+                for (const auto& [at, event] : events)
+                    if (at == b)
+                        now.push_back (event);
+                e.process (l.data(), r.data(), kBlock, now.data(), (int) now.size(), p);
+                out.insert (out.end(), l.begin(), l.end());
+            }
+            return out;
+        };
+        const auto on = [] (int note, float v = 0.8f) { return MidiEvent { Type::noteOn, 0, 0, note, v }; };
+        const auto off = [] (int note) { return MidiEvent { Type::noteOff, 0, 0, note, 0.0f }; };
+        const auto stringOf = [] (StringType type, StringPlay play)
+        {
+            EngineParams p;
+            p.string.type = type;
+            p.string.body = 0.7f;
+            p.string.play = play;
+            p.voiceMode = VoiceMode::mono;
+            p.subLevel = p.oscMix = p.noiseLevel = p.filterEnvAmt = p.keytrack = p.drive = p.drift = p.echoMix = p.resonance = 0.0f;
+            p.cutoffHz = 16000.0f;
+            p.ampAttackMs = 2.0f;
+            p.ampSustain = 1.0f;
+            p.chorusMode = ChorusMode::off;
+            return p;
+        };
+        const auto bright = [&] (const std::vector<double>& x, double from, double to) // the partials from the 5th to the 12th against the first two
+        {
+            double high = 0.0, low = 0.0;
+            for (int h = 1; h <= 12; ++h)
+                (h <= 2 ? low : high) += h <= 2 || h >= 5 ? std::pow (10.0, partialDb (x, fs, h * hzOf (57), from, to - from) / 10.0) : 0.0;
+            return 10.0 * std::log10 (high / low + 1.0e-12);
+        };
+
+        for (const auto type : { StringType::cello, StringType::steel })
+        {
+            const char* name = type == StringType::cello ? "cello" : "steel guitar";
+            const bool bow = type == StringType::cello;
+            std::array<std::vector<double>, (size_t) kNumPlays> x;
+            for (int k = 0; k < kNumPlays; ++k)
+                x[(size_t) k] = run (stringOf (type, (StringPlay) k), 200, { { 0, on (57) } });
+            const auto& normal = x[0];
+
+            bool silent = true;
+            int wrong = 0;
+            for (int k = 0; k < kNumPlays; ++k)
+            {
+                const auto y = run (stringOf (type, StringPlay::keys), 210, { { 0, on (kFirstPlayKey + k) }, { 3, off (kFirstPlayKey + k) }, { 10, on (57) } });
+                // the key itself is silent, and what it chose is what the knob would have chosen
+                silent = silent && levelDb (y, fs, 0.0, 0.1) < -100.0;
+                const double byKey = levelDb (y, fs, 0.4, 1.0), byKnob = levelDb (x[(size_t) k], fs, 0.3, 0.9);
+                wrong += std::fabs (byKey - byKnob) < 1.5 && std::fabs (partialDb (y, fs, hzOf (57), 0.4) - partialDb (x[(size_t) k], fs, hzOf (57), 0.3)) < 3.0 ? 0 : 1;
+            }
+            check (silent && wrong == 0, fmt ("%s: keys C0 to F0 make no sound and choose what the knob does (%d of 6 differ)", name, wrong));
+
+            check (levelDb (x[1], fs, 0.5, 0.7) < levelDb (normal, fs, 0.5, 0.7) - 12.0, fmt ("%s, short: half a second in, under a held key, it is %.0f dB weaker than a long note", name, levelDb (normal, fs, 0.5, 0.7) - levelDb (x[1], fs, 0.5, 0.7)));
+
+            int strokes = 0;
+            {
+                std::vector<double> level;
+                for (double t = 0.3; t < 1.9; t += 0.01)
+                    level.push_back (bow ? levelDb (x[2], fs, t, t + 0.02) : levelDb (x[2], fs, t, t + 0.01));
+                for (size_t i = 3; i + 3 < level.size(); ++i)
+                {
+                    const auto from = level.begin() + (long) i - 3;
+                    strokes += *std::min_element (from, from + 7) == level[i] && *std::max_element (from, from + 7) > level[i] + 1.0 ? 1 : 0;
+                }
+            }
+            check (strokes >= 12 && strokes <= 26, fmt ("%s, tremolo: %d strokes in 1.6 s (12 to 26)", name, strokes));
+            check (levelDb (x[2], fs, 1.5, 1.9) > levelDb (x[2], fs, 0.2, 0.6) - 4.0, fmt ("%s, tremolo goes on as long as the key (%.1f dB after 1.3 s)", name, levelDb (x[2], fs, 1.5, 1.9) - levelDb (x[2], fs, 0.2, 0.6)));
+
+            if (bow)
+                check (levelDb (x[3], fs, 0.9, 1.1) < levelDb (x[3], fs, 0.03, 0.15) - 15.0, fmt ("%s, plucked: it dies away under a held key (%.0f dB in a second)", name, levelDb (x[3], fs, 0.03, 0.15) - levelDb (x[3], fs, 0.9, 1.1)));
+            if (bow)
+                check (bright (x[4], 0.5, 1.5) < bright (normal, 0.5, 1.5) - 6.0, fmt ("%s, muted: the upper partials are %.0f dB weaker against the lower", name, bright (normal, 0.5, 1.5) - bright (x[4], 0.5, 1.5)));
+            else
+                check (levelDb (x[4], fs, 0.5, 0.7) < levelDb (normal, fs, 0.5, 0.7) - 15.0, fmt ("%s, muted: half a second in it is %.0f dB weaker", name, levelDb (normal, fs, 0.5, 0.7) - levelDb (x[4], fs, 0.5, 0.7)));
+            check (bright (x[5], 0.1, 0.5) < bright (normal, 0.1, 0.5) - 10.0, fmt ("%s, harmonic: a flute-like tone, the upper partials %.0f dB weaker", name, bright (normal, 0.1, 0.5) - bright (x[5], 0.1, 0.5)));
+            double worst = 0.0;
+            for (const int k : { 0, 3, 4, 5 })
+                worst = std::max (worst, std::fabs (firstPartialCentsOff (x[(size_t) k], fs, hzOf (57), 0.15)));
+            check (worst < 12.0, fmt ("%s: every way of playing sounds the key's own pitch (at most %.1f cents off as it swings)", name, worst));
+            double low = 100.0, high = -100.0;
+            for (const auto& y : x)
+            {
+                low = std::min (low, levelDb (y, fs, 0.02, 0.12));
+                high = std::max (high, levelDb (y, fs, 0.02, 0.12));
+            }
+            check (high - low < 12.0, fmt ("%s: the first tenth of a second of all six lies within %.1f dB (limit 12)", name, high - low));
+        }
+
+        // a held note goes on as it began; only the next one is played the new way
+        const auto keyed = stringOf (StringType::cello, StringPlay::keys);
+        const auto plain = run (keyed, 100, { { 0, on (57) } }), pressed = run (keyed, 100, { { 0, on (57) }, { 40, on (kFirstPlayKey + 1) }, { 45, off (kFirstPlayKey + 1) } });
+        check (plain == pressed, "a key pressed under a held note leaves that note alone, bit for bit");
+
+        // where the keys are notes: PLAY not on Keys, or no string
+        auto notes = stringOf (StringType::steel, StringPlay::longNote);
+        check (levelDb (run (notes, 40, { { 0, on (kFirstPlayKey) } }), fs, 0.05, 0.3) > -80.0, "with PLAY on Long, C0 is a note");
+        EngineParams synth;
+        synth.string.play = StringPlay::keys;
+        check (levelDb (run (synth, 40, { { 0, on (kFirstPlayKey) } }), fs, 0.05, 0.3) > -80.0, "with TYPE Off, C0 is a note");
+        EngineParams plainSynth;
+        check (run (synth, 60, { { 0, on (60) }, { 30, off (60) } }) == run (plainSynth, 60, { { 0, on (60) }, { 30, off (60) } }), "with TYPE Off, PLAY changes nothing, bit for bit");
+
+        // no note hangs when PLAY is changed between a key's way down and its way up
+        {
+            Engine e;
+            e.prepare (fs);
+            std::array<float, (size_t) kBlock> l {}, r {};
+            const auto step = [&] (const EngineParams& p, std::vector<MidiEvent> events) { e.process (l.data(), r.data(), kBlock, events.data(), (int) events.size(), p); };
+            step (notes, { on (kFirstPlayKey) });
+            const auto keys = stringOf (StringType::steel, StringPlay::keys);
+            step (keys, { off (kFirstPlayKey) });
+            step (keys, { on (kFirstPlayKey + 2) });
+            step (notes, { off (kFirstPlayKey + 2) });
+            for (int b = 0; b < 200; ++b)
+                step (notes, {});
+            check (e.activeVoices.load() == 0, "a low key let go after PLAY was changed leaves no note hanging");
+        }
+
+        // changing the way of playing under a slur does not click
+        double worst = 0.0;
+        for (int k = 1; k < kNumPlays; ++k)
+        {
+            const auto x = run (keyed, 60, { { 0, on (50) }, { 28, on (kFirstPlayKey + k) }, { 30, on (57) } });
+            double before = 0.0, at = 0.0;
+            for (size_t i = 20 * kBlock; i < 30 * kBlock; ++i) before = std::max (before, std::fabs (x[i] - 2.0 * x[i - 1] + x[i - 2]));
+            for (size_t i = 30 * kBlock; i < 30 * kBlock + 48; ++i) at = std::max (at, std::fabs (x[i] - 2.0 * x[i - 1] + x[i - 2]));
+            worst = std::max (worst, at / before);
+        }
+        check (worst < 2.5, fmt ("a slur into another way of playing is no click: %.1f times as sharp as the note before (limit 2.5)", worst));
+    }
 }
 } // namespace stringtests
