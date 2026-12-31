@@ -71,6 +71,7 @@ LIES = [(changed("import_session", lambda d: d.update(refused="no"), real_import
         (changed("project_info", lambda d: d["markers"].clear(), imported), "the project holds 2 tracks, 2 clips and 0 markers"),
         (changed("project_info", lambda d: d["tempo"][0].update(bpm=100), imported), "it starts at 100 bpm"),
         (changed("project_info", lambda d: d["markers"].append({}), lambda a, d: d["undone"] and not d["tracks"]), "one undo does not take the import back: markers"),
+        (changed("project_info", lambda d: [c.update(note_count=0) for t in d["tracks"] for c in t["midi_clips"]], imported), "the file has notes, and none came in"),
         (changed("export_mix", lambda d: d.update(refused="no")), "it does not render: no"),
         (changed("undo", lambda d: sys.exit("the server ended")), "the server ended")]
 
@@ -120,9 +121,11 @@ def main(folder):
         with open(bad + hidden, "w") as f: f.write("not a song")
     song(bad + "/quiet.dawproject", SONG.replace(note, ""), [0.0] * (2 * RATE), folder)
     with open(bad + "/text.dawproject", "w") as f: f.write("not a zip")
-    # songs that are silent because they say so: every track muted, and every fader or its curve down
+    # songs that are silent because they say so: every track muted, every fader or its curve down, and nothing but a note clip without notes
     song(quiet + "/muted.dawproject", SONG.replace('unit="linear" value="0.8"/>', 'unit="linear" value="0.8"/><Mute value="true"/>').replace('<Volume value="1.0"/>', '<Volume value="1.0"/><Mute value="true"/>'), tone, folder)
     song(quiet + "/down.dawproject", SONG.replace('time="0" value="0.8"', 'time="0" value="0"').replace('time="8" value="0.2"', 'time="8" value="0"').replace('<Volume value="1.0"/>', '<Volume value="0"/>'), tone, folder)
+    i, j = SONG.index('<Lanes track="t1">'), SONG.index('<Lanes track="t2">')
+    song(quiet + "/noteless.dawproject", (SONG[:i] + SONG[j:]).replace(note, ""), tone, folder)
     with open(mixes + "/01 one song.wav", "w") as f: f.write("mine")
     before = {p: open(p, "rb").read() for p in (good + "/album/one song.DAWproject", linked + "/loud.dawproject", mixes + "/01 one song.wav")}
 
@@ -135,7 +138,7 @@ def main(folder):
     last = said.rstrip().split("\n")[-1]
     if code != 1 or "2 of 3 songs are wrong" not in last or "quiet: its mix is silent" not in last or "text: not read" not in last or "loud" in last or "1 notes, 0 stretched clips" not in said: wrong.append("a silent song and a file that is no song are not told from a good one: %d, %s" % (code, said[-700:]))
     code, said = proof(quiet)
-    if code or said.count("LOOK: not rendered") != 2 or "0 of them gave a mix" not in said: wrong.append("songs that are muted or have their faders down are not said to be so: %d, %s" % (code, said[-700:]))
+    if code or said.count("LOOK: not rendered") != 3 or "0 of them gave a mix" not in said: wrong.append("songs that are muted, have their faders down or hold no note are not said to be so: %d, %s" % (code, said[-700:]))
     if proof(good, good + "/mixes")[0] != 1: wrong.append("it takes a folder for the mixes inside the songs' folder")
     if proof(bad, linked + "/mixes")[0] != 1 or os.path.exists(linked + "/mixes"): wrong.append("it takes a folder for the mixes inside a folder that the songs' folder links to")
     for f in ([empty], []):

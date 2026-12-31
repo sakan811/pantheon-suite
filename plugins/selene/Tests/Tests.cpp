@@ -557,5 +557,99 @@ int main()
 
     stringtests::stringChecks();
 
+    // [21] A stolen voice fades out: a chord change past the last voice is no click
+    std::printf ("\n[21] No click where a voice is stolen\n");
+    {
+        // A low sine through no effect: smooth itself, so any corner in it is the engine's. Each chord comes while the one before still sounds.
+        // `apart` samples between the notes of a chord: 0 is a sequencer, a few are a hand, where a voice is stolen that has just begun.
+        const auto sharpest = [] (VoiceMode mode, int notes, bool released, int apart, bool strings)
+        {
+            Engine e;
+            e.prepare (kFs);
+            auto p = cleanSynthParams();
+            p.osc1Wave = OscWave::sine;
+            p.voiceMode = mode;
+            p.ampAttackMs = 60.0f;
+            p.ampReleaseMs = 900.0f;
+            if (strings)
+            {
+                p.string.type = StringType::cello;
+                p.cutoffHz = 400.0f;
+            }
+            std::vector<float> l, r;
+            for (int chord = 0; chord < 4; ++chord)
+            {
+                std::vector<MidiEvent> ev;
+                for (int n = 0; released && chord > 0 && n < notes; ++n)
+                    ev.push_back ({ MidiEvent::Type::noteOff, 0, 0, 40 + 2 * n + (chord - 1) % 2, 0.0f });
+                for (int n = 0; n < notes; ++n)
+                    ev.push_back ({ MidiEvent::Type::noteOn, n * apart, 0, 40 + 2 * n + chord % 2, 0.8f });
+                const auto out = render (e, 14400, ev, p);
+                l.insert (l.end(), out.l.begin(), out.l.end());
+                r.insert (r.end(), out.r.begin(), out.r.end());
+            }
+            // The corners at the changes, against the sharpest in the sound between them or where the first chord starts, which steals from nobody.
+            double change = 0.0, steady = 1e-9;
+            for (const auto* x : { &l, &r })
+                for (size_t i = 1; i + 1 < x->size(); ++i)
+                {
+                    const double corner = std::fabs ((double) (*x)[i + 1] - 2.0 * (*x)[i] + (*x)[i - 1]);
+                    double& most = i > 14390 && (i % 14400 < 4800 || i % 14400 > 14390) ? change : steady;
+                    most = std::max (most, corner);
+                }
+            return change / steady;
+        };
+        const auto smooth = [&] (const char* what, VoiceMode mode, int notes, bool released, int apart, bool strings, double most)
+        {
+            const double ratio = sharpest (mode, notes, released, apart, strings);
+            check (ratio < most, fmt ("%s: the changes are %.1f times as sharp as the first chord and the sound between (under %.1f)", what, ratio, most));
+        };
+        smooth ("Unison, 4 notes let go at the change", VoiceMode::unison, 4, true, 0, false, 2.5);
+        smooth ("Unison, 4 notes still held", VoiceMode::unison, 4, false, 0, false, 2.5);
+        smooth ("Unison, 6 notes: a chord steals from itself", VoiceMode::unison, 6, true, 0, false, 2.5);
+        smooth ("Unison, 6 notes by hand, 1 ms apart", VoiceMode::unison, 6, true, 48, false, 2.5);
+        smooth ("Unison of bowed strings", VoiceMode::unison, 4, true, 0, true, 2.5);
+        smooth ("Poly, 12 notes over 12 that ring", VoiceMode::poly, 12, true, 0, false, 2.5);
+
+        // Changed to mono while a chord of poly or unison sounds: its first note may take the voices, not cut them.
+        for (const VoiceMode before : { VoiceMode::poly, VoiceMode::unison })
+        {
+            Engine e;
+            e.prepare (kFs);
+            auto p = cleanSynthParams();
+            p.osc1Wave = OscWave::sine;
+            p.ampAttackMs = 60.0f;
+            p.ampReleaseMs = 900.0f;
+            p.voiceMode = before;
+            const auto first = render (e, 14400, { { MidiEvent::Type::noteOn, 0, 0, 40, 0.8f }, { MidiEvent::Type::noteOn, 0, 0, 47, 0.8f } }, p);
+            const auto held = render (e, 14400, {}, p);
+            p.voiceMode = VoiceMode::mono;
+            const auto mono = render (e, 4800, { { MidiEvent::Type::noteOn, 100, 0, 45, 0.8f } }, p);
+            std::vector<float> change (held.l.end() - 2, held.l.end()); // with the join: the mode changes before the note comes
+            change.insert (change.end(), mono.l.begin(), mono.l.end());
+            const auto corner = [] (const std::vector<float>& x, size_t from, size_t to)
+            {
+                double most = 1e-9;
+                for (size_t i = from; i < to; ++i)
+                    most = std::max (most, std::fabs ((double) x[i + 1] - 2.0 * x[i] + x[i - 1]));
+                return most;
+            };
+            const double sound = std::max (corner (first.l, 1, 14399), corner (held.l, 1, 14399)), ratio = corner (change, 1, change.size() - 1) / sound;
+            check (ratio < 2.5, fmt ("%s to mono: the change is %.1f times as sharp as the sound before (under 2.5)", before == VoiceMode::poly ? "Poly" : "Unison", ratio));
+        }
+
+        // A voice on its way out is one more that All Sound Off has to stop.
+        Engine e;
+        e.prepare (kFs);
+        auto p = cleanSynthParams();
+        p.voiceMode = VoiceMode::unison;
+        std::vector<MidiEvent> five;
+        for (int n = 0; n < 5; ++n)
+            five.push_back ({ MidiEvent::Type::noteOn, n < 4 ? 0 : 1000, 0, 48 + n, 0.8f });
+        render (e, 1010, five, p);
+        const auto off = render (e, 512, { { MidiEvent::Type::allSoundOff, 0, 0, 0, 0.0f } }, p);
+        check (peakOf (off.l, 0, off.l.size()) == 0.0, "All Sound Off 10 samples after a steal is silent at once");
+    }
+
     return test::finish ("SeleneTests");
 }
