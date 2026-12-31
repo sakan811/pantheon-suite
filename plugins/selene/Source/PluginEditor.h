@@ -84,7 +84,7 @@ public:
     // Row 3: ANALOG, STRING, CHORUS & ECHO, AUDITION
     ui::Knob glide, drift, masterGain;
 
-    ui::Choice stringType;
+    ui::Choice stringType, stringPlay;
     ui::Knob stringPos, stringTouch, stringRing, stringBody;
 
     ui::Choice chorusMode;
@@ -94,6 +94,8 @@ public:
 
 private:
     void timerCallback() override;
+    juce::String playName (int play) const;
+    void namePlays();
     selene::AdviceInput adviceInput() const;
 
     SeleneProcessor& proc;
@@ -105,11 +107,11 @@ private:
     juce::Rectangle<int> osc1Mod, osc2Mod, filterMod;
     juce::Rectangle<int> ampEnvMod, fltEnvMod, lfoMod;
     juce::Rectangle<int> analogMod, stringMod, fxMod, auditionMod;
-    juce::Rectangle<int> osc1WaveLabel, osc2WaveLabel, filterModeLabel, lfoWaveLabel, stringTypeLabel, chorusModeLabel;
+    juce::Rectangle<int> osc1WaveLabel, osc2WaveLabel, filterModeLabel, lfoWaveLabel, stringTypeLabel, stringPlayLabel, chorusModeLabel;
     juce::Rectangle<int> noteStrip;
 
     std::array<float, selene::kScopeSamples> scopeData {};
-    int shownVoices = 0;
+    int shownVoices = 0, shownPlay = 0;
     float shownPeak = 0.0f;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SeleneEditor)

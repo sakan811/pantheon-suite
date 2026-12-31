@@ -31,11 +31,11 @@ int main()
            "the reported name is Selene Poly");
     check (proc.acceptsMidi() && ! proc.producesMidi() && ! proc.isMidiEffect(),
            "processor accepts MIDI and is a stereo synth (not MIDI effect)");
-    check (proc.getParameters().size() == 43,
-           fmt ("%d parameters (expected 43)", proc.getParameters().size()));
+    check (proc.getParameters().size() == 44,
+           fmt ("%d parameters (expected 44)", proc.getParameters().size()));
     check (voiceModeNames.size() == kNumVoiceModes && oscWaveNames.size() == kNumOscWaves
                && filterModeNames.size() == kNumFilterModes && lfoWaveNames.size() == kNumLfoWaves
-               && chorusModeNames.size() == kNumChorusModes && stringTypeNames.size() == kNumStringTypes,
+               && chorusModeNames.size() == kNumChorusModes && stringTypeNames.size() == kNumStringTypes && stringPlayNames.size() == (int) StringPlay::keys + 1,
            "choice lists match engine enums");
 
     // Audio output on MIDI NoteOn and silence after NoteOff
@@ -108,9 +108,36 @@ int main()
                                &editor.lfoWave, &editor.lfoRate, &editor.lfoPitch, &editor.lfoFilter, &editor.lfoPwm });
         checkNonOverlapping ("Row 3 (ANALOG, STRING, CHORUS & ECHO, AUDITION)",
                              { &editor.glide, &editor.drift, &editor.masterGain,
-                               &editor.stringType, &editor.stringPos, &editor.stringTouch, &editor.stringRing, &editor.stringBody,
+                               &editor.stringType, &editor.stringPlay, &editor.stringPos, &editor.stringTouch, &editor.stringRing, &editor.stringBody,
                                &editor.chorusMode, &editor.echoTime, &editor.echoFeedback, &editor.echoMix,
                                &editor.auditionKeyboard });
+        check (editor.stringPlay.getBottom() <= editor.auditionKeyboard.getBottom(), "PLAY stays inside its panel");
+    }
+
+    // The low keys reach the engine through the processor, and an old session opens on Long
+    {
+        SeleneProcessor q;
+        q.setPlayConfigDetails (0, 2, 48000.0, 512);
+        q.prepareToPlay (48000.0, 512);
+        check (readParams (q.apvts).string.play == StringPlay::longNote, "PLAY is Long until it is changed");
+        const auto set = [&q] (const juce::String& pid, float index) { auto* c = q.apvts.getParameter (pid); c->setValueNotifyingHost (c->convertTo0to1 (index)); };
+        set (id::stringType, (float) StringType::cello);
+        set (id::stringPlay, (float) StringPlay::keys);
+        juce::AudioBuffer<float> buffer (2, 512);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, kFirstPlayKey + 2, 0.8f), 0);
+        q.processBlock (buffer, midi);
+        check (q.engine.shownPlay.load() == (int) StringPlay::tremolo && buffer.getMagnitude (0, 512) < 1.0e-5f, "D0 chooses tremolo, silently, and the editor can show it");
+
+        // a guitar's list has its two hands, a cello's a long and a plucked note
+        SeleneEditor editor (q);
+        editor.tickDisplay();
+        check (editor.stringPlay.getItemText (0) == "Long" && editor.stringPlay.getItemText (3) == "Plucked", "PLAY of a cello: Long and Plucked");
+        set (id::stringType, (float) StringType::steel);
+        set (id::stringPlay, 0.0f);
+        editor.tickDisplay();
+        check (editor.stringPlay.getItemText (0) == "Picked" && editor.stringPlay.getItemText (3) == "Fingered" && editor.stringPlay.getText() == "Picked",
+               "PLAY of a guitar: Picked and Fingered, and no Long");
     }
 
     // Presets: City Pop presets load and reset unspecified parameters
@@ -181,6 +208,77 @@ int main()
             }
             std::printf ("    %-20s peak %.3f\n", q.getProgramName (i).toRawUTF8(), peak);
             silent += peak < 0.08f || peak > 0.7f || s.oscMix > 0.0f || s.subLevel > 0.0f ? 1 : 0;
+        }
+        // The clean electric is dry: heard with chorus and echo on, it sounded as if it stood in a room all the time.
+        for (int i = 0; i < q.getNumPrograms(); ++i)
+            if (q.getProgramName (i) == "Clean Electric")
+            {
+                SeleneProcessor one;
+                one.setPlayConfigDetails (0, 2, 48000.0, 512);
+                one.prepareToPlay (48000.0, 512);
+                one.setCurrentProgram (i);
+                juce::AudioBuffer<float> buf (2, 512);
+                float note = 1.0e-9f, after = 1.0e-9f, wide = 0.0f;
+                for (int b = 0; b < 100; ++b) // the key is up after 0.2 s; the string is damped by 0.4 s
+                {
+                    juce::MidiBuffer midi;
+                    if (b == 0)
+                        midi.addEvent (juce::MidiMessage::noteOn (1, 57, 0.8f), 0);
+                    if (b == 19)
+                        midi.addEvent (juce::MidiMessage::noteOff (1, 57), 0);
+                    one.processBlock (buf, midi);
+                    float& loudest = b < 19 ? note : after;
+                    if (b < 19 || b >= 38)
+                        loudest = std::max (loudest, buf.getMagnitude (0, 512));
+                    for (int n = 0; n < 512; ++n)
+                        wide = std::max (wide, std::abs (buf.getSample (0, n) - buf.getSample (1, n)));
+                }
+                const float tail = 20.0f * std::log10 (after / note), sides = 20.0f * std::log10 (std::max (1.0e-9f, wide) / note);
+                check (tail < -50.0f && sides < -50.0f, fmt ("Clean Electric is dry: %.0f dB left 0.2 s after the key, %.0f dB between the sides (under -50)", tail, sides));
+            }
+
+        // The two acoustic guitars' presets, fingered or picked, are told apart by the top that rings on after the pluck.
+        for (const int play : { -1, 0 })
+        {
+            double top[2] = {};
+            for (int g = 0; g < 2; ++g)
+                for (int i = 0; i < q.getNumPrograms(); ++i)
+                    if (q.getProgramName (i) == (g == 0 ? "Nylon Guitar" : "Steel Guitar"))
+                        for (const int note : { 45, 57, 69 })
+                        {
+                            SeleneProcessor one;
+                            one.setPlayConfigDetails (0, 2, 48000.0, 512);
+                            one.prepareToPlay (48000.0, 512);
+                            one.setCurrentProgram (i);
+                            if (play >= 0)
+                                one.apvts.getParameter (id::stringPlay)->setValueNotifyingHost (0.0f);
+                            juce::AudioBuffer<float> buf (2, 512);
+                            juce::MidiBuffer midi;
+                            midi.addEvent (juce::MidiMessage::noteOn (1, note, 0.8f), 0);
+                            juce::IIRFilter high[5]; // steep, or the partials under 5 kHz count too
+                            for (auto& f : high)
+                                f.setCoefficients (juce::IIRCoefficients::makeHighPass (48000.0, 5000.0));
+                            double all = 1.0e-20, above = 1.0e-20;
+                            for (int b = 0; b < 48; ++b)
+                            {
+                                one.processBlock (buf, midi);
+                                midi.clear();
+                                for (int n = 0; n < 512; ++n)
+                                {
+                                    const float x = buf.getSample (0, n);
+                                    float y = x;
+                                    for (auto& f : high)
+                                        y = f.processSingleSampleRaw (y);
+                                    if (b >= 30)
+                                    {
+                                        all += x * x;
+                                        above += y * y;
+                                    }
+                                }
+                            }
+                            top[g] += 10.0 * std::log10 (above / all) / 3.0;
+                        }
+            check (top[1] > top[0] + 12.0, fmt ("presets, %s: a third of a second on, steel has %.0f dB of its tone above 5 kHz, nylon %.0f (12 apart)", play < 0 ? "as loaded" : "picked", top[1], top[0]));
         }
         check (strings == 14 && silent == 0, fmt ("%d string presets: the string alone, each at a playable level", strings));
 

@@ -9,7 +9,6 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
-#include <utility>
 #include <vector>
 
 // Plain C++20 polyphonic synthesizer engine: no JUCE headers, no heap allocations in process().
@@ -321,6 +320,7 @@ inline double filterMagnitudeAt (const EngineParams& p, double freqHz, double sa
 class Engine
 {
 public:
+    std::atomic<int> shownPlay { 0 }; // the way of playing the low keys chose last, for the editor
     std::atomic<int> activeVoices { 0 };
     std::atomic<float> outputPeak { 0.0f };
 
@@ -338,6 +338,7 @@ public:
         echoBufR.assign ((size_t) echoSamples, 0.0f);
         for (size_t i = 0; i < voices.size() + fading.size(); ++i)
             voiceAt (i).string.prepare (sampleRate);
+        openStrings.prepare (sampleRate);
         reset();
     }
 
@@ -356,6 +357,10 @@ public:
             fading[i].reset();
             fading[i].string.seed (0x2545f491u + 0x9e3779b9u * (uint32_t) (i + voices.size()));
         }
+        openStrings.clear();
+        clock = 0;
+        lastChord = -1;
+        strokeUp = false;
         monoHeldCount = 0;
         sustainPedal = false;
         modWheel = 0.0f;
@@ -367,6 +372,9 @@ public:
         nextGroupId = 1;
         lfoPhase = 0.0;
         lfoShValue = 0.0;
+        nextPlay = keyPlay = StringPlay::longNote;
+        playKeyDown = {};
+        shownPlay.store (0, std::memory_order_relaxed);
         lfoPrevPhase = 0.0;
         noiseRng = 0x9e3779b9u;
 
@@ -421,6 +429,7 @@ public:
         monoHeldCount = 0;
         for (size_t i = 0; i < voices.size() + fading.size(); ++i)
             voiceAt (i).reset();
+        openStrings.clear();
         activeVoices.store (0, std::memory_order_relaxed);
     }
 
@@ -453,6 +462,9 @@ public:
             // So does one of poly or unison in the first place: carried on, its phase, its place and its level would jump.
             if (! voices[0].mono)
                 cut (0);
+            // Another way of playing is another stroke: the old one fades beside it.
+            if (voices[0].active && voices[0].string.playing() != nextPlay)
+                cut (0);
 
             Voice& v = voices[0];
             v.mono = true;
@@ -480,7 +492,7 @@ public:
             v.triggerOrder = nextTriggerOrder++;
             v.noteGroup = nextGroupId++;
             v.ampEnv.gateOn (retrigger);
-            v.string.trigger (vel, ! retrigger);
+            v.string.trigger (vel, ! retrigger, nextPlay);
             v.fltEnv.gateOn (retrigger);
             lastMonoNote = clampedNote;
             return;
@@ -493,6 +505,7 @@ public:
             // Release any previous held voices with same note? Allow retrigger by stealing or allocating a 4-voice group.
             const uint64_t group = nextGroupId++;
             static constexpr std::array<double, kUnisonCount> kDetuneOffsets { -1.0, -0.33, 0.33, 1.0 };
+            static constexpr std::array<double, kUnisonCount> kEntrySeconds { 0.0, 0.019, 0.008, 0.027 }; // of a bowed section
             static constexpr std::array<double, kUnisonCount> kPanPositions { -0.82, -0.28, 0.28, 0.82 };
             const double startNote = hasPlayedPoly && glideMs > 0.0f ? lastPolyNote : (double) clampedNote;
 
@@ -522,7 +535,7 @@ public:
                 v.triggerOrder = nextTriggerOrder++;
                 v.noteGroup = group;
                 v.ampEnv.gateOn (true);
-                v.string.trigger (vel, false);
+                v.string.trigger (vel, false, nextPlay, kEntrySeconds[(size_t) u]);
                 v.fltEnv.gateOn (true);
             }
             lastPolyNote = (double) clampedNote;
@@ -550,7 +563,9 @@ public:
         v.triggerOrder = nextTriggerOrder++;
         v.noteGroup = nextGroupId++;
         v.ampEnv.gateOn (true);
-        v.string.trigger (vel, false);
+        v.string.trigger (vel, false, nextPlay);
+        if (fretted)
+            strum (v);
         v.fltEnv.gateOn (true);
         lastPolyNote = (double) clampedNote;
         hasPlayedPoly = true;
@@ -583,11 +598,13 @@ public:
                 {
                     // Legato return to previous held note
                     const auto& prev = monoHeldNotes[(size_t) (monoHeldCount - 1)];
-                    if (prev.note != v.note)
-                        v.string.trigger (prev.velocity, true); // a pull-off; none when a key under the sounding one is let go
+                    const bool ringsOn = stringOn && v.string.everyNoteIsAStroke(); // a short or plucked note is over: letting a key go strikes nothing
+                    if (prev.note != v.note && ! ringsOn)
+                        v.string.pullOff (prev.velocity); // but not when a key under the sounding one is let go
                     v.channel = prev.channel;
                     v.note = prev.note;
-                    v.targetMidiNote = (double) prev.note;
+                    if (! ringsOn)
+                        v.targetMidiNote = (double) prev.note;
                     v.velocity = prev.velocity;
                     v.keyHeld = true;
                     v.sustained = false;
@@ -747,10 +764,11 @@ public:
                 const double driftCutoffOct = driftSig * 0.10 * (double) params.drift;
 
                 // Under a bow the sine is a player's vibrato, each voice its own
-                const bool played = specOf (params.string.type).bowed && params.lfoWave == LfoWave::sine;
-                const double swingSemis = played ? v.string.vibrato (std::clamp ((double) params.lfoRateHz, 0.05, 20.0)) * effectivePitchLfoCents / 100.0 : lfoPitchSemis;
+                const bool asked = stringOn && v.string.playing() == StringPlay::vibrato, played = asked || (specOf (params.string.type).bowed && params.lfoWave == LfoWave::sine);
+                const double rate = asked ? std::clamp ((double) params.lfoRateHz, 4.5, 6.5) : std::clamp ((double) params.lfoRateHz, 0.05, 20.0);
+                const double swingSemis = played ? v.string.vibrato (rate) * v.string.swing (effectivePitchLfoCents) / 100.0 : lfoPitchSemis;
                 v.string.setSize (1.0 + 0.002 * v.unisonDetuneCents);
-                const double baseNote = v.currentMidiNote + (double) pitchBendSemis + swingSemis + (v.unisonDetuneCents + driftCents) / 100.0;
+                const double baseNote = v.currentMidiNote + (double) pitchBendSemis + (stringOn ? v.string.bend() : 0.0) + (isFretted (params.string.type) ? 0.01 * v.string.astray() : 0.0) + swingSemis + (v.unisonDetuneCents + driftCents) / 100.0;
                 const double freq1 = std::clamp (440.0 * std::pow (2.0, (baseNote - 69.0) / 12.0), 8.0, nyq);
                 const double freq2 = std::clamp (440.0 * std::pow (2.0, (baseNote + osc2OffsetSemis - 69.0) / 12.0), 8.0, nyq);
                 const double subFreq = freq1 * 0.5;
@@ -816,6 +834,11 @@ public:
                 sumL += vOut * (double) v.panL;
                 sumR += vOut * (double) v.panR;
             }
+
+            const double ringing = openStrings.next (0.70710678 * (sumL + sumR), isGuitar (params.string.type) ? (double) params.string.body : 0.0);
+            sumL += 0.70710678 * ringing;
+            sumR += 0.70710678 * ringing;
+            ++clock;
 
             // Drain any remaining MIDI events at sample >= numSamples? Handled below after loop.
 
@@ -883,6 +906,7 @@ private:
         double fadeLeft = 1.0; // 1..0 of the fade, for a stolen voice
         uint64_t triggerOrder = 0;
         uint64_t noteGroup = 0;
+        int64_t struckAt = -1; // the engine's clock when a guitar's string was struck
         double currentMidiNote = 60.0;
         double targetMidiNote = 60.0;
         double glideCoeff = 1.0;
@@ -913,6 +937,7 @@ private:
             fadeLeft = 1.0;
             triggerOrder = 0;
             noteGroup = 0;
+            struckAt = -1;
             currentMidiNote = 60.0;
             targetMidiNote = 60.0;
             glideCoeff = 1.0;
@@ -961,6 +986,30 @@ private:
             }
         }
         v.reset();
+    }
+
+    // Notes that arrive together are one chord, and a hand never strikes six strings at once: a plectrum runs over them, down and then back up when
+    // the next chord comes soon, 6 ms a string (3 to 9 between recorded players); the fingers close almost together.
+    void strum (Voice& v) noexcept
+    {
+        // Within 35 ms of its first key a chord is still the same stroke: hands and recorded parts spread it themselves.
+        if (lastChord < 0 || (double) (clock - lastChord) > 0.035 * sampleRate)
+        {
+            strokeUp = nextPlay != StringPlay::plucked && ! strokeUp && lastChord >= 0 && (double) (clock - lastChord) < 0.3 * sampleRate;
+            strokeStep = (nextPlay == StringPlay::plucked ? 0.0025 : 0.006) * (1.0 + 0.3 * nextRandomBipolar());
+            strokeFrom = 0.003 * (1.0 + nextRandomBipolar());
+            lastChord = clock;
+        }
+        v.struckAt = clock;
+        for (auto& a : voices)
+        {
+            if (! a.active || a.struckAt != clock)
+                continue;
+            int before = 0;
+            for (const auto& b : voices)
+                before += b.active && b.struckAt == clock && (strokeUp ? b.note > a.note : b.note < a.note) ? 1 : 0;
+            a.string.strum (strokeFrom + strokeStep * before, strokeUp);
+        }
     }
 
     void eraseMonoHeldNote (int channel, int note) noexcept
@@ -1119,14 +1168,47 @@ private:
         return 0;
     }
 
+    // The way the next string note is played, and whether `ev` was one of the low keys that choose it. A key taken on its way down is taken on its
+    // way up too, whatever was switched in between, so no note is left hanging.
+    bool playKey (const MidiEvent& ev, const EngineParams& params) noexcept
+    {
+        const int key = ev.data1 - kFirstPlayKey;
+        const bool inRange = key >= 0 && key < kNumPlays, down = ev.type == MidiEvent::Type::noteOn && ev.value > 0.0f;
+        const bool byKey = params.string.type != StringType::off && params.string.play == StringPlay::keys;
+        const uint32_t channelBit = 1u << (ev.channel & 15);
+        bool taken = false;
+        if (inRange && down && byKey)
+        {
+            keyPlay = (StringPlay) key;
+            playKeyDown[(size_t) key] |= channelBit;
+            taken = true;
+        }
+        else if (inRange && ! down)
+        {
+            taken = (playKeyDown[(size_t) key] & channelBit) != 0;
+            playKeyDown[(size_t) key] &= ~channelBit;
+        }
+        stringOn = params.string.type != StringType::off;
+        nextPlay = ! stringOn ? StringPlay::longNote : byKey ? keyPlay : params.string.play;
+        if (nextPlay == StringPlay::plucked && ! specOf (params.string.type).bowed && ! isFretted (params.string.type))
+            nextPlay = StringPlay::longNote; // it is plucked already
+        fretted = isFretted (params.string.type);
+        shownPlay.store ((int) keyPlay, std::memory_order_relaxed);
+        return taken;
+    }
+
     void handleMidi (const MidiEvent& ev, const EngineParams& params) noexcept
     {
         switch (ev.type)
         {
             case MidiEvent::Type::noteOn:
+                if (playKey (ev, params))
+                    break;
                 noteOn (ev.channel, ev.data1, ev.value, params.voiceMode, params.glideMs);
                 break;
             case MidiEvent::Type::noteOff:
+                if (playKey (ev, params))
+                    break;
                 noteOff (ev.channel, ev.data1, params.voiceMode);
                 break;
             case MidiEvent::Type::pitchBend:
@@ -1285,6 +1367,13 @@ private:
     std::array<Voice, kMaxVoices> voices {};
     std::array<Voice, 2 * kMaxVoices> fading {}; // twice as many, for a chord played by hand that steals from itself: stolen voices on their way out; not counted, and no key reaches them
     std::array<HeldMonoNote, 128> monoHeldNotes {};
+    StringPlay nextPlay = StringPlay::longNote, keyPlay = StringPlay::longNote;
+    bool stringOn = false, fretted = false; // at the last note event
+    OpenStrings openStrings;
+    int64_t clock = 0, lastChord = -1;
+    bool strokeUp = false;
+    double strokeStep = 0.0, strokeFrom = 0.0;
+    std::array<uint32_t, (size_t) kNumPlays> playKeyDown {}; // one bit a channel
     int monoHeldCount = 0;
     bool sustainPedal = false;
     float modWheel = 0.0f;

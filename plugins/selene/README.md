@@ -63,11 +63,11 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 
 ## Reference
 
-### Controls (43 parameters)
+### Controls (44 parameters)
 
 | Group / Module | Control | Range / Options | Default | Purpose |
 |---|---|---|---|---|
-| **Header / Analog** | **Preset** | 38 presets: 24 City Pop synths, 14 strings (`<` / `>` step through them and your own, and wrap) · [your own](../../README.md#your-own-presets-undo-and-ab) | `Init` | Loads all 43 parameters (unspecified return to defaults) |
+| **Header / Analog** | **Preset** | 38 presets: 24 City Pop synths, 14 strings (`<` / `>` step through them and your own, and wrap) · [your own](../../README.md#your-own-presets-undo-and-ab) | `Init` | Loads all 44 parameters (unspecified return to defaults) |
 | **Header / Analog** | **Voice Mode** / **Glide** | `Poly, Mono, Unison` · `0 – 500 ms` | `Poly` · `0 ms` | 16-voice poly, mono legato, or 4-voice stereo unison (`4` notes max); glide time |
 | **Header / Analog** | **Analog Drift** / **Master Gain** | `0 – 100%` · `-24.0 – +12.0 dB` | `20%` · `-3.0 dB` | Per-voice slow pitch/filter drift; master stereo output level |
 | **OSC 1** | **Wave** / **PWM** / **Sub** | `Saw, Pulse, Triangle, Sine` · `5 – 95%` · `0 – 100%` | `Saw` · `50%` · `35%` | PolyBLEP/PolyBLAMP Osc 1 + pulse width + `-1 oct` sub |
@@ -80,6 +80,7 @@ See [root UI colour legend](../../README.md#ui-colour-legend-hardwareh) for shar
 | **LFO** | **Wave** / **Rate** | `Sine, Triangle, Square, S&H` · `0.05 – 20.00 Hz` | `Sine` · `4.20 Hz` | Global modulation source |
 | **LFO** | **→Pitch / →Flt / →PWM** | `0 – 100 ct` · `0 – 100%` · `0 – 100%` | `0.0 ct` · `0%` · `0%` | Pitch vibrato, filter sweep, and Osc 1 PWM depth |
 | **STRING** | **Type** | `Off, Nylon Gtr, Steel Gtr, Elec Gtr, Elec Bass, Upright, Violin, Viola, Cello, Dbl Bass, Pizzicato` | `Off` | A string in place of Osc 1 (`MIX 0%`, `SUB 0%`: the string alone); `Osc 2 FM` does not act on it |
+| **STRING** | **Play** | `Long / Picked, Short, Tremolo, Plucked / Fingered, Muted, Harmonic, Bend, Vibrato, Keys C0-G0` | `Long / Picked` | How the string is played, from the next note on. The editor shows `Picked` and `Fingered` on the three guitars, `Long` and `Plucked` on the others. `Keys`: low keys choose, see [below](#keyswitches) |
 | **STRING** | **Place / Touch** | `2 – 50%` · `0 – 100%` | `14%` · `50%` | Where it is plucked, from the bridge (a bow moves over `12 – 25%` with it); finger to plectrum, or bow pressure |
 | **STRING** | **Ring / Body** | `0 – 100%` · `0 – 100%` | `50%` · `60%` | A quarter to four times the string's own ring (below 50% a bowed string is shortened only once the bow is lifted); body, or the cabinet of the electric ones |
 | **CHORUS & ECHO** | **Chorus** | `Off`, `Mode I`, `Mode II`, `I + II` | `Mode I` | Classic 80s BBD stereo chorus |
@@ -97,26 +98,50 @@ MIDI (Note, Vel, PB, CC1/CC64, C3–B4 Audition)
 
 ### Measured
 
-- **`SeleneTests` (`21` groups at `48 kHz` + `44.1 / 96 kHz`):**
+- **`SeleneTests` (`27` groups at `48 kHz` + `44.1 / 96 kHz`):**
   - `[1–3]` NoteOn/Off decays to `< 1e-6` with `0` active voices; `16`-voice polyphony & stealing; Mono glide (`523.25 Hz` within `3 Hz`); `4`-voice stereo Unison spread.
   - `[4–6]` LP24 rolls off `> 12 dB` steeper than LP12; HP12 vs LP12 separation; bipolar filter env (`±`); Osc 2 linear FM (`> 30 dB` 3rd harmonic lift), `-1 oct` Sub (`> 30 dB` lift), white Noise (`> 25 dB` floor).
   - `[7–10]` Chorus `Off` transparent (`< 1e-6` stereo diff) vs `Mode I` / `I+II` stereo motion (`diff > 20`); Stereo Tape Echo taps; `CC64` Sustain hold/release; Pitch Bend (`440 → 493.88 Hz` within `2.5 Hz`).
   - `[11–15]` Sample-rate independence across `44.1 / 48 / 96 kHz` (`440 Hz` within `2 Hz`); extreme settings finite and `reset()` leaves `0.0` (`< 1e-7` over `20,000` echo samples); Mono→Poly leaves `0` phantom voices; Unison whole-group voice stealing.
-  - `[16]` Strings in tune over each instrument's range at `44.1 / 48 / 96 kHz`: plucked within `1 ct` (first partial), bowed within `5 ct`.
-  - `[17]` Plucked: the 12th partial dies more than `6 dB` faster than the first; `Ring` at 0, 50 and 100% differ more than threefold; plucked at `50%` the 2nd partial is over `25 dB` weaker than at `14%`; steel's 14th partial is sharp, nylon's hardly; a plectrum and a hard note are brighter.
-  - `[18]` Bowed: violin, viola, cello and double bass speak at all `144` settings of note, `Place`, `Touch` and `Ring` tried each, hold their level within `1 dB`, and die away when the bow is lifted.
+  - `[16]` Strings in tune over each instrument's range at `44.1 / 48 / 96 kHz`: plucked within `1 ct` (first partial, in the first `0.4 s`; the last of a guitar note, `35 dB` down, drifts by up to `5 ct`, as its two ways of swinging part), bowed within `5 ct`.
+  - `[17]` Plucked: the 12th partial dies more than `6 dB` faster than the first; `Ring` at 0, 50 and 100% differ more than `2.5` times; plucked at `50%` the 2nd partial is over `25 dB` weaker than at `14%`; steel's 14th partial is sharp, nylon's hardly; a plectrum and a hard note are brighter.
+  - `[18]` Bowed: violin, viola, cello and double bass speak at all `144` settings of note, `Place`, `Touch` and `Ring` tried each, hold their level within `3.5 dB` (a bow is not even), and die away when the bow is lifted.
   - `[19–20]` `Type Off` leaves the other string knobs without effect bit for bit; hammer-on, pull-off, slur, release, change of instrument under a held note; notes 0 to 127 at `8` and `192 kHz` finite.
-  - `[22]` A bowed note is alive: with vibrato its first six partials move by `1.8 – 3.9 dB`, its level wanders by `0.9 – 1 dB`, notes across the range stay within `6 dB` (measured: `3.1 dB`), vibrato grows in, and two players do not swing together.
+  - `[22]` A bowed note is alive: with vibrato its first six partials move by `2.2 – 4.2 dB`, its level wanders by `1 – 1.4 dB`, notes across the range stay within `6 dB`, vibrato grows in, two players do not swing together; held without vibrato, the brightness moves by itself (over `0.9 dB`), in a slur the bow gives way by over `3 dB`, and a section's players come in one after the other.
+  - `[23]` Nylon and steel guitar: the partials beat (`0.6 – 4 dB` from a straight fall), the wood knocks under a high note, the nail scrapes, the same note plucked twice differs by `1.5 – 6 dB` a partial, and no note is more than `3 dB` weaker than its neighbours. The electric guitar's partials beat too. A third of a second after the pluck, steel has at least `12 dB` more of its tone above `5 kHz` than nylon on `A2`, `A3` and `A4`. A hard pluck starts `2 – 12` cents sharper than a soft one, and twenty plucks of one key land within `3 – 30` cents of each other; through a tremolo it does not move. The two guitar presets, as loaded and picked, differ by at least `12 dB` above `5 kHz`, a third of a second on. A guitar in the plugin is therefore up to some `20` cents off its key at times, on purpose.
+  - `[24]` `Play`: each of the eight ways measured on a cello or on the guitars, by the knob and by the keys; the keys are silent, leave a held note alone bit for bit, leave none hanging, and are notes when `Play` is not on `Keys` or `Type` is `Off`.
+  - `[25]` Bowed strings against recordings: the violin has `-9` to `-4 dB` of its tone above `1.4 kHz` and the cello `-12` to `-6.5 dB` above `700 Hz`; the same note bowed `24` times differs by `1.2 – 2.2 dB`, and the finger lands a few cents off and settles.
+  - `[26]` Wood: in the first tenth of a second of a nylon or steel note the body lies `28 – 44 dB` under the string between its partials, the first partial of the lowest notes is weaker than the next two, and a violin's bow rubs through the body `40 – 52.5 dB` under the tone.
+  - `[27]` A guitar in a phrase: the same key at the same velocity differs from pluck to pluck by `0.6 – 2.8 dB` in level and `0.8 – 3.6 dB` in brightness, the open strings ring on after a key, a picked chord is strummed in `15 – 45 ms` (down, and up again when the next comes within `0.3 s`), a chord already spread by hand stays one stroke, a fingered one sounds within `3 – 18 ms`, a fingered high note keeps up with the middle, the open strings are in tune at every sample rate, and steel has `3 – 14 dB` more between `150` and `300 Hz` than between `700` and `2000 Hz`.
   - `[21]` No click where a voice is stolen: chord changes past the last voice, in `Unison` and `Poly`, and a change to `Mono` under a held chord are at most `2.5` times as sharp as the first chord's own start and the sound between.
-- **`SeleneUiCheck`:** Verifies `"Selene Poly"`, `43` parameters, `1280×800` (16:10) non-overlapping layout, `38` presets & `<`/`>` wrap, every string preset alone and at a playable level, A/B compare, Undo/Redo, audition keyboard trigger, advice notes (`≤ 108` chars), and state round-trip.
+- **`SeleneUiCheck`:** Verifies `"Selene Poly"`, `44` parameters, `1280×800` (16:10) non-overlapping layout, `38` presets & `<`/`>` wrap, every string preset alone and at a playable level, A/B compare, Undo/Redo, audition keyboard trigger, advice notes (`≤ 108` chars), and state round-trip.
 
 ### Limits
 
 - **16 voices max:** Unison uses 4 voices per note, capping simultaneous unison notes at 4 before voice stealing engages. A stolen voice fades out in `5 ms`.
 - **Stereo synth only:** MIDI in, stereo out (`0 in / 2 out`); no external audio sidechain or audio-in filtering.
-- **A model, not a recording:** the bodies are resonances of the right size (six for a plucked string, forty and a few early reflections for a bowed one), not measured instruments; no fret noise, no strum, no bow changes, and one bow stroke lasts as long as the key. The bow's place is held to where it speaks, so there is no *ponticello* scrape.
-- **Heard by one person:** the bowed strings pass since their body, bow and vibrato move; the nylon and steel guitar still have some of a synth's edge.
+- **A model, not a recording:** the bodies are resonances of the right size (forty for an acoustic guitar or a bowed string, both with a few early reflections; six for the others), not measured instruments; no fret noise, no bow changes, and one bow stroke lasts as long as the key. The bow's place is held to where it speaks, so there is no *ponticello* scrape.
+- **Heard by one person:** the bowed strings, the nylon, steel and electric guitars, their ways of playing and the keyswitches pass.
 - **No oversampling on filter/FM drive:** High FM depths and resonance near `98%` at very high pitches can exhibit mild aliasing.
+
+#### Keyswitches
+
+With `Play` on `Keys C0-G0`, eight keys below every instrument's range choose how the next notes are played. They make no sound, the choice stays until another key is pressed (loading a project, bypass and a new sample rate go back to Long, so put a key at the start of the part), and a note that is held goes on as it began. Some programs name the octaves differently, so go by the MIDI number.
+
+| Key | MIDI note | Way | Bowed | Plucked |
+|---|---|---|---|---|
+| `C0` | 12 | **Long**; a guitar: **Picked** | as long as the key | a plectrum, from soft to hard with `Touch`; it rings as long as the string does |
+| `C#0` | 13 | **Short** | the bow leaves after `0.11 s` | the finger comes off after `0.14 s` |
+| `D0` | 14 | **Tremolo** | about 11 strokes a second | about 11 plucks a second |
+| `D#0` | 15 | **Plucked**; a guitar: **Fingered** | the same instrument, plucked with the finger | the flesh of a finger, soft and round; on a bass and *Pizzicato* as Long |
+| `E0` | 16 | **Muted** | a mute on the bridge: soft and dark | the side of the hand on the strings |
+| `F0` | 17 | **Harmonic** | flute-like, at the key's own pitch | bell-like, at the key's own pitch |
+| `F#0` | 18 | **Bend** | slides up a whole tone into the note | struck a whole tone low and pulled up to the note in `0.24 s` |
+| `G0` | 19 | **Vibrato** | twice as wide as the preset's own | grows in after the pluck; `LFO` rate `4.5 – 6.5 Hz` |
+
+On the guitars in `Poly`, keys that start on one instant are one chord: the plectrum runs over it, about `6 ms` a string. Notes you have already spread by hand stay as you placed them, up to `6 ms` later.
+
+For a bend of your own, use the pitch wheel (a whole tone either way), and the modulation wheel adds vibrato to any way of playing.
 
 ## Build & develop
 

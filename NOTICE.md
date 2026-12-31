@@ -35,7 +35,7 @@ code of what you built, including your changes.
 
 Everything under `plugins/` and `shared/` is original work. No third-party source code, fonts, images, samples or presets are
 copied into this repository: the interfaces are drawn from code, and the curves, device responses and presets are
-hand-authored. Where a plugin's README cites a source for an idea, it is a reference, not code.
+hand-authored, except two guitars whose numbers were [fitted to recordings](#recordings-measured-for-selene). Where a plugin's README cites a source for an idea, it is a reference, not code.
 
 **JUCE** (<https://juce.com>) is downloaded at configure time by CMake (`FetchContent`; the version is set in
 [cmake/Juce.cmake](cmake/Juce.cmake)) and is **not** redistributed in this repository. JUCE is dual-licensed under the AGPLv3
@@ -44,6 +44,13 @@ you want to use this code in a closed-source product you need a JUCE commercial 
 holders. JUCE bundles further components (the VST®3 SDK, the Audio Unit SDK, FLAC, Ogg Vorbis, zlib, HarfBuzz and others) under
 their own licences; they are listed in JUCE's own [LICENSE.md](https://github.com/juce-framework/JUCE/blob/master/LICENSE.md)
 and apply to any binary you build.
+
+## Recordings measured for Selene
+
+The nylon and steel guitars of Selene Poly are a physical model whose constants (`handsOf` and the guitars' `StringSpec` in `plugins/selene/Source/DSP/Strings.h`) were fitted to recordings. **No recording is in this repository or in the plugin**, only the numbers.
+
+- Steel guitar: **GuitarSet** by Q. Xi, R. Bittner, J. Pauwels, X. Ye and J. P. Bello, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- Nylon guitar: single notes of three sampled guitars. The main one is quartertone's *classicalguitar-multisampled* on Freesound, as passed on by [tonejs-instruments](https://github.com/nbrosowsky/tonejs-instruments) (N. Brosowsky, samples [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)); ten notes are from the General MIDI sound fonts FluidR3 GM ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/us/)) and MusyngKite ([CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)), as passed on by [midi-js-soundfonts](https://github.com/gleitz/midi-js-soundfonts), which gives those licences. They were measured, not adapted.
 
 ## Ardour (reference for Olympus)
 

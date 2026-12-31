@@ -27,7 +27,7 @@ inline const juce::String
     chorusMode { "chorusMode" }, echoTime { "echoTime" }, echoFeedback { "echoFeedback" },
     echoMix { "echoMix" }, masterGain { "masterGain" },
     stringType { "stringType" }, stringPos { "stringPos" }, stringTouch { "stringTouch" },
-    stringRing { "stringRing" }, stringBody { "stringBody" };
+    stringRing { "stringRing" }, stringBody { "stringBody" }, stringPlay { "stringPlay" };
 }
 
 inline const juce::StringArray voiceModeNames { "Poly", "Mono", "Unison" };
@@ -37,6 +37,7 @@ inline const juce::StringArray lfoWaveNames { "Sine", "Triangle", "Square", "S&H
 inline const juce::StringArray chorusModeNames { "Off", "Mode I", "Mode II", "I + II" };
 
 inline const juce::StringArray stringTypeNames { "Off", "Nylon Gtr", "Steel Gtr", "Elec Gtr", "Elec Bass", "Upright", "Violin", "Viola", "Cello", "Dbl Bass", "Pizzicato" };
+inline const juce::StringArray stringPlayNames { "Long / Picked", "Short", "Tremolo", "Plucked / Fingered", "Muted", "Harmonic", "Bend", "Vibrato", "Keys C0-G0" };
 
 inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 {
@@ -148,6 +149,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     share (id::stringTouch, "String Touch", 0.0f, 1.0f, d.string.touch);
     share (id::stringRing, "String Ring", 0.0f, 1.0f, d.string.ring);
     share (id::stringBody, "String Body", 0.0f, 1.0f, d.string.body);
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id::stringPlay, 2 }, "String Play", stringPlayNames, (int) d.string.play));
 
     return { p.begin(), p.end() };
 }
@@ -208,6 +210,7 @@ inline EngineParams readParams (juce::AudioProcessorValueTreeState& s)
     e.string.touch = v (id::stringTouch);
     e.string.ring = v (id::stringRing);
     e.string.body = v (id::stringBody);
+    e.string.play = (StringPlay) std::clamp ((int) v (id::stringPlay), 0, (int) StringPlay::keys);
     return e;
 }
 
