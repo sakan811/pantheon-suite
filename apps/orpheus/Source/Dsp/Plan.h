@@ -24,7 +24,8 @@
 //
 // and it is the glided line again from there on. Where the voice does not stop before the note, a window lies before the boundary too, inside the
 // note that ends there: without it the correction let go in one frame, and that jump was heard. It is as long, but a third of what a short note has
-// to spare (20 ms at least), so that note still reaches its target. The centre of a note of 80 ms or more is untouched.
+// to spare (20 ms at least), so that note still reaches its target. The centre of a note of 100 ms or more is untouched, one of 80 ms
+// is up to 3 cents off.
 namespace orpheus
 {
 struct Plan
