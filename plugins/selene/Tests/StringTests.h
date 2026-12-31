@@ -399,10 +399,10 @@ inline void stringChecks()
     }
 
     std::printf ("\n[23] A guitar is plucked, not switched on: its partials beat, the wood knocks, the nail scrapes, and no two plucks are alike\n");
-    for (const auto type : { StringType::nylon, StringType::steel })
+    for (const auto type : { StringType::nylon, StringType::steel, StringType::electric })
     {
         constexpr double fs = 48000.0;
-        const char* name = type == StringType::nylon ? "nylon" : "steel";
+        const char* name = type == StringType::nylon ? "nylon" : type == StringType::steel ? "steel" : "electric";
         StringParams p;
         p.type = type;
         p.position = 0.17f;
@@ -427,6 +427,9 @@ inline void stringChecks()
             }
         }
         check (beats > 0.6 && beats < 4.0, fmt ("%s: the partials of the lower strings stray %.1f dB from a straight fall (0.6 to 4)", name, beats));
+
+        if (type == StringType::electric)
+            continue; // no wood to knock on
 
         // note by note: a partial in a hole of the body must not swallow the note
         double drop = 0.0;
@@ -565,6 +568,44 @@ inline void stringChecks()
         }
         check (early < 0.1 && late > 0.8, fmt ("vibrato grows in: %.2f of its depth in the first 0.15 s, %.2f later", early, late));
         check (apart > 0.5, fmt ("two players do not swing together (%.1f apart after 3 s)", apart));
+    }
+
+    {
+        // Steel is not nylon: recorded, its band above 5 kHz is 15 to 40 dB stronger a third of a second after the pluck
+        constexpr double fs = 48000.0;
+        const auto topDb = [&] (StringType type, int note, double at)
+        {
+            StringParams p;
+            p.type = type;
+            const auto x = play (fs, p, note, at + 0.2);
+            // everything above 5 kHz (two second-order high-passes), wherever the string's stiffness puts its partials
+            const double w = 2.0 * 3.14159265358979 * 5000.0 / fs, alpha = std::sin (w) / 1.4142, c = std::cos (w), a0 = 1.0 + alpha;
+            double top = 0.0, all = 0.0, in[2][2] {}, out[2][2] {};
+            for (size_t i = 0; i < x.size(); ++i)
+            {
+                double v = x[i];
+                for (int k = 0; k < 2; ++k)
+                {
+                    const double y = ((1.0 + c) * 0.5 * (v - 2.0 * in[k][0] + in[k][1]) + 2.0 * c * out[k][0] - (1.0 - alpha) * out[k][1]) / a0;
+                    in[k][1] = in[k][0];
+                    in[k][0] = v;
+                    out[k][1] = out[k][0];
+                    out[k][0] = y;
+                    v = y;
+                }
+                if ((double) i > at * fs)
+                {
+                    top += v * v;
+                    all += x[i] * x[i];
+                }
+            }
+            return 10.0 * std::log10 (top / all + 1.0e-20);
+        };
+        for (const int note : { 45, 57, 69 })
+        {
+            const double steel = topDb (StringType::steel, note, 0.33), nylon = topDb (StringType::nylon, note, 0.33);
+            check (steel > nylon + 25.0 && steel > -40.0, fmt ("note %d: a third of a second on, steel has %.0f dB of its tone above 5 kHz, nylon %.0f (25 apart, steel over -40)", note, steel, nylon));
+        }
     }
 
     std::printf ("\n[24] PLAY: six ways to play a string, by the knob or by the low keys C0 to F0\n");

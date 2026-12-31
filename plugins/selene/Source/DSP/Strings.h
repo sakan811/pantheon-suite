@@ -57,8 +57,8 @@ inline const StringSpec& specOf (StringType type) noexcept
 {
     static constexpr StringSpec none { false, 1.0, 1.0, 220.0, 0.0, 0.0, 1000.0, 4000.0, 1.0, {} };
     static constexpr StringSpec nylon { false, 3.2, 0.30, 196.0, 2.0e-5, 0.0, 900.0, 5500.0, 0.69, { { { 98.0, 10.0, 0.9 }, { 204.0, 14.0, 1.0 }, { 372.0, 16.0, 0.6 }, { 560.0, 18.0, 0.5 }, { 980.0, 9.0, 0.4 }, { 2300.0, 3.0, 0.35 } } } };
-    static constexpr StringSpec steel { false, 6.5, 0.90, 196.0, 9.0e-5, 0.0, 1800.0, 12000.0, 0.64, { { { 106.0, 11.0, 0.8 }, { 196.0, 14.0, 0.9 }, { 384.0, 16.0, 0.6 }, { 620.0, 16.0, 0.5 }, { 1150.0, 7.0, 0.4 }, { 3300.0, 2.5, 0.6 } } } };
-    static constexpr StringSpec electric { false, 9.0, 1.10, 196.0, 7.0e-5, 0.23, 1800.0, 11000.0, 1.0, { { { 110.0, 1.6, 0.5 }, { 380.0, 1.2, 0.2 }, { 2600.0, 1.4, 0.9 }, { 3900.0, 2.5, 0.5 }, {}, {} } } };
+    static constexpr StringSpec steel { false, 7.0, 2.2, 196.0, 9.0e-5, 0.0, 3000.0, 18000.0, 0.55, { { { 106.0, 11.0, 0.8 }, { 196.0, 14.0, 0.9 }, { 384.0, 16.0, 0.6 }, { 620.0, 16.0, 0.5 }, { 1150.0, 7.0, 0.4 }, { 3300.0, 2.5, 0.6 } } } };
+    static constexpr StringSpec electric { false, 9.0, 2.0, 196.0, 7.0e-5, 0.23, 2400.0, 15000.0, 0.67, { { { 110.0, 1.6, 0.5 }, { 380.0, 1.2, 0.2 }, { 2600.0, 1.4, 1.5 }, { 3900.0, 2.5, 0.9 }, {}, {} } } };
     static constexpr StringSpec electricBass { false, 8.0, 0.35, 73.4, 1.0e-4, 0.17, 700.0, 6000.0, 1.0, { { { 75.0, 1.4, 0.7 }, { 250.0, 1.2, 0.2 }, { 900.0, 1.4, 0.4 }, { 2400.0, 1.8, 0.4 }, {}, {} } } };
     static constexpr StringSpec uprightBass { false, 2.0, 0.09, 65.4, 4.0e-5, 0.0, 450.0, 3200.0, 1.0, { { { 62.0, 8.0, 0.9 }, { 101.0, 10.0, 0.9 }, { 172.0, 12.0, 0.6 }, { 270.0, 10.0, 0.5 }, { 520.0, 6.0, 0.4 }, { 1200.0, 3.0, 0.3 } } } };
     static constexpr StringSpec violin { true, 0.55, 0.12, 440.0, 0.0, 0.0, 0.0, 0.0, 1.0, { { { 275.0, 12.0, 0.9 }, { 462.0, 16.0, 1.0 }, { 548.0, 18.0, 1.0 }, { 1050.0, 7.0, 0.7 }, { 2500.0, 2.2, 1.3 }, { 4000.0, 3.0, 0.7 } } } };
@@ -109,6 +109,8 @@ inline const StringSpec& pluckedSpecOf (StringType type) noexcept
 
 // The two acoustic guitars: a wooden body one hears the hand on, and a string free to swing both ways.
 inline bool isGuitar (StringType type) noexcept { return type == StringType::nylon || type == StringType::steel; }
+// Steel strings under a plectrum: their top rings on.
+inline bool isSteel (StringType type) noexcept { return type == StringType::steel || type == StringType::electric; }
 
 class StringVoice
 {
@@ -249,6 +251,11 @@ public:
         {
             wet = (1.0 - 0.5 * amount) * out + amount * box.next (out + thump());
             evened += (evenedTo - evened) * evenedStep;
+            if (type == StringType::steel) // the bright top of a thin, stiff plate under a metal string
+            {
+                shade += (1.0 - std::exp (-kPi2 * std::min (4500.0, 0.4 * fs) / fs)) * (wet - shade);
+                wet += kShine * amount * (wet - shade);
+            }
             wet = evened * wet + scrape();
         }
         else
@@ -285,6 +292,27 @@ private:
             const auto at = [&] (int back) { int i = write - back; if (i < 0) i += size; return (double) data[(size_t) i]; };
             const double a = at (whole - 1), b = at (whole), c = at (whole + 1), e = at (whole + 2);
             return a * (-f * (f - 1.0) * (f - 2.0) / 6.0) + b * ((f + 1.0) * (f - 1.0) * (f - 2.0) / 2.0) + c * (-(f + 1.0) * f * (f - 2.0) / 2.0) + e * ((f + 1.0) * f * (f - 1.0) / 6.0);
+        }
+        // The same with six points, for a string whose top must last: the cubic dulls 8 kHz a little, and a string passes it 200 times a second.
+        double readClear (double delay) const noexcept
+        {
+            const int size = (int) data.size();
+            const double d = std::clamp (delay, 3.0, (double) (size - 5));
+            const int whole = (int) d;
+            const double f = d - whole;
+            double sum = 0.0;
+            for (int i = -2; i <= 3; ++i)
+            {
+                double weight = 1.0;
+                for (int j = -2; j <= 3; ++j)
+                    if (j != i)
+                        weight *= (f - j) / (i - j);
+                int at = write - whole - i;
+                if (at < 0)
+                    at += size;
+                sum += weight * data[(size_t) at];
+            }
+            return sum;
         }
         void push (double v) noexcept
         {
@@ -335,7 +363,7 @@ private:
             size = newSize;
             uint32_t dice = 0x9e3779b9u; // the same body every time: scattered, not random from note to note
             const auto roll = [&] { dice = dice * 1664525u + 1013904223u; return (double) (dice >> 8) / 16777216.0; };
-            const double from = 1.35 * spec.body[2].hz, octaves = std::log2 ((spec.bowed ? 4.4 : 3.6) * spec.body[4].hz / from);
+            const double from = 1.35 * spec.body[2].hz, octaves = std::log2 ((spec.bowed ? 4.4 : newType == StringType::steel ? 6.5 : 3.6) * spec.body[4].hz / from);
             for (size_t i = 0; i < kModes; ++i)
             {
                 BodyMode m {};
@@ -471,7 +499,7 @@ private:
     static constexpr double kBowedCentre = 4.0; // the partial whose time through the loss tunes a bowed note best, from the first to the highest: measured
     static constexpr double kPi2 = 6.28318530717958647692;
     static constexpr double kQuiet = 1.0e-3; // the mean square under which the player hears nothing to even out
-    static constexpr double kAcross = 0.27, kAcrossFlat = 1.0007, kAcrossLoss = 0.6, kKnock = 1.9, kNail = 0.7;
+    static constexpr double kAcross = 0.27, kAcrossFlat = 1.0007, kAcrossLoss = 0.6, kKnock = 1.9, kNail = 0.7, kShine = 2.0;
     static constexpr double kShortBow = 0.11, kShortPluck = 0.14, kMutedPeriods = 60.0; // seconds; swings of a muted string to -60 dB
     static constexpr double kTop = 0.8, kWeight = 0.35, kBite = 0.4, kRasp = 2.0, kLean = 0.30, kBright = 0.6;
     static constexpr double kArm = 0.12, kFinger = 0.0007, kHair = 0.06; // how far the bow's speed and the pitch wander, and how rough the hair is
@@ -514,7 +542,7 @@ private:
             veilGain = 1.8;
         }
         // On a guitar the highs of a high note live as long as those of a middle one: measured, 100 to 200 dB a second from E4 up, not 400.
-        const double highs = wooden ? std::min (spec.ringLow, spec.ringHigh * std::sqrt (std::max (1.0, f / spec.centre))) : std::min (spec.ringLow, spec.ringHigh);
+        const double highs = wooden || type == StringType::electric ? std::min (spec.ringLow, spec.ringHigh * std::sqrt (std::max (1.0, f / spec.centre))) : std::min (spec.ringLow, spec.ringHigh);
         const double low = std::pow (10.0, -3.0 / (f * spec.ringLow * times)), top = std::pow (10.0, -3.0 / (f * highs * times));
         // the one-pole low-pass whose gain at `high` is top / low of what it is at 0
         const double r2 = std::clamp ((top / low) * (top / low), 1.0e-6, 0.999999), c = std::cos (kPi2 * high / fs), b = 1.0 - r2 * c, q = 1.0 - r2;
@@ -523,7 +551,7 @@ private:
         lossGain = std::min (low * std::hypot (re, im) / (1.0 - pole), 0.99999);
         filterDelay = std::atan2 (im, re) / w;
         // The bow keeps all the partials in step, and the upper ones take less time through the loss: the note settles between them.
-        if (wooden)
+        if (wooden || type == StringType::electric)
         {
             acrossPole = 0.8 * pole;
             const double re2 = 1.0 - acrossPole * std::cos (w), im2 = acrossPole * std::sin (w);
@@ -614,13 +642,15 @@ private:
             const double small = play == StringPlay::tremolo ? 0.8 : 1.0;
             pluckGain = small * (0.3 + 0.7 * strength) * 1.2 * std::pow (position * (1.0 - position) / 0.25, -0.25);
             scratch = slurred ? 0.0 : 0.10 * strength * std::clamp ((double) p.touch, 0.0, 1.0);
+            if (type == StringType::electric && ! slurred)
+                position += 0.08 * noise() * std::min (position - 0.02, 0.5 - position);
             if (wooden && ! slurred)
             {
                 position += 0.08 * noise() * std::min (position - 0.02, 0.5 - position); // no hand finds the same spot twice
                 knockAt = 0.0;
                 knockLength = 0.004 * fs;
                 knock = kKnock * small * strength;
-                nail = kNail * small * (isGuitar (type) ? 1.0 : 0.15) * strength * (0.4 + 0.6 * std::clamp ((double) p.touch, 0.0, 1.0));
+                nail = kNail * small * (type == StringType::steel ? 2.0 : isGuitar (type) ? 1.0 : 0.15) * strength * (0.4 + 0.6 * std::clamp ((double) p.touch, 0.0, 1.0));
                 nailFade = std::exp (-1.0 / (0.004 * fs));
                 nailCoeff = 1.0 - std::exp (-kPi2 * std::min (3000.0, 0.4 * fs) / fs);
             }
@@ -639,7 +669,8 @@ private:
         pluck1 += (push - pluck1) * pluckCoeff;
         pluck2 += (pluck1 - pluck2) * pluckCoeff;
 
-        double x = loop.read (period - filterDelay - stiffDelay);
+        const double around = period - filterDelay - stiffDelay;
+        double x = isSteel (type) ? loop.readClear (around) : loop.read (around);
         if (ap < 0.0)
             for (auto& s : stiff)
             {
@@ -651,6 +682,8 @@ private:
         loop.push (y);
         if (wooden)
             return y + across (period);
+        if (type == StringType::electric) // the pickup hears both ways, the one across it less
+            return 0.7 * (y - loop.read (spec.pickup * period + 1.0) + across (period) - kAcross * bridge.read (spec.pickup * period + 1.0));
         return spec.pickup > 0.0 ? 0.7 * (y - loop.read (spec.pickup * period + 1.0)) : y; // +1: y itself is already in the line
     }
 
@@ -658,7 +691,8 @@ private:
     // hair flat: each partial beats with itself and dies in two stages. A string that swings one way only dies in a straight line, as a synth does.
     double across (double period) noexcept
     {
-        double x = bridge.read (period * kAcrossFlat - acrossDelay - stiffDelay);
+        const double around = period * kAcrossFlat - acrossDelay - stiffDelay;
+        double x = isSteel (type) ? bridge.readClear (around) : bridge.read (around);
         if (ap < 0.0)
             for (auto& s : acrossStiff)
             {
