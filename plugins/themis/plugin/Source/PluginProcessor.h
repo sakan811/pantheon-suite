@@ -147,6 +147,7 @@ public:
     // Per-band mono fold in dB (<= 0): how much of each band's power survives a sum to mono.
     // Returns false until enough audio has been analysed.
     bool readMonoFold (themis::BandArray& out) const;
+    bool hasNoMid() const { return analyzer.hasNoMid(); } // no tonal curve because left and right are out of phase
 
     // Per-band phase relationship between the channels (see themis::analysePhase). Returns false until enough audio
     // has been analysed.

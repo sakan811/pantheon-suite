@@ -35,6 +35,7 @@ public:
         const bool haveBandsNow = proc.readBandCrest (bandsNow);
         themis::BandArray f {};
         const bool haveFoldNow = proc.readMonoFold (f);
+        const bool noMidNow = proc.hasNoMid();
         const int dev = static_cast<int> (proc.paramReader.value (params::device));
         themis::PhaseBands ph {};
         const bool havePhaseNow = proc.readPhase (ph);
@@ -47,7 +48,7 @@ public:
         const bool haveHeldNow = proc.readHeldCurve (heldNow);
         const float ceilingNow = proc.paramReader.truePeakCeilingDb();
 
-        const bool changed = have != haveData || haveClipNow != haveClip || (haveClipNow && clipNow != clipTotals) || havePhaseNow != havePhase || (havePhaseNow && differs (ph, phaseBands)) || differs (hz, fundamentalHz)
+        const bool changed = have != haveData || noMidNow != noMid || haveClipNow != haveClip || (haveClipNow && clipNow != clipTotals) || havePhaseNow != havePhase || (havePhaseNow && differs (ph, phaseBands)) || differs (hz, fundamentalHz)
                              || differs (tilt, fundamentalTiltDb) || noHarmonics != noFundamentalHarmonics
                              || haveFoldNow != haveFold || (haveFoldNow && differs (f, fold)) || dev != deviceIndex || (have && differs (m, measured)) || haveCrestNow != haveCrest
                              || (haveCrestNow && differs (crest, lowCrestDb)) || haveBandsNow != haveBandCrest || (haveBandsNow && differs (bandsNow, bandCrestDb))
@@ -58,6 +59,7 @@ public:
         if (!changed)
             return;
         haveData = have;
+        noMid = noMidNow;
         haveHeld = haveHeldNow;
         if (haveHeldNow)
             held = heldNow;
@@ -93,6 +95,8 @@ public:
         if (device != nullptr)
             device->usableRangeHz (themis::translation::kRangeFloorDb, deviceLoHz, deviceHiHz);
         report = haveData ? themis::analyseTranslation (measured, haveFold ? &fold : nullptr, target, device) : themis::TranslationReport {};
+        if (noMid && !haveData && haveFold && havePhase)
+            themis::addMonoFoldWithoutMid (report, phaseBands.levelDb, fold);
         phase = havePhase ? themis::analysePhase (phaseBands) : themis::PhaseReport {};
         repaint();
     }
@@ -132,7 +136,7 @@ public:
         {
             g.setColour (colours::dim);
             g.setFont (ui::font (15.0f));
-            g.drawText ("Play your track - the curve builds up as audio flows through", plot.toNearestInt(), juce::Justification::centred);
+            g.drawText (report.noMid ? "No tonal curve: left and right are out of phase" : "Play your track - the curve builds up as audio flows through", plot.toNearestInt(), juce::Justification::centred);
         }
         drawPhaseRegion (g);
         ui::hw::drawGlassOverlay (g, screen);
@@ -185,7 +189,9 @@ public:
                          "reproduce than the target does.");
         if (report.haveFold)
             lines.add ("MONO FOLD is the power lost when the channels are summed (0 dB = mono-safe, 3 dB = uncorrelated, more = phase "
-                       "cancellation). The coloured strip under the curve shows it per band.");
+                       "cancellation). "
+                       + juce::String (report.noMid ? "This sound has no mid, so there is no curve and no DEVICE LOSS: left and right are out of phase."
+                                                    : "The coloured strip under the curve shows it per band."));
         if (phase.have)
             lines.add (phaseTooltip());
         if (haveClip)
@@ -515,7 +521,7 @@ private:
         else
             cell (4).drawNote (g, "PHASE CHECK", "measuring...", colours::dim);
         drawClip (g, cell (5));
-        if (!haveData)
+        if (!haveData && !report.haveFold)
         {
             for (const auto& [i, title] : { std::pair<int, const char*> { 0, "DEVICE LOSS" }, { 1, "MONO FOLD" }, { 2, "LOW-END MONO" }, { 3, "WORST BAND" } })
             {
@@ -525,7 +531,9 @@ private:
             return;
         }
 
-        if (report.haveDevice)
+        if (report.noMid) // the device is judged by the tonal curve
+            cell (0).drawNote (g, gui::deviceLossTitle (device != nullptr), "no mid to judge", colours::dim);
+        else if (report.haveDevice)
             drawMeter (g, cell (0), gui::deviceLossTitle (true), report.extraLossDb, tr::kDeviceWarnDb, tr::kDeviceBadDb, report.deviceLevel,
                        gui::signedDb (report.extraLossDb) + " vs target");
         else
@@ -756,6 +764,7 @@ private:
     double deviceLoHz = themis::BandGrid::kF0, deviceHiHz = themis::BandGrid::kMaxHz;
     int deviceIndex = -1;
     bool haveFold = false;
+    bool noMid = false; // no curve, and none to come: left and right are out of phase
     bool overTranslationStrip = false;
     juce::Rectangle<float> translationStrip;
     bool haveData = false;

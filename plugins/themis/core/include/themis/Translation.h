@@ -124,6 +124,7 @@ struct TranslationReport
     Level deviceLevel = Level::good;
 
     bool haveFold = false;
+    bool noMid = false;         // the sound has no mid to speak of: all of it is in the side
     float monoLossDb = 0.0f;    // overall power lost when summing to mono (>= 0)
     float lowMonoLossDb = 0.0f; // the same below kLowEndHz
     int worstBand = -1;
@@ -197,6 +198,27 @@ inline void addMonoFold (TranslationReport& r, const BandArray& measured, const 
         }
     }
     r.worstBandLossDb = worst;
+}
+
+// The same for a sound that has no mid, and so no tonal curve to weigh its bands by: `levelDb` is what the stereo signal carries in each band
+// (PhaseBands), and the mid is the share of it that `fold` leaves.
+inline void addMonoFoldWithoutMid (TranslationReport& r, const BandArray& levelDb, const BandArray& fold)
+{
+    BandArray mid {}, share {};
+    for (size_t i = 0; i < mid.size(); ++i)
+    {
+        share[i] = std::max (fold[i], static_cast<float> (powerToDb (kMinFoldShare, 0.0)));
+        mid[i] = levelDb[i] + share[i];
+    }
+    addMonoFold (r, mid, share);
+    // The losses only compare bands, so they are read with the mids raised: one 100 dB down would count as a band without data.
+    for (auto& m : mid)
+        m += 100.0f;
+    r.monoLossDb = monoLossDb (mid, share, 0.0, 1.0e9);
+    r.lowMonoLossDb = monoLossDb (mid, share, 0.0, translation::kLowEndHz);
+    r.monoLevel = translation::classify (r.monoLossDb, translation::kMonoWarnDb, translation::kMonoBadDb);
+    r.lowMonoLevel = translation::classify (r.lowMonoLossDb, translation::kLowMonoWarnDb, translation::kLowMonoBadDb);
+    r.noMid = true;
 }
 
 // Summarises how the measured balance is likely to translate. `fold` and `device` are optional.

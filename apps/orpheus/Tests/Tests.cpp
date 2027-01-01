@@ -757,6 +757,63 @@ int main()
             afterWindow = std::max (afterWindow, std::fabs (p1.outMidi[(size_t) f] - 62.5) * 100.0);
         test::check (afterWindow < 0.01, test::fmt ("(b) at TRANSITION 100 %% the planned pitch at frame %d (40 ms) and later is the corrected 62.5 exactly (%.4f cents off)", window, afterWindow));
 
+        // Where the voice does not stop between two notes, the way back to the sung pitch begins before the boundary: a correction that lets go in one
+        // frame is a jump of the pitch, and it was heard (two women's voices, every note corrected).
+        {
+            const auto steepest = [&] (float amount)
+            {
+                auto n = two;
+                n[0].target = 60.5f;
+                n[1].transition = amount;
+                const Plan p = Plan::build (slide, n);
+                double most = 0.0;
+                for (int f = 1; f < frames; ++f)
+                    most = std::max (most, (double) std::fabs (p.shiftCents[(size_t) f] - p.shiftCents[(size_t) f - 1]));
+                return most;
+            };
+            test::check (steepest (1.0f) < 16.0, test::fmt ("(b) between two joined notes, both moved by half a semitone, the correction never changes by more than %.1f cents in 5 ms (16)", steepest (1.0f)));
+
+            // before the start: the sung pitch comes back over the window and no earlier, and not at all when the voice stops there
+            const auto beforeStart = [&] (Contour c)
+            {
+                auto n = two;
+                n[0].target = 60.5f;
+                const Plan off = Plan::build (c, n);
+                n[1].transition = 1.0f;
+                const Plan on = Plan::build (c, n);
+                int first = boundary;
+                for (int f = boundary - 1; f >= 0; --f)
+                    if (c.voiced[(size_t) f] && ! sameBits (on.outMidi[(size_t) f], off.outMidi[(size_t) f]))
+                        first = f;
+                return boundary - first;
+            };
+            Contour stops = slide;
+            stops.voiced[(size_t) boundary - 1] = stops.voiced[(size_t) boundary] = 0;
+            test::check (beforeStart (slide) == window - 1 && beforeStart (stops) == 0,
+                         test::fmt ("(b) it begins %d frames before the start of a joined note (%d), and %d where the voice stops (0)", beforeStart (slide), window - 1, beforeStart (stops)));
+
+            // a short note between two others still reaches its target
+            double shortBy = 0.0, step = 0.0;
+            for (const int length : { 16, 20, 24, 40 })
+            {
+                Contour flat = slide;
+                std::fill (flat.midi.begin(), flat.midi.end(), 60.0f);
+                std::vector<Note> three { makeNote (flat, 0, 60), makeNote (flat, 60, 60 + length), makeNote (flat, 60 + length, frames) };
+                for (auto& n : three)
+                {
+                    n.target += 0.5f;
+                    n.transition = 1.0f;
+                }
+                const Plan p = Plan::build (flat, three);
+                for (int f = 60 + length - 8; f <= 60 + length; ++f)
+                    step = std::max (step, (double) std::fabs (p.shiftCents[(size_t) f] - p.shiftCents[(size_t) f - 1]));
+                flat.midi = p.outMidi;
+                shortBy = std::max (shortBy, std::fabs (steadyCentre (flat, 60, 60 + length) - 60.5) * 100.0);
+            }
+            test::check (step < 21.0, test::fmt ("(b) and out of those notes the correction of 50 cents changes by at most %.1f cents in 5 ms (21)", step));
+            test::check (shortBy < 1.0, test::fmt ("(b) notes of 80, 100, 120 and 200 ms between joined notes reach their target (%.2f cents short, < 1)", shortBy));
+        }
+
         // (c) the centre of every note is on its target to the cent at every TRANSITION value: the settled part is beyond the window
         double worstCentre = 0.0;
         for (const float amount : { 0.0f, 0.5f, 1.0f })

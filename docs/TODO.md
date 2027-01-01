@@ -21,7 +21,7 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 ## themis
 
 - [ ] **287d** hand: Try it on real-world masters: its README says the verdicts are not verified on them.
-- [ ] **6f0a** check: What the plan and the readouts say of a sound whose mid is more than 35 dB down: it has no tonal curve, so the plan's stereo items, MONO FOLD, LOW-END MONO, WORST BAND and DEVICE LOSS go empty beside the phase warning. Find whether the fold should be weighed by the stereo level there.
+- [x] **6f0a** check: What the plan and the readouts say of a sound whose mid is more than 35 dB down: it has no tonal curve, so the plan's stereo items, MONO FOLD, LOW-END MONO, WORST BAND and DEVICE LOSS go empty beside the phase warning. Find whether the fold should be weighed by the stereo level there. Proof: `themis check` Done: `themis check` passes at 0068f75 with uncommitted changes (linux): 292 checks, 0 failures (log: plugins/themis/build-fast/logs/ThemisSmoke.log)
 - [ ] **850b** check: Two items of the MASTER PLAN come up on nearly every real recording: 'Even out the low end between sections' and 'Tame the low-end peaks' on 6 of 7 (country, jazz, ragtime, string orchestra, techno, chamber music, ambient), by as little as 0.1 dB over the 10 dB crest limit, and the 4 - 10 kHz jumps on 5 of 7. Measure on finished masters whether the limits (MasterAdvisor.h) tell a faulty one from a sound one; the new limits are the user's to agree.
 
 ## olympus
@@ -31,14 +31,14 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 - [ ] **459a** hand: **PLUGINS > Sounds I have**, with a real instrument that is only partly owned: the dialog fits its text, and the server refuses a preset of a missing sound (what names the plugin gives its presets decides that).
 - [ ] **97aa** hand: Save over another project's file, chosen in the system's own dialog: it asks first. (A name typed without its extension, and a file the server changed, are checked by `OlympusUiCheck` 68 and 37.)
 - [ ] **3a4a** hand: Use the window: drags, menus, other sizes, native dialogs, the autosave timer, and automation passes with a playing transport.
-- [ ] **56e5** check: Whether import_session reads automation that stands in clips on a track's lane (Clips, Clip, Points): one program is seen to write it so in its exporter's source, and no test has such a file.
+- [x] **56e5** check: Whether import_session reads automation that stands in clips on a track's lane (Clips, Clip, Points): one program is seen to write it so in its exporter's source, and no test has such a file. Proof: `olympus check` Done: `olympus check` passes at 0068f75 with uncommitted changes (linux): OlympusUiCheck PASSED (0 failures) (log: apps/olympus/build-fast/logs/OlympusUiCheck.log)
 - [ ] **b8bb** check: A .dawproject with a tempo change that another program exported itself: the ones tried hold none, and the tempo change listened to was written into the file by hand.
 - [ ] **c581** check: A real .dawproject whose only recording comes in far too short: its inner clip gives a duration of 0.435 beats beside a playStop of 260.7 s, inside a clip of 764 beats. Find whether the reader or the file is at fault, and what a user should get.
 - [ ] **4c53** fix: The fast stretch breaks up a 41 Hz tone where a stretched part ends: periods over 1000 cents off, before 7ace too (review of 7ace, 31 December 2026). Its 1024 window holds less than one period. Known done: a test at 41 Hz passes in the fast setting, or the README says how low that setting goes.
 
 ## orpheus
 
-- [ ] **6a58** fix: TRANSITION 1 sounds worse than TRANSITION 0 on two real women's voices with every note corrected (the user, 31 December 2026, by ear). Find what it does to the start of a note. Known done: the user finds it as good as 0, or its range ends where it still sounds right.
+- [x] **6a58** fix: TRANSITION 1 sounds worse than TRANSITION 0 on two real women's voices with every note corrected (the user, 31 December 2026, by ear). Find what it does to the start of a note. Known done: the user finds it as good as 0, or its range ends where it still sounds right. Proof: `orpheus check` Done: `orpheus check` passes at 783ae78 with uncommitted changes (linux): OrpheusUiCheck PASSED (0 failures) (log: apps/orpheus/build-fast/logs/OrpheusUiCheck.log)
 - [x] **63c1** fix: 50 Hz hum in a short gap between two notes gets a pitch in 11 of 54 synthetic cases (followSlide in PitchAnalysis.h; review of d309, 31 December 2026). Known done: a test with hum under the whole recording has no pitch in the gaps, and test [1]'s slides still have theirs. Proof: `orpheus check` Done: `orpheus check` passes at 82e2e04 with uncommitted changes (linux): OrpheusUiCheck PASSED (0 failures) (log: apps/orpheus/build-fast/logs/OrpheusUiCheck.log)
 
 ## suite

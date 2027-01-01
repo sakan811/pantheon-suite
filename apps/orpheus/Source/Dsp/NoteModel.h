@@ -25,7 +25,7 @@ struct Note
     float vibrato = 1.0f;     // the fast modulation (vibrato, jitter) scaled: 0 = flat, 1 = as sung, 2 = twice
     float formant = 0.0f;     // formant shift in semitones, the pitch left alone
     float gainDb = 0.0f;
-    float transition = 0.0f;  // 0..1: how much of the detected pitch comes back in over the first 40 ms of the note (Plan.h); 0 = the plan as before
+    float transition = 0.0f;  // 0..1: how much of the detected pitch comes back in around the note's start, 40 ms each way (Plan.h); 0 = the plan as before
 
     int length() const noexcept { return end - start; }
     // Exactly the same note, field for field (what undo compares; floats are compared on purpose, not with a tolerance).
