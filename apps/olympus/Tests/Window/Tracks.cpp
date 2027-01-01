@@ -704,7 +704,8 @@ void section61()
         w->editor.setLoop (kFrom, kTo, true);
         w->refreshNow();
         auto* fader = w->arrange.faderSlider (0);
-        const AutomationLane before = w->session.tracks[0]->automation[0];
+        const float faderBefore = dbToAutoNorm (w->session.tracks[0]->gainDb);
+        test::check (w->session.tracks[0]->automation[0].points.empty() && faderBefore > 0.5f, "the lane is empty, so what stands outside the pass is the fader as it was");
         w->seek (kStart);
 
         std::atomic<bool> run { true };
@@ -764,14 +765,14 @@ void section61()
         device.join();
 
         const auto level = [] (float db) { return [db] (juce::int64) { return dbToAutoNorm (db); }; };
-        const auto old = [&before] (juce::int64 at) { return before.evaluateAt (at); };
+        const auto old = [faderBefore] (juce::int64) { return faderBefore; };
         const auto where = test::fmt (" (held at %d, over the wrap at %d, let go at %d)", (int) held, (int) wrapped, (int) released);
-        test::check (std::abs (old (60000) - level (-20.0f) (0)) > 0.05f, "the old curve is another one");
+        test::check (std::abs (old (60000) - level (-20.0f) (0)) > 0.05f, "the old level is another one");
         test::check (near (held + kSlack, kTo - kSlack, level (-20.0f)) < 0.005f, "from where the fader was taken to the loop's end the lane has its value" + where);
         test::check (near (wrapped + kSlack, released - kSlack, level (-30.0f)) < 0.005f, "and from the loop's start to the release the value it had there" + where);
-        test::check (near (released + kSlack, held - kSlack, old) < 0.005f, "between the release and where the fader was taken the old curve stands" + where);
+        test::check (near (released + kSlack, held - kSlack, old) < 0.005f, "between the release and where the fader was taken the fader's old level stands" + where);
         test::check (near (kTo + kSlack, kTo + 48000, old) < 0.005f && near (0, kFrom - kSlack, old) < 0.005f, "and outside the loop");
-        test::check (w->editor.undo() && near (0, kTo + 48000, old) < 1.0e-6f, "one undo takes back both sides of the wrap");
+        test::check (w->editor.undo() && w->session.tracks[0]->automation[0].points.empty(), "one undo takes back both sides of the wrap");
         w.reset();
         juce::MessageManager::getInstance()->runDispatchLoopUntil (40);
     }

@@ -417,6 +417,58 @@ void automationModeChecks()
         test::check (std::abs (valueAt (s, "volume", 5000) - 0.8f) < 2e-3f, "what was written between begin and end is kept");
     }
 
+    // 2b. The first pass on a lane without points: there is no old curve, so outside the pass stays what the control had before it was touched
+    for (const auto mode : { AutoMode::Touch, AutoMode::Latch, AutoMode::Write })
+        for (const auto* target : { "volume", "pan" })
+        {
+            Session s;
+            test::addTestPlugins (s.catalog);
+            Editor ed (s);
+            juce::String err;
+            test::check (s.addTrack (wav, "First pass", err) && ed.setAutomationMode (0, target, mode, err), "a track with an empty lane: " + err);
+            const bool pan = juce::String (target) == "pan";
+            const auto set = [&] (float v) { if (pan) s.tracks[0]->pan = v * 2.0f - 1.0f; else s.tracks[0]->gainDb = autoNormToDb (v); };
+            set (0.6f);
+            AutomationWriter w (s, ed);
+            juce::int64 p = 0;
+            for (; p <= 4800; p += 1600) w.tick (p, true);
+            w.begin (0, target);
+            set (0.3f);   // the control moves before the next tick sees it
+            for (; p <= 9600; p += 1600) w.tick (p, true);
+            w.end (0, target);
+            for (; p <= 24000; p += 1600) w.tick (p, true);
+            w.tick (p, false);
+            const auto at = [&] (juce::int64 x) { return valueAt (s, target, x); };
+            test::check (std::abs (at (0) - 0.6f) < 2e-3f && std::abs (at (4800) - 0.6f) < 2e-3f && std::abs (at (8000) - 0.3f) < 2e-3f && std::abs (at (96000) - 0.6f) < 2e-3f,
+                         test::fmt ("the first %s pass on an empty %s lane leaves 0.6 around its 0.3: %.3f before, %.3f in it, %.3f after", autoModeName (mode), target, at (0), at (8000), at (96000)));
+        }
+
+    // 2c. The same for a plugin's control, which has moved before the writer hears of its gesture: dragged over some ticks, and clicked within one
+    for (const bool click : { false, true })
+    {
+        Session s;
+        test::addTestPlugins (s.catalog);
+        Editor ed (s);
+        juce::String err;
+        const auto target = juce::String ("plugin:0:0");
+        test::check (s.addTrack (wav, "First pass", err) && s.addPlugin (0, "Test Gain", -1, err) && ed.setAutomationMode (0, target, AutoMode::Touch, err), "a track with an empty plugin lane: " + err);
+        auto* param = s.tracks[0]->chain[0]->instance->getParameters()[0];
+        param->setValue (0.6f);
+        AutomationWriter w (s, ed);
+        juce::int64 p = 0;
+        for (; p <= 4800; p += 1600) w.tick (p, true);
+        param->beginChangeGesture();
+        param->setValueNotifyingHost (0.3f);
+        if (click) param->endChangeGesture();
+        for (; p <= 9600; p += 1600) w.tick (p, true);
+        if (! click) param->endChangeGesture();
+        for (; p <= 24000; p += 1600) w.tick (p, true);
+        w.tick (p, false);
+        test::check (std::abs (valueAt (s, target, 0) - 0.6f) < 2e-3f && std::abs (valueAt (s, target, 6400) - 0.3f) < 2e-3f && std::abs (valueAt (s, target, 96000) - 0.6f) < 2e-3f,
+                     test::fmt ("a plugin control's first pass leaves 0.6 around its 0.3 (%s): %.3f before, %.3f in it, %.3f after", click ? "a click" : "a drag", valueAt (s, target, 0), valueAt (s, target, 6400),
+                                valueAt (s, target, 96000)));
+    }
+
     // 3. Latch: from the first touch until the stop, holding the last value
     {
         Session s;
