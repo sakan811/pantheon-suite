@@ -32,6 +32,23 @@ inline juce::String timeText (juce::int64 sample, double rate)
     return juce::String (minutes).paddedLeft ('0', 2) + ":" + juce::String (std::fmod (s, 60.0), 2).paddedLeft ('0', 5);
 }
 
+// A box with many fields lays the last ones behind its buttons: it grows, and its buttons move down, until every field is above them.
+// Called last, after the buttons are in and before the box is shown.
+inline void keepFieldsAboveButtons (juce::Component& box)
+{
+    int fields = 0, buttons = box.getHeight();
+    for (auto* c : box.getChildren())
+        if (dynamic_cast<juce::TextButton*> (c) != nullptr) buttons = juce::jmin (buttons, c->getY());
+        else if (c->isVisible() && (dynamic_cast<juce::ComboBox*> (c) != nullptr || dynamic_cast<juce::TextEditor*> (c) != nullptr || dynamic_cast<juce::ToggleButton*> (c) != nullptr))
+            fields = juce::jmax (fields, c->getBottom());
+    const int grow = fields + 12 - buttons;
+    if (grow <= 0)
+        return;
+    box.setBounds (box.getBounds().withHeight (box.getHeight() + grow).translated (0, -grow / 2));
+    for (auto* c : box.getChildren())
+        if (dynamic_cast<juce::TextButton*> (c) != nullptr) c->setTopLeftPosition (c->getX(), c->getY() + grow);
+}
+
 // True when the device's output array has at least one non-null channel pointer.
 inline bool hasValidOutputChannel (float* const* channels, int numChannels)
 {

@@ -435,10 +435,14 @@ public:
     int monitorLatency() const;
 
     // Runs the monitor chain in place over one playback block of any length (cut into kBlockSize pieces). The audio callback calls it after
-    // processBlock and nowhere else. If the lock is busy the block is left as it is; a bypassed or empty chain does nothing.
+    // processBlock and nowhere else. If the lock is busy the block is left as it is; an empty chain does nothing, nor a bypassed one once it is faded out.
+    // setMonitorBypass is crossed over, never cut (that clicks): off fades out, on first runs the plugins unheard, so that the sound left in
+    // them from before is gone, then fades in.
     // The plugins are never handed the device's buffer: each block is copied into monitorScratch (two channels at least, so a stereo plugin
     // always has its two, and zeros where the device has none) and copied back for the channels the device has.
     void processMonitor (juce::AudioBuffer<float>& out);
+    // Playing starts or goes to another place: nothing was heard to cross over from, so the chain is on or off at once. Audio thread.
+    void settleMonitor() { monitorHeard = -1.0f; }
 
     // The monitor chain in its own file: the plugins' names, their bypass flags and each one's settings (a plugin that is not installed keeps
     // its saved settings). The chain's own bypass is saved too. Message thread.
@@ -1053,6 +1057,8 @@ private:
     juce::AudioFormatManager formats;
     juce::AudioBuffer<float> masterScratch;  // masterChain's view of a block (channels x kBlockSize), sized here, never in the callback
     juce::AudioBuffer<float> monitorScratch; // the monitor chain's view of a block (kMaxMonitorChannels x kBlockSize), sized here, never in the callback
+    float monitorHeard = -1.0f;              // how much of the monitor chain is heard, 0..1 (-1: no switch to cross over yet). Audio thread
+    int monitorRunIn = 0;                    // samples the chain still runs unheard after it was switched on (-1: it was off). Audio thread
     juce::AudioBuffer<float> snapshotScratch;
     juce::MidiBuffer midiScratch;
     juce::MidiBuffer snapshotMidiScratch;

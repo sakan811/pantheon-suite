@@ -3,6 +3,7 @@
 
 // The window, chains, transport, keys, project, arrangement and the monitor chain.
 
+#include "../../Source/UI/MainComponentShared.h"
 #include "../WindowSupport.h"
 
 void section0()
@@ -597,10 +598,22 @@ void section14()
         press (w->monitorBypassButton);
         test::check (w->session.monitorBypass && ! w->monitorBypassButton.getToggleState() && w->monitorBypassButton.getButtonText() == "Bypass",
                      "the lamp bypasses the chain: BYPASS");
+        playPeak (*w);                                            // the tail before the jump to 0 still crosses over from the chain
         test::check (std::abs (playPeak (*w) - dry) < 1e-6f, "bypassed, the output is the unprocessed mix");
         test::check (! w->editor.canUndo() && ! w->session.dirty, "the bypass is not an undo step either");
         press (w->monitorBypassButton);
         test::check (! w->session.monitorBypass && std::abs (playPeak (*w) - boosted) < 1e-6f, "and CORRECTION on again brings the plugin back");
+
+        // switched while stopped: nothing of the chain is heard at the next Play
+        {
+            w->togglePlay();
+            juce::int64 rest = 0;
+            feedDevice (*w, rest, 48000.0, 8000);
+            press (w->monitorBypassButton);
+            const float stoppedOff = playPeak (*w);
+            test::check (w->session.monitorBypass && std::abs (stoppedOff - dry) < 1e-6f, "switched off while stopped, the first note is the unprocessed mix: " + juce::String (stoppedOff / dry));
+            press (w->monitorBypassButton);
+        }
 
         // MOVE and bypass one plugin, saved at once
         test::check (w->addMonitorPlugin ("Test Delay") && w->monitorButtons.size() == 2, "a second plugin, after the first");
@@ -745,5 +758,22 @@ void section16()
             ok = ok && inside (*b, *w) && b->getBottom() <= w->arrange.getY() && b->getBounds().getRight() < w->monitorAddButton.getX();
         test::check (ok, "the strip sits under the header and above the arrangement, the plugins left of '+', CORRECTION on the right");
         test::check (w->monitorButtons[0]->getBounds().getRight() <= w->monitorButtons[1]->getX(), "the plugin buttons do not overlap");
+    }
+    {
+        // a box as the export's was laid out: the last field behind the buttons (a plain component: a dialog box needs a display)
+        juce::Component box;
+        juce::TextEditor field;
+        juce::TextButton first ("Export"), second ("Cancel");
+        box.setBounds (100, 100, 400, 300);
+        for (auto* c : std::initializer_list<juce::Component*> { &field, &first, &second }) box.addAndMakeVisible (c);
+        field.setBounds (40, 250, 320, 22);
+        first.setBounds (100, 257, 80, 28);
+        second.setBounds (200, 257, 80, 28);
+        keepFieldsAboveButtons (box);
+        test::check (first.getY() >= field.getBottom() + 10 && second.getY() == first.getY() && first.getX() == 100 && first.getHeight() == 28 && box.getHeight() - first.getBottom() == 15,
+                     "a box whose last field lies behind its buttons grows by what is missing: buttons at " + first.getBounds().toString() + " in " + box.getLocalBounds().toString());
+        const auto before = box.getBounds();
+        keepFieldsAboveButtons (box);
+        test::check (box.getBounds() == before, "a box with room is left as it is");
     }
 }

@@ -76,12 +76,23 @@ int Session::monitorLatency() const
     return sum;
 }
 
+// Long enough that the switch is no click, short enough to compare by ear
+static constexpr double kMonitorFadeSeconds = 0.010;
+static constexpr double kMonitorRunInSeconds = 0.050;
+
 void Session::processMonitor (juce::AudioBuffer<float>& out)
 {
     const int n = out.getNumSamples();
     const int copied = juce::jmin (out.getNumChannels(), kMaxMonitorChannels);
-    if (monitorBypass || n <= 0 || copied <= 0)
+    if (n <= 0 || copied <= 0)
         return;
+    const float target = monitorBypass ? 0.0f : 1.0f;
+    if (target <= 0.0f && monitorHeard <= 0.0f)
+    {
+        monitorHeard = 0.0f;
+        monitorRunIn = -1;
+        return;
+    }
     const juce::ScopedTryLock sl (lock);
     if (! sl.isLocked())
         return;
@@ -89,7 +100,24 @@ void Session::processMonitor (juce::AudioBuffer<float>& out)
     for (auto& s : monitor)
         active = active || (s->instance != nullptr && ! s->bypass);
     if (! active)
+    {
+        settleMonitor();
         return;
+    }
+    if (monitorHeard < 0.0f)
+    {
+        monitorHeard = target;   // nothing was heard to cross over from
+        monitorRunIn = 0;
+        if (target <= 0.0f)
+            return;
+    }
+    const double rate = sampleRate > 0.0 ? sampleRate : 44100.0;
+    if (monitorRunIn < 0)
+    {
+        monitorRunIn = (int) (rate * kMonitorRunInSeconds);
+        for (auto& s : monitor) monitorRunIn += s->latency();
+    }
+    const float step = (float) (1.0 / (rate * kMonitorFadeSeconds));
     const int viewChannels = juce::jmax (2, copied);
     for (int start = 0; start < n; start += kBlockSize)
     {
@@ -103,8 +131,25 @@ void Session::processMonitor (juce::AudioBuffer<float>& out)
         midiScratch.clear();
         for (auto& s : monitor)
             processSlot (*s, view, midiScratch);
-        for (int ch = 0; ch < copied; ++ch)
-            out.copyFrom (ch, start, monitorScratch, ch, 0, count);
+        if (target > 0.0f && monitorHeard >= 1.0f)
+        {
+            for (int ch = 0; ch < copied; ++ch)
+                out.copyFrom (ch, start, monitorScratch, ch, 0, count);
+            continue;
+        }
+        for (int i = 0; i < count; ++i)
+        {
+            if (target <= 0.0f) monitorHeard = juce::jmax (0.0f, monitorHeard - step);
+            else if (monitorRunIn > 0) --monitorRunIn;
+            else monitorHeard = juce::jmin (1.0f, monitorHeard + step);
+            if (monitorHeard <= 0.0f)
+                continue;
+            for (int ch = 0; ch < copied; ++ch)
+            {
+                float* mix = out.getWritePointer (ch, start);
+                mix[i] += monitorHeard * (monitorScratch.getSample (ch, i) - mix[i]);
+            }
+        }
     }
 }
 
