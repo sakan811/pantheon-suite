@@ -107,6 +107,38 @@ inline void importSessionClipChecks()
     root.createDirectory();
     const auto near2 = [] (juce::int64 a, double b) { return std::abs ((double) a - b) <= 2.0; };
 
+    // 0. a length that the clip's own end contradicts: a song has one recording over 764 beats, and its inner clip says 0.435 beats beside a playStop
+    // of 260.7 s (one real file is so; here it is a tenth as long). It fills the clip around it. A slice, a repeated slice and a length that only trims are not touched.
+    {
+        const auto song = clickFile (root, "song.wav", (int) (26.07 * 48000.0), { 1.0, 20.0 });
+        const juce::String audio = "<Audio channels=\"2\" duration=\"26.07\" sampleRate=\"48000\"><File path=\"audio/song.wav\"/></Audio>";
+        const auto clipOf = [&] (const juce::String& length, const juce::String& time)
+        { return "<Clip time=\"" + time + "\" duration=\"" + length + "\" contentTimeUnit=\"seconds\" playStart=\"0\" playStop=\"26.07\">" + audio + "</Clip>"; };
+        const auto take = [&] (const juce::String& name, const juce::String& outerLoop, const juce::String& inside)
+        {
+            return makeFile (root, name, tempo (176), audioTrack ("t1", "Song"),
+                             "<Lanes timeUnit=\"beats\">" + lane ("t1", "<Clips><Clip time=\"0\" duration=\"76.4\" playStart=\"0\"" + outerLoop + "><Clips>" + inside + "</Clips></Clip></Clips>") + "</Lanes>",
+                             { { "audio/song.wav", song } });
+        };
+        const double beat = 48000.0 * 60.0 / 176.0;
+        struct Case { juce::String name, loop, inside; size_t clips; double length; bool named; };
+        const Case cases[] = { { "contradiction", "", clipOf ("0.0435", "0"), 1, 76.4 * beat, true },
+                               { "trimmed", "", clipOf ("8", "0"), 1, 8.0 * beat, false },
+                               { "slices", "", clipOf ("0.0435", "0") + clipOf ("0.0435", "4"), 2, 0.0435 * beat, false },
+                               { "looped slice", " loopStart=\"0\" loopEnd=\"0.5\"", clipOf ("0.0435", "0"), 1, 0.0435 * beat, false } };
+        for (const auto& c : cases)
+        {
+            Session s;
+            olympus::McpServer server (s);
+            const auto f = take (c.name, c.loop, c.inside);
+            const auto dry = juce::JSON::parse (toolText (toolCall (server, "import_session", importArgs (f, true))));
+            const auto r = toolCall (server, "import_session", importArgs (f));
+            const bool in = ! (bool) r["isError"] && s.tracks.size() == 1 && s.tracks[0]->clips.size() == c.clips;
+            test::check (in && near2 (s.tracks[0]->clips[0].length, c.length) && toolText (r).contains ("the length of the clip") == c.named && skippedText (dry).contains ("the length of the clip") == c.named,
+                         c.name + test::fmt (": a clip's length beside its playStop comes in as %.0f samples: %lld; ", c.length, in ? (long long) s.tracks[0]->clips[0].length : -1LL) + toolText (r).substring (0, 400));
+        }
+    }
+
     // 1. the shape another DAW writes: a 170 bpm loop in a 90 bpm project, the arrangement's clip holding a clip with two warp markers
     const auto loop = clickFile (root, "loop.wav", 135530, { 1.0, 2.0 });
     const double loopBeats = 8.00003433227539, loopSeconds = 2.823541666666667;
