@@ -204,3 +204,72 @@ inline void compensationFadeChecks()
         test::check (out.getSample (0, 39) == 0.0f && out.getSample (0, 40) == 1.0f, "cleared, it starts silent at its new delay");
     }
 }
+
+inline void unfreezeFadeChecks()
+{
+    std::printf ("[30d] A track with a late plugin unfrozen while the session plays: the other track's output and send go on without a gap, and a track without latency goes on itself\n");
+    using namespace compensationcheck;
+    juce::String err;
+    const auto level = insertcheck::dc ("comp-level", 0.25f);
+    const float sum = 0.25f * (1.0f + juce::Decibels::decibelsToGain (-6.0f));
+    const auto unfrozenAt20 = [&err] (olympus::Session& s, int track)
+    {
+        std::vector<float> v;
+        for (int b = 0; b < 60; ++b)
+        {
+            if (b == 20) test::check (s.unfreezeTrack (track, err), "unfrozen: " + err);
+            juce::AudioBuffer<float> out (2, 300);
+            s.processBlock (out, b * 300);
+            v.insert (v.end(), out.getReadPointer (0), out.getReadPointer (0) + 300);
+        }
+        return v;
+    };
+    for (const int latency : { 64, 2000 })
+    {
+        olympus::Session s;
+        build (s, level, latency, err);
+        test::check (s.freezeTrack (0, tempFolder().getChildFile ("comp-frozen-" + juce::String (latency) + ".wav"), err) && s.tracks[1]->mainDelay.delay() == 0, "frozen, the late track is not late: " + err);
+        const auto v = unfrozenAt20 (s, 0);
+        const auto shape = shapeOf (v, 3000, v.size());
+        test::check (s.tracks[1]->mainDelay.delay() == latency && std::abs (shape.low - sum) < 1.0e-4f && std::abs (shape.high - sum) < 1.0e-4f,
+                     juce::String (latency) + " samples late, the other track stays: " + juce::String (shape.low) + " to " + juce::String (shape.high) + " of " + juce::String (sum));
+    }
+    {
+        olympus::Session s;
+        build (s, level, 64, err);
+        test::check (s.addPlugin (1, "Test Gain", -1, err) && s.freezeTrack (1, tempFolder().getChildFile ("comp-frozen-own.wav"), err), "the waiting track itself is frozen: " + err);
+        const auto v = unfrozenAt20 (s, 1);
+        const auto shape = shapeOf (v, 3000, v.size());
+        test::check (std::abs (shape.low - sum) < 1.0e-4f && std::abs (shape.high - sum) < 1.0e-4f, "it goes on: " + juce::String (shape.low) + " to " + juce::String (shape.high));
+    }
+    // blocks that play while a freeze reads its file back leave audio in the track's plugins: unfrozen, none of it is heard, stopped or rolling,
+    // and a latency that changed meanwhile has the dry signal in time at once
+    for (const int latency : { 64, 200 })
+        for (const bool stopped : { true, false })
+        {
+            olympus::Session s;
+            test::addTestPlugins (s.catalog);
+            s.addTrack (level, "Half wet", err);
+            test::check (s.setChain (0, { "Test Delay" }, err) && s.setPluginWet (0, 0, 0.5f, err)
+                             && s.freezeTrack (0, tempFolder().getChildFile ("comp-frozen-wet.wav"), err), "a late plugin at wet 0.5, frozen: " + err);
+            auto& slot = *s.tracks[0]->chain[0];
+            juce::AudioBuffer<float> old (2, 300);
+            const auto fill = [&old] { for (int ch = 0; ch < 2; ++ch) juce::FloatVectorOperations::fill (old.getWritePointer (ch), 1.0f, 300); };
+            fill();
+            slot.dryDelay.delayInPlace (old, 300);
+            if (latency != 64)
+            {
+                dynamic_cast<test::GainPlugin*> (slot.instance.get())->changeLatency (latency);
+                s.updateLatencies();
+            }
+            fill();
+            juce::MidiBuffer none;
+            slot.instance->processBlock (old, none);
+            test::check (s.unfreezeTrack (0, err), "unfrozen: " + err);
+            if (stopped) s.requestDelayClear (true);
+            const auto v = play (s, {}, 4);
+            int wrong = 0;
+            for (size_t i = 0; i < v.size(); ++i) wrong += std::abs (v[i] - ((int) i < latency ? 0.0f : 0.25f)) > 1.0e-5f ? 1 : 0;
+            test::check (wrong == 0, juce::String (latency) + " samples late, " + (stopped ? "stopped" : "rolling") + ": nothing old is heard (" + juce::String (wrong) + " samples off)");
+        }
+}

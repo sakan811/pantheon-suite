@@ -39,6 +39,7 @@ One claim per line; `[n]` is the group (`OlympusTests`) or section (`OlympusUiCh
 - `0 dBFS` rail and NaN recovery.
 - Latency compensation across tracks (Hestia block-by-block).
 - [30c] A plugin `64` or `2000` samples late, switched off and on while it plays: the other track's output and send, a sidechain key's wait and a click of the metronome go on without a gap or a step, and afterwards equal a session that was never switched.
+- [30d] A track `64` or `2000` samples late, unfrozen while it plays: the other track's output and send stay without a gap, and nothing the track's plugins held from before is heard.
 - [85]-[90] Engine stats.
 - [142] The engine figures read without `Session::lock` equal the locked ones, and a reset asked for without it reads as zero at once.
 

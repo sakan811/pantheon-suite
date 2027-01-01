@@ -783,11 +783,18 @@ bool Session::unfreezeTrack (int track, juce::String& error)
     auto& t = *tracks[(size_t) track];
     if (! t.frozen)
         return true;
+    // blocks that played after the freeze's render, while its file was read back, are still in the plugins
+    const auto empty = [] (Slot& s)
+    {
+        if (s.instance != nullptr) s.instance->reset();
+        s.dryDelay.clear();
+    };
+    if (t.instrument != nullptr) empty (*t.instrument);
+    for (auto& s : t.chain) empty (*s);
     t.frozen = false;
     t.frozenAudio.reset();
     t.frozenFile = juce::File();
-    updateLatenciesLocked();
-    clearDelayRingsLocked();
+    updateLatenciesLocked();   // the lines cross over to their new delays: emptied, every track would drop out (unfreezeFadeChecks)
     publishPlaybackSnapshotLocked();
     dirty = true;
     bumpRevision();
