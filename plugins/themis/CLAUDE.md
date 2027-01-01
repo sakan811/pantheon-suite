@@ -74,7 +74,7 @@ Two layers with a hard dependency direction: `plugin/` → `core/`, never the re
 - Clipping ([ClipMeter.h](core/include/themis/ClipMeter.h))
 - Sound edges ([FrameHistory.h](core/include/themis/FrameHistory.h), `SoundEdges`)
 - Rings ([Resonance.h](core/include/themis/Resonance.h))
-- The low end between sections (`history::analyseLowSections`)
+- Level between sections (`history::analyseSwing`)
 - Spectral tilt ([BandGrid.h](core/include/themis/BandGrid.h), `tilt::`)
 - History verdicts ([HistoryChecks.h](core/include/themis/HistoryChecks.h))
 - Level independence (TonalAnalyzer)
