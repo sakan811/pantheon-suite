@@ -310,8 +310,9 @@ void Session::publishHead (juce::int64 start, bool playing)
 
 void Session::addMetronome (juce::AudioBuffer<float>& out, juce::int64 start)
 {
-    if (clickDelay.delay() <= 0)
+    if (clickDelay.atRest())
     {
+        clickDelay.passed();
         addMetronomeWith (out, start, tempo, metronomeOn);
         return;
     }
@@ -577,8 +578,9 @@ void Session::runSlot (Slot& s, juce::AudioBuffer<float>& buf, juce::MidiBuffer&
 {
     const float w = juce::jlimit (0.0f, 1.0f, s.wet);
     const bool blends = w < 0.9999f;
-    if (! blends && s.dryDelay.delay() == 0)
+    if (! blends && s.dryDelay.atRest())
     {
+        s.dryDelay.passed();
         s.instance->processBlock (buf, midi);
         return;
     }
@@ -780,7 +782,7 @@ void Session::feedSidechain (Slot& s, juce::AudioBuffer<float>& buf, int n) cons
     if (s.instance != nullptr && s.instance->getTotalNumInputChannels() >= 4 && juce::isPositiveAndBelow (sc, (int) tracks.size()))
     {
         const auto& scBuf = tracks[(size_t) sc]->postScratch;
-        if (s.keyDelay.delay() > 0 && scBuf.getNumChannels() >= 2)
+        if (! s.keyDelay.atRest() && scBuf.getNumChannels() >= 2)
         {
             float* const channels[] = { buf.getWritePointer (2), buf.getWritePointer (3) };
             juce::AudioBuffer<float> key (channels, 2, n);
@@ -788,6 +790,7 @@ void Session::feedSidechain (Slot& s, juce::AudioBuffer<float>& buf, int n) cons
             s.keyDelay.pushAndAdd (scBuf, n, key, 0, 2, 1.0f);
             return;
         }
+        s.keyDelay.passed();
         const int scCh = juce::jmin (2, scBuf.getNumChannels());
         for (int ch = 0; ch < scCh; ++ch)
             buf.copyFrom (2 + ch, 0, scBuf, ch, 0, n);
@@ -796,6 +799,7 @@ void Session::feedSidechain (Slot& s, juce::AudioBuffer<float>& buf, int n) cons
     }
     else
     {
+        s.keyDelay.clear();   // the next key brings nothing of this one
         buf.clear (2, 0, n);
         buf.clear (3, 0, n);
     }

@@ -38,6 +38,7 @@
 #include "LiveLoudnessTests.h"
 #include "RetireTests.h"
 #include "WetDryTests.h"
+#include "CompensationFadeTests.h"
 #include "SidechainTimingTests.h"
 #include "ProfileTests.h"
 #include "TakeControllerTests.h"
@@ -215,6 +216,7 @@ int main (int argc, char* argv[])
         { "fixChecks", fixChecks },
         { "monitorChecks", monitorChecks },
         { "bypassFadeChecks", bypassFadeChecks },
+        { "compensationFadeChecks", compensationFadeChecks },
         { "monitorStateChecks", monitorStateChecks },
         { "recorderChecks", recorderChecks },
         { "finishChecks", finishChecks },
