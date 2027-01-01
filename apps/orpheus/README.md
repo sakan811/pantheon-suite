@@ -94,7 +94,7 @@ It measures and does not judge: whether a tuned voice still sounds like the sing
 | Panel / Mode | Controls | Purpose / Range |
 |---|---|---|
 | **Scale & Global** | `Key` (12) · `Scale` (major/minor/harmonic/melodic/modes/pentatonics/blues/Chromatic) · `Detect key` · `Tuning A4` / `Detect A4` · `Amount` · `Correct all` · `Glide` · `Voice` / `Re-analyse` | Scale grid (`Scales.h`), weighted key detection, A4 reference check (`kTuningStrengthNeeded`), global correction, note-to-note slide, tracker pitch band. |
-| **Selected Note** | `Correct` (`0–100%`) · `Shift` (`±12 st` knob, `±24 st` drag/keys) · `Drift` · `Vibrato` (`0–200%`) · `Formant` · `Gain` (`≤ +12 dB`) · `Transition` (`0–100%`, `40 ms` onset blend) | Per-note edits (`NoteModel.h`); `mixed` displays when multi-selected notes differ; `Copy / Paste`, `Select` (`> 5/10/15/25/50 ct`), `Sel (Z)`. |
+| **Selected Note** | `Correct` (`0–100%`) · `Shift` (`±12 st` knob, `±24 st` drag/keys) · `Drift` · `Vibrato` (`0–200%`) · `Formant` · `Gain` (`≤ +12 dB`) · `Transition` (`0–100%`, `40 ms` blend each side of the onset) | Per-note edits (`NoteModel.h`); `mixed` displays when multi-selected notes differ; `Copy / Paste`, `Select` (`> 5/10/15/25/50 ct`), `Sel (Z)`. |
 | **Transport & File** | `Play` (`Space`) · `Loop` (`L`) · `ORIGINAL` (`Tab`) · `Navigator` (`-`, `+`, `FIT`) · `Piano keys` · `Open` (last `8` in `recent.txt`) · `Save` / `Save as` · `Export` · `OUT PEAK` · `GUIDE` | Gapless playback, audition tones, `200`-step undo, star dirty title (`Session::dirty()`), atomic 24-bit WAV export. A project whose audio has moved asks where it is now (the same recording only) and is then unsaved until **Save** stores the new place. |
 
 - **Keys & mouse:** `Left`/`Right` step notes; `Up`/`Down` move `1 st` (`Shift` `10 ct`, `Alt` `1 ct`); `Enter` snap; `Backspace` reset note; `Shift+Backspace` remove a note you added; `S`/`M` split/merge; `N` add a missed note at the playhead; `F`/`Z` fit/zoom selection; `Cmd+A/Z/Shift+Z/O/S/Shift+S/E/C/V`; Wheel scrolls time (`Shift` pitch, `Cmd/Ctrl` zoom time, `Alt` zoom pitch).
@@ -116,7 +116,7 @@ Measured by `Tests/Tests.cpp` and `OrpheusUiCheck` (`Tests/UiCheck.cpp`, `Tests/
 |---|---|
 | Steady tones (`41–81 MIDI`, `44.1 / 48 / 96 kHz`) | `100%` voiced; worst error **`0.01 cent`** |
 | Vibrato (`±60 ct` @ `5.8 Hz`) · Breath noise (`−12 dB`) · White noise/silence | **`1.2 ct` rms** (0 octave errors) · `100%` voiced (`≤ 8 ct`) · `0%` voiced |
-| Slides of `100` semitones a second · `100 ms` of hiss between two notes, `20` times | `100%` have a pitch (`≤ 21 ct` off) and move with their notes · `0%` voiced |
+| Slides of `100` semitones a second · `100 ms` of hiss between two notes, `20` times · the same gap over mains hum (`50` and `60 Hz`, `15` and `21 dB` under the voice), `48` times | `100%` have a pitch (`≤ 21 ct` off) and move with their notes · `0%` voiced · `0%` voiced |
 | Phrase (vibrato, drift, glide, short note) · `±100 ct` vibrato | All found; centres `≤ 0.7 ct`; legato `≤ 15 ms`; `±100 ct` stays 1 note |
 | Shifts `−7` to `+7 st` · 5 notes (`12–41 ct`) snapped to C major | **`1.1 ct` rms** (`3.7 ct` worst) · snapped within **`0.12 cent`** |
 | Level (`≤ 5 st`) · Vowel centroid (`+4 st`) · Formant (`+4 st`) | **`≤ 0.05 dB`** · **`0.1%`** shift (vs `26%` resampling) · centroid `+15%`, pitch **`0.00 ct`** |
@@ -134,7 +134,8 @@ Measured by `Tests/Tests.cpp` and `OrpheusUiCheck` (`Tests/UiCheck.cpp`, `Tests/
 - **Adding a missed note needs a pitch:** where the second look finds none (silence, plain breath, a voice `6 dB` or more under its own breath) nothing is added and the note panel says so; the note starts and ends where the pitch does, not where you point. A build from before this feature opens such a project without the added notes' sound, and loses them on **Save**.
 - **Unvoiced audio & shift cap:** Sibilants/breaths copy untouched; shifts clamp to `±24 st` (`Shift` knob `±12 st`; resynthesis refuses `> 4` octaves); beyond `5–7 st` timbre changes.
 - **Fast slides in older projects:** a project saved before slides had a pitch keeps its notes as they were cut, so its slides still stay unmoved until **Re-analyse**.
-- **TRANSITION (`40 ms`) is a design recipe:** Smoothstep acts on the first `40 ms` (reaching target at `35 ms`) of note starts only, not ends. By ear, `0` sounded better than `1` on two real voices.
+- **Loud hum:** mains hum less than about `15 dB` under the voice can be taken for the note itself; filter it out first. A slide whose mean level is more than `13 dB` under the quieter of the two notes beside it is left where it was sung.
+- **TRANSITION (`40 ms`) is a design recipe:** Smoothstep acts on the first `40 ms` of a note (reaching target at `35 ms`) and, where the voice does not stop, on the `40 ms` before it. When it acted only after the start, the correction jumped by up to `40 ct` in `5 ms` between joined notes of three real voices, every note pulled to its key, and `1` sounded worse than `0` on two of them; now it is at most `13 ct` there (larger corrections step more). Heard again by one person, `1` is now fine on all three. A note under `100 ms` may fall short of its target, by `3 ct` at `80 ms` and more below.
 - **Segmentation & macOS listening:** Notes `< 100 ms` or phrase fall-offs can merge into neighbours (`S` splits); CI runs on Linux ([orpheus.yml](../../.github/workflows/orpheus.yml)) and real-singer audio has not been blind-tested.
 
 ## Build & develop

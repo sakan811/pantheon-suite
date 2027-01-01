@@ -11,7 +11,7 @@ Say so if asked; build one only when the user asks for it.
 - Only the playlist that plays is drawn. A take's sub-lane shows a block, not its waveform, and a comp is not drawn there. Recording again on a track adds another take group.
 - The Export dialog has no dither switch, true-peak target or free ranges; the server's `export_mix` has them.
 - The journal records what the server is asked, not the window's edits. Some refusals carry the generic `fix`.
-- Sessions are imported from DAWproject and `.rpp` only, without their plugins, sends, fades and loops, and with no automation but volume and pan. The DAWproject reader was tried on three songs another DAW wrote: every track, note, length and velocity came in. Clips with warp markers, automation that names its fader by an id, and tempo and meter changes were added after that and are tested only on files built in the format's shape.
+- Sessions are imported from DAWproject and `.rpp` only, without their plugins, sends, fades and loops, and with no automation but volume and pan. The DAWproject reader was tried on three songs another DAW wrote: every track, note, length and velocity came in. Clips with warp markers, automation that names its fader by an id or stands in clips, and tempo and meter changes were added after that and are tested only on files built in the format's shape.
 - A frozen track keeps the ducking it was frozen with: a later change to the key's track is heard after a new freeze.
 
 ## Checked only by the tests, never by a person

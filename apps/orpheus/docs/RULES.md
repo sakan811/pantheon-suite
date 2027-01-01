@@ -6,7 +6,7 @@ Moved out of `CLAUDE.md`, which keeps one line per rule. Read the full rule befo
 directly and nothing upstream knows about the plan. A new control is a field on `Note`, a use of it in `Plan::build`, a knob in `MainComponent`, and a line in
 `toXml` / `applyXml` and `Note::identicalTo` (undo compares notes with it: a field missing there is an edit that undo cannot see).
 
-**The fields of Note, and where each one lives.** `target`, `drift`, `vibrato`, `formant`, `gainDb`, `transition` (the start-of-note window of Plan.h, 40 ms).
+**The fields of Note, and where each one lives.** `target`, `drift`, `vibrato`, `formant`, `gainDb`, `transition` (the window around a note's start in Plan.h, 40 ms each way; before the start only where the voice goes on, and less inside a short note).
 Each is read by `Plan::build` (the only use), set by a knob in `MainComponent`, written and read by `Session::toXml` / `applyXml` (an older project without
 the attribute opens at the default), compared by `Note::identicalTo` (undo and "unsaved"), reset by `Note::reset()` and carried by COPY / PASTE (`NoteSettings`).
 A field added later is in all of these, or undo, saved state or paste will miss it. The default of every field must plan exactly as before the field existed.
@@ -20,7 +20,8 @@ The limits of `missed::laxer` and `kMinConfidence` were set by measurement (test
 **A slide has a pitch.** The tracker's 32 ms window holds several pitches at once in a fast slide and finds none, and a frame without a pitch is never moved: the slide stayed where it
 was sung between two moved notes (a man's ornaments, 10 slides in 3 s). So `followSlide` looks at every gap of up to 150 ms between two voiced stretches again with a window of about one
 period. It fills the whole gap or none of it: the mean likeness from one period to the next (each window without its own mean, or a DC offset
-would be alike everywhere) has to be 0.6, which hiss does not reach (test [1]).
+would be alike everywhere) has to be 0.6, which hiss does not reach (test [1]). And the gap
+may not be more than 13 dB quieter than the notes around it: a voice goes on through a slide, mains hum is what is left without one.
 
 **Untouched is bit-exact.** A frame is `active` (resynthesised) only if its planned shift is above `Plan::activeCents` or its formant moved; everything else is copied
 from the source. Do not "simplify" this to running the PSOLA everywhere with a ratio of 1: it would change every sample of the take and the tests [3] and the UiCheck

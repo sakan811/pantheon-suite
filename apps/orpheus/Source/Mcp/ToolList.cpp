@@ -69,7 +69,7 @@ juce::var McpServer::tools()
                     { { "notes", which }, { "pitch", prop ("string", "The pitch to play: a note (A3, C#4, Bb3) on the song's tuning, or a MIDI number (57.2)") }, { "shift_cents", prop ("number", "Or: this far from where it was sung, -2400 to 2400") },
                       { "drift", prop ("number", "0-1: how much of the slow wander is taken out (0 as sung)") }, { "vibrato", prop ("number", "0-2: times the sung vibrato (1 as sung, 0 flat)") },
                       { "formant", prop ("number", "-12 to 12 semitones: vowel colour, the pitch stays") }, { "gain_db", prop ("number", "-12 to 12") },
-                      { "transition", prop ("number", "0-1: how much of the sung slide into the note comes back in its first 40 ms") } }, { "notes" }));
+                      { "transition", prop ("number", "0-1: how much of the sung slide into the note comes back, 40 ms each side of its start") } }, { "notes" }));
     list.add (tool ("reset_notes", "Puts notes back to how they were sung; without 'notes', all of them.", { { "notes", which } }));
     list.add (tool ("split_note", "Cuts the note at a time in two (20 ms at least on both sides). For two sung notes read as one.", { { "at_seconds", prop ("number", "Where to cut") } }, { "at_seconds" }));
     list.add (tool ("merge_notes", "Joins a note with the one after it. For one sung note read as two.", { { "note", prop ("integer", "The first of the two") } }, { "note" }));
