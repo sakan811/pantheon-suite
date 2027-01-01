@@ -46,6 +46,8 @@ See [Quick launch](../../README.md#quick-launch) to build and run Olympus (optio
 
 **Loop takes.** With the loop on and layered clips, `REC` records each pass of the loop as a take, one on top of the last. `TAKES` on the track header opens a lane per take: a drag across a take's lane comps that range, and a click on its `Take N` label puts that take on top.
 
+**Inputs.** Choose the input device in `AUDIO`: its first two inputs are switched on, the others under "Active input channels".
+
 **MIDI keyboards.**
 
 - Turn on the keyboard's MIDI input in `AUDIO` (every MIDI input the device lists is on by default), arm a MIDI track and play it: it sounds live even while stopped.

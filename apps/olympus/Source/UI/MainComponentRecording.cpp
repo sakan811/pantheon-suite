@@ -120,8 +120,32 @@ void MainComponent::deviceChanged()
     repaint();
 }
 
+std::optional<juce::AudioDeviceManager::AudioDeviceSetup> MainComponent::inputsSwitchedOn (const juce::AudioDeviceManager::AudioDeviceSetup& now, const juce::String& last, int deviceInputs)
+{
+    if (now.inputDeviceName.isEmpty() || now.inputDeviceName == last || deviceInputs <= 0) return std::nullopt;
+    // channels the user chose stay; the device manager's own default is as many as the device before had (none at first, one after a mono one)
+    const int wanted = juce::jmin (2, deviceInputs), have = now.inputChannels.countNumberOfSetBits();
+    if (now.useDefaultInputChannels ? have >= wanted : have > 0) return std::nullopt;
+    auto on = now;
+    on.useDefaultInputChannels = false;
+    on.inputChannels.setRange (0, wanted, true);
+    return on;
+}
+
+void MainComponent::switchOnInputs()
+{
+    if (auto* current = opts.audioDevice ? deviceManager.getCurrentAudioDevice() : nullptr)
+    {
+        const auto setup = deviceManager.getAudioDeviceSetup();
+        const auto on = inputsSwitchedOn (setup, std::exchange (lastInputDevice, setup.inputDeviceName), current->getInputChannelNames().size());
+        if (on)
+            if (const auto error = deviceManager.setAudioDeviceSetup (*on, true); error.isNotEmpty()) showError ("The inputs of '" + on->inputDeviceName + "' could not be switched on: " + error);
+    }
+}
+
 void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
 {
+    switchOnInputs();
     deviceChanged();
     if (opts.audioDevice)
         enableMidiInputs();   // the device list may have changed: a new MIDI input is switched on too
@@ -259,7 +283,8 @@ bool MainComponent::startRecording()
     if (! device.running)
         error = "No audio device is running: choose the input and output device with Audio.";
     else if (device.inputs == 0 && audioArmed)
-        error = "The audio device has no input channels: choose an input device with Audio.";
+        error = device.inputName.isEmpty() ? juce::String ("The audio device has no input channels: choose an input device with Audio.")
+                                           : "All input channels of '" + device.inputName + "' are off: switch one on with Audio.";
     if (error.isNotEmpty())
     {
         showError (error);

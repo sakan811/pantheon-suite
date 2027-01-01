@@ -381,6 +381,9 @@ MainComponent::MainComponent (Options options) : opts (options)
             saved->setAttribute ("audioInputDeviceName", "");
         }
         const auto error = deviceManager.initialise (0, 2, saved.get(), true);
+        // an input device saved without its channels was chosen before choosing one switched them on: they are switched on now; saved channels, none included, stay
+        if (saved != nullptr && saved->hasAttribute ("audioDeviceInChans")) lastInputDevice = deviceManager.getAudioDeviceSetup().inputDeviceName;
+        switchOnInputs();
         deviceManager.addAudioCallback (&io);
         deviceManager.addChangeListener (this);
         enableMidiInputs();
