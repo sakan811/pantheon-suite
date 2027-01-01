@@ -27,7 +27,7 @@ The checks open no native dialog, menu or audio device, so what needs one is a `
 
 ## olympus
 
-- [ ] **df39** hand: Listen: play clips, the metronome, dithered exports and a stretched clip of real music, and the monitor chain, and read the loudness meter beside them.
+- [ ] **df39** hand: Listen: play clips, the metronome, dithered exports and a stretched clip of real music, and the monitor chain, and read the loudness meter beside them. Waits: the user's ears: clips of it (playback, metronome, a stretch, a dithered 16-bit export) are on the listening page. Measured, 1 January 2027: the app's output is the file to 16 bits, its loudness meter agrees with another one. Left beside them: the monitor chain
 - [ ] **8c0f** hand: Record from a real interface and from a MIDI keyboard (the first use shows the microphone prompt): the take lands in place, minus the latency. Punch, loop recording, comping and input monitoring too. Waits: a real interface and keyboard, punch, loop, comping and monitoring. Seen on Linux through a virtual cable, 1 January 2027: a take is moved by exactly the latency the device reports, all 14 clicks by the same
 - [ ] **459a** hand: **PLUGINS > Sounds I have**, with a real instrument that is only partly owned: the dialog fits its text, and the server refuses a preset of a missing sound (what names the plugin gives its presets decides that).
 - [ ] **97aa** hand: Save over another project's file, chosen in the system's own dialog: it asks first. (A name typed without its extension, and a file the server changed, are checked by `OlympusUiCheck` 68 and 37.) Waits: the same once on a Mac. Seen on Linux, 1 January 2027: the system dialog asks, Cancel leaves the file, Replace writes it
