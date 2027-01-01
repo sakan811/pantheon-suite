@@ -189,6 +189,15 @@ void missingAudioChecks()
 void projectValidationChecks()
 {
     std::printf ("[49] Project validation: readClip paths, NaN/Inf/fade/loopOn on load, and readAudio sampleRate/length checks\n");
+    {
+        // a project saved before any device or file gave it a rate (the server's own empty project) opens without a word
+        const auto f = tempFolder().getChildFile ("no-rate.olympus");
+        Session empty, back, odd;
+        juce::String err;
+        test::check (empty.save (f, err) && back.load (f, err) && back.warnings.isEmpty() && ! (back.sampleRate > 0.0), "an empty project without a rate opens with no warning: " + err + back.warnings.joinIntoString ("; "));
+        f.replaceWithText (f.loadFileAsString().replace ("sampleRate=\"0.0\"", "sampleRate=\"12\""));
+        test::check (odd.load (f, err) && odd.warnings.joinIntoString ("; ").contains ("saved sample rate '12'"), "... and a rate no device runs at is still said: " + odd.warnings.joinIntoString ("; "));
+    }
     const auto dir = tempFolder().getChildFile ("proj-val");
     dir.deleteRecursively();
     dir.createDirectory();
