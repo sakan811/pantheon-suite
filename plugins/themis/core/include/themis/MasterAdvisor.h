@@ -538,12 +538,11 @@ inline MasterAdvice advise (const MasterInputs& in)
         }
 
         // Only the low end is held to steady section to section: the highs follow the arrangement.
-        if (const auto low = history::analyseLowSections (frames, numFrames); low.have)
+        if (const auto low = history::analyseSwing (frames, numFrames); low.haveLow)
         {
-            const Level level = low.swingDb > history::kSectionWarnDb ? Level::warn : Level::good;
-            check (level);
-            if (level != Level::good)
-                out.items.push_back (make (level, Topic::swing, format ("Even out the low end between sections: it moves %.0f dB", static_cast<double> (low.swingDb)),
+            check (low.level);
+            if (low.level != Level::good)
+                out.items.push_back (make (low.level, Topic::swing, format ("Even out the low end between sections: it moves %.0f dB", static_cast<double> (low.lowDb)),
                                            "The level of 20 - 120 Hz differs a lot from one stretch of a few seconds to the next. If a section is meant to lose its bass that is fine; if not, match the bass level between verse and chorus.",
                                            master::soloLow()));
         }

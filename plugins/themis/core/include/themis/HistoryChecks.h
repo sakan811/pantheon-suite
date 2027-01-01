@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <string>
 #include <vector>
 
 namespace themis
@@ -22,10 +23,6 @@ namespace themis
 namespace history
 {
 inline constexpr int kMinFrames = 12; // ~1 s of frames: less than this is not worth a verdict
-
-// How much a range's level moves over the window (90th minus 10th percentile): beyond this the low end, say, is
-// not holding steady from section to section.
-inline constexpr float kSwingWarnDb = 6.0f, kSwingBadDb = 10.0f;
 
 // Left/right level difference.
 inline constexpr float kBalanceWarnDb = 0.5f, kBalanceBadDb = 1.5f;
@@ -86,111 +83,118 @@ float meanPowerDb (const FrameStats* frames, int n, Value&& value)
     return count > 0 ? static_cast<float> (powerToDb (sum / count, 1.0e-12)) : kHistoryFloorDb;
 }
 
-// ---- the low end between sections (the plan) -----------------------------------------------------
-// The level of 20 - 120 Hz over stretches of about 4 s: long enough that the notes and the kick in them average out, which a single frame
-// does not do. Measured on ten finished recordings and copies of them with the bass 8 dB up every other 12 s: where there is real bass the
-// sound ones move by up to 4.8 dB, and four of the five faulty ones by 5.6 dB or more. Without real bass any piece moves far more, so there
-// is no verdict.
+// ---- level between sections (the BANDS tab, and the plan's item for the low end) ------------------
+// The level of each range over stretches of about 4 s: long enough that the notes and the kick in them average out, which a single frame does
+// not do. Only the low end is judged, because the other ranges follow the arrangement (by 6 to 9 dB in three of ten finished recordings).
+// Its limit was measured on those ten and on copies with the bass 8 dB up every other 12 s: where there is real bass the sound ones move by up
+// to 4.8 dB, and four of the five faulty ones by 5.6 dB or more. Without real bass any piece moves far more, so there is no verdict.
 inline constexpr int kSectionFrames = 47, kMinSections = 6;
 inline constexpr float kSectionWarnDb = 5.5f;
-inline constexpr float kRealBassDb = -7.0f;     // the low range's mean power against the whole spectrum's
+inline constexpr float kRealPartDb = -7.0f;      // a range's mean power against the whole spectrum's: under this it is no real part of the sound
 inline constexpr float kSoundingRangeDb = 50.0f; // a frame this far under the loudest one is a gap
 inline constexpr float kSectionRangeDb = 10.0f;  // a stretch this far under the loudest one is a fade or a quiet opening, not a section to match
 
-struct LowSections
+struct SwingReport
 {
     bool have = false;
-    float swingDb = 0.0f; // 90th minus 10th percentile of the stretches
+    bool heardEnough = false; // without `have`: there was sound for long enough, but too little of it near the loudest stretch
+    // Of the ranges that are a real part of the sound (there is always one); a swing is the 90th minus the 10th percentile of the stretches.
+    int widest = 0;
+    float swingDb = 0.0f;
+    int steadiest = 0;
+    float steadiestDb = 0.0f;
+    // The low range, when it is one of them: the only one with a verdict.
+    bool haveLow = false;
+    float lowDb = 0.0f;
+    Level level = Level::good;
 };
 
-inline LowSections analyseLowSections (const FrameStats* frames, int n)
+inline SwingReport analyseSwing (const FrameStats* frames, int n)
 {
     const auto whole = [] (const FrameStats& f) { return f.energy (Signal::stereo, kAllRanges); };
     float loudest = kHistoryFloorDb;
     for (int i = 0; i < n; ++i)
         loudest = std::max (loudest, whole (frames[i]));
 
-    struct Stretch { double low = 0.0, all = 0.0; };
-    std::vector<Stretch> stretches;
-    Stretch now;
+    using Powers = std::array<double, kNumEnergyColumns>;
+    std::vector<Powers> stretches;
+    Powers now {};
     double top = 0.0;
     int count = 0;
     for (int i = 0; i < n; ++i)
     {
         if (!hasLevel (whole (frames[i])) || whole (frames[i]) < loudest - kSoundingRangeDb)
             continue;
-        now.low += dbToPower (frames[i].energy (Signal::stereo, 0));
-        now.all += dbToPower (whole (frames[i]));
+        for (int c = 0; c < kNumEnergyColumns; ++c)
+            now[static_cast<size_t> (c)] += dbToPower (frames[i].energy (Signal::stereo, c));
         if (++count == kSectionFrames)
         {
             stretches.push_back (now);
-            top = std::max (top, now.all);
+            top = std::max (top, now[kAllRanges]);
             now = {};
             count = 0;
         }
     }
-
-    std::vector<double> levels;
-    double low = 0.0, all = 0.0;
-    for (const auto& s : stretches)
-    {
-        if (s.all < top * dbToPower (-kSectionRangeDb))
-            continue;
-        low += s.low;
-        all += s.all;
-        levels.push_back (powerToDb (s.low / kSectionFrames, 1.0e-12));
-    }
-
-    LowSections r;
-    if (static_cast<int> (levels.size()) < kMinSections || low < all * dbToPower (kRealBassDb))
-        return r;
-    std::sort (levels.begin(), levels.end());
-    // Between the two nearest values: with so few of them, the nearest one alone would weigh the loud end and the quiet end differently.
-    const auto at = [&] (double q) {
-        const double x = q * static_cast<double> (levels.size() - 1);
-        const auto k = std::min (static_cast<size_t> (x), levels.size() - 2);
-        return levels[k] + (x - static_cast<double> (k)) * (levels[k + 1] - levels[k]);
-    };
-    r.have = true;
-    r.swingDb = static_cast<float> (at (0.9) - at (0.1));
-    return r;
-}
-
-// ---- level over time (BANDS) -----------------------------------------------------------------
-struct SwingReport
-{
-    bool have = false;
-    int widest = 0;       // range that moves most
-    float swingDb = 0.0f; // its swing
-    int steadiest = 0;
-    float steadiestDb = 0.0f;
-    Level level = Level::good;
-};
-
-inline SwingReport analyseSwing (const FrameStats* frames, int n)
-{
     SwingReport r;
-    if (n < kMinFrames)
+    r.heardEnough = static_cast<int> (stretches.size()) >= kMinSections;
+    stretches.erase (std::remove_if (stretches.begin(), stretches.end(), [top] (const Powers& p) { return p[kAllRanges] < top * dbToPower (-kSectionRangeDb); }),
+                     stretches.end());
+
+    if (static_cast<int> (stretches.size()) < kMinSections)
         return r;
     for (int c = 0; c < kNumEnergyRanges; ++c)
     {
-        const auto s = summarise (frames, n, [c] (const FrameStats& f) { return f.energy (Signal::stereo, c); });
-        if (s.n < kMinFrames)
+        double sum = 0.0, all = 0.0;
+        std::vector<double> levels;
+        for (const auto& p : stretches)
+        {
+            const double x = p[static_cast<size_t> (c)];
+            sum += x;
+            all += p[kAllRanges];
+            levels.push_back (powerToDb (x / kSectionFrames, 1.0e-12));
+        }
+        if (sum < all * dbToPower (kRealPartDb))
             continue;
-        if (!r.have || s.swingDb() > r.swingDb)
+        std::sort (levels.begin(), levels.end());
+        // Between the two nearest values: with so few of them, the nearest one alone would weigh the loud end and the quiet end differently.
+        const auto at = [&] (double q) {
+            const double x = q * static_cast<double> (levels.size() - 1);
+            const auto k = std::min (static_cast<size_t> (x), levels.size() - 2);
+            return levels[k] + (x - static_cast<double> (k)) * (levels[k + 1] - levels[k]);
+        };
+        const auto swing = static_cast<float> (at (0.9) - at (0.1));
+        if (c == 0)
+        {
+            r.haveLow = true;
+            r.lowDb = swing;
+            r.level = swing > kSectionWarnDb ? Level::warn : Level::good;
+        }
+        if (!r.have || swing > r.swingDb)
         {
             r.widest = c;
-            r.swingDb = s.swingDb();
+            r.swingDb = swing;
         }
-        if (!r.have || s.swingDb() < r.steadiestDb)
+        if (!r.have || swing < r.steadiestDb)
         {
             r.steadiest = c;
-            r.steadiestDb = s.swingDb();
+            r.steadiestDb = swing;
         }
         r.have = true;
     }
-    r.level = translation::classify (r.swingDb, kSwingWarnDb, kSwingBadDb);
     return r;
+}
+
+// What the BANDS tab says of it.
+inline std::string swingText (const SwingReport& r)
+{
+    if (!r.have)
+        return r.heardEnough ? "Too few stretches are near the loudest one in level to compare sections." : "Comparing sections takes about 25 s of sound.";
+    if (r.level != Level::good)
+        return format ("LOW moves %.1f dB between sections: match the bass level if that is not meant.", static_cast<double> (r.lowDb));
+    if (r.widest == r.steadiest)
+        return format ("%s moves %.1f dB between sections.", kEnergyRanges[r.widest].name, static_cast<double> (r.swingDb));
+    return format ("%s moves most: %.1f dB between sections; %s is steadiest at %.1f dB.", kEnergyRanges[r.widest].name, static_cast<double> (r.swingDb),
+                   kEnergyRanges[r.steadiest].name, static_cast<double> (r.steadiestDb));
 }
 
 // ---- mid / side (width) ----------------------------------------------------------------------
@@ -363,10 +367,10 @@ inline CrestReport analyseCrest (const FrameStats* frames, int n)
 // ---- loudness over time (LOUDNESS) -----------------------------------------------------------
 // Rules of thumb. The zone is a band of +/- kLoudnessZoneLu around the delivery target: 1 LU is a suggested width for "on
 // target", not a standard. A master spends time outside it on purpose sometimes, so the verdict only warns when most of the
-// window is outside, or when the sections spread widely (the same spread as the BANDS swing).
+// window is outside, or when the sections spread widely.
 inline constexpr float kLoudnessZoneLu = 1.0f;
 inline constexpr float kLoudnessOutsideWarnShare = 0.5f; // warn when more than this share of the time is outside the zone
-inline constexpr float kLoudnessSpreadWarnLu = kSwingWarnDb;
+inline constexpr float kLoudnessSpreadWarnLu = 6.0f;
 
 struct LoudnessReport
 {

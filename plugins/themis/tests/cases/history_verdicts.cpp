@@ -54,20 +54,46 @@ static std::vector<FrameStats> framesWith (int n, const std::function<void (int,
     return v;
 }
 
-TEST (history_swing_names_the_range_that_moves_most)
+TEST (history_swing_names_the_range_that_moves_most_between_sections)
 {
-    const auto frames = framesWith (200, [] (int i, FrameStats& f) {
-        for (auto& signal : f.energyDb)
-            signal.fill (-30.0f);
-        f.energy (Signal::stereo, 1) = (i / 20) % 2 == 0 ? -30.0f : -42.0f; // LOW-MID alternates by 12 dB between sections
-        f.energy (Signal::stereo, 0) = -30.0f + 0.5f * static_cast<float> (i % 3);
-    });
-    const auto r = history::analyseSwing (frames.data(), 200);
-    CHECK (r.have && r.widest == 1 && r.steadiest != 1);
-    CHECK_NEAR (r.swingDb, 12.0, 0.1);
-    CHECK (r.level == Level::bad);
-    CHECK (r.steadiestDb < history::kSwingWarnDb);
-    CHECK (!history::analyseSwing (frames.data(), 3).have); // too little to judge
+    constexpr int n = 12 * history::kSectionFrames;
+    const auto section = [] (int i) { return i / (2 * history::kSectionFrames) % 2; };
+    const auto make = [&] (float low, float lowStep, float lowMidStep, float highStep) {
+        return framesWith (n, [&] (int i, FrameStats& f) {
+            for (auto& signal : f.energyDb)
+                signal.fill (-60.0f);
+            const float note = i % 2 ? 2.0f : -8.0f; // from frame to frame everything moves by 10 dB, and that is no section
+            f.energy (Signal::stereo, 0) = low + note + lowStep * static_cast<float> (section (i));
+            f.energy (Signal::stereo, 1) = -30.0f + note + lowMidStep * static_cast<float> (section (i));
+            f.energy (Signal::stereo, 3) = -50.0f + note + highStep * static_cast<float> (section (i)); // no real part of the sound
+            f.energy (Signal::stereo, kAllRanges) = -26.0f + note;
+        });
+    };
+    auto frames = make (-30.0f, 1.0f, 7.0f, 15.0f);
+    auto r = history::analyseSwing (frames.data(), n);
+    CHECK (r.have && r.widest == 1 && r.steadiest == 0 && r.haveLow);
+    CHECK_NEAR (r.swingDb, 7.0, 0.2); // a stretch is an odd number of frames, so the notes do not average out exactly
+    CHECK_NEAR (r.lowDb, 1.0, 0.2);
+    CHECK (r.level == Level::good); // the arrangement moves it: shown, not judged
+    CHECK (history::swingText (r).rfind ("LOW-MID moves most: 7.", 0) == 0 && history::swingText (r).find ("; LOW is steadiest at 1.") != std::string::npos);
+    r = history::analyseSwing (frames.data(), history::kMinSections * history::kSectionFrames - 1); // too little to compare
+    CHECK (!r.have && !r.haveLow && history::swingText (r).find ("25 s") != std::string::npos);
+
+    frames = make (-30.0f, -6.0f, 0.0f, 0.0f);
+    r = history::analyseSwing (frames.data(), n);
+    CHECK (r.haveLow && r.widest == 0 && r.level == Level::warn);
+    CHECK (history::swingText (r).rfind ("LOW moves ", 0) == 0 && history::swingText (r).find ("match the bass level") != std::string::npos);
+
+    frames = make (-45.0f, -6.0f, 0.0f, 0.0f); // the same step in a low range that is hardly there
+    r = history::analyseSwing (frames.data(), n);
+    CHECK (r.have && !r.haveLow && r.widest == 1 && r.steadiest == 1 && r.level == Level::good);
+    CHECK (history::swingText (r).rfind ("LOW-MID moves ", 0) == 0 && history::swingText (r).find ("steadiest") == std::string::npos);
+
+    for (int i = 4 * history::kSectionFrames; i < n; ++i) // a short loud part and a long one 12 dB under it: enough sound, too little to compare
+        for (int c = 0; c < kNumEnergyColumns; ++c)
+            frames[static_cast<size_t> (i)].energy (Signal::stereo, c) -= 12.0f;
+    r = history::analyseSwing (frames.data(), n);
+    CHECK (!r.have && r.heardEnough && history::swingText (r).find ("Too few stretches") == 0);
 }
 
 TEST (history_width_uses_the_mono_fold_limits)

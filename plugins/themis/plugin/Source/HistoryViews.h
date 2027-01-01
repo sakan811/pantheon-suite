@@ -648,19 +648,18 @@ private:
         Tab t { "BANDS",
                 "Energy of the stereo signal (mid + side) in each frequency range over the last minute, in dB re full scale; the dashed line "
                 "is the whole spectrum. Unlike the tonal curve this is absolute: it follows the loudness of the programme.\n\n"
-                "The verdict names the range whose level moves most between sections (10th to 90th percentile). Past about 6 dB the "
-                "range is not holding steady, which matters most for the low end. That limit is a rule of thumb, not a target: a "
-                "master can be dynamic on purpose.",
+                "The verdict line compares stretches of about 4 s (10th to 90th percentile, fades left out) and names the range that moves "
+                "most of those that are a real part of the sound. Only the low end gets a verdict, the same as the plan's, when there is real "
+                "bass: past " + juce::String (themis::history::kSectionWarnDb, 1) + " dB it is not holding steady. The other ranges follow the "
+                "arrangement. A master can be dynamic on purpose.",
                 dbAxis() };
         t.series = { range (0, palette::blue), range (1, palette::orange), range (2, palette::aqua), range (3, palette::yellow),
                      { "ALL", colours::text.withAlpha (0.8f), [] (const themis::FrameStats& f, int) { return f.energy (themis::Signal::stereo, themis::kAllRanges); }, true } };
         t.verdict = [] (const themis::FrameStats* f, int n, int) -> Verdict {
             const auto r = themis::history::analyseSwing (f, n);
-            if (!r.have)
+            if (n < themis::history::kMinFrames)
                 return Verdict {};
-            return Verdict { juce::String (themis::kEnergyRanges[r.widest].name) + " moves most: " + juce::String (r.swingDb, 1) + " dB between sections; "
-                                 + themis::kEnergyRanges[r.steadiest].name + " is steadiest at " + juce::String (r.steadiestDb, 1) + " dB.",
-                             r.level };
+            return Verdict { juce::String (themis::history::swingText (r)), r.level, r.haveLow }; // without real bass there is nothing to judge
         };
         return t;
     }

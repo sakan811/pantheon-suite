@@ -92,7 +92,7 @@ TEST (advisor_reads_the_low_end_dynamics_and_the_history)
             ramp.frames[i].energy (Signal::stereo, 0) = -32.0f - 15.0f * std::max (0.0f, into);
             ramp.frames[i].energy (Signal::stereo, kAllRanges) = -30.0f - 15.0f * std::max (0.0f, into);
         }
-        CHECK (pick (ramp, Topic::swing) == nullptr && history::analyseLowSections (ramp.frames.data(), static_cast<int> (ramp.frames.size())).have);
+        CHECK (pick (ramp, Topic::swing) == nullptr && history::analyseSwing (ramp.frames.data(), static_cast<int> (ramp.frames.size())).haveLow);
         auto faded = in; // steady lows, and a fade to near nothing that is no section
         for (size_t i = 0; i < faded.frames.size(); ++i)
         {
@@ -100,7 +100,7 @@ TEST (advisor_reads_the_low_end_dynamics_and_the_history)
             faded.frames[i].energy (Signal::stereo, 0) = -32.0f + fade;
             faded.frames[i].energy (Signal::stereo, kAllRanges) = -30.0f + fade;
         }
-        CHECK (pick (faded, Topic::swing) == nullptr && history::analyseLowSections (faded.frames.data(), static_cast<int> (faded.frames.size())).have);
+        CHECK (pick (faded, Topic::swing) == nullptr && history::analyseSwing (faded.frames.data(), static_cast<int> (faded.frames.size())).haveLow);
     }
 
     for (auto& f : frames)
