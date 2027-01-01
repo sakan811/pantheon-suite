@@ -238,7 +238,7 @@ private:
     }
 
     // A clip of the arrangement, or one inside the clips `around` it: down to the audio file it plays.
-    void readClip (const juce::XmlElement& c, bool beats, Track& tr, std::vector<ClipLevel> around, const juce::String& nameAround)
+    void readClip (const juce::XmlElement& c, bool beats, Track& tr, std::vector<ClipLevel> around, const juce::String& nameAround, bool alone = false)
     {
         const auto name = nameAttr (c, nameAround.isNotEmpty() ? nameAround : tr.name);
         const auto label = "'" + name + "' on '" + tr.name + "'";
@@ -276,10 +276,16 @@ private:
         if (around.size() >= 16) { out.skipped.add ("clip " + label + " (too many clips inside each other)"); return; }
         // a crossfade is a fade of a negative time
         if (numberAttr (c, "fadeInTime", 0.0) != 0.0 || numberAttr (c, "fadeOutTime", 0.0) != 0.0) out.skipped.add ("the fades of the clip " + label);
+        if (alone && file != nullptr && contradictsItsLength (level, around.back()))
+        {
+            out.skipped.add ("the length of the clip " + label + " (the file gives " + juce::String (*level.duration, 3) + (beats ? " beats" : " s") + " beside an end at " + juce::String (*level.playStop, 1)
+                             + (level.contentInBeats ? " beats" : " s") + " of its recording: it comes in up to that end)");
+            level.duration.reset();
+        }
         around.push_back (level);
         if (file == nullptr)
         {
-            for (const auto* i : inner->getChildWithTagNameIterator ("Clip")) readClip (*i, inBeats (*inner, "timeUnit", level.contentInBeats), tr, around, name);
+            for (const auto* i : inner->getChildWithTagNameIterator ("Clip")) readClip (*i, inBeats (*inner, "timeUnit", level.contentInBeats), tr, around, name, inner->getNumChildElements() == 1);
             return;
         }
 
@@ -304,6 +310,17 @@ private:
             out.skipped.add ("warp markers of the clip on '" + tr.name + "'");
         clip.levels = std::move (around);
         tr.clips.push_back (std::move (clip));
+    }
+
+    // One program wrote its only recording, over a clip of 764 beats, with a duration of 0.435 beats beside a playStop of 260.7 s: read as written,
+    // a whole song is a click. So where a clip lies alone in another and both its own end and the clip around it are a hundred times its duration, the
+    // duration is what is wrong. A slice among others, and one that is repeated, are short on purpose.
+    bool contradictsItsLength (const ClipLevel& level, const ClipLevel& outer) const
+    {
+        constexpr double kTimes = 100.0;
+        if (! level.duration || ! level.playStop || level.loopEnd || outer.loopEnd || ! outer.duration) return false;
+        const double length = beatsOf (0.0, *level.duration, level.timeInBeats) * kTimes;
+        return beatsOf (0.0, *level.playStop - level.playStart, level.contentInBeats) > length && beatsOf (0.0, *outer.duration, outer.timeInBeats) > length;
     }
 
     // The warp markers of a clip. False, with the clip named, when they give no way through the audio.
