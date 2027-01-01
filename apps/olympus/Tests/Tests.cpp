@@ -89,6 +89,7 @@ void undoChecks();
 void fixChecks();
 void monitorChecks();
 void monitorStateChecks();
+void bypassFadeChecks();
 void recorderChecks();
 void finishChecks();
 void recordSettingsChecks();
@@ -213,6 +214,7 @@ int main (int argc, char* argv[])
         { "undoChecks", undoChecks },
         { "fixChecks", fixChecks },
         { "monitorChecks", monitorChecks },
+        { "bypassFadeChecks", bypassFadeChecks },
         { "monitorStateChecks", monitorStateChecks },
         { "recorderChecks", recorderChecks },
         { "finishChecks", finishChecks },

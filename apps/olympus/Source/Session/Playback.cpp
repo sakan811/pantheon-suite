@@ -102,9 +102,12 @@ void Session::processBlock (juce::AudioBuffer<float>& out, juce::int64 start)
         for (auto& t : tracks)
         {
             clearDelayLines (*t);
+            t->settleSlots();   // a bypass switched while stopped is there at once
             if (resetSynths && t->synth != nullptr)
                 t->synth->reset();
         }
+        for (auto& s : masterChain)
+            s->settle();
         clickDelay.clear();
     }
     const bool wasFallback = rolling && lastBlockWasFallback;
@@ -128,7 +131,7 @@ void Session::processBlock (juce::AudioBuffer<float>& out, juce::int64 start)
     const int channels = juce::jmin (2, out.getNumChannels());
     bool hasMasterPlugin = false;
     for (const auto& s : masterChain)
-        if (s->instance != nullptr && ! s->bypass) { hasMasterPlugin = true; break; }
+        if (s->instance != nullptr) { hasMasterPlugin = true; break; }   // a bypassed one too: its switch crosses over in processSlot
     for (int done = 0; done < n; done += kBlockSize)
     {
         const int count = juce::jmin (kBlockSize, n - done);
@@ -517,13 +520,57 @@ void Session::processBlockFromSnapshot (juce::AudioBuffer<float>& out, juce::int
         liveLoudness.pushLater (out.getReadPointer (0), out.getReadPointer (channels > 1 ? 1 : 0), n);
 }
 
-void Session::processSlot (Slot& s, juce::AudioBuffer<float>& buf, juce::MidiBuffer& midi)
+void Session::processSlot (Slot& s, juce::AudioBuffer<float>& buf, juce::MidiBuffer& midi, bool replaces)
 {
-    if (s.bypass || s.instance == nullptr)
+    if (s.instance == nullptr)
         return;
-    if (s.tap != nullptr) s.tap->input (buf);
+    const float target = s.bypass ? 0.0f : 1.0f;
+    if (s.heard < 0.0f)
+        s.heard = target;
+    if (s.bypass && s.heard <= 0.0f)
+    {
+        if (s.runIn >= 0) s.dryDelay.clear();   // it holds the moment the plugin went off
+        s.runIn = -1;
+        return;
+    }
+    const int n = buf.getNumSamples();
+    const int channels = juce::jmin (2, buf.getNumChannels());
+    if (s.heard == target || s.fadeScratch.getNumSamples() < n)
+    {
+        s.heard = target;
+        if (s.bypass)
+            return;
+        if (s.tap != nullptr) s.tap->input (buf);
+        runSlot (s, buf, midi);
+        if (s.tap != nullptr) s.tap->output (buf);
+        return;
+    }
+    const double rate = s.instance->getSampleRate() > 0.0 ? s.instance->getSampleRate() : 44100.0;
+    if (s.runIn < 0)
+        s.runIn = (int) (rate * Slot::kSwitchRunInSeconds) + s.latency();
+    const float step = (float) (1.0 / (rate * Slot::kSwitchFadeSeconds));
+    for (int ch = 0; ch < channels; ++ch)
+        s.fadeScratch.copyFrom (ch, 0, buf, ch, 0, n);
+    if (replaces)
+        buf.clear();
     runSlot (s, buf, midi);
-    if (s.tap != nullptr) s.tap->output (buf);
+    for (int i = 0; i < n; ++i)
+    {
+        if (s.bypass) s.heard = juce::jmax (0.0f, s.heard - step);
+        else if (s.runIn > 0) --s.runIn;
+        else s.heard = juce::jmin (1.0f, s.heard + step);
+        for (int ch = 0; ch < channels; ++ch)
+        {
+            const float without = s.fadeScratch.getSample (ch, i);
+            // nothing of the plugin while it is not heard, not even a NaN of it
+            buf.setSample (ch, i, s.heard > 0.0f ? without + s.heard * (buf.getSample (ch, i) - without) : without);
+        }
+    }
+    if (s.bypass && s.heard <= 0.0f)
+    {
+        s.dryDelay.clear();
+        s.runIn = -1;
+    }
 }
 
 void Session::runSlot (Slot& s, juce::AudioBuffer<float>& buf, juce::MidiBuffer& midi)
@@ -665,11 +712,21 @@ void Session::runChain (Track& t, juce::int64 start, int n, const juce::MidiBuff
                     t.live.update (*liveMidi, liveOffset, n);
                 t.live.keepOnly (t.activeNotes);
             }
-            if (t.instrument != nullptr && t.instrument->instance != nullptr && ! t.instrument->bypass)
+            // The track's own synth plays without an instrument, and under one that is switched: the two cross over in processSlot
+            bool pluginAcceptsMidi = false;
+            for (auto& s : t.chain)
+                pluginAcceptsMidi = pluginAcceptsMidi || (s->heardWhole() && s->instance->acceptsMidi());
+            const bool instrumentWhole = t.instrument != nullptr && t.instrument->heardWhole();
+            if (t.isMidi && t.synth != nullptr && ! instrumentWhole && ! pluginAcceptsMidi)
+            {
+                juce::AudioBuffer<float> synthView (t.scratch.getArrayOfWritePointers(), t.scratch.getNumChannels(), n);
+                t.synth->process (synthView, t.midi);
+            }
+            if (t.instrument != nullptr && t.instrument->instance != nullptr)
             {
                 for (const auto& lane : t.automation)
                 {
-                    if (! lane.enabled || lane.overriding || lane.points.empty() || lane.slotIndex != -1 || lane.paramIndex < 0)
+                    if (! t.instrument->runs() || ! lane.enabled || lane.overriding || lane.points.empty() || lane.slotIndex != -1 || lane.paramIndex < 0)
                         continue;
                     const auto& params = t.instrument->instance->getParameters();
                     if (juce::isPositiveAndBelow (lane.paramIndex, params.size()) && params[lane.paramIndex] != nullptr)
@@ -681,24 +738,7 @@ void Session::runChain (Track& t, juce::int64 start, int n, const juce::MidiBuff
                     t.scratch.clear (3, 0, n);
                 }
                 juce::AudioBuffer<float> instView (t.scratch.getArrayOfWritePointers(), t.scratch.getNumChannels(), n);
-                processSlot (*t.instrument, instView, t.midi);
-            }
-            else
-            {
-                bool pluginAcceptsMidi = false;
-                for (auto& s : t.chain)
-                {
-                    if (s->instance != nullptr && ! s->bypass && s->instance->acceptsMidi())
-                    {
-                        pluginAcceptsMidi = true;
-                        break;
-                    }
-                }
-                if (t.isMidi && t.synth != nullptr && ! pluginAcceptsMidi)
-                {
-                    juce::AudioBuffer<float> synthView (t.scratch.getArrayOfWritePointers(), t.scratch.getNumChannels(), n);
-                    t.synth->process (synthView, t.midi);
-                }
+                processSlot (*t.instrument, instView, t.midi, t.isMidi);
             }
         }
         juce::AudioBuffer<float> view (t.scratch.getArrayOfWritePointers(), t.scratch.getNumChannels(), n);

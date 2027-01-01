@@ -73,6 +73,7 @@ bool Session::renderNodeFirst (int ti, const BlockChunk& c)
         t.releasedNotes.reset();
         t.releasedChannels = 0;
         t.live = {};
+        t.settleSlots();
         // skipped: its delays must not come back with stale audio when it plays again
         if (t.delayDirty)
             clearDelayLines (t);

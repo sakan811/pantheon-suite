@@ -371,6 +371,7 @@ void masterBusFxChainChecks()
         test::check (std::abs (buf.getSample (0, 100) - expected) < 1e-4f,
                      test::fmt ("processBlock applies masterChain gain (got %.5f, expected %.5f)", buf.getSample (0, 100), expected));
         test::check (s.bypassMasterPlugin (0, true, err), "bypass master Test Gain");
+        s.requestDelayClear (false);   // as a start does: switched while stopped, it is there at once (bypassFadeChecks)
         s.processBlock (buf, 0);
         test::check (std::abs (buf.getSample (0, 100) - 0.25f) < 1e-4f, "bypassed masterChain passes unity");
     }

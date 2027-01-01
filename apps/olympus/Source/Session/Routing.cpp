@@ -291,6 +291,11 @@ void Session::prepareLocked (bool nonRealtime)
             s->instance->setPlayHead (&head);
         }
     }
+    // a render, and the playback after it, start with every bypass as it is set
+    for (auto& t : tracks)
+        t->settleSlots();
+    for (auto& s : masterChain)
+        s->settle();
     for (auto& s : monitor)
         ensureSlotDryScratch (*s);
     masterScratch.setSize (2, kBlockSize, false, true, false);

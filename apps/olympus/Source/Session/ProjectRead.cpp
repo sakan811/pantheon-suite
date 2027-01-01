@@ -1099,6 +1099,9 @@ void Session::ensureSlotDryScratch (Slot& s)
 {
     if (s.dryScratch.getNumChannels() < 2 || s.dryScratch.getNumSamples() < kBlockSize)
         s.dryScratch.setSize (2, kBlockSize, false, true, false);
-    s.dryDelay.setDelay (s.latency());
+    if (s.fadeScratch.getNumChannels() < 2 || s.fadeScratch.getNumSamples() < kBlockSize)
+        s.fadeScratch.setSize (2, kBlockSize, false, true, false);
+    // the plugin's own latency, bypassed or not: a slot that was switched off still runs while it fades out
+    s.dryDelay.setDelay (s.instance != nullptr ? juce::jmax (0, s.instance->getLatencySamples()) : 0);
 }
 } // namespace olympus
