@@ -119,6 +119,7 @@ in ──► 46 ms look-ahead ──┬──► YIN detect (~24 kHz LP copy, fu
 - **One voice at a time:** Not for chords, backing-vocal stacks, or full mixes.
 - **Fixed 46 ms latency:** Hosts compensate when mixing; monitoring while tracking adds `46 ms` delay (record dry).
 - **Auto key** handles major/minor only (~`6 s` to commit, ~`4 s` to follow a key change).
+- **Hard steps (`Speed` under `10 ms`):** while a new note waits for Note Hold, the voice stays on the held note and then steps once; more than `3` semitones away it goes to the note it is on, because a correction ends at `4` semitones. From `10 ms` up the voice is left as sung meanwhile, and the glide joins the two.
 - **Note Hold & Leap Hold:** Note Hold delays real changes by ~hold time (`0` switches immediately); **Leap Hold** is an opt-in non-standard choice shrinking whole-tone+ leaps to `1/5` (`100` to `200` cents).
 - **Octave-away glitches** pass through untouched unless they persist.
 

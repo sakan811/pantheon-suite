@@ -348,3 +348,46 @@ TEST (mono_fold_report_needs_no_target_or_device)
     CHECK (alone.lowMonoLossDb > 3.0f && alone.lowMonoLevel != Level::good);
     CHECK (alone.monoLossDb == full.monoLossDb && alone.lowMonoLossDb == full.lowMonoLossDb && alone.worstBand == full.worstBand);
 }
+
+TEST (mono_fold_without_a_mid_is_weighed_by_the_stereo_level)
+{
+    BandArray level {}, fold {};
+    for (int i = 0; i < BandGrid::kNum; ++i)
+    {
+        level[static_cast<size_t> (i)] = BandGrid::centreHz (i) < 1000.0 ? 0.0f : -100.0f; // hardly anything above 1 kHz
+        fold[static_cast<size_t> (i)] = BandGrid::centreHz (i) < 1000.0 ? -40.0f : 0.0f;   // and what is there survives
+    }
+    TranslationReport r;
+    addMonoFoldWithoutMid (r, level, fold);
+    CHECK (r.haveFold && r.noMid && r.worstBand >= 0 && BandGrid::centreHz (r.worstBand) < 1000.0);
+    CHECK_NEAR (r.monoLossDb, 40.0, 0.01);
+    CHECK_NEAR (r.lowMonoLossDb, 40.0, 0.01);
+
+    fold.fill (-120.0f); // nothing at all is left: a number, not "no loss"
+    TranslationReport gone;
+    addMonoFoldWithoutMid (gone, level, fold);
+    CHECK_NEAR (gone.monoLossDb, 100.0, 0.01);
+    CHECK (gone.monoLevel == Level::bad && gone.lowMonoLevel == Level::bad);
+
+    // A low end far below the rest cancels all the same: 60 dB down, with nothing of it left, is not "no loss".
+    for (int i = 0; i < BandGrid::kNum; ++i)
+        level[static_cast<size_t> (i)] = BandGrid::centreHz (i) < 200.0 ? -60.0f : 0.0f;
+    TranslationReport thin;
+    addMonoFoldWithoutMid (thin, level, fold);
+    CHECK_NEAR (thin.lowMonoLossDb, 100.0, 0.01);
+
+    // The plan leaves the cuts to the side out, which would silence such a sound, as long as the phase item says what to do.
+    MasterInputs in = cleanMaster();
+    in.translation = r;
+    in.havePhase = true;
+    in.phase.have = true;
+    in.phase.level = Level::bad;
+    in.phase.cause = PhaseCause::polarity;
+    CHECK (pick (in, Topic::phase) != nullptr);
+    CHECK (pick (in, Topic::monoFold) == nullptr && pick (in, Topic::lowEndMono) == nullptr);
+    in.phase.level = Level::good; // outside the range the phase check reads
+    CHECK (pick (in, Topic::monoFold) != nullptr && pick (in, Topic::lowEndMono) != nullptr);
+    in.phase.level = Level::bad;
+    in.translation.noMid = false; // with a mid the items stand beside each other as before
+    CHECK (pick (in, Topic::monoFold) != nullptr && pick (in, Topic::lowEndMono) != nullptr);
+}

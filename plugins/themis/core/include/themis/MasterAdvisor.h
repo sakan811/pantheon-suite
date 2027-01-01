@@ -423,17 +423,19 @@ inline MasterAdvice advise (const MasterInputs& in)
     if (in.translation.haveFold)
     {
         const auto& t = in.translation;
+        // A sound that is all side would be gone with the side cut or narrowed: what the phase item says is the one thing to do.
+        const bool phaseSaysIt = t.noMid && in.havePhase && in.phase.have && in.phase.level != Level::good;
         check (t.lowMonoLevel);
-        if (t.lowMonoLevel != Level::good)
+        if (t.lowMonoLevel != Level::good && ! phaseSaysIt)
             out.items.push_back (make (t.lowMonoLevel, Topic::lowEndMono,
                                        format ("Make the low end mono: high-pass the side channel around %.0f Hz", translation::kLowEndHz),
                                        format ("A mono sum loses %.1f dB below %.0f Hz. Bass and kick should sit in the middle: club systems and phones sum the low end to mono, and out-of-phase bass cancels there.",
                                               static_cast<double> (t.lowMonoLossDb), translation::kLowEndHz),
                                        master::soloSideLow()));
-        if (t.lowMonoLevel != Level::good)
+        if (t.lowMonoLevel != Level::good && ! phaseSaysIt)
             out.items.back().moves = { { EqMove::Kind::lowCut, EqMove::Place::side, static_cast<float> (translation::kLowEndHz), 0.0f, 0.7071f, 0.0f, 0.0f } };
         check (t.monoLevel);
-        if (t.monoLevel != Level::good)
+        if (t.monoLevel != Level::good && ! phaseSaysIt)
             out.items.push_back (make (t.monoLevel, Topic::monoFold, format ("Narrow the stereo image: a mono sum loses %.1f dB", static_cast<double> (t.monoLossDb)) + " (any limiter or EQ in your DAW)",
                                        format ("Reduce widening on the master or on the widest buses.%s", t.worstBand >= 0
                                                    ? format (" The worst band is %s (%.1f dB lost).", hzText (BandGrid::centreHz (t.worstBand)).c_str(), static_cast<double> (t.worstBandLossDb)).c_str()

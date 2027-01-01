@@ -293,6 +293,17 @@ inline std::vector<pdsp::WarpAnchor> stretchMap (juce::int64 sourceLength, doubl
     return map;
 }
 
+// The frames of the two settings: the fast one makes half as many, and a noisy sound then pulses a little with them. Both windows last 43 ms
+// at 48 kHz and at least 30 ms at any rate to 384 kHz, because one that holds less than a period of a low note (24 ms for a bass' lowest
+// string) breaks it up.
+inline pdsp::StretchSettings stretchSettings (bool fast, double rate)
+{
+    int times = 1;
+    while (times < 8 && 2048 * times < 0.03 * rate)
+        times *= 2;
+    return { 2048 * times, (fast ? 1024 : 512) * times };
+}
+
 // The rendered audio of a source under a map, pitch and setting. Pure: it touches no session state, so the caller may run it without the lock.
 inline std::shared_ptr<const juce::AudioBuffer<float>> renderStretched (const juce::AudioBuffer<float>& source,
                                                                          const std::vector<pdsp::WarpAnchor>& map, double pitch, bool fast, double rate)
@@ -301,14 +312,8 @@ inline std::shared_ptr<const juce::AudioBuffer<float>> renderStretched (const ju
     for (int ch = 0; ch < source.getNumChannels(); ++ch)
         channels.push_back (source.getReadPointer (ch));
     const juce::int64 length = source.getNumSamples();
-    pdsp::StretchSettings settings;
-    if (fast)
-    {
-        settings.fftSize = 1024;
-        settings.hop = 256;
-    }
     const auto transients = pdsp::attacksToProtect (channels, length, rate);
-    const auto out = pdsp::stretchAndShift (channels, length, map, transients, pitch, settings);
+    const auto out = pdsp::stretchAndShift (channels, length, map, transients, pitch, stretchSettings (fast, rate));
     const int outLength = out.empty() ? 0 : (int) out[0].size();
     auto buffer = std::make_shared<juce::AudioBuffer<float>> ((int) out.size(), outLength);
     for (std::size_t ch = 0; ch < out.size(); ++ch)
