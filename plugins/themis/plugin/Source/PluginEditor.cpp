@@ -151,8 +151,7 @@ void ThemisEditor::timerCallback()
 // Why there is no curve to work with: too little was heard, or what was heard has no mid to read one from.
 juce::String ThemisEditor::noCurveText (const juce::String& untilHeard) const
 {
-    themis::BandArray fold {};
-    return proc.readMonoFold (fold) ? "No tonal curve: left and right are out of phase." : untilHeard;
+    return proc.hasNoMid() ? "No tonal curve: left and right are out of phase." : untilHeard;
 }
 
 void ThemisEditor::copyTonalEq()

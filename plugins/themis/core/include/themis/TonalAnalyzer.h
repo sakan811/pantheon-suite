@@ -237,6 +237,10 @@ public:
     // for a signal without a mid (out of phase, see pdsp::TonalGate::hasMid).
     bool hasMonoFoldData() const { return published.foldFrames.load (std::memory_order_relaxed) >= kMinFrames; }
 
+    // True when the sound has no mid to make a curve from (left and right are out of phase), not merely none yet: at least twice the frames a curve
+    // needs were heard, and most of them had none.
+    bool hasNoMid() const { return published.noMid.load (std::memory_order_relaxed); }
+
     // Latest mono-fold curve in dB (<= 0): the share of each band's power that survives a sum to mono.
     // Bands above the Nyquist frequency read 0.
     void readMonoFoldDb (BandArray& out) const { load (published.fold, out); }
@@ -452,6 +456,7 @@ private:
             published.level[i].store (level[i], std::memory_order_relaxed);
         published.frames.store (curve.frames(), std::memory_order_relaxed);
         published.foldFrames.store (foldCount, std::memory_order_relaxed);
+        published.noMid.store (foldCount >= 2 * kMinFrames && curve.frames() < kMinFrames, std::memory_order_relaxed);
     }
 
     // The channel powers are M + S +/- 2 Re(M S*); the cross-spectrum L R* is (M - S) - 2j Im(M S*).
@@ -528,6 +533,7 @@ private:
         PublishedBands fold, correlation, coherence, phase, level;
         std::atomic<int> frames { 0 };
         std::atomic<int> foldFrames { 0 };
+        std::atomic<bool> noMid { false };
         Published() { clear(); }
         void clear()
         {
@@ -540,6 +546,7 @@ private:
                     v.store (0.0f, std::memory_order_relaxed);
             frames.store (0, std::memory_order_relaxed);
             foldFrames.store (0, std::memory_order_relaxed);
+            noMid.store (false, std::memory_order_relaxed);
         }
     } published;
 };

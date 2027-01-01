@@ -19,6 +19,12 @@ inline constexpr float kLeapStartCents = 100.0f;
 inline constexpr float kLeapCents = 200.0f;
 inline constexpr float kLeapMinFraction = 0.2f;
 
+// While a new note waits for the Note Hold, the voice is left as sung. The glide hides that, but a fast Speed jumped to the sung pitch and
+// from there to the new note, two steps for one. Below kHoldsBelowMs the voice therefore stays on the held note, or, more
+// than kFarNotes semitones from it, goes to the note it is on: the correction ends at 400 cents.
+inline constexpr float kHoldsBelowMs = 10.0f;
+inline constexpr float kFarNotes = 3.0f;
+
 struct CorrectorParams
 {
     uint16_t noteMask = kAllNotes; // allowed pitch classes (bit 0 = C)
@@ -26,7 +32,7 @@ struct CorrectorParams
     float strength = 1.0f;      // 0..1, how much of the correction is applied
     float natural = 0.7f;       // 0..1, how much of the singer's own vibrato/drift is kept
     float refA4 = 440.0f;
-    float dwellMs = 70.0f;      // a new note must persist this long before it is adopted (0 = at once); undecided, the voice is left alone
+    float dwellMs = 70.0f;      // a new note must persist this long before it is adopted (0 = at once); undecided, see kHoldsBelowMs
     bool leapHold = false;      // LEAP HOLD: a jump of a whole tone or more from the held note is adopted sooner (see kLeapStartCents); off = the hold as it always was
 };
 
@@ -92,6 +98,7 @@ public:
 
         const float midi = 69.0f + 12.0f * std::log2 (f0 / p.refA4);
         float x = midi * 100.0f;
+        const float sung = x;
 
         // Median of three kills single-hop octave blips.
         med[0] = med[1];
@@ -186,7 +193,7 @@ public:
         else if (! vibrato || ! allowed ((int) std::lround (target), p.noteMask))
         {
             // A brief excursion to a neighbouring note (a wobble, a blip of the detector) must not drag the
-            // voice there: until the new note has persisted, the singer is left as sung.
+            // voice there: until the new note has persisted, the target stays (what is heard meanwhile: kHoldsBelowMs).
             if (p.dwellMs > 0.0f && allowed ((int) std::lround (target), p.noteMask))
             {
                 if (candidate != dwellCandidate)
@@ -220,11 +227,15 @@ public:
         }
 
         const float dev = x - center;
-        float ct = (target * 100.0f - center) - (1.0f - p.natural) * dev;
+        const float aim = undecided && std::fabs (candidate - target) > kFarNotes ? candidate : target;
+        float ct = (aim * 100.0f - center) - (1.0f - p.natural) * dev;
         ct *= p.strength;
         ct = std::clamp (ct, -400.0f, 400.0f);
-        if (undecided || ! anyAllowed (p.noteMask))
-            ct = 0.0f; // undecided, or no note to aim at: the voice is left as sung
+        const float fast = std::clamp (1.0f - p.retuneMs / kHoldsBelowMs, 0.0f, 1.0f);
+        if (undecided && fast <= 0.0f)
+            ct = 0.0f; // never a part of it: that is between two notes
+        if (! anyAllowed (p.noteMask))
+            ct = 0.0f; // no note to aim at: the voice is left as sung
 
         const float alpha = p.retuneMs <= 0.5f ? 1.0f : 1.0f - std::exp (-dt * 1000.0f / p.retuneMs);
         cs += alpha * (ct - cs);
@@ -234,6 +245,10 @@ public:
         out.targetMidi = target;
         out.outMidi = (x + cs) / 100.0f;
         out.correctionCents = cs;
+        // The median is a hop behind a slide, and the grains are spaced by the pitch of this hop: a fast ornament missed its note by up to
+        // 40 cents. What it lags is made up, except for a blip, which is what the median is for.
+        if (const float lag = x - sung; anyAllowed (p.noteMask) && std::fabs (lag) < 100.0f)
+            out.correctionCents += lag * fast * (1.0f - p.natural) * p.strength;
         return out;
     }
 
