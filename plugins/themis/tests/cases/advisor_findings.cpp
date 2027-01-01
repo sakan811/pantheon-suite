@@ -84,13 +84,13 @@ TEST (advisor_reads_the_low_end_dynamics_and_the_history)
         auto early = in; // five sections are too few
         early.frames.resize (static_cast<size_t> (history::kMinSections * history::kSectionFrames - 1));
         CHECK (pick (early, Topic::swing) == nullptr);
-        auto ramp = in; // steady lows that fade out by 60 dB over the last two of ten stretches, step by step
-        ramp.frames.resize (10 * static_cast<size_t> (history::kSectionFrames), ramp.frames.front());
+        auto ramp = in; // steady lows that fade out by 60 dB over the last four of twelve stretches
+        ramp.frames.resize (12 * static_cast<size_t> (history::kSectionFrames), ramp.frames.front());
         for (size_t i = 0; i < ramp.frames.size(); ++i)
         {
             const float into = static_cast<float> (i) / static_cast<float> (history::kSectionFrames) - 8.0f;
-            ramp.frames[i].energy (Signal::stereo, 0) = -32.0f - 30.0f * std::max (0.0f, into);
-            ramp.frames[i].energy (Signal::stereo, kAllRanges) = -30.0f - 30.0f * std::max (0.0f, into);
+            ramp.frames[i].energy (Signal::stereo, 0) = -32.0f - 15.0f * std::max (0.0f, into);
+            ramp.frames[i].energy (Signal::stereo, kAllRanges) = -30.0f - 15.0f * std::max (0.0f, into);
         }
         CHECK (pick (ramp, Topic::swing) == nullptr && history::analyseLowSections (ramp.frames.data(), static_cast<int> (ramp.frames.size())).have);
         auto faded = in; // steady lows, and a fade to near nothing that is no section
