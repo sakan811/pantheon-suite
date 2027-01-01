@@ -56,7 +56,7 @@ bool Session::setMonitorPluginBypass (int index, bool bypass, juce::String& erro
     const juce::ScopedLock sl (lock);
     if (! juce::isPositiveAndBelow (index, (int) monitor.size())) { error = "No monitor plugin " + juce::String (index); return false; }
     monitor[(size_t) index]->bypass = bypass;
-    ensureSlotDryScratch (*monitor[(size_t) index]);   // a bypassed plugin is not late
+    ensureSlotDryScratch (*monitor[(size_t) index]);
     bumpRevision();
     return true;
 }
@@ -76,10 +76,6 @@ int Session::monitorLatency() const
     return sum;
 }
 
-// Long enough that the switch is no click, short enough to compare by ear
-static constexpr double kMonitorFadeSeconds = 0.010;
-static constexpr double kMonitorRunInSeconds = 0.050;
-
 void Session::processMonitor (juce::AudioBuffer<float>& out)
 {
     const int n = out.getNumSamples();
@@ -96,12 +92,16 @@ void Session::processMonitor (juce::AudioBuffer<float>& out)
     const juce::ScopedTryLock sl (lock);
     if (! sl.isLocked())
         return;
-    bool active = false;
+    bool active = false;   // a bypassed plugin counts: its switch crosses over in processSlot
     for (auto& s : monitor)
-        active = active || (s->instance != nullptr && ! s->bypass);
+    {
+        active = active || s->instance != nullptr;
+        if (settleMonitorSlots) s->settle();
+    }
+    settleMonitorSlots = false;
     if (! active)
     {
-        settleMonitor();
+        monitorHeard = -1.0f;
         return;
     }
     if (monitorHeard < 0.0f)
@@ -114,10 +114,10 @@ void Session::processMonitor (juce::AudioBuffer<float>& out)
     const double rate = sampleRate > 0.0 ? sampleRate : 44100.0;
     if (monitorRunIn < 0)
     {
-        monitorRunIn = (int) (rate * kMonitorRunInSeconds);
+        monitorRunIn = (int) (rate * Slot::kSwitchRunInSeconds);
         for (auto& s : monitor) monitorRunIn += s->latency();
     }
-    const float step = (float) (1.0 / (rate * kMonitorFadeSeconds));
+    const float step = (float) (1.0 / (rate * Slot::kSwitchFadeSeconds));
     const int viewChannels = juce::jmax (2, copied);
     for (int start = 0; start < n; start += kBlockSize)
     {

@@ -144,8 +144,17 @@ struct Slot
     DelayLine keyDelay, audioDelay;
     juce::AudioBuffer<float> dryScratch;                 // sized to >= 2 x kBlockSize off the audio thread for wet/dry blending
     // The dry signal waits as long as the plugin is late, so the two are blended in time. It is fed at any wet (a wet turned down finds its dry
-    // there) and emptied where the plugin itself is reset, so both hold the same moment; a new delay (a bypass, a new latency) starts silent. It follows latency(): ensureSlotDryScratch.
+    // there) and emptied where the plugin itself is reset, so both hold the same moment; a new latency starts silent, and so does a slot that was
+    // off (processSlot). It follows the plugin's own latency: ensureSlotDryScratch.
     DelayLine dryDelay;
+    // A bypass that is switched while it plays crosses over (Session::processSlot), so it does not click: how much of the plugin is heard, 0..1,
+    // and how many samples it still runs unheard after it was switched on (-1: it was off). settle(): the next block starts on or off at once.
+    // Both change under Session::lock.
+    static constexpr double kSwitchFadeSeconds = 0.010;    // long enough that a switch is no click, short enough to compare by ear
+    static constexpr double kSwitchRunInSeconds = 0.050;   // with its latency: what is left in most plugins from before is gone (not a long tail)
+    float heard = -1.0f;                                 // -1: settled
+    int runIn = 0;
+    juce::AudioBuffer<float> fadeScratch;                // what goes into the plugin, for the crossover (2 x kBlockSize, sized with dryScratch)
     std::unique_ptr<juce::AudioPluginInstance> instance; // null while the plugin is not installed on this machine
     juce::MemoryBlock savedState;                        // what a missing plugin had, kept so a project that is saved again does not lose it
     LatencyWatch* watch = nullptr;                       // the session's listener on `instance`, removed before the instance goes
@@ -155,6 +164,10 @@ struct Slot
     // (a sampler) takes long to name them all, and the arrangement's snapshot is rebuilt under the lock on every edit: it reads this list.
     struct ParamName { int index = 0; juce::String name; };
     std::vector<ParamName> paramNames;
+
+    void settle() noexcept { heard = -1.0f; runIn = 0; }
+    bool runs() const noexcept { return instance != nullptr && (! bypass || heard > 0.0f); }                      // on, or still fading out
+    bool heardWhole() const noexcept { return instance != nullptr && ! bypass && (heard < 0.0f || heard >= 1.0f); } // on, and not fading in
 
     Slot() = default;
     Slot (const Slot&) = delete;
@@ -923,6 +936,12 @@ struct Track
     std::atomic<float> peakL { 0.0f }, peakR { 0.0f };   // post fader and pan; the audio thread keeps the max, the display resets them
 
     int keyWaitPre = 0, keyWaitPost = 0;                 // what the slots before and after the fader wait for their keys (updateLatenciesLocked)
+
+    void settleSlots() noexcept
+    {
+        if (instrument != nullptr) instrument->settle();
+        for (auto& s : chain) s->settle();
+    }
 
     // The sum of the instrument and chain reported latencies, without the waits for a key (0 when frozen, since latency is baked out).
     int latency() const

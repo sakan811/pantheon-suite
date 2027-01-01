@@ -442,7 +442,7 @@ public:
     // always has its two, and zeros where the device has none) and copied back for the channels the device has.
     void processMonitor (juce::AudioBuffer<float>& out);
     // Playing starts or goes to another place: nothing was heard to cross over from, so the chain is on or off at once. Audio thread.
-    void settleMonitor() { monitorHeard = -1.0f; }
+    void settleMonitor() { monitorHeard = -1.0f; settleMonitorSlots = true; }
 
     // The monitor chain in its own file: the plugins' names, their bypass flags and each one's settings (a plugin that is not installed keeps
     // its saved settings). The chain's own bypass is saved too. Message thread.
@@ -1059,6 +1059,7 @@ private:
     juce::AudioBuffer<float> monitorScratch; // the monitor chain's view of a block (kMaxMonitorChannels x kBlockSize), sized here, never in the callback
     float monitorHeard = -1.0f;              // how much of the monitor chain is heard, 0..1 (-1: no switch to cross over yet). Audio thread
     int monitorRunIn = 0;                    // samples the chain still runs unheard after it was switched on (-1: it was off). Audio thread
+    bool settleMonitorSlots = false;         // settleMonitor's ask for the chain's plugins, done by processMonitor under the lock
     juce::AudioBuffer<float> snapshotScratch;
     juce::MidiBuffer midiScratch;
     juce::MidiBuffer snapshotMidiScratch;
@@ -1442,8 +1443,9 @@ private:
     // only through runChain, on the locked path.
     void processBlockFromSnapshot (juce::AudioBuffer<float>& out, juce::int64 start);
 
-    // Processes one chain slot in place, blending dry and wet when wet < 0.9999f. Real-time safe (uses pre-allocated dryScratch).
-    static void processSlot (Slot& s, juce::AudioBuffer<float>& buf, juce::MidiBuffer& midi);
+    // Processes one chain slot in place, blending dry and wet, and crossing over when its bypass was switched (Slot::heard). `replaces`: an
+    // instrument, which gets silence and takes the place of what is in `buf` (the track's own synth). Real-time safe (pre-allocated scratches).
+    static void processSlot (Slot& s, juce::AudioBuffer<float>& buf, juce::MidiBuffer& midi, bool replaces = false);
     static void runSlot (Slot& s, juce::AudioBuffer<float>& buf, juce::MidiBuffer& midi);
 
     // Copies [start, start + n) of `frozenAudio` into `dest` (cleared first, clamped to buffer length). Audio-thread safe.

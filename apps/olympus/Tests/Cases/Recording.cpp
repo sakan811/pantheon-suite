@@ -52,10 +52,12 @@ void monitorChecks()
     switched (false, heard);
     test::check (largestStep (heard, 0.25f) < 0.002f && std::abs (heard.back() - 0.25f * six) < 1e-6f, "CORRECTION on crosses over to the chain without a step: " + juce::String (largestStep (heard, 0.25f)));
     test::check (s.setMonitorPluginBypass (0, true, err), "a plugin of the chain can be bypassed");
+    s.settleMonitor();   // as a start does: switched while stopped, it is there at once (bypassFadeChecks)
     out.makeCopyOf (in);
     s.processMonitor (out);
     test::check (sameAudio (out, in) && s.monitorLatency() == 0, "a bypassed plugin does nothing");
     test::check (s.setMonitorPluginBypass (0, false, err), "and it is put back");
+    s.settleMonitor();
     out.makeCopyOf (in);
     s.processMonitor (out);
     test::check (scaledBy (out, in, six), "with the bypass off the gain is back");
@@ -129,6 +131,200 @@ void monitorChecks()
     out.makeCopyOf (in);
     s.processMonitor (out);
     test::check (sameAudio (out, in), "an empty chain leaves the block as it was");
+}
+
+// Takes the notes of its track (so the track's own synth is quiet) and gives silence, as an instrument with no sound chosen does.
+struct KeysPlugin : test::GainPlugin
+{
+    KeysPlugin() : GainPlugin ("Test Keys", 0) {}
+    bool acceptsMidi() const override { return true; }
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override { b.clear(); }
+};
+
+void bypassFadeChecks()
+{
+    std::printf ("[30b] One plugin's bypass crosses over while it plays (an insert before and after the fader, the master, an instrument, MONITOR); switched while stopped it is there at once\n");
+    tempFolder().getChildFile ("fade").createDirectory();
+    const auto wav = makeWav ("fade/low.wav", 48000.0, 2, 96000, 0.25f, 100.0);   // a slow sine: its own steps are below 0.007 with the gain
+    juce::String err;
+    Session s;
+    test::addTestPlugins (s.catalog);
+    s.addTrack (wav, "L", err);
+    test::check (s.addPlugin (0, "Test Gain", -1, err) && s.addPlugin (0, "Test Gain", -1, err) && s.setPluginPoint (0, 1, true, err)
+                     && s.addMasterPlugin ("Test Gain", -1, err) && s.addMonitorPlugin ("Test Gain", -1, err), "a plugin in every place: " + err);
+    const auto six = [] (Slot& slot)
+    {
+        auto* p = dynamic_cast<juce::RangedAudioParameter*> (slot.instance->getParameters()[0]);
+        p->setValue (p->convertTo0to1 (6.0f));
+    };
+    juce::int64 pos = 0;
+    float before = 0.0f;
+    // plays 30 blocks of 300 on, and gives the largest step between two samples and the peak of the last ten blocks
+    const auto play = [&] (float& peak)
+    {
+        float step = 0.0f;
+        peak = 0.0f;
+        for (int b = 0; b < 30; ++b)
+        {
+            juce::AudioBuffer<float> out (2, 300);
+            s.processBlock (out, pos);
+            s.processMonitor (out);
+            pos += 300;
+            for (int i = 0; i < 300; ++i)
+            {
+                const float v = out.getSample (0, i);
+                step = juce::jmax (step, std::abs (v - before));
+                before = v;
+                if (b >= 20) peak = juce::jmax (peak, std::abs (v));
+            }
+        }
+        return step;
+    };
+    struct Place { const char* name; Slot* slot; std::function<bool (bool)> bypass; };
+    const Place places[] = {
+        { "before the fader", s.tracks[0]->chain[0].get(), [&] (bool b) { return s.setBypass (0, 0, b, err); } },
+        { "after the fader", s.tracks[0]->chain[1].get(), [&] (bool b) { return s.setBypass (0, 1, b, err); } },
+        { "on the master", s.masterChain[0].get(), [&] (bool b) { return s.bypassMasterPlugin (0, b, err); } },
+        { "in MONITOR", s.monitor[0].get(), [&] (bool b) { return s.setMonitorPluginBypass (0, b, err); } },
+    };
+    for (const auto& place : places)
+    {
+        auto* p = dynamic_cast<juce::RangedAudioParameter*> (place.slot->instance->getParameters()[0]);
+        six (*place.slot);
+        pos = 0;
+        s.requestDelayClear (true);
+        s.settleMonitor();
+        float peak = 0.0f;
+        play (peak);
+        // a quarter into the sine's period (480 samples), so a cut would be at its largest
+        const auto toThePeak = [&]
+        {
+            juce::AudioBuffer<float> out (2, 120);
+            s.processBlock (out, pos);
+            s.processMonitor (out);
+            pos += 120;
+            before = out.getSample (0, 119);
+        };
+        pos = 9600;
+        toThePeak();
+        test::check (std::abs (before) > 0.4f && place.bypass (true), juce::String (place.name) + ": it plays with its gain: " + juce::String (before));
+        const float off = play (peak);
+        test::check (off < 0.01f && std::abs (peak - 0.25f) < 0.001f, juce::String (place.name) + ", off without a step: " + juce::String (off) + ", then " + juce::String (peak));
+        pos = 9600;
+        toThePeak();
+        place.bypass (false);
+        const float on = play (peak);
+        test::check (on < 0.01f && std::abs (peak - 0.4988f) < 0.001f, juce::String (place.name) + ", on without a step: " + juce::String (on) + ", then " + juce::String (peak));
+
+        // stopped (the transport asks for a clear at its next start): there at once
+        place.bypass (true);
+        pos = 9600;
+        s.requestDelayClear (true);
+        s.settleMonitor();
+        toThePeak();
+        test::check (std::abs (before - 0.25f) < 0.001f, juce::String (place.name) + ", switched off while stopped, the first block is without it: " + juce::String (before));
+        place.bypass (false);
+        pos = 9600;
+        s.requestDelayClear (true);
+        s.settleMonitor();
+        toThePeak();
+        test::check (std::abs (before - 0.4988f) < 0.001f, juce::String (place.name) + ", switched on while stopped, the first block has it: " + juce::String (before));
+        p->setValue (p->convertTo0to1 (0.0f));
+    }
+
+    // an export does not hear the crossover: switched off while it plays, and exported at once, is exported without it from the first sample
+    {
+        six (*s.tracks[0]->chain[0]);
+        float peak = 0.0f;
+        pos = 0;
+        play (peak);
+        test::check (s.setBypass (0, 0, true, err), "off just before an export");
+        RenderOptions opts;
+        opts.folder = tempFolder().getChildFile ("fade/out");
+        opts.bits = 32;
+        RenderResult res;
+        test::check (s.renderStems (opts, res, err), "exported: " + err);
+        const auto mix = readWav (opts.folder.getChildFile ("mix.wav"));
+        test::check (std::abs (mix.getMagnitude (0, 0, 480) - 0.25f) < 0.001f, "the export's first 10 ms are without the plugin: " + juce::String (mix.getMagnitude (0, 0, 480)));
+        test::check (s.setBypass (0, 0, false, err) && s.renderStems (opts, res, err), "and with it again: " + err);
+        const auto with = readWav (opts.folder.getChildFile ("mix.wav"));
+        test::check (std::abs (with.getMagnitude (0, 0, 480) - 0.4988f) < 0.001f, "the next export has it from the start: " + juce::String (with.getMagnitude (0, 0, 480)));
+    }
+
+    // a MIDI track's instrument: the track's own synth holds a note and crosses over to it (silent here: it gets silence and passes it on)
+    {
+        Session m;
+        test::addTestPlugins (m.catalog);
+        const int track = m.addMidiTrack ("M");
+        MidiClip clip;
+        clip.length = 441000;
+        clip.notes.push_back ({ 0.0, 16.0, 45, 100, 1 });
+        m.tracks[0]->midiClips.push_back (clip);
+        test::check (track == 0 && m.setTrackInstrument (0, "Test Gain", err) && m.bypassTrackInstrument (0, true, err), "a note and a bypassed instrument: " + err);
+        float last = 0.0f, step = 0.0f, usual = 0.0f, loud = 0.0f;
+        for (int b = 0; b < 80; ++b)
+        {
+            if (b == 40) test::check (m.bypassTrackInstrument (0, false, err), "the instrument goes on");
+            juce::AudioBuffer<float> out (2, 300);
+            m.processBlock (out, b * 300);
+            for (int i = 0; i < 300; ++i)
+            {
+                const float v = out.getSample (0, i);
+                auto& largest = b < 40 ? usual : step;
+                largest = juce::jmax (largest, std::abs (v - last));
+                last = v;
+                if (b < 40) loud = juce::jmax (loud, std::abs (v));
+            }
+        }
+        test::check (loud > 0.01f && step <= usual * 1.1f && std::abs (last) < 1e-6f,
+                     "the synth fades out under the instrument: step " + juce::String (step) + " beside its own " + juce::String (usual) + ", then " + juce::String (last));
+
+        // a MIDI plugin in the chain takes the synth's place too; off again, the synth comes back for the next note
+        Session k;
+        test::addTestPlugins (k.catalog);
+        k.catalog.addInternal (test::GainPlugin::description ("Test Keys"), [] (double, int) { return std::make_unique<KeysPlugin>(); });
+        k.addMidiTrack ("K");
+        k.tracks[0]->midiClips.push_back (clip);
+        test::check (k.addPlugin (0, "Test Keys", -1, err) && k.setBypass (0, 0, true, err), "a note and a bypassed MIDI plugin: " + err);
+        last = step = usual = loud = 0.0f;
+        for (int b = 0; b < 80; ++b)
+        {
+            if (b == 40) test::check (k.setBypass (0, 0, false, err), "the MIDI plugin goes on");
+            juce::AudioBuffer<float> out (2, 300);
+            k.processBlock (out, b * 300);
+            for (int i = 0; i < 300; ++i)
+            {
+                const float v = out.getSample (0, i);
+                auto& largest = b < 40 ? usual : step;
+                largest = juce::jmax (largest, std::abs (v - last));
+                last = v;
+                if (b < 40) loud = juce::jmax (loud, std::abs (v));
+            }
+        }
+        test::check (loud > 0.01f && step <= usual * 1.1f && std::abs (last) < 1e-6f,
+                     "the synth fades out under the MIDI plugin: step " + juce::String (step) + " beside its own " + juce::String (usual) + ", then " + juce::String (last));
+    }
+
+    // late and half wet: the plugin's own dry signal waits for it, also while it fades out and in
+    {
+        Session d;
+        test::addTestPlugins (d.catalog);
+        d.addTrack (wav, "D", err);
+        test::check (d.addPlugin (0, "Test Delay", -1, err) && d.setPluginWet (0, 0, 0.5f, err), "a late plugin at wet 0.5: " + err);
+        float last = 0.0f, step = 0.0f;
+        for (int b = 0; b < 120; ++b)
+        {
+            if (b == 40 || b == 80) d.setBypass (0, 0, b == 40, err);
+            juce::AudioBuffer<float> out (2, 300);
+            d.processBlock (out, b * 300);
+            for (int i = 0; i < 300; ++i)
+            {
+                if (b >= 39) step = juce::jmax (step, std::abs (out.getSample (0, i) - last));
+                last = out.getSample (0, i);
+            }
+        }
+        test::check (step < 0.005f, "off and on without a step: " + juce::String (step));
+    }
 }
 
 void monitorStateChecks()

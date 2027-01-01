@@ -79,6 +79,7 @@ inline void wetDryChecks()
         test::check (s.saveMonitor (file, err) && s.loadMonitor (file, problems), "the monitor chain is saved and read: " + err);
         good ("the monitor chain read again", offStep (monitored(), kStepAt + 64));
         s.setMonitorPluginBypass (0, true, err);
+        s.settleMonitor();   // as a start does: switched while stopped, it is there at once (bypassFadeChecks)
         good ("the monitor plugin bypassed", offStep (monitored(), kStepAt));
     }
 

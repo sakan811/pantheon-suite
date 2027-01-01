@@ -213,7 +213,9 @@ inline void insertPointChecks()
         ed.setPluginPoint (0, 0, true, err);
         ed.setTrackGain (0, -12.0f, err);
         test::check (s.setPluginWet (0, 0, 0.5f, err) && is (level (s), 0.25f * fader * (0.5f + 0.5f * plus6)), "a post slot at wet 0.5 is half dry, half +6 dB");
-        test::check (ed.bypassPlugin (0, 0, true, err) && is (level (s), 0.25f * fader), "bypassed, it leaves the fader's signal");
+        const bool off = ed.bypassPlugin (0, 0, true, err);
+        s.requestDelayClear (false);   // as a start does: switched while stopped, it is there at once (bypassFadeChecks)
+        test::check (off && is (level (s), 0.25f * fader), "bypassed, it leaves the fader's signal");
         test::check (render (s, "bypassed", err).ok && is (render (s, "bypassed", err).mix.getSample (0, 4196), 0.25f * fader), "in the render too");
     }
 
