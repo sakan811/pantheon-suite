@@ -24,11 +24,35 @@ void section12()
                      "REC with no track armed is refused, and says so");
         auto noInputs = fakeDevice();
         noInputs.inputs = 0;
+        noInputs.inputName = {};
         noInputs.activeInputs.clear();
         w->setDeviceForTest (noInputs);
         press (*w->arrange.armButton (0));
         gErrors.clear();
         test::check (! w->startRecording() && gErrors.size() == 1 && gErrors.back().contains ("no input channels"), "REC with a device that has no inputs is refused");
+        auto allOff = noInputs;
+        allOff.inputName = "Desk";
+        w->setDeviceForTest (allOff);
+        gErrors.clear();
+        test::check (! w->startRecording() && gErrors.size() == 1 && gErrors.back().contains ("All input channels of 'Desk' are off"), "... and with an input device whose channels are all off, REC says that");
+        w->setDeviceForTest (noInputs);
+        {
+            juce::AudioDeviceManager::AudioDeviceSetup chosen;
+            chosen.inputDeviceName = "Desk";
+            const auto on = MainComponent::inputsSwitchedOn (chosen, "", 8), mono = MainComponent::inputsSwitchedOn (chosen, "Other", 1);
+            test::check (on && on->inputChannels.toInteger() == 3 && ! on->useDefaultInputChannels && mono && mono->inputChannels.toInteger() == 1,
+                         "an input device that is newly chosen has its first two inputs on, a mono one its only one");
+            auto afterMono = chosen, allSwitchedOff = chosen;
+            afterMono.inputChannels.setBit (0);   // the device manager's default after a mono device
+            test::check (MainComponent::inputsSwitchedOn (afterMono, "Mono", 8).has_value() && ! MainComponent::inputsSwitchedOn (afterMono, "Other", 1), "after a mono device too");
+            allSwitchedOff.useDefaultInputChannels = false;
+            test::check (! MainComponent::inputsSwitchedOn (allSwitchedOff, "Desk", 8), "a device with all its inputs switched off by hand is left so");
+            auto third = chosen;
+            third.useDefaultInputChannels = false;
+            third.inputChannels.setBit (2);
+            test::check (! MainComponent::inputsSwitchedOn (chosen, "Desk", 8) && ! MainComponent::inputsSwitchedOn (third, "", 8) && ! MainComponent::inputsSwitchedOn ({}, "Desk", 8),
+                         "inputs the user switched off stay off, and a choice that is there stays");
+        }
         {
             // no inputs: only an armed audio track needs one, a MIDI keyboard alone records
             auto m = makeCleanWindow();

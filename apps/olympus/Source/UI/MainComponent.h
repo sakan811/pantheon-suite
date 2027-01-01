@@ -341,6 +341,10 @@ public:
     // ---- the audio device ----------------------------------------------------------------------------------------------------------
     // The IN menu's entries for a device: each active input alone, then each pair of neighbouring active inputs.
     static std::vector<InputChoice> inputChoices (const DeviceState& state);
+
+    // The set-up with the first two inputs on, for an input device that was just chosen (`last` was another, or none) and has fewer on by default; none
+    // when there is nothing to switch on. The app opens no input by itself, so the device dialog would leave a chosen microphone silent.
+    static std::optional<juce::AudioDeviceManager::AudioDeviceSetup> inputsSwitchedOn (const juce::AudioDeviceManager::AudioDeviceSetup& now, const juce::String& last, int deviceInputs);
     // The top bar's text: "IN: <device> / OUT: <device> / 48.0 kHz / 256 smp", or "no audio device".
     juce::String deviceSummary() const;
     // The device's round trip (input and output latency) in ms, 0 when there is no device.
@@ -732,6 +736,8 @@ private:
     // Sets dialogOpen for its scope and restores the value it found.
     struct DialogBusy { bool& flag; bool was; explicit DialogBusy (bool& f) : flag (f), was (f) { flag = true; } ~DialogBusy() { flag = was; } };
     juce::AudioDeviceManager deviceManager;
+    juce::String lastInputDevice;   // the input device at the last switchOnInputs()
+    void switchOnInputs();          // inputsSwitchedOn, for the device that runs now
     juce::TooltipWindow tooltips { this, 600 };
     HardwareLookAndFeel look;
     std::unique_ptr<AudioDialog> audioDialog;
