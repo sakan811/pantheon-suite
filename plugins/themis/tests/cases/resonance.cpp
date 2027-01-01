@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 The Pantheon authors
 
-// Checks narrow rings, harshness and the one-word verdict of the plan.
+// Checks narrow rings and the one-word verdict of the plan.
 #include "../support.h"
 
 TEST_FILE (resonance)
 
-// ---- narrow rings in the long-term curve, and harshness in the band history ---------------------------------------
+// ---- narrow rings in the long-term curve ------------------------------------------------------------------------
 namespace
 {
 BandArray flatCurve (float db = 0.0f)
@@ -15,19 +15,6 @@ BandArray flatCurve (float db = 0.0f)
     a.fill (db);
     return a;
 }
-
-// `frames` band histories of `f(frame, band)` (mean-square dB), oldest first.
-template <typename F> std::vector<BandLevels> bandHistory (int frames, F&& f)
-{
-    std::vector<BandLevels> out (static_cast<size_t> (frames));
-    for (int i = 0; i < frames; ++i)
-        for (int b = 0; b < BandGrid::kNum; ++b)
-            out[static_cast<size_t> (i)][static_cast<size_t> (b)] = f (i, b);
-    return out;
-}
-
-// Bands 46 .. 53 are the region the harshness check reads (about 4.1 kHz to 9.1 kHz).
-bool inHarshRegion (int b) { return b >= 46 && b <= 53; }
 } // namespace
 
 TEST (resonance_finds_a_narrow_ring_at_the_right_frequency_and_size)
@@ -104,38 +91,6 @@ TEST (resonance_reports_the_worst_three_rings_worst_first)
     {
         CHECK (rings[0].band == 46 && rings[1].band == 30 && rings[2].band == 52); // equal ones keep their band order
     }
-}
-
-TEST (harshness_catches_a_region_that_keeps_jumping_and_not_a_steady_one)
-{
-    constexpr int n = 120;
-    // A quarter of the frames carry a 12 dB burst in the region: the average sits 9 dB under the loud tenth.
-    const auto bursts = bandHistory (n, [] (int i, int b) { return -40.0f + (i % 4 == 0 && inHarshRegion (b) ? 12.0f : 0.0f); });
-    const auto r = harshness::analyse (bursts.data(), n, 20000.0);
-    CHECK (r.have);
-    CHECK_NEAR (r.jumpDb(), 9.0, 0.1);
-    CHECK (r.jumpDb() >= harshness::kJumpDb);
-
-    // Steady noise in the region (about 0.5 dB of frame-to-frame wobble): nothing.
-    unsigned seed = 7;
-    const auto noise = bandHistory (n, [&] (int, int b) {
-        seed = seed * 1664525u + 1013904223u;
-        const float wobble = (static_cast<float> (seed >> 8) / 16777216.0f - 0.5f); // -0.5 .. 0.5
-        return -40.0f + (inHarshRegion (b) ? wobble : 0.0f);
-    });
-    const auto steady = harshness::analyse (noise.data(), n, 20000.0);
-    CHECK (steady.have && steady.jumpDb() < 2.0f);
-
-    // A section that is simply louder for its last 40 % is a step, not a jump: 8 dB up, but the average moves with it.
-    const auto section = bandHistory (n, [] (int i, int b) { return -40.0f + (i >= 72 && inHarshRegion (b) ? 8.0f : 0.0f); });
-    CHECK (harshness::analyse (section.data(), n, 20000.0).jumpDb() < harshness::kJumpDb);
-
-    // Too few frames, or a region 60 dB or more under the loudest band (the spectrogram's span: noise floor), give no verdict.
-    CHECK (!harshness::analyse (bursts.data(), spectro::kMinFrames - 1, 20000.0).have);
-    const auto floor = bandHistory (n, [] (int i, int b) { return (inHarshRegion (b) ? -115.0f : -40.0f) + (i % 4 == 0 ? 12.0f : 0.0f); });
-    CHECK (!harshness::analyse (floor.data(), n, 20000.0).have);
-    // A sample rate that cannot carry the region (its top below 4 kHz) gives none either.
-    CHECK (!harshness::analyse (bursts.data(), n, 3000.0).have);
 }
 
 TEST (advisor_names_narrow_rings_as_suggestions_with_a_bell_to_copy)
@@ -225,28 +180,4 @@ TEST (plan_verdict_is_one_word_from_the_counts_and_the_measuring_state)
     CHECK (counts.bad == 1 && counts.warn == 2);
     CHECK (countText (counts) == "1 TO FIX  -  2 TO CHECK");
     CHECK (verdictOf (counts, advice.measuring, 60.0) == Verdict::faults);
-}
-
-TEST (advisor_suggests_a_check_for_sibilance_without_a_copy_path)
-{
-    constexpr int n = 120;
-    auto in = cleanMaster();
-    in.spectrum = bandHistory (n, [] (int i, int b) { return -40.0f + (i % 4 == 0 && inHarshRegion (b) ? 12.0f : 0.0f); });
-    const auto* item = pick (in, Topic::harshness);
-    CHECK (item != nullptr);
-    if (item != nullptr)
-    {
-        CHECK (item->level == Level::warn);
-        CHECK (item->headline == "The 4.0 kHz - 10 kHz range keeps jumping 9.0 dB above its average: possible harsh sibilance (use a de-esser or dynamic EQ in your DAW)");
-        CHECK (item->why.find ("suggestion to check by ear, not a fault") != std::string::npos);
-        CHECK (!item->canCopy());
-        CHECK (item->hear.active());
-    }
-    // Steady region: nothing. Too little audio: nothing.
-    auto steady = in;
-    steady.spectrum = bandHistory (n, [] (int, int) { return -40.0f; });
-    CHECK (!pick (steady, Topic::harshness));
-    auto early = in;
-    early.analysedSeconds = 5.0;
-    CHECK (!pick (early, Topic::harshness));
 }

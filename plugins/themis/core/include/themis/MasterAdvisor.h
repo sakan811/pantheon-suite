@@ -8,7 +8,6 @@
 #include "ClipMeter.h"
 #include "DeliveryTargets.h"
 #include "EventLog.h"
-#include "Harshness.h"
 #include "HistoryChecks.h"
 #include "Loudness.h"
 #include "LoudnessMonitor.h"
@@ -28,7 +27,8 @@ namespace themis
 // Turns the faults the monitoring readouts find into a short list of things to do to the master, worst first: what to
 // change, by how much and where, and why. A pure function on the measurements (so it is tested without a UI); it never
 // touches the audio. Every number it recommends comes from a measurement; every limit it judges them by is a hand-authored
-// rule of thumb (the ones in `translation::`, `history::`, `lowcrest::` and the few below), not measured data.
+// rule of thumb (the ones in `translation::`, `history::`, `lowcrest::` and the few below), not measured data, except where its
+// comment says what it was measured on.
 //
 // Only objective faults are listed: clipping, a peak over the ceiling, loudness away from the delivery target, phase
 // cancellation, a low end or image that does not survive mono (as a whole and range by range), an unbalanced image, a squashed or spiky low end, a bass
@@ -55,7 +55,7 @@ inline Level plrLevel (float plr) { return plr < kPlrBadDb ? Level::bad : plr < 
 } // namespace master
 
 // What an item is about; the order is the order of priority among items of the same severity.
-enum class Topic { clipping, loudness, squashed, phase, lowEndMono, monoFold, width, lowCrest, balance, bass, resonance, harshness, swing, dcOffset };
+enum class Topic { clipping, loudness, squashed, phase, lowEndMono, monoFold, width, lowCrest, balance, bass, resonance, swing, dcOffset };
 
 struct Advice
 {
@@ -95,11 +95,10 @@ struct MasterInputs
     std::vector<FrameStats> frames; // the history window, oldest first
 
     // The long-term curve, for narrow rings only (resonance::find judges each band against its own neighbours, never against a
-    // target), and the spectrogram's band history, for the harshness check. Both are off until there is audio to read.
+    // target). Off until there is audio to read.
     bool haveCurve = false;
     BandArray curveDb {};            // anchor-normalised, like the tonal view
     double usableMaxHz = BandGrid::kMaxHz; // the top the sample rate carries (BandGrid::usableMaxHz): the bands above it are left out
-    std::vector<BandLevels> spectrum; // the band history, oldest first
 
     // Readouts only (no item judges them): the loudest 3 s since the reset, and the silence before and after the sound.
     float maxShortTermLufs = LoudnessMeter::kSilence;
@@ -539,20 +538,19 @@ inline MasterAdvice advise (const MasterInputs& in)
         }
 
         // Only the low end is held to steady section to section: the highs follow the arrangement.
-        const auto low = history::summarise (frames, numFrames, [] (const FrameStats& f) { return f.energy (Signal::stereo, 0); });
-        if (low.n >= history::kMinFrames)
+        if (const auto low = history::analyseLowSections (frames, numFrames); low.have)
         {
-            const Level level = translation::classify (low.swingDb(), history::kSwingWarnDb, history::kSwingBadDb) == Level::good ? Level::good : Level::warn;
+            const Level level = low.swingDb > history::kSectionWarnDb ? Level::warn : Level::good;
             check (level);
             if (level != Level::good)
-                out.items.push_back (make (level, Topic::swing, format ("Even out the low end between sections: it moves %.0f dB", static_cast<double> (low.swingDb())),
-                                           "The level of 20 - 120 Hz differs a lot from moment to moment. If a section is meant to lose its bass that is fine; if not, match the bass level between verse and chorus.",
+                out.items.push_back (make (level, Topic::swing, format ("Even out the low end between sections: it moves %.0f dB", static_cast<double> (low.swingDb)),
+                                           "The level of 20 - 120 Hz differs a lot from one stretch of a few seconds to the next. If a section is meant to lose its bass that is fine; if not, match the bass level between verse and chorus.",
                                            master::soloLow()));
         }
     }
 
-    // ---- narrow rings in the long-term curve, and harshness in the band history: suggestions, not faults --------------
-    // Both are warnings with a why that says so. The ring is judged against the curve's own neighbours, never the target.
+    // ---- narrow rings in the long-term curve: suggestions, not faults ------------------------------------------------
+    // A warning with a why that says so. The ring is judged against the curve's own neighbours, never the target.
     if (in.haveCurve)
     {
         const auto rings = resonance::find (in.curveDb, BandGrid::bandsUpTo (in.usableMaxHz));
@@ -568,24 +566,6 @@ inline MasterAdvice advise (const MasterInputs& in)
                                 { auditionBitsOver (BandGrid::lowEdgeHz (r.band), BandGrid::highEdgeHz (r.band)), 0u });
             item.moves = { { EqMove::Kind::bell, EqMove::Place::stereo, static_cast<float> (r.freqHz), -cut, static_cast<float> (resonance::kCutQ), 0.0f, 0.0f } };
             out.items.push_back (item);
-        }
-    }
-
-    if (in.spectrum.size() >= static_cast<size_t> (spectro::kMinFrames))
-    {
-        const auto h = harshness::analyse (in.spectrum.data(), static_cast<int> (in.spectrum.size()), in.usableMaxHz);
-        if (h.have)
-        {
-            const bool harsh = h.jumpDb() >= harshness::kJumpDb;
-            check (harsh ? Level::warn : Level::good);
-            if (harsh)
-                out.items.push_back (make (Level::warn, Topic::harshness,
-                                           format ("The %s - %s range keeps jumping %.1f dB above its average: possible harsh sibilance (use a de-esser or dynamic EQ in your DAW)",
-                                                   hzText (harshness::kLoHz).c_str(), hzText (harshness::kHiHz).c_str(), static_cast<double> (h.jumpDb())),
-                                           format ("On its loud tenth of frames the level reaches %.1f dB, against an average of %.1f dB over the last stretch. Sibilance and a harsh top "
-                                                   "do that: a few loud consonants or cymbals jump out while the average hides them. A suggestion to check by ear, not a fault: "
-                                                   "a bright top can be the sound you want.", static_cast<double> (h.reachedDb), static_cast<double> (h.averageDb)),
-                                           { auditionBitsOver (harshness::kLoHz, harshness::kHiHz), 0u }));
         }
     }
 

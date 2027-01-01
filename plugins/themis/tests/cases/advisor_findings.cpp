@@ -45,12 +45,14 @@ TEST (advisor_reads_the_low_end_dynamics_and_the_history)
     in.lowCrestDb = 4.0f; // 2 dB under the typical zone
     auto* crest = pick (in, Topic::lowCrest);
     CHECK (crest != nullptr && crest->headline.rfind ("Open up the low end", 0) == 0);
-    in.lowCrestDb = 13.0f;
+    in.lowCrestDb = 12.9f; // as high as a sound recording was measured
+    CHECK (pick (in, Topic::lowCrest) == nullptr);
+    in.lowCrestDb = 14.0f;
     crest = pick (in, Topic::lowCrest);
     CHECK (crest != nullptr && crest->headline.rfind ("Tame the low-end peaks", 0) == 0 && crest->hear.solo == master::soloLow().solo);
 
     in = cleanMaster();
-    std::vector<FrameStats> frames (100);
+    std::vector<FrameStats> frames (8 * history::kSectionFrames);
     for (size_t i = 0; i < frames.size(); ++i)
         for (int s = 0; s < kNumSignals; ++s)
             for (int c = 0; c < kNumEnergyColumns; ++c)
@@ -64,11 +66,42 @@ TEST (advisor_reads_the_low_end_dynamics_and_the_history)
     CHECK (find (a, Topic::swing) == nullptr && find (a, Topic::bass) == nullptr); // flat levels, no bass tracked
 
     for (size_t i = 0; i < frames.size(); ++i)
-        frames[i].energy (Signal::stereo, 0) = i % 2 ? -20.0f : -40.0f; // the low range jumps by 20 dB
+        frames[i].energy (Signal::stereo, 0) = i % 2 ? -20.0f : -40.0f; // notes with gaps between them: no section differs
+    in.frames = frames;
+    CHECK (pick (in, Topic::swing) == nullptr);
+    for (size_t i = 0; i < frames.size(); ++i)
+        frames[i].energy (Signal::stereo, 0) = i / (2 * history::kSectionFrames) % 2 ? -26.0f : -34.0f; // every other two sections 8 dB up
     in.frames = frames;
     a = advise (in);
     const auto* swing = find (a, Topic::swing);
     CHECK (swing != nullptr && swing->level == Level::warn); // a hint, never an alarm
+    CHECK (swing != nullptr && swing->headline.find ("it moves 8 dB") != std::string::npos);
+    {
+        auto thin = in; // the same under a sound that is 10 dB louder than its lows: no real bass to hold steady
+        for (auto& f : thin.frames)
+            f.energy (Signal::stereo, kAllRanges) = -18.0f;
+        CHECK (pick (thin, Topic::swing) == nullptr);
+        auto early = in; // five sections are too few
+        early.frames.resize (static_cast<size_t> (history::kMinSections * history::kSectionFrames - 1));
+        CHECK (pick (early, Topic::swing) == nullptr);
+        auto ramp = in; // steady lows that fade out by 60 dB over the last four of twelve stretches
+        ramp.frames.resize (12 * static_cast<size_t> (history::kSectionFrames), ramp.frames.front());
+        for (size_t i = 0; i < ramp.frames.size(); ++i)
+        {
+            const float into = static_cast<float> (i) / static_cast<float> (history::kSectionFrames) - 8.0f;
+            ramp.frames[i].energy (Signal::stereo, 0) = -32.0f - 15.0f * std::max (0.0f, into);
+            ramp.frames[i].energy (Signal::stereo, kAllRanges) = -30.0f - 15.0f * std::max (0.0f, into);
+        }
+        CHECK (pick (ramp, Topic::swing) == nullptr && history::analyseLowSections (ramp.frames.data(), static_cast<int> (ramp.frames.size())).have);
+        auto faded = in; // steady lows, and a fade to near nothing that is no section
+        for (size_t i = 0; i < faded.frames.size(); ++i)
+        {
+            const float fade = i < 6 * static_cast<size_t> (history::kSectionFrames) ? 0.0f : -60.0f;
+            faded.frames[i].energy (Signal::stereo, 0) = -32.0f + fade;
+            faded.frames[i].energy (Signal::stereo, kAllRanges) = -30.0f + fade;
+        }
+        CHECK (pick (faded, Topic::swing) == nullptr && history::analyseLowSections (faded.frames.data(), static_cast<int> (faded.frames.size())).have);
+    }
 
     for (auto& f : frames)
     {

@@ -462,8 +462,6 @@ themis::MasterInputs ThemisProcessor::masterInputs() const
 
     in.frames.resize (themis::FrameHistory::kCapacity);
     in.frames.resize (static_cast<size_t> (frameHistory().copyRecent (in.frames.data(), themis::FrameHistory::kCapacity)));
-    in.spectrum.resize (themis::SpectrumHistory::kCapacity);
-    in.spectrum.resize (static_cast<size_t> (spectrumHistory().copyRecent (in.spectrum.data(), themis::SpectrumHistory::kCapacity)));
     return in;
 }
 
