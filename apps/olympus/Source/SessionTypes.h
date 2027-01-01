@@ -93,9 +93,13 @@ class ParamTouchWatch : public juce::AudioProcessorParameter::Listener
 public:
     std::atomic<int> touchedParam { -1 };
     std::atomic<bool> touching { false };
+    std::atomic<float> valueBefore { 0.0f };          // the touched parameter's value as its gesture began
+    const juce::AudioProcessor* plugin = nullptr;     // whose parameters are heard: set once, before the first of them is listened to
     void parameterValueChanged (int, float) override {}
     void parameterGestureChanged (int index, bool starting) override
     {
+        if (starting && plugin != nullptr && juce::isPositiveAndBelow (index, plugin->getParameters().size()))
+            valueBefore = plugin->getParameters()[index]->getValue();
         touchedParam = index;
         touching = starting;
     }
@@ -176,9 +180,10 @@ struct Slot
 
     void listenToParameters()
     {
-        if (instance != nullptr)
-            for (auto* p : instance->getParameters())
-                if (p != nullptr) p->addListener (&touch);
+        if (instance == nullptr) return;
+        touch.plugin = instance.get();
+        for (auto* p : instance->getParameters())
+            if (p != nullptr) p->addListener (&touch);
     }
 
     void stopListeningToParameters()

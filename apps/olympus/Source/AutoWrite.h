@@ -10,6 +10,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -20,8 +21,8 @@ namespace olympus
 // A lane writes while its mode says so: Touch while its control is held (begin until end), Latch from the first touch of the pass until the
 // transport stops (the last value is held), Write from the pass's first tick until it stops. What it writes replaces the lane's curve over the
 // span it passes through (a segment). A segment opens with a guard point one sample before its start (the old curve's value, so the curve
-// does not jump), and closes with a guard point 50 ms after its last sample (the old curve's value there, so it glides back). Thinning then
-// drops the points a straight line already gives. A writing lane is marked overriding, so it is not played: the control's own value sounds.
+// does not jump), and closes with a guard point 50 ms after its last sample (the old curve's value there, so it glides back). The old curve of
+// a lane without points is the control's value from before it was touched. Thinning then drops the points a straight line already gives. A writing lane is marked overriding, so it is not played: the control's own value sounds.
 //
 // The pass is one undo step: an Editor::Gesture opened at its first write and closed by stop(). A Write lane becomes Touch at the end of the
 // pass, inside that gesture, so a second pass does not overwrite by accident. A structural edit during the pass drops the step (the
@@ -38,9 +39,16 @@ public:
 
     // A control is held. Touch and Latch lanes start writing at the next tick (the position is only known there). While the transport
     // plays, the lane stops playing its old curve at once, so the plugin's value is not set back for up to a tick.
-    void begin (int track, const juce::String& targetId)
+    // `before` is the control's value as the touch began, for a caller that is heard later than that (a plugin's gesture); none reads it now.
+    void begin (int track, const juce::String& targetId, std::optional<float> before = {})
     {
-        stateOf (track, targetId).touched = true;
+        auto& st = stateOf (track, targetId);
+        if (! st.touched && ! st.segOpen)
+        {
+            st.hasRest = before.has_value() || controlValue (track, targetId, st.rest);
+            if (before) st.rest = juce::jlimit (0.0f, 1.0f, *before);
+        }
+        st.touched = true;
         const auto mode = modeOf (track, targetId);
         if (lastPlaying && (mode == AutoMode::Touch || mode == AutoMode::Latch))
         {
@@ -55,6 +63,8 @@ public:
     {
         auto& st = stateOf (track, targetId);
         st.touched = false;
+        if (! st.segOpen)
+            st.hasRest = false; // no pass used it: a later one starts from where the control stands then
         const juce::ScopedTryLock sl (session.lock);
         if (sl.isLocked() && st.segOpen && modeOf (track, targetId) == AutoMode::Touch)
             closeSegment (track, targetId, st);
@@ -112,7 +122,7 @@ public:
                     {
                         if (active.track >= 0)
                             ends.push_back (active);
-                        begins.push_back ({ t, target });
+                        begins.push_back ({ t, target, slot.touch.valueBefore.load() });
                         active = { t, target };
                     }
                 }
@@ -127,7 +137,7 @@ public:
                 if (param >= 0)
                 {
                     const auto target = pluginTarget (slotIdx, param);
-                    begins.push_back ({ t, target });
+                    begins.push_back ({ t, target, slot.touch.valueBefore.load() });
                     ends.push_back ({ t, target });
                 }
             }
@@ -146,7 +156,7 @@ public:
 
         lastPlaying = playing;
         for (const auto& b : begins)
-            begin (b.track, b.target);
+            begin (b.track, b.target, b.before);
         if (playing)
             writeStep (position);
         else
@@ -202,6 +212,7 @@ private:
     {
         int track = -1;
         juce::String target;
+        float before = 0.0f;   // of a plugin's control: its value as the gesture began
     };
 
     // The lane's target of a plugin's parameter, as the session names it ("plugin:<slot>:<param>").
@@ -218,7 +229,8 @@ private:
         bool wrote = false;       // written in the current pass (a Write lane then becomes Touch)
         juce::int64 last = 0;     // the last sample written: the next tick erases the points after it
         juce::int64 segStart = 0; // the segment's first sample (its start guard, or its first point): thinning starts here
-        float tailValue = 0.0f;   // the old curve at the last tick: the tail guard's value
+        bool hasRest = false;     // `rest` was read at the last begin()
+        float rest = 0.0f;        // the control's value before it was touched: the old curve of a lane without points
         AutomationLane before;    // the lane as the segment found it: the old curve the guards and the tail read
     };
 
@@ -361,6 +373,10 @@ private:
         if (lane == nullptr)
             return;
         st.before = *lane;
+        // without points there is no old curve (it reads 0: silence, or hard left): what sounded was the control, as it stood before the touch
+        if (st.before.points.empty() && (st.hasRest || controlValue (track, targetId, st.rest)))
+            st.before.points.push_back ({ 0, st.rest });
+        st.hasRest = false;
         st.segOpen = true;
         st.wrote = false;
         const bool guard = pos >= 1 && ! pointWithin (track, targetId, pos - samplesFor (1.0), pos);
@@ -381,7 +397,6 @@ private:
     // One tick's point: the control's value at `pos`, the segment's points after `last` replaced by it.
     void writePoint (int track, const juce::String& targetId, LaneState& st, juce::int64 pos, float value)
     {
-        st.tailValue = st.before.evaluateAt (pos);
         editor.writeAutomationSegment (track, targetId, st.last, pos, value);
         st.last = pos;
         st.wrote = true;

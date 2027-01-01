@@ -103,6 +103,7 @@ The MCP server's own tools and rules are in [MCP.md](MCP.md); what was measured 
 
 - An `AUTO` lane per track (`VOL`, `PAN`, any plugin parameter) with linear, smooth and step curves.
 - Each lane's mode `READ` / `TOUCH` / `LATCH` / `WRITE` records the fader, pan or plugin control while the transport plays (one undo step per pass).
+- Around the first pass on an empty lane the control's value from before it was touched stays (Tests `[72]`).
 - A plugin's lanes follow it when the chain changes.
 - An instrument's lanes go with it when it is changed or removed (the window and `remove_plugin` say how many).
 
@@ -359,6 +360,7 @@ The MCP server's own tools and rules are in [MCP.md](MCP.md); what was measured 
 - From a DAWproject it also brings the markers and the volume and pan automation, named by the fader's id or by name, in gain or decibels, with its holds and lines. A line of gain becomes a line in dB, equal at its points. Where the tempo changes under a line whose times are in beats, points are added so that it stays even in beats, within 0.1 dB, or 0.002 of the pan's way from left to right. One import adds at most 100000 such points and one line some 4000: a line that needs more stays even in time, and its lane is named.
 - Volume and pan automation may also stand in clips on a lane: each clip's points come in at its place, cut to the clip, and its last value stays until the next clip.
 - A clip with no `duration` ends at its `playStop`. In a file where one such `playStop` is not after its `playStart`, they are all read as lengths, as some programs write them.
+- A clip alone inside another whose own `playStop` and the clip around it are both over `100` times its `duration` comes in up to that `playStop`, and `skipped` says so: one real file gave its whole recording 0.435 beats.
 - Clips inside clips come in as one clip each, cut to the clip that holds them. Warp markers become a stretch: the audio follows them within `5 ms`, and a map within `1 ms` of the file's own speed is no stretch.
 - A stretch is rendered once for all the clips that share it, before the import changes anything. A project that changes meanwhile is refused.
 - The stretches of one import take at most `4 GB` of memory together: a clip whose stretch would go past it is left out and listed.
@@ -370,7 +372,7 @@ The MCP server's own tools and rules are in [MCP.md](MCP.md); what was measured 
 - `skipped` gives each name once, the first `500` in the order they were met, then one line "and N more".
 - `dry_run` does not read the audio: a file that cannot be read, a clip longer than its audio, and the `4 GB` limit are told only by the import, and it counts the tempo steps under a warped clip up to its last marker, not to the audio's end, so near the limit of `500000` the import may leave out other clips.
 - A clip longer than its audio is cut to it and said.
-- The DAWproject reader's tracks and notes were tried on files of another DAW ([LIMITS.md](LIMITS.md)); its warp markers, automation by id and tempo changes, and the `.rpp` reader, only on files built in the format's shape.
+- The DAWproject reader's tracks and notes, and one warped clip, were tried on files of another DAW ([LIMITS.md](LIMITS.md)); its stretches, automation by id and tempo changes, and the `.rpp` reader, only on files built in the format's shape.
 - The window's `LIB` menu has the same import ("Import DAWproject session..."). Tests `[117]`, `[120]`, `[143]` to `[146]`.
 
 ## Plugins
