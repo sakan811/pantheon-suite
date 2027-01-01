@@ -22,7 +22,7 @@ bool Session::load (const juce::File& file, juce::String& error)
     const bool rateIsUsable = std::isfinite (savedRate) && savedRate >= kMinValidRate && savedRate <= kMaxValidRate;
     const double initialRate = rateIsUsable ? savedRate : 0.0;
     juce::String initialProblem;
-    if (! (initialRate > 0.0) && savedRateText.isNotEmpty() && savedRateText != "0")
+    if (! (initialRate > 0.0) && ! savedRateText.containsOnly ("0."))   // "0.0" is how a save writes it
         initialProblem = "The saved sample rate '" + savedRateText + "' is not a rate Olympus can use, so it is unknown until the device sets one.";
 
     loadSlotsDone = 0;
