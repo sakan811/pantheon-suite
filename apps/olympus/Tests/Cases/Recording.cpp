@@ -7,7 +7,7 @@
 
 void monitorChecks()
 {
-    std::printf ("[30] Monitor chain: a gain changes the playback block, bypass restores it, a delay is in time across blocks, a busy lock or an empty chain leaves the block alone\n");
+    std::printf ("[30] Monitor chain: a gain changes the playback block, bypass restores it, switching it does not click, a delay is in time across blocks, a busy lock or an empty chain leaves the block alone\n");
     tempFolder().getChildFile ("mon").createDirectory();
     const auto wav = makeWav ("mon/m.wav", 48000.0, 2, 4800, 0.5f, 440.0);
     juce::String err;
@@ -24,11 +24,33 @@ void monitorChecks()
     out.makeCopyOf (in);
     s.processMonitor (out);
     test::check (scaledBy (out, in, six), "the playback block goes through the monitor gain (+6 dB, 1300 samples in one call)");
-    s.setMonitorBypass (true);
+    // CORRECTION switched while it plays: a constant shows every step. Blocks of 300: the switch runs over the ends of several
+    const auto switched = [&s] (bool bypass, std::vector<float>& heard)
+    {
+        s.setMonitorBypass (bypass);
+        heard.clear();
+        for (int block = 0; block < 40; ++block)
+        {
+            juce::AudioBuffer<float> level (2, 300);
+            for (int ch = 0; ch < 2; ++ch) juce::FloatVectorOperations::fill (level.getWritePointer (ch), 0.25f, 300);
+            s.processMonitor (level);
+            for (int i = 0; i < 300; ++i) heard.push_back (level.getSample (1, i));
+        }
+    };
+    const auto largestStep = [] (const std::vector<float>& heard, float before)
+    {
+        float largest = 0.0f;
+        for (const float v : heard) { largest = juce::jmax (largest, std::abs (v - before)); before = v; }
+        return largest;
+    };
+    std::vector<float> heard;
+    switched (true, heard);
+    test::check (largestStep (heard, 0.25f * six) < 0.002f && heard.back() == 0.25f, "CORRECTION off crosses over to the mix without a step: " + juce::String (largestStep (heard, 0.25f * six)));
     out.makeCopyOf (in);
     s.processMonitor (out);
     test::check (sameAudio (out, in), "the chain's bypass leaves the block as it was");
-    s.setMonitorBypass (false);
+    switched (false, heard);
+    test::check (largestStep (heard, 0.25f) < 0.002f && std::abs (heard.back() - 0.25f * six) < 1e-6f, "CORRECTION on crosses over to the chain without a step: " + juce::String (largestStep (heard, 0.25f)));
     test::check (s.setMonitorPluginBypass (0, true, err), "a plugin of the chain can be bypassed");
     out.makeCopyOf (in);
     s.processMonitor (out);
@@ -53,6 +75,22 @@ void monitorChecks()
             if (std::abs (impulse.getSample (ch, i) - (i == 64 ? 0.5f : 0.0f)) > 1e-6f)
                 inTime = false;
     test::check (inTime, "the delay plays the impulse 64 samples later, across the block boundaries at 512 and 1024");
+    {
+        // off for a while, then on again
+        juce::AudioBuffer<float> quiet (2, 300);
+        impulse.clear();
+        d.processMonitor (impulse);
+        d.setMonitorBypass (true);
+        for (int i = 0; i < 20; ++i) { quiet.clear(); d.processMonitor (quiet); }
+        d.setMonitorBypass (false);
+        quiet.clear();
+        quiet.setSample (0, 250, 0.5f);      // goes in while the chain is not heard yet
+        d.processMonitor (quiet);
+        test::check (quiet.getSample (0, 250) == 0.5f, "just switched on, the mix itself is heard until the chain has run in");
+        float later = 0.0f;
+        for (int i = 0; i < 20; ++i) { quiet.clear(); d.processMonitor (quiet); later = juce::jmax (later, quiet.getMagnitude (0, 300)); }
+        test::check (later == 0.0f, "and what went through the chain unheard does not come after it");
+    }
 
     {
         std::atomic<bool> held { false }, release { false };
@@ -70,6 +108,22 @@ void monitorChecks()
         test::check (sameAudio (out, in), "while the lock is busy the block is left as it is");
         release = true;
         holder.join();
+    }
+    {
+        // a chain that is loaded switched off, over an empty one that was on
+        const auto file = tempFolder().getChildFile ("mon/off.xml");
+        juce::StringArray problems;
+        s.setMonitorBypass (true);
+        Session fresh;
+        test::addTestPlugins (fresh.catalog);
+        fresh.addTrack (wav, "F", err);
+        out.makeCopyOf (in);
+        fresh.processMonitor (out);
+        test::check (s.saveMonitor (file, err) && fresh.loadMonitor (file, problems) && fresh.monitorBypass && fresh.monitor.size() == 1, "a switched-off chain is saved and loaded: " + err);
+        out.makeCopyOf (in);
+        fresh.processMonitor (out);
+        test::check (sameAudio (out, in), "loaded switched off, nothing of it is heard");
+        s.setMonitorBypass (false);
     }
     test::check (s.removeMonitorPlugin (0, err) && ! s.removeMonitorPlugin (0, err), "a plugin leaves the chain; a place that is not there is refused");
     out.makeCopyOf (in);

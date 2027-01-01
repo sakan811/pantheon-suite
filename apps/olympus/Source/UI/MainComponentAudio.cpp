@@ -191,6 +191,7 @@ void MainComponent::Source::beginFade()
     fadeDelay = juce::jmax (0, joinDelay.load() + monitorDelay.load());
     fadeAge = 0;
     fading = true;
+    owner.session.settleMonitor();   // a switch of CORRECTION made while stopped is not crossed over here
 }
 
 // Audio thread. The lines' clear did not happen in this block (the lock was missed, so the delayed audio is not the cleared lines'): the frames

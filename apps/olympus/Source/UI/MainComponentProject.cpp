@@ -872,6 +872,7 @@ bool MainComponent::askExportDialog (RenderOptions& options, bool& exportMidi)
     for (int i = 0; i < juce::numElementsInArray (kExportRates); ++i)
         if (kExportRates[i] == settings.exportRate) rateIndex = i + 1;
     box.getComboBoxComponent ("rate")->setSelectedItemIndex (rateIndex, juce::dontSendNotification);
+    stemsToo.setName ({});   // the box writes a name above the field: the text beside the tick says it
     stemsToo.setSize (360, 24);
     stemsToo.setToggleState (settings.exportStems, juce::dontSendNotification);
     box.addCustomComponent (&stemsToo);
@@ -879,6 +880,7 @@ bool MainComponent::askExportDialog (RenderOptions& options, bool& exportMidi)
     box.addButton ("Export", 1, juce::KeyPress (juce::KeyPress::returnKey));
     box.addButton ("Export all MIDI...", 2);
     box.addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    keepFieldsAboveButtons (box);
     const int answer = box.runModalLoop();
     if (answer == 2)
     {
