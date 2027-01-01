@@ -348,7 +348,7 @@ void Session::updateLatenciesLocked()
             t->scratch.setSize (channels, kBlockSize, false, true, false);
         t->postScratch.setSize (t->hasPostFader() ? channels : 2, kBlockSize, false, true, false);   // no change, no reallocation
         // Each route is compensated on its own: the main output to the bus it feeds (that bus's input latency) or to Master (the longest
-        // route), each send to its bus. A route's line keeps its samples while its delay does not change (DelayLine::setDelay).
+        // route), each send to its bus. A route's line keeps its samples, and crosses over to a new delay (DelayLine::setDelay).
         const bool toBus = t->outputTrack >= 0 && t->outputTrack < (int) tracks.size() && tracks[(size_t) t->outputTrack]->isBus();
         const int mainTargetLat = toBus ? cachedInLat[(size_t) t->outputTrack] : most;
         t->mainDelay.setDelay (mainTargetLat - cachedOutLat[i]);

@@ -144,8 +144,8 @@ struct Slot
     DelayLine keyDelay, audioDelay;
     juce::AudioBuffer<float> dryScratch;                 // sized to >= 2 x kBlockSize off the audio thread for wet/dry blending
     // The dry signal waits as long as the plugin is late, so the two are blended in time. It is fed at any wet (a wet turned down finds its dry
-    // there) and emptied where the plugin itself is reset, so both hold the same moment; a new latency starts silent, and so does a slot that was
-    // off (processSlot). It follows the plugin's own latency: ensureSlotDryScratch.
+    // there) and emptied where the plugin itself is reset, so both hold the same moment; a slot that was off starts
+    // silent (processSlot). It follows the plugin's own latency: ensureSlotDryScratch.
     DelayLine dryDelay;
     // A bypass that is switched while it plays crosses over (Session::processSlot), so it does not click: how much of the plugin is heard, 0..1,
     // and how many samples it still runs unheard after it was switched on (-1: it was off). settle(): the next block starts on or off at once.
@@ -165,7 +165,7 @@ struct Slot
     struct ParamName { int index = 0; juce::String name; };
     std::vector<ParamName> paramNames;
 
-    void settle() noexcept { heard = -1.0f; runIn = 0; }
+    void settle() noexcept { heard = -1.0f; runIn = 0; dryDelay.settle(); }
     bool runs() const noexcept { return instance != nullptr && (! bypass || heard > 0.0f); }                      // on, or still fading out
     bool heardWhole() const noexcept { return instance != nullptr && ! bypass && (heard < 0.0f || heard >= 1.0f); } // on, and not fading in
 
