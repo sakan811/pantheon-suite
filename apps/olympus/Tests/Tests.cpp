@@ -217,6 +217,7 @@ int main (int argc, char* argv[])
         { "monitorChecks", monitorChecks },
         { "bypassFadeChecks", bypassFadeChecks },
         { "compensationFadeChecks", compensationFadeChecks },
+        { "unfreezeFadeChecks", unfreezeFadeChecks },
         { "monitorStateChecks", monitorStateChecks },
         { "recorderChecks", recorderChecks },
         { "finishChecks", finishChecks },
