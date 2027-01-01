@@ -12,7 +12,7 @@ inline void importSessionMixChecks()
     using namespace importcheck;
     using olympus::Session;
     using olympus::AutoCurveType;
-    std::printf ("[144] import_session, automation by id and the master of a DAWproject: right track, beat, value and curve; other parameters named once by name; the master makes no track; 5000 points in under 2 s\n");
+    std::printf ("[144] import_session, automation by id and the master of a DAWproject: right track, beat, value and curve; other parameters named once by name; the master makes no track; 5000 points in under 2 s; automation in clips, cut to them\n");
     const auto root = tempFolder().getChildFile ("import-mix");
     root.deleteRecursively();
     root.createDirectory();
@@ -74,6 +74,69 @@ inline void importSessionMixChecks()
                      "the master's fader, plugins and automation are named");
         test::check (skippedText (dry) == named && named.isNotEmpty(), "a dry run names the same");
         test::check (! (bool) toolCall (server, "undo", "{}")["isError"] && s.tracks.empty() && (bool) toolCall (server, "undo", "{}")["isError"], "one undo takes the import with its automation out");
+    }
+
+    // automation that stands in clips on the lane: each at its clip's beat, cut to it, and the line of one does not run on to the next
+    {
+        const auto points = [] (const char* target, const juce::String& p) { return "<Points unit=\"linear\"><Target parameter=\"" + juce::String (target) + "\"/>" + p + "</Points></Clip>"; };
+        const auto point = [] (double time, double value) { return "<RealPoint time=\"" + juce::String (time) + "\" value=\"" + juce::String (value) + "\" interpolation=\"linear\"/>"; };
+        const auto file = makeFile (root, "clips", tempo (120), structure,
+            "<Lanes timeUnit=\"beats\"><Lanes track=\"t1\"><Clips>"
+            "<Clip time=\"16\" duration=\"4\" playStart=\"2\">" + points ("pan1", point (0, -1) + point (4, 1) + point (8, 0)) +       // later in the file, earlier than none: from its beat 2
+            "<Clip time=\"8\" duration=\"8\">" + points ("pan1", point (0, 0.5) + point (16, -0.5)) +                                    // its line is cut half way, where the clip above begins
+            "<Clip time=\"4\" duration=\"2\" contentTimeUnit=\"seconds\">" + points ("vol1", point (0.5, 0.5)) +                         // half a second is a beat
+            "<Clip time=\"30\" duration=\"2\" enable=\"false\">" + points ("vol1", point (0, 0.1)) +
+            "<Clip time=\"32\" duration=\"8\" loopStart=\"0\" loopEnd=\"2\" name=\"Pump\">" + points ("vol1", point (0, 1)) +
+            "<Clip time=\"0\" duration=\"4\">" + points ("p9", point (0, 500)) + "</Clips></Lanes>"
+            "<Lanes track=\"tm\"><Clips><Clip time=\"0\" duration=\"4\">" + points ("volM", point (0, 0.5)) + "</Clips></Lanes></Lanes>", {});
+        Session s;
+        olympus::McpServer server (s);
+        const auto r = toolCall (server, "import_session", importArgs (file));
+        const auto named = skippedText (toolJson (r));
+        const double beat = s.tempo.beatsToSamples (1.0);
+        const auto* p = laneOf (s, 0, "pan");
+        test::check (p != nullptr && p->points.size() == 5 && at (p, 0, 8 * beat, 0.75, AutoCurveType::Linear) && at (p, 1, 16 * beat, 0.5, AutoCurveType::Step)
+                         && at (p, 2, 16 * beat, 0.5, AutoCurveType::Linear) && at (p, 3, 18 * beat, 1.0, AutoCurveType::Linear) && at (p, 4, 20 * beat, 0.75, AutoCurveType::Step),
+                     "automation in clips: each clip's points at its beat from its start on, its lines cut at its ends: " + juce::String (p != nullptr ? (int) p->points.size() : 0) + " points");
+        const auto* v = laneOf (s, 0, "volume");
+        test::check (v != nullptr && v->points.size() == 3 && at (v, 0, 4 * beat, fader (-6.0206), AutoCurveType::Step) && at (v, 1, 5 * beat, fader (-6.0206), AutoCurveType::Step) && at (v, 2, 32 * beat, fader (0.0), AutoCurveType::Step),
+                     "a clip with its points in seconds, which starts at its first value, and none of one that is switched off");
+        test::check (named.contains ("loop of the automation clip 'Pump' on 'Vocal'") && named.contains ("switched off") && named.contains ("'Cutoff'") && named.contains ("automation of 'Volume' on 'Main Out'") && ! named.contains ("not an audio file"),
+                     "what is left out of such clips is named for what it is: " + named);
+    }
+
+    // thirty clips that touch at tenths of a beat, which no binary fraction holds (one's end is not quite the next one's start), one without a duration, one without a length, and a time out of reach
+    {
+        const auto clip = [] (const juce::String& where, const juce::String& p) { return "<Clip " + where + "><Points unit=\"linear\"><Target parameter=\"vol1\"/>" + p + "</Points></Clip>"; };
+        const auto point = [] (const juce::String& time, double value) { return "<RealPoint time=\"" + time + "\" value=\"" + juce::String (value) + "\" interpolation=\"linear\"/>"; };
+        juce::String row;
+        for (int i = 1; i <= 30; ++i) row += clip ("time=\"" + juce::String (i * 0.1, 1) + "\" duration=\"0.1\"", point ("0", i % 2 == 0 ? 0.5 : 0.25) + point ("0.4", 1));
+        const auto file = makeFile (root, "touch", tempo (120), structure,
+            "<Lanes timeUnit=\"beats\"><Lanes track=\"t1\"><Clips>" + row
+                + clip ("time=\"4\" playStart=\"1\" playStop=\"3\"", point ("-1e308", 1) + point ("2", 0.25) + point ("9", 1)) + clip ("time=\"8\"", point ("0", 1)) + "</Clips></Lanes></Lanes>", {});
+        Session s;
+        olympus::McpServer server (s);
+        const auto r = toolCall (server, "import_session", importArgs (file));
+        const double beat = s.tempo.beatsToSamples (1.0);
+        const auto* v = laneOf (s, 0, "volume");
+        const auto last = [&] (double b) { double x = -1.0; if (v != nullptr) for (const auto& p : v->points) if ((double) p.sample <= b * beat + 1.0) x = p.value; return x; };
+        int wrong = 0;
+        for (int i = 1; i <= 30; ++i) wrong += std::abs (last (i * 0.1) - fader (i % 2 == 0 ? -6.0206 : -12.0412)) < 1.0e-3 ? 0 : 1;
+        test::check (wrong == 0, "thirty clips, each beginning where the one before ends, have their own value from there: " + juce::String (wrong) + " have not");
+        test::check (std::abs (last (5.0) - fader (-12.0412)) < 1.0e-3 && skippedText (toolJson (r)).contains ("it has no length"), "a clip that ends at its playStop, a time out of reach, and a clip with no length, which is named");
+    }
+
+    // a line in seconds, cut where the tempo has changed under it, is cut half way in seconds
+    {
+        const auto file = makeFile (root, "bend", tempo (120), structure,
+            "<TempoAutomation timeUnit=\"beats\" unit=\"bpm\"><RealPoint time=\"0\" value=\"120\" interpolation=\"hold\"/><RealPoint time=\"2\" value=\"60\" interpolation=\"hold\"/></TempoAutomation>"
+            "<Lanes timeUnit=\"beats\"><Lanes track=\"t2\"><Clips><Clip time=\"0\" duration=\"3\" contentTimeUnit=\"seconds\"><Points unit=\"normalized\"><Target parameter=\"pan2\"/>"
+            "<RealPoint time=\"0\" value=\"0\" interpolation=\"linear\"/><RealPoint time=\"4\" value=\"1\" interpolation=\"linear\"/></Points></Clip></Clips></Lanes></Lanes>", {});
+        Session s;
+        olympus::McpServer server (s);
+        toolCall (server, "import_session", importArgs (file));
+        const auto* p = laneOf (s, 1, "pan");
+        test::check (p != nullptr && p->points.size() == 2 && at (p, 1, s.tempo.beatsToSamples (3.0), 0.5, AutoCurveType::Step), "a line in seconds is cut at its value in seconds under a tempo change: " + juce::String (p != nullptr && p->points.size() > 1 ? p->points[1].value : -1.0, 3) + " (0.5)");
     }
 
     // a master with nothing on it is no loss
