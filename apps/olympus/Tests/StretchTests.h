@@ -450,7 +450,7 @@ inline void stretchChecks()
                 for (int64_t i = 3 * 48000; i < (int64_t) noise.size() - 4800; ++i)
                 {
                     const double x = noise[(std::size_t) i];
-                    wrong += std::pow (out[(std::size_t) (i + (int64_t) moved)] - x, 2.0);
+                    wrong += std::pow (out[(std::size_t) (i + (int64_t) std::llround (moved))] - x, 2.0);
                     all += x * x;
                 }
                 worst = std::max (worst, 10.0 * std::log10 (wrong / all));
