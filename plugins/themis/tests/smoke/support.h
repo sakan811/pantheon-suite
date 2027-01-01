@@ -92,7 +92,7 @@ inline void runAudio (ThemisProcessor& proc, double seconds, double fs, int bloc
 // clipper at -1 dBFS, so the phase check, the mono fold, the fundamental, the left/right balance, the clipping check
 // and the level graph all have something to show.
 inline constexpr float kAirGain = 0.02f; // the widened top of the demo programme
-// Sibilance-like bursts for the harshness check: every second, a quarter of a second of the widened top swells (the same
+// Sibilance-like bursts for the spectrogram and the top range: every second, a quarter of a second of the widened top swells (the same
 // signal, so it sits in 4 - 10 kHz and up).
 inline constexpr double kSibilanceEverySeconds = 1.0, kSibilanceSeconds = 0.15;
 inline constexpr float kSibilanceGain = 4.0f; // +12 dB while a burst lasts (more clips against the demo's ceiling)

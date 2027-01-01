@@ -408,7 +408,7 @@ private:
 
     // Crest factor (peak/RMS) of the 20-250 Hz band: a
     // low-end that is too dynamic sits to the left, one that is too compressed to the right. The
-    // "typical" zone is a hand-authored guess, not measured data.
+    // "typical" zone is lowcrest::kZoneLoDb to kZoneHiDb.
     void drawLowCrest (juce::Graphics& g, const ui::MeterCell& cell) const
     {
         constexpr float kDynamicDb = 15.0f, kCompressedDb = 3.0f; // scale ends (left, right)

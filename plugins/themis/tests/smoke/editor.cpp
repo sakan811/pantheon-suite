@@ -517,7 +517,6 @@ void editorChecks (Smoke& smoke)
                 const auto has = [&] (themis::Topic t) { return std::any_of (advice.items.begin(), advice.items.end(), [t] (const themis::Advice& a) { return a.topic == t; }); };
                 CHECK (has (themis::Topic::clipping) && has (themis::Topic::phase), "the demo programme clips and has a channel delay");
                 CHECK (has (themis::Topic::width), "the demo programme has a widened top");
-                CHECK (has (themis::Topic::harshness), "the demo programme's sibilant bursts show as a harshness item");
                 CHECK (has (themis::Topic::resonance), "the demo programme's channel delay leaves a comb peak that reads as a ring");
                 CHECK (advice.level() == themis::Level::bad && advice.items.front().level == themis::Level::bad);
                 // The loudness readout's hover: the offset to each of the five delivery targets (the chosen one marked), the

@@ -23,7 +23,6 @@
 #include <themis/Loudness.h>
 #include <themis/LoudnessMonitor.h>
 #include <themis/MasterAdvisor.h>
-#include <themis/Harshness.h>
 #include <themis/PhaseCancellation.h>
 #include <themis/Resonance.h>
 #include <themis/StereoScope.h>

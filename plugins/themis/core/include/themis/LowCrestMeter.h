@@ -15,9 +15,9 @@ namespace themis
 {
 namespace lowcrest
 {
-// Hand-authored guesses, not measured data: the typical crest of the 20-250 Hz band of a mastered mix, and how far
-// outside it a master is a warning (any distance) or bad.
-inline constexpr float kZoneLoDb = 6.0f, kZoneHiDb = 10.0f;
+// The typical crest of the 20-250 Hz band of a mastered mix, and how far outside it a master is a warning (any distance) or bad. The top is
+// where ten finished recordings of many kinds end (9.9 - 12.9 dB); the bottom and the distance are hand-authored guesses.
+inline constexpr float kZoneLoDb = 6.0f, kZoneHiDb = 13.0f;
 inline constexpr float kBadOutsideDb = 2.0f;
 
 // Distance outside the typical zone in dB: positive when too dynamic, negative when too compressed, 0 inside it.

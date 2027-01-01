@@ -181,7 +181,7 @@ TEST (plan_opens_its_why_in_plain_words)
     crest.lowCrestDb = 4.0f;
     const auto* squashed = pick (crest, Topic::lowCrest);
     CHECK (squashed != nullptr && squashed->why.rfind ("The bass is squashed", 0) == 0);
-    crest.lowCrestDb = 13.0f;
+    crest.lowCrestDb = 14.0f;
     const auto* spiky = pick (crest, Topic::lowCrest);
     CHECK (spiky != nullptr && spiky->why.rfind ("The bass has isolated peaks", 0) == 0);
 }
